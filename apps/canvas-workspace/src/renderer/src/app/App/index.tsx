@@ -34,6 +34,7 @@ import { globalMcpAppKey, globalMcpAppsStore, useGlobalMcpApps } from '../../mod
 import type { McpAppEntrypointListing } from '../../../../shared/mcp-apps';
 import { useWorkspaceActions } from './useWorkspaceActions';
 import { useSidebarLayout } from './useSidebarLayout';
+import { useH5WorkspaceEvents } from './useH5WorkspaceEvents';
 import { setApprovalNodePreviewLoader } from '../../shared/approvalNodePreview';
 // The app host pulls in McpAppFrame; keep it out of the startup chunk.
 setApprovalNodePreviewLoader(() => import('../../modules/canvas/preview').then((module) => ({
@@ -234,6 +235,7 @@ const AppContent = () => {
   }, [setLocation]);
 
   useScheduledRunChatOpener({ activeView, chatRoute: ROUTE_CHAT, onOpenSessionInScope: openSessionInOwningScope });
+  useH5WorkspaceEvents({ create: workspaceActions.create, select: workspaceActions.select, openJoinShared });
 
   useEffect(() => {
     ensureWorkspaceNodesLoaded(activeId);

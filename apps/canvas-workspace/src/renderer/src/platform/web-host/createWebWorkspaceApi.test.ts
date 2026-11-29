@@ -405,4 +405,89 @@ describe('createWebWorkspaceApi', () => {
       window.localStorage.clear();
     }
   });
+
+  it('keeps an admin sign-in reachable after a share join and switches only on selection', async () => {
+    globalThis.fetch = vi.fn().mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            ok: true,
+            result: { items: [{ workspaceId: 'ws-a' }, { workspaceId: '__workspaces__' }], nextCursor: undefined },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+    ) as unknown as typeof fetch;
+    const reloadSpy = vi.fn();
+    const originalReload = window.location.reload;
+    Object.defineProperty(window.location, 'reload', { value: reloadSpy, configurable: true });
+    try {
+      const admin = createWebWorkspaceApi(createSession({ endpoint: 'https://vps.example.test', token: 'admin-token' }));
+      expect((await admin.store.load('__workspaces__')).data).toMatchObject({ activeId: 'ws-a' });
+
+      // The user joins a share on another daemon; the page reloads into that sign-in.
+      const share = createWebWorkspaceApi(
+        createSession({
+          endpoint: 'https://other.example.test',
+          role: 'collaborator',
+          token: 'sh-2',
+          workspaceId: 'ws-2',
+          workspaceName: 'Team',
+        }),
+      );
+      const manifest = await share.store.load('__workspaces__');
+      expect(manifest.data).toMatchObject({
+        activeId: 'ws-2',
+        workspaces: [
+          { id: 'ws-2', name: 'Team' },
+          { id: 'ws-a', name: 'ws-a' },
+        ],
+      });
+
+      // A background read, such as a preview, must not swap the sign-in.
+      expect((await share.store.load('ws-a')).ok).toBe(false);
+      expect(reloadSpy).not.toHaveBeenCalled();
+
+      await share.store.save('__workspaces__', { activeId: 'ws-a' } as never);
+      expect(reloadSpy).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(window.localStorage.getItem('pulse.webHost.auth.v1') ?? '{}')).toMatchObject({
+        endpoint: 'https://vps.example.test',
+        token: 'admin-token',
+      });
+    } finally {
+      Object.defineProperty(window.location, 'reload', { value: originalReload, configurable: true });
+      window.localStorage.clear();
+    }
+  });
+
+  it('keeps a workspace an admin creates on Web listed under its name before its first save', async () => {
+    globalThis.fetch = vi.fn().mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ ok: true, result: { items: [{ workspaceId: 'ws-a' }], nextCursor: undefined } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    ) as unknown as typeof fetch;
+    try {
+      const api = createWebWorkspaceApi(createSession({ endpoint: 'https://vps.example.test', token: 'admin-token' }));
+      await api.store.load('__workspaces__');
+
+      await api.store.save('__workspaces__', {
+        workspaces: [
+          { id: 'ws-a', name: 'wayzao' },
+          { id: 'ws-new', name: 'Roadmap' },
+        ],
+        activeId: 'ws-new',
+      } as never);
+
+      expect((await api.store.load('__workspaces__')).data).toMatchObject({
+        activeId: 'ws-new',
+        workspaces: [
+          { id: 'ws-a', name: 'wayzao' },
+          { id: 'ws-new', name: 'Roadmap' },
+        ],
+      });
+    } finally {
+      window.localStorage.clear();
+    }
+  });
 });

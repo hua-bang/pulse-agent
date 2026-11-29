@@ -15,6 +15,8 @@ import { RecentWorkspaces } from './RecentWorkspaces';
 import { useLauncherData, type RecentChat } from './useLauncherData';
 import './index.css';
 
+const IS_WEB_HOST = typeof __PULSE_WEB_HOST__ !== 'undefined' && __PULSE_WEB_HOST__;
+
 interface Props {
   workspaces: WorkspaceEntry[];
   folders: FolderEntry[];
@@ -100,6 +102,8 @@ export const Launcher = ({
         <LauncherComposer
           active={active}
           workspaces={workspaces}
+          workspaceOnly={IS_WEB_HOST}
+          defaultWorkspaceId={recentWorkspaces[0]?.id}
           loadedNodes={loadedNodes}
           onWorkspaceContextRequest={onWorkspaceContextRequest}
           onAsk={ask}

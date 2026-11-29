@@ -9,6 +9,7 @@ import {
   chatMentionOptionId,
   useMentionInput,
 } from '../../../modules/chat/mentionInput';
+import { WebModelButton } from '../../../modules/models';
 
 const GLOBAL_SCOPE = '__global__';
 const STARTERS: I18nKey[] = [
@@ -21,6 +22,12 @@ const NO_NODES: CanvasNode[] = [];
 interface Props {
   active?: boolean;
   workspaces: WorkspaceEntry[];
+  /**
+   * Web runs every chat on a VPS daemon, inside one workspace. There it has no
+   * "All workspaces" scope, and the ask starts in this workspace by default.
+   */
+  workspaceOnly?: boolean;
+  defaultWorkspaceId?: string;
   /** Node snapshots this window already holds, keyed by workspace id. */
   loadedNodes: Record<string, CanvasNode[]>;
   /** Loads a workspace's nodes, so its cards can be mentioned. */
@@ -39,20 +46,34 @@ interface Props {
  * `@` mentions workspaces, roles, apps and cards: the scoped workspace's
  * cards first, then every other workspace's cards with their workspace name.
  */
-export const LauncherComposer = ({ active = true, workspaces, loadedNodes, onWorkspaceContextRequest, onAsk }: Props) => {
+export const LauncherComposer = ({
+  active = true,
+  workspaces,
+  workspaceOnly = false,
+  defaultWorkspaceId,
+  loadedNodes,
+  onWorkspaceContextRequest,
+  onAsk,
+}: Props) => {
   const { t } = useI18n();
   const [scopeValue, setScopeValue] = useState(GLOBAL_SCOPE);
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
-  const workspace = workspaces.find((item) => item.id === scopeValue);
-  const resolvedScopeValue = workspace ? scopeValue : GLOBAL_SCOPE;
+  const fallbackWorkspace = workspaceOnly
+    ? workspaces.find((item) => item.id === defaultWorkspaceId) ?? workspaces[0]
+    : undefined;
+  const workspace = workspaces.find((item) => item.id === scopeValue) ?? fallbackWorkspace;
+  const resolvedScopeValue = workspace ? workspace.id : GLOBAL_SCOPE;
   const scope = useMemo<AgentScope>(() => (workspace
     ? { kind: 'workspace', workspaceId: workspace.id }
     : { kind: 'global' }), [workspace?.id]);
   const nodes = workspace ? loadedNodes[workspace.id] ?? NO_NODES : NO_NODES;
   const options = [
-    { value: GLOBAL_SCOPE, label: t('launcher.scopeGlobal') },
-    ...workspaces.map((item) => ({ value: item.id, label: item.name })),
+    ...(workspaceOnly ? [] : [{ value: GLOBAL_SCOPE, label: t('launcher.scopeGlobal') }]),
+    ...workspaces.map((item) => ({
+      value: item.id,
+      label: workspaceOnly ? t('launcher.scopeWorkspace', { name: item.name }) : item.name,
+    })),
   ];
 
   useEffect(() => {
@@ -159,14 +180,7 @@ export const LauncherComposer = ({ active = true, workspaces, loadedNodes, onWor
           />
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             {typeof document !== 'undefined' && document.documentElement.dataset.pulseWebModelConfigurable === 'true' && (
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={() => window.dispatchEvent(new CustomEvent('pulse-web-open-model-settings'))}
-              >
-                Model
-              </Button>
+              <WebModelButton disabled={sending} />
             )}
             <Button
               type="submit"

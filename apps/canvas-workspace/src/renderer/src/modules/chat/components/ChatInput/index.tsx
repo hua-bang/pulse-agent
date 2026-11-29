@@ -3,7 +3,7 @@ import './index.css';
 import type { CanvasModelStatus, ChatImageAttachment } from '../../../../types';
 import { ImageIcon, PlusIcon } from '../../../../components/icons';
 import { MentionNodeIcon } from '../../mentions/mentions';
-import { ModelSwitcher } from '../../../models';
+import { ModelSwitcher, WebModelButton } from '../../../models';
 import type { SelectedContextChip } from '../ChatComposer/types';
 import { useI18n } from '../../../../i18n';
 import { CHAT_MENTION_LISTBOX_ID, chatMentionOptionId } from '../ChatMentionPopup';
@@ -304,15 +304,7 @@ export const ChatInput = ({
           </div>
           <div className="chat-input-footer-right">
             {typeof document !== 'undefined' && document.documentElement.dataset.pulseWebModelConfigurable === 'true' ? (
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                disabled={interactionDisabled || loading}
-                onClick={() => window.dispatchEvent(new CustomEvent('pulse-web-open-model-settings'))}
-              >
-                Model
-              </Button>
+              <WebModelButton disabled={interactionDisabled || loading} />
             ) : contextComposer
               && onSelectModel
               && onOpenModelSettings
