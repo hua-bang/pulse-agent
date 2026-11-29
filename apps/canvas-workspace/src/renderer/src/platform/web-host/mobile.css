@@ -672,12 +672,12 @@ html[data-pulse-web='true'] .canvas-container {
 
   .pulse-h5-tab.is-active {
     color: var(--text);
-    font-weight: 600;
+    font-weight: 500;
   }
 
   .pulse-h5-more-btn {
     padding: 3px 7px;
-    font-weight: 600;
+    font-weight: 500;
   }
 
   .pulse-h5-reader-actions {
@@ -739,7 +739,7 @@ html[data-pulse-web='true'] .canvas-container {
 
   .pulse-h5-sheet-title {
     font-size: 15px;
-    font-weight: 600;
+    font-weight: 500;
   }
 
   .pulse-h5-sheet-close {
