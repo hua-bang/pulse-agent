@@ -490,4 +490,43 @@ describe('createWebWorkspaceApi', () => {
       window.localStorage.clear();
     }
   });
+
+  it('uploads images via PUT /v1/files, resolves toFileUrl over HTTP, and blocks viewer uploads', async () => {
+    const { setWebFileUrlResolver, toFileUrl } = await import('../../utils/fileUrl');
+    const calls: Array<{ url: string; method: string }> = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), method: init?.method ?? 'GET' });
+      return new Response(JSON.stringify({ ok: true, version: 'v1' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as unknown as typeof fetch;
+
+    try {
+      const api = createWebWorkspaceApi(
+        createSession({ endpoint: 'https://vps.example.test', token: 'tok-img', workspaceId: 'ws-img' }),
+      );
+      const saved = await api.file.saveImage('ws-img', 'aGVsbG8=', 'png');
+      expect(saved.ok).toBe(true);
+      expect(saved.filePath).toMatch(/^pulse-remote:\/\/\/ws-img\/assets\/img-.*\.png$/);
+      expect(calls[0]?.method).toBe('PUT');
+      expect(calls[0]?.url).toContain('/v1/files?uri=');
+
+      const resolved = toFileUrl(saved.filePath!);
+      expect(resolved).toContain('https://vps.example.test/v1/files?');
+      expect(resolved).toContain('raw=1');
+      expect(resolved).toContain('token=tok-img');
+
+      const preview = await api.file.getImagePreview(saved.filePath!);
+      expect(preview).toMatchObject({ ok: true, preview: { path: saved.filePath, generated: false } });
+
+      const viewerApi = createWebWorkspaceApi(
+        createSession({ endpoint: 'https://vps.example.test', token: 'tok-v', role: 'viewer', workspaceId: 'ws-img' }),
+      );
+      expect((await viewerApi.file.saveImage('ws-img', 'aGVsbG8=', 'png')).ok).toBe(false);
+    } finally {
+      setWebFileUrlResolver(null);
+      window.localStorage.clear();
+    }
+  });
 });

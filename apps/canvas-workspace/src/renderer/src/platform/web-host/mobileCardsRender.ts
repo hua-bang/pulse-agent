@@ -1,0 +1,223 @@
+import type { CanvasNode } from '../../../../shared/canvas';
+import { toFileUrl } from '../../utils/fileUrl';
+
+export function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export function renderSimpleMarkdown(md: string): string {
+  const lines = escapeHtml(md).split('\n');
+  let html = '';
+  let inCode = false;
+  for (const line of lines) {
+    if (line.startsWith('```')) {
+      html += inCode ? '</code></pre>' : '<pre class="pulse-h5-code"><code>';
+      inCode = !inCode;
+      continue;
+    }
+    if (inCode) {
+      html += `${line}\n`;
+      continue;
+    }
+    const inline = line
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/`([^`]+)`/g, '<code class="pulse-h5-inline-code">$1</code>');
+    if (inline.startsWith('### ')) html += `<h4>${inline.slice(4)}</h4>`;
+    else if (inline.startsWith('## ')) html += `<h3>${inline.slice(3)}</h3>`;
+    else if (inline.startsWith('# ')) html += `<h2>${inline.slice(2)}</h2>`;
+    else if (inline.startsWith('- ')) html += `<div class="pulse-h5-li">• ${inline.slice(2)}</div>`;
+    else if (inline.trim() === '') html += '<div class="pulse-h5-gap"></div>';
+    else html += `<p>${inline}</p>`;
+  }
+  if (inCode) html += '</code></pre>';
+  return html;
+}
+
+export function nodeData(node: CanvasNode): Record<string, unknown> {
+  return (node.data ?? {}) as Record<string, unknown>;
+}
+
+export function extractNodeImagePath(node: CanvasNode): string {
+  if (node.type !== 'image') return '';
+  const data = nodeData(node);
+  const raw = typeof data.filePath === 'string' ? data.filePath : '';
+  return raw.trim() ? toFileUrl(raw.trim()) : '';
+}
+
+export function extractMindmapTopics(node: CanvasNode): string[] {
+  if (node.type !== 'mindmap') return [];
+  const root = nodeData(node).root as { text?: string; children?: Array<{ text?: string }> } | undefined;
+  if (!root || typeof root !== 'object') return [];
+  const out: string[] = [];
+  if (typeof root.text === 'string' && root.text.trim()) out.push(root.text.trim());
+  if (Array.isArray(root.children)) {
+    for (const child of root.children.slice(0, 6)) {
+      if (typeof child?.text === 'string' && child.text.trim()) out.push(child.text.trim());
+    }
+  }
+  return out;
+}
+
+export function extractNodeText(node: CanvasNode): string {
+  const data = nodeData(node);
+  if (typeof data.content === 'string' && data.content.trim()) return data.content;
+  if (typeof data.text === 'string' && data.text.trim()) return data.text;
+  if (typeof data.url === 'string' && data.url.trim()) return data.url;
+  const topics = extractMindmapTopics(node);
+  if (topics.length > 0) return topics.map((t, i) => (i === 0 ? `# ${t}` : `- ${t}`)).join('\n');
+  return '';
+}
+
+export function extractHostname(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return url.slice(0, 32);
+  }
+}
+
+export function nodeTypeLabel(type: string): string {
+  switch (type) {
+    case 'text':
+      return '笔记';
+    case 'file':
+      return '文件';
+    case 'iframe':
+    case 'url':
+      return '网页';
+    case 'image':
+      return '图片';
+    case 'mindmap':
+      return '导图';
+    case 'terminal':
+      return '终端';
+    case 'agent':
+      return 'Agent';
+    default:
+      return type;
+  }
+}
+
+export function findParentFrame(node: CanvasNode, frames: CanvasNode[]): CanvasNode | undefined {
+  return frames.find(
+    (f) =>
+      node.x >= f.x &&
+      node.y >= f.y &&
+      node.x <= f.x + (f.width ?? 0) &&
+      node.y <= f.y + (f.height ?? 0),
+  );
+}
+
+export function renderCardHtml(node: CanvasNode, frames: CanvasNode[]): string {
+  const parentFrame = findParentFrame(node, frames);
+  const imgSrc = extractNodeImagePath(node);
+  const mindmapTopics = extractMindmapTopics(node);
+  const data = nodeData(node);
+  const urlStr = typeof data.url === 'string' ? data.url.trim() : '';
+
+  let bodyHtml = '';
+  if (imgSrc) {
+    bodyHtml = `<img class="pulse-h5-card-img" src="${escapeHtml(imgSrc)}" alt="${escapeHtml(node.title || '图片')}" loading="lazy" />`;
+  } else if (mindmapTopics.length > 1) {
+    const pills = mindmapTopics
+      .slice(1, 5)
+      .map((topic) => `<span class="pulse-h5-topic-pill">${escapeHtml(topic)}</span>`)
+      .join('');
+    bodyHtml = `<div class="pulse-h5-topic-list">${pills}</div>`;
+  } else if (urlStr) {
+    bodyHtml = `<div class="pulse-h5-card-url">${escapeHtml(extractHostname(urlStr))}</div>`;
+  } else {
+    const rawText = extractNodeText(node).replace(/^#+\s*/gm, '').replace(/[*`]/g, '').trim();
+    const preview = rawText.slice(0, 110);
+    bodyHtml = preview ? `<div class="pulse-h5-card-preview">${escapeHtml(preview)}</div>` : '';
+  }
+
+  return `
+    <button type="button" class="pulse-h5-card" data-h5-node="${escapeHtml(node.id)}">
+      <div class="pulse-h5-card-head">
+        <span class="pulse-h5-badge">${escapeHtml(nodeTypeLabel(node.type))}</span>
+        ${parentFrame?.title ? `<span class="pulse-h5-frame-tag">${escapeHtml(parentFrame.title)}</span>` : ''}
+      </div>
+      <div class="pulse-h5-card-title">${escapeHtml(node.title || '未命名节点')}</div>
+      ${bodyHtml}
+    </button>
+  `;
+}
+
+export function renderReaderHtml(node: CanvasNode, workspaceId: string, terminalOutput?: string): string {
+  const imgSrc = extractNodeImagePath(node);
+  const data = nodeData(node);
+  const urlStr = typeof data.url === 'string' ? data.url.trim() : '';
+  const body = extractNodeText(node);
+
+  let contentHtml = '';
+  if (node.type === 'terminal') {
+    const outputText = terminalOutput?.trim()
+      ? escapeHtml(terminalOutput)
+      : '暂无终端输出（终端可能尚未启动）';
+    contentHtml = `
+      <div class="pulse-h5-term-head">
+        <span>远程终端输出</span>
+        <button type="button" class="pulse-h5-ws-action" data-h5-action="refresh-term">刷新输出</button>
+      </div>
+      <pre class="pulse-h5-terminal"><code>${outputText}</code></pre>
+    `;
+  } else if (imgSrc) {
+    contentHtml = `<img class="pulse-h5-reader-img" src="${escapeHtml(imgSrc)}" alt="${escapeHtml(node.title || '图片')}" />`;
+  } else if (urlStr) {
+    contentHtml = `
+      <div class="pulse-h5-reader-link-box">
+        <div class="pulse-h5-reader-link-host">${escapeHtml(extractHostname(urlStr))}</div>
+        <a class="pulse-h5-reader-link-btn" href="${escapeHtml(urlStr)}" target="_blank" rel="noopener noreferrer">在新标签页打开 ↗</a>
+      </div>
+    `;
+  } else if (body) {
+    contentHtml = renderSimpleMarkdown(body);
+  } else {
+    contentHtml = '<p class="pulse-h5-empty">暂无文本内容</p>';
+  }
+
+  return `
+    <div class="pulse-h5-reader-meta">
+      <span class="pulse-h5-badge">${escapeHtml(nodeTypeLabel(node.type))}</span>
+      <span>${escapeHtml(workspaceId)}</span>
+    </div>
+    <h1 class="pulse-h5-reader-title">${escapeHtml(node.title || '未命名节点')}</h1>
+    <div class="pulse-h5-reader-body">${contentHtml}</div>
+  `;
+}
+
+export function renderReaderEditorHtml(node: CanvasNode): string {
+  const data = nodeData(node);
+  const isUrl = node.type === 'iframe';
+  const bodyVal = isUrl
+    ? typeof data.url === 'string'
+      ? data.url
+      : ''
+    : typeof data.content === 'string'
+      ? data.content
+      : typeof data.text === 'string'
+        ? data.text
+        : '';
+  const bodyField = isUrl
+    ? `<input id="pulse-h5-edit-body" class="pulse-h5-field" type="url" value="${escapeHtml(bodyVal)}" placeholder="https://..." />`
+    : node.type === 'text' || node.type === 'file'
+      ? `<textarea id="pulse-h5-edit-body" class="pulse-h5-field pulse-h5-textarea" rows="10" placeholder="Markdown 内容...">${escapeHtml(bodyVal)}</textarea>`
+      : '';
+
+  return `
+    <form class="pulse-h5-edit-form" id="pulse-h5-edit-form">
+      <input id="pulse-h5-edit-title" class="pulse-h5-field" type="text" value="${escapeHtml(node.title || '')}" placeholder="节点标题" />
+      ${bodyField}
+      <p id="pulse-h5-edit-error" class="pulse-h5-sheet-error" hidden></p>
+      <div class="pulse-h5-edit-actions">
+        <button type="button" class="pulse-h5-menu-btn pulse-h5-menu-btn--danger" data-h5-action="delete-node">删除卡片</button>
+        <button type="submit" class="pulse-h5-sheet-submit">保存修改</button>
+      </div>
+    </form>
+  `;
+}

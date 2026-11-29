@@ -31,7 +31,9 @@ export type CanvasAgentToolName =
   | 'canvas_create_node'
   | 'canvas_update_node'
   | 'canvas_delete_node'
-  | 'canvas_create_edge';
+  | 'canvas_create_edge'
+  | 'canvas_delete_edge'
+  | 'canvas_arrange_nodes';
 
 export const CANVAS_AGENT_TOOL_NAMES = new Set<string>([
   'canvas_get_overview',
@@ -40,7 +42,67 @@ export const CANVAS_AGENT_TOOL_NAMES = new Set<string>([
   'canvas_update_node',
   'canvas_delete_node',
   'canvas_create_edge',
+  'canvas_delete_edge',
+  'canvas_arrange_nodes',
 ]);
+
+function edgeConnectsNode(edge: CanvasEdgeRecord, nodeId: string): boolean {
+  if (edge.fromNode === nodeId || edge.toNode === nodeId) return true;
+  const source = edge.source as { nodeId?: string } | undefined;
+  const target = edge.target as { nodeId?: string } | undefined;
+  return source?.nodeId === nodeId || target?.nodeId === nodeId;
+}
+
+function buildNodeData(type: string, input: Record<string, unknown>, title: string): Record<string, unknown> {
+  switch (type) {
+    case 'url':
+    case 'iframe':
+      return { url: typeof input.url === 'string' ? input.url : '' };
+    case 'file':
+      return {
+        filePath: typeof input.filePath === 'string' ? input.filePath : '',
+        ...(typeof input.content === 'string' ? { content: input.content } : {}),
+      };
+    case 'image':
+      return { filePath: typeof input.filePath === 'string' ? input.filePath : '' };
+    case 'mindmap': {
+      const items = Array.isArray(input.children)
+        ? input.children
+            .filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+            .map((label) => ({ id: `mm-${randomUUID().slice(0, 8)}`, text: label.trim(), children: [] }))
+        : [];
+      return {
+        root: {
+          id: `mm-${randomUUID().slice(0, 8)}`,
+          text: title || 'Mind Map',
+          children: items,
+        },
+      };
+    }
+    case 'terminal':
+      return {
+        ...(typeof input.cwd === 'string' && input.cwd.trim() ? { cwd: input.cwd.trim() } : {}),
+      };
+    default:
+      return typeof input.content === 'string' ? { content: input.content } : {};
+  }
+}
+
+function defaultSizeForType(type: string): { width: number; height: number } {
+  switch (type) {
+    case 'frame':
+      return { width: 640, height: 420 };
+    case 'mindmap':
+      return { width: 560, height: 380 };
+    case 'terminal':
+      return { width: 520, height: 340 };
+    case 'url':
+    case 'iframe':
+      return { width: 480, height: 360 };
+    default:
+      return { width: 360, height: 240 };
+  }
+}
 
 function pickNextPosition(nodes: CanvasNodeRecord[]): { x: number; y: number } {
   if (nodes.length === 0) return { x: 120, y: 120 };
@@ -114,8 +176,8 @@ export async function executeCanvasAgentTool(
         })),
         edges: edges.slice(0, 150).map((e) => ({
           id: e.id,
-          fromNode: e.fromNode,
-          toNode: e.toNode,
+          fromNode: e.fromNode ?? (e.source as { nodeId?: string } | undefined)?.nodeId,
+          toNode: e.toNode ?? (e.target as { nodeId?: string } | undefined)?.nodeId,
           ...(e.label ? { label: e.label } : {}),
         })),
       };
@@ -131,20 +193,26 @@ export async function executeCanvasAgentTool(
 
     case 'canvas_create_node': {
       const rawType = typeof input.type === 'string' ? input.type.trim() : 'text';
-      const type = ['text', 'frame', 'url', 'file'].includes(rawType) ? rawType : 'text';
+      const allowed = ['text', 'frame', 'url', 'iframe', 'file', 'mindmap', 'terminal', 'image'];
+      const type = allowed.includes(rawType) ? (rawType === 'url' ? 'iframe' : rawType) : 'text';
       const pos = pickNextPosition(nodes);
+      const size = defaultSizeForType(type);
+      const title = typeof input.title === 'string' ? input.title : '';
       const id = `node-${randomUUID().slice(0, 8)}`;
+      const data = buildNodeData(type, input, title);
       const node: CanvasNodeRecord = {
         id,
         type,
         x: typeof input.x === 'number' ? input.x : pos.x,
         y: typeof input.y === 'number' ? input.y : pos.y,
-        width: typeof input.width === 'number' ? input.width : type === 'frame' ? 640 : 360,
-        height: typeof input.height === 'number' ? input.height : type === 'frame' ? 420 : 240,
-        ...(typeof input.title === 'string' ? { title: input.title } : {}),
+        width: typeof input.width === 'number' ? input.width : size.width,
+        height: typeof input.height === 'number' ? input.height : size.height,
+        ...(title ? { title } : {}),
         ...(typeof input.content === 'string' ? { content: input.content } : {}),
         ...(typeof input.url === 'string' ? { url: input.url } : {}),
+        ...(typeof input.filePath === 'string' ? { filePath: input.filePath } : {}),
         ...(typeof input.color === 'string' ? { color: input.color } : {}),
+        ...(Object.keys(data).length > 0 ? { data } : {}),
       };
       nodes.push(node);
 
@@ -154,6 +222,8 @@ export async function executeCanvasAgentTool(
         if (nodes.some((n) => n.id === fromId)) {
           createdEdge = {
             id: `edge-${randomUUID().slice(0, 8)}`,
+            source: { kind: 'node', nodeId: fromId },
+            target: { kind: 'node', nodeId: id },
             fromNode: fromId,
             toNode: id,
             ...(typeof input.edgeLabel === 'string' && input.edgeLabel.trim()
@@ -176,7 +246,12 @@ export async function executeCanvasAgentTool(
       if (idx < 0) return { ok: false, error: `Node not found: ${nodeId}` };
       const next = { ...nodes[idx] };
       if (typeof input.title === 'string') next.title = input.title;
-      if (typeof input.content === 'string') next.content = input.content;
+      if (typeof input.content === 'string') {
+        next.content = input.content;
+        if (next.data && typeof next.data === 'object' && !Array.isArray(next.data)) {
+          next.data = { ...(next.data as Record<string, unknown>), content: input.content };
+        }
+      }
       if (typeof input.color === 'string') next.color = input.color;
       if (typeof input.x === 'number') next.x = input.x;
       if (typeof input.y === 'number') next.y = input.y;
@@ -195,7 +270,7 @@ export async function executeCanvasAgentTool(
       if (nextNodes.length === nodes.length) {
         return { ok: false, error: `Node not found: ${nodeId}` };
       }
-      const nextEdges = edges.filter((e) => e.fromNode !== nodeId && e.toNode !== nodeId);
+      const nextEdges = edges.filter((e) => !edgeConnectsNode(e, nodeId));
       await store.writeCanvas(workspaceId, { ...existing, nodes: nextNodes, edges: nextEdges } as LegacyCanvas, {
         allowEmpty: true,
       });
@@ -222,6 +297,52 @@ export async function executeCanvasAgentTool(
       await store.writeCanvas(workspaceId, { ...existing, nodes, edges } as LegacyCanvas, { allowEmpty: true });
       onMutation?.();
       return { ok: true, edge };
+    }
+
+    case 'canvas_delete_edge': {
+      const edgeId = typeof input.edgeId === 'string' ? input.edgeId.trim() : '';
+      if (!edgeId) throw new Error('edgeId is required');
+      const nextEdges = edges.filter((e) => e.id !== edgeId);
+      if (nextEdges.length === edges.length) {
+        return { ok: false, error: `Edge not found: ${edgeId}` };
+      }
+      await store.writeCanvas(workspaceId, { ...existing, nodes, edges: nextEdges } as LegacyCanvas, { allowEmpty: true });
+      onMutation?.();
+      return { ok: true, deletedEdgeId: edgeId };
+    }
+
+    case 'canvas_arrange_nodes': {
+      const targetIds = Array.isArray(input.nodeIds)
+        ? new Set(input.nodeIds.filter((id): id is string => typeof id === 'string' && Boolean(id.trim())))
+        : null;
+      const targets = nodes.filter((n) => (targetIds ? targetIds.has(n.id) : n.type !== 'frame'));
+      if (targets.length === 0) return { ok: true, arranged: 0 };
+      const layout = input.layout === 'row' || input.layout === 'column' ? input.layout : 'grid';
+      const gap = typeof input.gap === 'number' && input.gap >= 0 ? input.gap : 40;
+      const originX = Math.min(...targets.map((n) => (typeof n.x === 'number' ? n.x : 120)));
+      const originY = Math.min(...targets.map((n) => (typeof n.y === 'number' ? n.y : 120)));
+      const cols = layout === 'row' ? targets.length : layout === 'column' ? 1 : Math.ceil(Math.sqrt(targets.length));
+      const colWidths = new Array<number>(cols).fill(0);
+      const rowHeights = new Array<number>(Math.ceil(targets.length / cols)).fill(0);
+      targets.forEach((n, idx) => {
+        const col = idx % cols;
+        const row = Math.floor(idx / cols);
+        colWidths[col] = Math.max(colWidths[col], typeof n.width === 'number' ? n.width : 360);
+        rowHeights[row] = Math.max(rowHeights[row], typeof n.height === 'number' ? n.height : 240);
+      });
+      targets.forEach((n, idx) => {
+        const col = idx % cols;
+        const row = Math.floor(idx / cols);
+        let x = originX;
+        for (let c = 0; c < col; c++) x += colWidths[c] + gap;
+        let y = originY;
+        for (let r = 0; r < row; r++) y += rowHeights[r] + gap;
+        n.x = Math.round(x);
+        n.y = Math.round(y);
+      });
+      await store.writeCanvas(workspaceId, { ...existing, nodes, edges } as LegacyCanvas, { allowEmpty: true });
+      onMutation?.();
+      return { ok: true, arranged: targets.length, layout };
     }
   }
 }

@@ -138,6 +138,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
   const chatRoomHub = new ChatRoomHub();
   const agentController = createVpsAgentController({
     storage,
+    dataDir,
     workDir,
     workspaceDirs,
     chatRoomHub,
@@ -182,7 +183,13 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
       return;
     }
 
-    const principal = shareStore.authenticate(req, options.token);
+    const queryToken =
+      req.method === 'GET' && url.pathname === '/v1/files' && url.searchParams.get('raw') === '1'
+        ? url.searchParams.get('token')?.trim() ?? ''
+        : '';
+    const principal =
+      shareStore.authenticate(req, options.token) ??
+      (queryToken ? shareStore.authenticateToken(queryToken, options.token) : null);
     if (!principal) {
       sendJson(res, 401, {
         ok: false,

@@ -37,22 +37,52 @@ export interface AgentRunInfo {
   startedAt?: number;
 }
 
+export interface AgentRunClarificationRequest {
+  id: string;
+  question: string;
+  context?: string;
+  kind?: 'clarification' | 'approval';
+  defaultAnswer?: string;
+  timeout?: number;
+}
+
 /** Full run state up to `seq`; sent when replay cannot cover a resume gap. */
 export interface AgentRunSnapshot extends AgentRunInfo {
   seq: number;
   text: string;
   tools: AgentRunTool[];
+  pendingClarification?: AgentRunClarificationRequest | null;
   complete?: Record<string, unknown>;
 }
 
 export interface AgentRunContext {
   readonly info: AgentRunInfo;
   readonly signal: AbortSignal;
-  emit(event: 'text_delta' | 'tool_call' | 'tool_result' | 'session', data: Record<string, unknown>): void;
+  emit(
+    event:
+      | 'text_delta'
+      | 'tool_call'
+      | 'tool_result'
+      | 'tool_input_start'
+      | 'tool_input_delta'
+      | 'tool_input_end'
+      | 'clarify_request'
+      | 'clarify_resolved'
+      | 'session',
+    data: Record<string, unknown>,
+  ): void;
+  /** Suspend the tool until a connected client answers or the run aborts/times out. */
+  requestClarification(request: AgentRunClarificationRequest): Promise<string>;
 }
 
 /** Runs the turn; returns the `complete` payload. */
 export type AgentRunExecutor = (ctx: AgentRunContext) => Promise<Record<string, unknown>>;
+
+interface PendingClarificationWait {
+  request: AgentRunClarificationRequest;
+  resolve: (answer: string) => void;
+  timer?: ReturnType<typeof setTimeout>;
+}
 
 interface AgentRun {
   info: AgentRunInfo;
@@ -62,6 +92,7 @@ interface AgentRun {
   lastSeq: number;
   text: string;
   tools: Map<string, AgentRunTool>;
+  pendingClarification?: PendingClarificationWait | null;
   complete?: Record<string, unknown>;
   subscribers: Set<ServerResponse>;
 }
@@ -137,6 +168,17 @@ export class AgentRunHub {
     return (this.queues.get(sessionKey(workspaceId, sessionId)) ?? []).map((run) => ({ ...run.info }));
   }
 
+  /** All session IDs in `workspaceId` that currently have a running run. */
+  activeSessions(workspaceId: string): string[] {
+    const out: string[] = [];
+    for (const run of this.active.values()) {
+      if (run.info.workspaceId === workspaceId && run.info.status === 'running') {
+        out.push(run.info.sessionId);
+      }
+    }
+    return out;
+  }
+
   snapshot(runId: string): AgentRunSnapshot | null {
     const run = this.runs.get(runId);
     if (!run) return null;
@@ -145,8 +187,21 @@ export class AgentRunHub {
       seq: run.lastSeq,
       text: run.text,
       tools: [...run.tools.values()].map((tool) => ({ ...tool })),
+      pendingClarification: run.pendingClarification ? { ...run.pendingClarification.request } : null,
       ...(run.complete ? { complete: { ...run.complete } } : {}),
     };
+  }
+
+  /** Deliver a user's answer to a pending clarification request on `runId`. */
+  answerClarification(runId: string, requestId: string, answer: string): boolean {
+    const run = this.runs.get(runId);
+    const pending = run?.pendingClarification;
+    if (!run || !pending || pending.request.id !== requestId) return false;
+    run.pendingClarification = null;
+    if (pending.timer) clearTimeout(pending.timer);
+    this.record(run, 'clarify_resolved', { id: requestId });
+    pending.resolve(answer);
+    return true;
   }
 
   /** Abort the active run, or drop a queued one. Returns false when unknown or finished. */
@@ -232,6 +287,7 @@ export class AgentRunHub {
       info: run.info,
       signal: run.controller.signal,
       emit: (event, data) => this.record(run, event, data),
+      requestClarification: (request) => this.waitForClarification(run, request),
     };
     void Promise.resolve()
       .then(() => run.execute(ctx))
@@ -249,8 +305,49 @@ export class AgentRunHub {
       });
   }
 
+  private waitForClarification(run: AgentRun, request: AgentRunClarificationRequest): Promise<string> {
+    if (run.controller.signal.aborted || run.info.status === 'done') {
+      return Promise.resolve(request.defaultAnswer ?? '');
+    }
+    if (run.pendingClarification) {
+      const prev = run.pendingClarification;
+      run.pendingClarification = null;
+      if (prev.timer) clearTimeout(prev.timer);
+      prev.resolve(prev.request.defaultAnswer ?? '');
+    }
+    return new Promise<string>((resolve) => {
+      const settle = (answer: string) => {
+        if (run.pendingClarification?.request.id === request.id) {
+          run.pendingClarification = null;
+        }
+        if (wait.timer) clearTimeout(wait.timer);
+        run.controller.signal.removeEventListener('abort', onAbort);
+        resolve(answer);
+      };
+      const onAbort = () => settle(request.defaultAnswer ?? '');
+      const timeoutMs = typeof request.timeout === 'number' && request.timeout > 0 ? request.timeout : 300_000;
+      const timer = setTimeout(() => {
+        if (run.pendingClarification?.request.id === request.id) {
+          this.record(run, 'clarify_resolved', { id: request.id, timedOut: true });
+        }
+        settle(request.defaultAnswer ?? '');
+      }, timeoutMs);
+      timer.unref();
+      const wait: PendingClarificationWait = { request, resolve: settle, timer };
+      run.pendingClarification = wait;
+      run.controller.signal.addEventListener('abort', onAbort, { once: true });
+      this.record(run, 'clarify_request', { ...request });
+    });
+  }
+
   private finish(run: AgentRun, complete: Record<string, unknown>): void {
     if (run.info.status === 'done') return;
+    if (run.pendingClarification) {
+      const prev = run.pendingClarification;
+      run.pendingClarification = null;
+      if (prev.timer) clearTimeout(prev.timer);
+      prev.resolve(prev.request.defaultAnswer ?? '');
+    }
     run.info.status = 'done';
     run.complete = complete;
     this.record(run, 'complete', complete);

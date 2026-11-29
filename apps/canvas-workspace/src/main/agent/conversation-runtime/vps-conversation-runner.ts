@@ -64,6 +64,9 @@ const handlersOf = (ctx: TurnRunnerContext): VpsRunHandlers => ({
     status: result.status,
     ...(result.error ? { error: result.error } : {}),
   }),
+  onToolInputStart: (chunk) => ctx.onToolInputStart?.(chunk),
+  onToolInputDelta: (chunk) => ctx.onToolInputDelta?.(chunk),
+  onToolInputEnd: (chunk) => ctx.onToolInputEnd?.(chunk),
 });
 
 function toTurnResult(result: VpsRunResult): TurnRunnerResult {
@@ -92,6 +95,21 @@ export function createVpsConversationRunner(
     const runId = randomUUID();
     const detach = new AbortController();
     bindAbort(ctx.signal, deps, { workspaceId: target.remoteWorkspaceId, sessionId, runId }, detach);
+    const selectedNodes = ctx.requestContext?.selectedNodes?.map((n) => ({
+      id: n.id,
+      title: n.title,
+      type: n.type,
+      ...(n.workspaceId ? { workspaceId: n.workspaceId } : {}),
+    }));
+    const requestContext = ctx.requestContext
+      ? {
+          ...(ctx.requestContext.executionMode ? { executionMode: ctx.requestContext.executionMode } : {}),
+          ...(ctx.requestContext.scope ? { scope: ctx.requestContext.scope } : {}),
+          ...(selectedNodes && selectedNodes.length > 0 ? { selectedNodes } : {}),
+          ...(ctx.requestContext.quickAction ? { quickAction: ctx.requestContext.quickAction } : {}),
+          ...(ctx.requestContext.contextSnapshot ? { contextSnapshot: ctx.requestContext.contextSnapshot } : {}),
+        }
+      : undefined;
     try {
       const result = await followVpsRun({
         endpoint: target.endpoint,
@@ -106,6 +124,8 @@ export function createVpsConversationRunner(
             ...(target.cwd ? { cwd: target.cwd } : {}),
             clientId: deps.clientId,
             ...(senderName ? { senderName } : {}),
+            ...(requestContext && Object.keys(requestContext).length > 0 ? { requestContext } : {}),
+            ...(ctx.mentionedWorkspaceIds?.length ? { mentionedWorkspaceIds: ctx.mentionedWorkspaceIds } : {}),
           },
         },
         signal: detach.signal,

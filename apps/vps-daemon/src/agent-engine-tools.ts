@@ -1,7 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import type { PulseStorage } from '@pulse-coder/storage';
 import type { Tool } from 'pulse-coder-engine';
 import { z } from 'zod';
 import { executeCanvasAgentTool, type CanvasAgentToolName } from './agent-canvas-tools.js';
+import type { AgentRunClarificationRequest } from './agent-runs.js';
 import { loadVpsSkill } from './agent-skills.js';
 import { executeRemoteBuiltinTool, type RemoteBuiltinToolName } from './tools-rpc.js';
 
@@ -11,6 +13,7 @@ export interface VpsEngineToolsContext {
   workDir: string;
   signal: AbortSignal;
   onMutation?: () => void;
+  requestClarification?: (request: AgentRunClarificationRequest) => Promise<string>;
 }
 
 export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string, Tool> {
@@ -100,12 +103,18 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
     canvas_create_node: {
       name: 'canvas_create_node',
       description:
-        'Create a new card/node on the Pulse Canvas (text note, frame, or url) and optionally connect it from an existing node.',
+        'Create a new card/node on the Pulse Canvas (text note, frame, url/iframe, file, mindmap, terminal, or image) and optionally connect it from an existing node.',
       inputSchema: z.object({
-        type: z.enum(['text', 'frame', 'url']).optional().describe('Node type (default: text).'),
+        type: z
+          .enum(['text', 'frame', 'url', 'iframe', 'file', 'mindmap', 'terminal', 'image'])
+          .optional()
+          .describe('Node type (default: text).'),
         title: z.string().describe('Node title.'),
-        content: z.string().optional().describe('Markdown content for text nodes.'),
-        url: z.string().optional().describe('URL for url nodes.'),
+        content: z.string().optional().describe('Markdown content for text/file nodes.'),
+        url: z.string().optional().describe('URL for url/iframe nodes.'),
+        filePath: z.string().optional().describe('Workspace file path or pulse-remote URI for file/image nodes.'),
+        children: z.array(z.string()).optional().describe('Initial top-level branch labels for mindmap nodes.'),
+        cwd: z.string().optional().describe('Working directory for terminal nodes.'),
         color: z.string().optional().describe('Optional accent color key.'),
         x: z.number().optional().describe('Optional x coordinate.'),
         y: z.number().optional().describe('Optional y coordinate.'),
@@ -149,6 +158,54 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
       }),
       execute: runCanvas('canvas_create_edge'),
     },
+    canvas_delete_edge: {
+      name: 'canvas_delete_edge',
+      description: 'Delete an edge between two canvas nodes by edgeId.',
+      inputSchema: z.object({
+        edgeId: z.string().describe('Target canvas edge ID.'),
+      }),
+      execute: runCanvas('canvas_delete_edge'),
+    },
+    canvas_arrange_nodes: {
+      name: 'canvas_arrange_nodes',
+      description: 'Arrange canvas nodes cleanly in a grid, row, or column layout.',
+      inputSchema: z.object({
+        nodeIds: z.array(z.string()).optional().describe('Optional subset of node IDs to arrange (defaults to all non-frame nodes).'),
+        layout: z.enum(['grid', 'row', 'column']).optional().describe('Layout direction (default: grid).'),
+        gap: z.number().optional().describe('Spacing in pixels between arranged nodes (default: 40).'),
+      }),
+      execute: runCanvas('canvas_arrange_nodes'),
+    },
+    ...(ctx.requestClarification
+      ? {
+          clarify: {
+            name: 'clarify',
+            description:
+              'Ask the user a focused clarifying question or request explicit confirmation before making a high-impact or ambiguous change. Pauses until the user replies.',
+            inputSchema: z.object({
+              question: z.string().describe('Clear, concise question for the user.'),
+              context: z.string().optional().describe('Optional brief context explaining why this input is needed.'),
+              kind: z.enum(['clarification', 'approval']).optional().describe('Use approval for explicit yes/no confirmation.'),
+              defaultAnswer: z.string().optional().describe('Fallback answer if the user skips or times out.'),
+            }),
+            execute: async (input: {
+              question: string;
+              context?: string;
+              kind?: 'clarification' | 'approval';
+              defaultAnswer?: string;
+            }) => {
+              const answer = await ctx.requestClarification!({
+                id: `clarify-${randomUUID().slice(0, 8)}`,
+                question: input.question,
+                ...(input.context ? { context: input.context } : {}),
+                kind: input.kind ?? 'clarification',
+                ...(input.defaultAnswer ? { defaultAnswer: input.defaultAnswer } : {}),
+              });
+              return { ok: true, answer };
+            },
+          },
+        }
+      : {}),
     load_skill: {
       name: 'load_skill',
       description: 'Load full instructions of a skill installed in .pulse-coder/skills/ by name.',

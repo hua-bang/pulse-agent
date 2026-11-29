@@ -11,9 +11,25 @@ export function installMobileTouchBridge(): () => void {
     if (!(target instanceof Element)) return false;
     return Boolean(
       target.closest(
-        'button, a, input, textarea, select, [contenteditable="true"], .right-dock, .floating-toolbar, .zoom-indicator-group, .workspace-tabs',
+        'button, a, input, textarea, select, [contenteditable="true"], .right-dock, .floating-toolbar, .zoom-indicator-group, .workspace-tabs, .pulse-h5-shell',
       ),
     );
+  };
+
+  /** Let single-finger scroll work inside cards that actually have vertical overflow. */
+  const isScrollableNodeBody = (target: EventTarget | null): boolean => {
+    if (!(target instanceof Element)) return false;
+    let el: Element | null = target;
+    while (el && !el.classList.contains('canvas-container')) {
+      if (el.scrollHeight > el.clientHeight + 4) {
+        const style = window.getComputedStyle(el);
+        if (style.overflowY === 'auto' || style.overflowY === 'scroll') {
+          return true;
+        }
+      }
+      el = el.parentElement;
+    }
+    return false;
   };
 
   const findCanvasSurface = (target: EventTarget | null): Element | null => {
@@ -31,7 +47,6 @@ export function installMobileTouchBridge(): () => void {
   let pendingPinchTarget: Element | null = null;
   let pendingPinchMid = { x: 0, y: 0 };
   let pinchRafId: number | null = null;
-  let lastPinchFlushAt = 0;
   let pinchClearTimer: number | null = null;
 
   const setPinching = (active: boolean) => {
@@ -42,12 +57,10 @@ export function installMobileTouchBridge(): () => void {
     if (active) {
       document.documentElement.dataset.pulsePinching = 'true';
     } else {
-      // Wait slightly past useCanvas MOVING_IDLE_MS (180ms) so card bodies and
-      // SVG edges re-rasterize once at the final settled scale instead of mid-gesture.
       pinchClearTimer = window.setTimeout(() => {
         pinchClearTimer = null;
         delete document.documentElement.dataset.pulsePinching;
-      }, 240);
+      }, 160);
     }
   };
 
@@ -58,6 +71,11 @@ export function installMobileTouchBridge(): () => void {
       return;
     }
     if (event.touches.length === 1) {
+      if (isScrollableNodeBody(event.target)) {
+        lastSingle = null;
+        lastPinchDist = null;
+        return;
+      }
       lastSingle = { x: event.touches[0].clientX, y: event.touches[0].clientY };
       lastPinchDist = null;
     } else if (event.touches.length === 2) {
@@ -74,13 +92,7 @@ export function installMobileTouchBridge(): () => void {
       pendingPinchDelta = 0;
       return;
     }
-    const now = performance.now();
-    if (now - lastPinchFlushAt < 48) {
-      pinchRafId = window.requestAnimationFrame(flushPinch);
-      return;
-    }
-    lastPinchFlushAt = now;
-    const clamped = Math.max(-28, Math.min(28, pendingPinchDelta));
+    const clamped = Math.max(-42, Math.min(42, pendingPinchDelta));
     const target = pendingPinchTarget;
     const { x, y } = pendingPinchMid;
     pendingPinchDelta = 0;

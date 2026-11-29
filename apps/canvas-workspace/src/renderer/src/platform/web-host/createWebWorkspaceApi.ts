@@ -19,6 +19,7 @@ import { createWebAgentRuntime } from './webAgentClient';
 import { createWebPtyClient } from './webPtyClient';
 import { createWebSessionClient } from './webSessionClient';
 import { createWebWorkspaceList } from './webWorkspaceList';
+import { setWebFileUrlResolver } from '../../utils/fileUrl';
 
 const MANIFEST_ID = '__workspaces__';
 
@@ -236,6 +237,13 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
     onMigrationProgress: () => () => {},
   };
 
+  setWebFileUrlResolver((filePath: string) => {
+    const uri = toRemoteFileUri(filePath, currentWorkspaceId, session.workspaceId);
+    if (!uri) return filePath;
+    const qs = new URLSearchParams({ uri, raw: '1', token: session.token });
+    return `${session.endpoint}/v1/files?${qs.toString()}`;
+  });
+
   const file = createNoopNamespace<CanvasWorkspaceApi['file']>({
     onChanged: (cb) => { fileChangeListeners.add(cb); return () => { fileChangeListeners.delete(cb); }; },
     read: async (filePath) => {
@@ -280,6 +288,68 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
         };
       }
     },
+    saveImage: async (canvasId, base64, ext) => {
+      if (session.role === 'viewer') {
+        return { ok: false, error: 'Read-only viewer role cannot upload images.' };
+      }
+      const targetWs = session.workspaceId || (canvasId && !canvasId.startsWith('__') ? canvasId : currentWorkspaceId);
+      if (!targetWs) {
+        return { ok: false, error: 'No active workspace selected for image upload.' };
+      }
+      const cleanExt = (ext || 'png').toLowerCase().replace(/[^a-z0-9]/g, '') || 'png';
+      const safeExt = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'svg', 'bmp'].includes(cleanExt)
+        ? cleanExt
+        : 'png';
+      const uri = `pulse-remote:///${targetWs}/assets/img-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${safeExt}`;
+      try {
+        const res = await fetch(`${session.endpoint}/v1/files?uri=${encodeURIComponent(uri)}`, {
+          method: 'PUT',
+          headers: {
+            Authorization: `Bearer ${session.token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ base64 }),
+        });
+        const body = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; message?: string };
+        if (!res.ok || !body.ok) {
+          return { ok: false, error: body.message || body.error || `Image upload failed (HTTP ${res.status})` };
+        }
+        return { ok: true, filePath: uri };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+    deleteSavedImage: async (canvasId, filePath) => {
+      if (session.role === 'viewer') {
+        return { ok: false, error: 'Read-only viewer role cannot delete images.' };
+      }
+      const uri = toRemoteFileUri(
+        filePath,
+        canvasId && !canvasId.startsWith('__') ? canvasId : currentWorkspaceId,
+        session.workspaceId,
+      );
+      if (!uri) return { ok: false, error: 'Image is outside the accessible workspace.' };
+      try {
+        const res = await fetch(`${session.endpoint}/v1/files?uri=${encodeURIComponent(uri)}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${session.token}` },
+        });
+        return { ok: res.ok };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+    getImagePreview: async (filePath) => ({
+      ok: true,
+      preview: {
+        path: filePath,
+        generated: false,
+        width: 0,
+        height: 0,
+        originalWidth: 0,
+        originalHeight: 0,
+      },
+    }),
   });
 
   const agent = createNoopNamespace<CanvasWorkspaceApi['agent']>({
@@ -287,9 +357,12 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
       listEntrypoints: async () => ({ ok: true, entrypoints: [] }),
     }),
     getStatus: async () => ({ ok: true, active: false, messageCount: 0 }),
-    getScopeRunStatus: async () => ({ ok: true, active: false }),
-    getScopeRunningSessions: async () => ({ ok: true, conversationSessionIds: [] }),
-    ...createWebSessionClient(session, getStorage, () => currentWorkspaceId),
+    ...createWebSessionClient(
+      session,
+      getStorage,
+      () => currentWorkspaceId,
+      async () => (await workspaceList.manifest()).workspaces,
+    ),
     ...createWebAgentRuntime(session, () => currentWorkspaceId, async (workspaceId, sessionId) => {
       const conv = await (await getStorage()).conversations.read(workspaceId, sessionId).catch(() => null);
       return conv ? extractConversationMessages(conv as unknown as { messages?: unknown[] }) : [];

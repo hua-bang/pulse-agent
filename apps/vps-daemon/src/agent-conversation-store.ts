@@ -1,6 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import type { PulseStorage } from '@pulse-coder/storage';
 
+export interface StoredChatAttachment {
+  id: string;
+  path: string;
+  fileName?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+}
+
 export interface StoredChatMessage {
   role: 'user' | 'assistant';
   content: string;
@@ -9,6 +17,8 @@ export interface StoredChatMessage {
   runId?: string;
   /** `stopped` / `failed` mark a reply that did not finish normally. */
   turnStatus?: 'stopped' | 'failed';
+  contextSnapshot?: Record<string, unknown>;
+  attachments?: StoredChatAttachment[];
   toolCalls?: Array<{
     id: number;
     name: string;
@@ -40,6 +50,14 @@ export function extractStoredMessages(raw: unknown): StoredChatMessage[] {
         content: rec.content,
         timestamp: typeof rec.timestamp === 'number' ? rec.timestamp : Date.now(),
         ...(typeof rec.senderName === 'string' ? { senderName: rec.senderName } : {}),
+        ...(typeof rec.runId === 'string' ? { runId: rec.runId } : {}),
+        ...(rec.turnStatus === 'stopped' || rec.turnStatus === 'failed' ? { turnStatus: rec.turnStatus } : {}),
+        ...(rec.contextSnapshot && typeof rec.contextSnapshot === 'object' && !Array.isArray(rec.contextSnapshot)
+          ? { contextSnapshot: rec.contextSnapshot as Record<string, unknown> }
+          : {}),
+        ...(Array.isArray(rec.attachments) && rec.attachments.length > 0
+          ? { attachments: rec.attachments as StoredChatAttachment[] }
+          : {}),
         ...(Array.isArray(rec.toolCalls) ? { toolCalls: rec.toolCalls as StoredChatMessage['toolCalls'] } : {}),
       });
     }
@@ -50,6 +68,15 @@ export function extractStoredMessages(raw: unknown): StoredChatMessage[] {
 function isRevisionConflict(err: unknown): boolean {
   const code = (err as { code?: unknown } | null)?.code;
   return code === 'revision_conflict' || code === 'conflict';
+}
+
+function toStoredRecord(msg: StoredChatMessage): { id: string; [key: string]: unknown } {
+  return JSON.parse(
+    JSON.stringify({
+      id: `msg-${randomUUID().slice(0, 8)}`,
+      ...msg,
+    }),
+  ) as { id: string; [key: string]: unknown };
 }
 
 /**
@@ -66,12 +93,38 @@ export async function appendConversationMessages(
 ): Promise<void> {
   for (let attempt = 1; ; attempt += 1) {
     try {
-      await commitOnce(storage, workspaceId, sessionId, newMessages, titleHint);
+      await commitOnce(storage, workspaceId, sessionId, { mode: 'append', messages: newMessages }, titleHint);
       break;
     } catch (err) {
       if (attempt >= MAX_COMMIT_ATTEMPTS || !isRevisionConflict(err)) throw err;
     }
   }
+  await pointScopeAtSession(storage, workspaceId, sessionId);
+}
+
+/**
+ * Replace a conversation's message list (used for edit/regenerate `truncateAt`)
+ * and point the scope at it.
+ */
+export async function replaceConversationMessages(
+  storage: PulseStorage,
+  workspaceId: string,
+  sessionId: string,
+  allMessages: StoredChatMessage[],
+  titleHint: string,
+): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await commitOnce(storage, workspaceId, sessionId, { mode: 'replace', messages: allMessages }, titleHint);
+      break;
+    } catch (err) {
+      if (attempt >= MAX_COMMIT_ATTEMPTS || !isRevisionConflict(err)) throw err;
+    }
+  }
+  await pointScopeAtSession(storage, workspaceId, sessionId);
+}
+
+async function pointScopeAtSession(storage: PulseStorage, workspaceId: string, sessionId: string): Promise<void> {
   const scope = await storage.conversationScopes.read(workspaceId).catch(() => null);
   await storage.conversationScopes.commit({
     scopeId: workspaceId,
@@ -84,7 +137,7 @@ async function commitOnce(
   storage: PulseStorage,
   workspaceId: string,
   sessionId: string,
-  newMessages: StoredChatMessage[],
+  op: { mode: 'append' | 'replace'; messages: StoredChatMessage[] },
   titleHint: string,
 ): Promise<void> {
   const existing = await storage.conversations.read(workspaceId, sessionId).catch(() => null);
@@ -97,7 +150,11 @@ async function commitOnce(
   const nowIso = new Date(now).toISOString();
   const title = typeof prevMeta.title === 'string' && prevMeta.title ? prevMeta.title : titleHint.slice(0, 60);
   const startedAt = typeof prevSession.startedAt === 'string' ? prevSession.startedAt : nowIso;
-  const lastContent = newMessages[newMessages.length - 1]?.content ?? '';
+  const lastContent = op.messages[op.messages.length - 1]?.content ?? '';
+  const messageCount = op.mode === 'replace'
+    ? op.messages.length
+    : extractStoredMessages(existing).length + op.messages.length;
+  const encoded = op.messages.map(toStoredRecord);
   await storage.conversations.commit({
     scopeId: workspaceId,
     sessionId,
@@ -114,16 +171,9 @@ async function commitOnce(
       title,
       date: typeof prevMeta.date === 'string' ? prevMeta.date : startedAt.slice(0, 10),
       updatedAt: now,
-      messageCount: extractStoredMessages(existing).length + newMessages.length,
+      messageCount,
       preview: lastContent.slice(0, 120),
     },
-    appendMessages: newMessages.map((msg) =>
-      JSON.parse(
-        JSON.stringify({
-          id: `msg-${randomUUID().slice(0, 8)}`,
-          ...msg,
-        }),
-      ),
-    ),
+    ...(op.mode === 'replace' ? { replaceMessages: encoded } : { appendMessages: encoded }),
   });
 }
