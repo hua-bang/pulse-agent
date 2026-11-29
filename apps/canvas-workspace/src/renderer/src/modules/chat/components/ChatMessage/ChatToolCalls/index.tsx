@@ -3,6 +3,7 @@ import { useI18n } from '../../../../../i18n';
 import { SpinnerIcon } from '../../../../../components/icons';
 import type { ToolCallStatus } from '../../../../../types';
 import { ChatToolCallDetails } from './ChatToolCallDetails';
+import { DelegationCards } from './DelegationCards';
 import './index.css';
 
 interface ChatToolCallsProps {
@@ -79,35 +80,43 @@ export const ChatToolCalls = ({
       ? formatToolDescription(single.tool) ?? formatToolLabel(single.tool.name, single.status, t)
       : completedLabel;
 
+  const delegationTools = useMemo(
+    () => displayTools.filter(({ tool }) => tool.name === 'delegate_to_workspace'),
+    [displayTools],
+  );
+
   if (collapsed) {
     return (
-      <button
-        type="button"
-        className="chat-tool-calls chat-tool-calls--collapsed"
-        aria-expanded="false"
-        aria-label={t('chat.toolCalls.expandSection', { count: tools.length })}
-        onClick={onToggleSection}
-      >
-        <span className="chat-tool-call-icon">
-          {hasLiveTools ? (
-            <SpinnerIcon size={12} className="chat-tool-call-spinner" />
-          ) : counts.failed > 0 ? (
-            <span aria-hidden="true">!</span>
-          ) : counts.cancelled > 0 ? (
-            <span aria-hidden="true">×</span>
-          ) : (
-            <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-              <path d="M3 6l2 2 4-4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+      <>
+        <button
+          type="button"
+          className="chat-tool-calls chat-tool-calls--collapsed"
+          aria-expanded="false"
+          aria-label={t('chat.toolCalls.expandSection', { count: tools.length })}
+          onClick={onToggleSection}
+        >
+          <span className="chat-tool-call-icon">
+            {hasLiveTools ? (
+              <SpinnerIcon size={12} className="chat-tool-call-spinner" />
+            ) : counts.failed > 0 ? (
+              <span aria-hidden="true">!</span>
+            ) : counts.cancelled > 0 ? (
+              <span aria-hidden="true">×</span>
+            ) : (
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+                <path d="M3 6l2 2 4-4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            )}
+          </span>
+          <span className="chat-tool-calls-summary" title={summaryLabel}>{summaryLabel}</span>
+          <span className="chat-tool-call-chevron">
+            <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+              <path d="M3 4l2 2 2-2" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
-          )}
-        </span>
-        <span className="chat-tool-calls-summary" title={summaryLabel}>{summaryLabel}</span>
-        <span className="chat-tool-call-chevron">
-          <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-            <path d="M3 4l2 2 2-2" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </span>
-      </button>
+          </span>
+        </button>
+        <DelegationCards items={delegationTools} />
+      </>
     );
   }
 
@@ -198,16 +207,24 @@ export const ChatToolCalls = ({
 
   if (isStreaming) {
     return (
-      <div
-        className={`chat-tool-details-reveal${liveDetailsOpen ? ' chat-tool-details-reveal--open' : ''}`}
-        aria-hidden={!liveDetailsOpen}
-      >
-        <div className="chat-tool-details-reveal__inner">
-          {toolList}
+      <>
+        <div
+          className={`chat-tool-details-reveal${liveDetailsOpen ? ' chat-tool-details-reveal--open' : ''}`}
+          aria-hidden={!liveDetailsOpen}
+        >
+          <div className="chat-tool-details-reveal__inner">
+            {toolList}
+          </div>
         </div>
-      </div>
+        <DelegationCards items={delegationTools} />
+      </>
     );
   }
 
-  return toolList;
+  return (
+    <>
+      {toolList}
+      <DelegationCards items={delegationTools} />
+    </>
+  );
 };

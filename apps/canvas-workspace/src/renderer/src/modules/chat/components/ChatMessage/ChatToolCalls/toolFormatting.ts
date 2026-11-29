@@ -74,6 +74,13 @@ export function formatToolDescription(tool: Pick<ToolCallStatus, 'name' | 'args'
       const path = pickStringArg(args, ['path']);
       return path ? `List ${truncate(path, 96)}` : null;
     }
+    case 'delegate_to_workspace': {
+      const workspaceId = pickStringArg(args, ['workspaceId']);
+      if (!workspaceId) return null;
+      const nodeId = pickStringArg(args, ['nodeId']);
+      const target = nodeId && nodeId !== 'local' ? `${nodeId}/${workspaceId}` : workspaceId;
+      return `Delegate to ${truncate(target, 72)}`;
+    }
     default:
       return null;
   }
@@ -113,6 +120,7 @@ export const TOOL_LABEL_SLUGS: Record<string, string> = {
   session_search: 'searchSession',
   session_summary: 'summarizeSession',
   codemode: 'runScript',
+  delegate_to_workspace: 'delegateWorkspace',
 };
 
 export function displayToolStatus(tool: ToolCallStatus): ToolCallStatus['status'] {

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import type { ChatTarget } from '../../shared/chatTarget';
 import {
   H5_CREATE_WORKSPACE_EVENT,
   H5_EXIT_GLOBAL_CHAT_EVENT,
@@ -13,7 +14,9 @@ interface H5WorkspaceActions {
   create: (name: string) => string;
   select: (id: string) => void;
   openJoinShared?: () => void;
-  openGlobalChat?: () => void;
+  enterChatTarget?: (target: ChatTarget) => void;
+  collapseDock?: () => void;
+  globalChatLabel?: string;
   exitGlobalChat?: () => void;
   focusNode?: (workspaceId: string, nodeId: string) => void;
 }
@@ -39,8 +42,20 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
       const id = (event as CustomEvent<{ id?: string }>).detail?.id;
       if (id) latest.current.select(id);
     };
+    const openGlobal = () => {
+      latest.current.collapseDock?.();
+      latest.current.enterChatTarget?.({
+        surface: 'page',
+        scope: { kind: 'global' },
+        scopeId: '__global_chat__',
+        sessionId: null,
+        composerId: 'page:__global_chat__',
+        contextSnapshot: { label: latest.current.globalChatLabel ?? 'All workspaces' },
+        executionPolicy: 'auto',
+      });
+    };
     const onJoin = () => latest.current.openJoinShared?.();
-    const onOpenGlobalChat = () => latest.current.openGlobalChat?.();
+    const onOpenGlobalChat = () => openGlobal();
     const onExitGlobalChat = () => latest.current.exitGlobalChat?.();
     const onFocusNode = (event: Event) => {
       const detail = (event as CustomEvent<{ workspaceId?: string; nodeId?: string }>).detail;
@@ -59,7 +74,7 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
       document.documentElement.dataset.pulseH5Global === 'true' &&
       document.documentElement.dataset.pulseH5Tab === 'chat'
     ) {
-      latest.current.openGlobalChat?.();
+      openGlobal();
     }
     return () => {
       window.removeEventListener(H5_CREATE_WORKSPACE_EVENT, onCreate);

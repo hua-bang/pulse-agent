@@ -188,7 +188,12 @@ html[data-pulse-web='true'] .canvas-container {
     bottom: auto !important;
     height: calc(var(--h5-vv-height, 100dvh) - 70px - env(safe-area-inset-bottom)) !important;
     width: 100vw !important;
+    background: var(--bg) !important;
     z-index: var(--layer-dock);
+  }
+
+  html[data-pulse-web='true'][data-pulse-h5-global='true'][data-pulse-h5-tab='chat'] .right-dock {
+    display: none !important;
   }
 
   html[data-pulse-web='true'][data-pulse-h5-tab='chat'][data-pulse-h5-keyboard='true'] .chat-page {
