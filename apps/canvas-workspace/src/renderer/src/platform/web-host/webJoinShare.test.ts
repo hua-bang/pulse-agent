@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from 'vitest';
 import type { WebHostAuthSession } from './types';
-import { WEB_HOST_STORAGE_KEY } from './types';
+import { WEB_HOST_STORAGE_KEY, WEB_HOST_WORKSPACES_KEY } from './types';
 import { joinShareFromWeb, type WebJoinShareDeps } from './webJoinShare';
 
 const session = (overrides: Partial<WebHostAuthSession> = {}): WebHostAuthSession => ({
@@ -16,15 +16,25 @@ const session = (overrides: Partial<WebHostAuthSession> = {}): WebHostAuthSessio
 const invite = (payload: Record<string, unknown>) =>
   `pulse-share://v1/${Buffer.from(JSON.stringify({ v: 1, ...payload }), 'utf8').toString('base64url')}`;
 
-function fakeDeps(confirmed = true) {
+function fakeDeps(verifyOverride?: WebJoinShareDeps['verify']) {
   const events: string[] = [];
   const deps: WebJoinShareDeps = {
-    confirm: () => {
-      events.push('confirm');
-      return confirmed;
-    },
     reload: () => events.push('reload'),
     setActiveWorkspace: (id) => events.push(`active:${id}`),
+    verify:
+      verifyOverride ??
+      (async (creds) => ({
+        ok: true,
+        session: {
+          endpoint: creds.endpoint,
+          token: creds.token,
+          role: 'collaborator',
+          workspaceId: 'ws-2',
+          ...(creds.workspaceName ? { workspaceName: creds.workspaceName } : {}),
+          senderName: creds.senderName ?? 'Jasper',
+          clientId: 'web-1',
+        },
+      })),
   };
   return { deps, events };
 }
@@ -45,26 +55,51 @@ describe('joinShareFromWeb', () => {
     expect(window.localStorage.getItem(WEB_HOST_STORAGE_KEY)).toBeNull();
   });
 
-  it('switches the sign-in to the invite token after the user confirms', async () => {
-    const { deps, events } = fakeDeps(true);
+  it('keeps the existing shared workspace and adds the newly joined one without signing out', async () => {
+    const { deps, events } = fakeDeps();
+    const current = session({
+      role: 'collaborator',
+      token: 'sh_1',
+      workspaceId: 'ws-1',
+      workspaceName: 'wayzao',
+    });
     const code = invite({ endpoint: 'https://other.example.test', workspaceId: 'ws-2', token: 'sh_2', name: 'Team' });
 
-    expect(await settledWithin(joinShareFromWeb(session(), code, deps))).toBe('pending');
-    expect(events).toEqual(['confirm', 'reload']);
+    expect(await settledWithin(joinShareFromWeb(current, code, deps))).toBe('pending');
+    expect(events).toEqual(['active:ws-2', 'reload']);
     expect(JSON.parse(window.localStorage.getItem(WEB_HOST_STORAGE_KEY) ?? '{}')).toEqual({
       endpoint: 'https://other.example.test',
       token: 'sh_2',
       senderName: 'Jasper',
       workspaceName: 'Team',
     });
+    expect(JSON.parse(window.localStorage.getItem(WEB_HOST_WORKSPACES_KEY) ?? '[]')).toEqual([
+      {
+        workspaceId: 'ws-1',
+        workspaceName: 'wayzao',
+        endpoint: 'https://vps.example.test',
+        token: 'sh_1',
+        senderName: 'Jasper',
+      },
+      {
+        workspaceId: 'ws-2',
+        workspaceName: 'Team',
+        endpoint: 'https://other.example.test',
+        token: 'sh_2',
+        senderName: 'Jasper',
+      },
+    ]);
   });
 
-  it('keeps the current sign-in when the user cancels', async () => {
-    const { deps, events } = fakeDeps(false);
-    const code = invite({ endpoint: 'https://other.example.test', workspaceId: 'ws-2', token: 'sh_2' });
+  it('returns the verification error and keeps current credentials when invite token is invalid', async () => {
+    const { deps, events } = fakeDeps(async () => ({ ok: false, error: 'Invalid or expired token (401).' }));
+    const code = invite({ endpoint: 'https://other.example.test', workspaceId: 'ws-2', token: 'bad-token' });
 
-    expect(await joinShareFromWeb(session(), code, deps)).toEqual({ ok: false, error: 'Join canceled.' });
-    expect(events).toEqual(['confirm']);
+    expect(await joinShareFromWeb(session(), code, deps)).toEqual({
+      ok: false,
+      error: 'Invalid or expired token (401).',
+    });
+    expect(events).toEqual([]);
     expect(window.localStorage.getItem(WEB_HOST_STORAGE_KEY)).toBeNull();
   });
 

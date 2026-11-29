@@ -18,7 +18,7 @@ import type { ChatViewProps } from './types';
 export const ChatView = ({ chrome, thread, context, composer }: ChatViewProps) => {
   const { className, header, beforeHeader, banner, onResizeStart, onNewSession, ownsPageFocus } = chrome;
   const {
-    pendingLabel, messages, agentScope, loading, sessionLoading = false, workspaceId, rootFolder,
+    pendingLabel, messages, agentScope, loading, peerStreaming = false, sessionLoading = false, workspaceId, rootFolder,
     streamingTools, messageTools, collapsedSections, expandedTools, pendingClarify, clarifyInput,
     clarificationAnswering = false, clarificationError = null, onClarifyInputChange,
     onAnswerClarification, relay, onStopRelay, onToggleSection, onToggleToolExpand,
@@ -37,7 +37,7 @@ export const ChatView = ({ chrome, thread, context, composer }: ChatViewProps) =
     onSelectModel, onOpenModelSettings,
   } = composer;
   const mcpAppScope = agentScope ?? { kind: 'workspace' as const, workspaceId };
-  const hasMessages = messages.length > 0 || loading || sessionLoading || Boolean(pendingLabel);
+  const hasMessages = messages.length > 0 || loading || peerStreaming || sessionLoading || Boolean(pendingLabel);
   const rootRef = useRef<HTMLDivElement>(null);
   const handleShortcutKeyDown = useChatShortcuts({
     rootRef,
@@ -83,6 +83,7 @@ export const ChatView = ({ chrome, thread, context, composer }: ChatViewProps) =
           <ChatMessages
             messages={messages}
             loading={loading}
+            peerStreaming={peerStreaming}
             sessionLoading={sessionLoading}
             nodes={nodes}
             workspaceId={workspaceId}

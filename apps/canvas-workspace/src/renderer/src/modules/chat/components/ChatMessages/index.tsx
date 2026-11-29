@@ -19,6 +19,8 @@ import { askedNodeIds, type AddReplyToCanvas } from '../../runtime/useAddReplyTo
 interface ChatMessagesProps {
   messages: AgentChatMessage[];
   loading: boolean;
+  /** True when a peer's turn or queued turn is active in a shared room while this client is not locally loading. */
+  peerStreaming?: boolean;
   nodes?: CanvasNode[];
   workspaceId: string;
   rootFolder?: string;
@@ -86,6 +88,7 @@ const handleMessageKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
 export const ChatMessages = ({
   messages,
   loading,
+  peerStreaming = false,
   nodes,
   workspaceId,
   rootFolder,
@@ -115,6 +118,7 @@ export const ChatMessages = ({
   anchorSurface,
 }: ChatMessagesProps) => {
   const { t } = useI18n();
+  const effectiveLoading = loading || peerStreaming;
   const {
     atBottom,
     containerRef,
@@ -127,7 +131,7 @@ export const ChatMessages = ({
     turnAnnouncement,
   } = useChatMessagesController({
     messages,
-    loading,
+    loading: effectiveLoading,
     streamingTools,
     pendingClarify,
     pendingLabel,
@@ -153,14 +157,14 @@ export const ChatMessages = ({
     onSessionJump,
   });
   const compactingSince = useConversationCompactingSince(conversationKey);
-  const hasStreamingAssistantMessage = loading
+  const hasStreamingAssistantMessage = effectiveLoading
     && messages.length > 0
     && messages[messages.length - 1].role === 'assistant';
   const latestUserMessageIndex = messages.reduce(
     (latest, message, index) => (message.role === 'user' ? index : latest),
     -1,
   );
-  const replyMissing = !loading
+  const replyMissing = !effectiveLoading
     && !sessionLoading
     && !pendingLabel
     && !pendingClarify
@@ -198,7 +202,7 @@ export const ChatMessages = ({
         <div className="chat-messages-viewport">
           <div
             ref={containerRef}
-            className={`chat-messages${loading ? ' chat-messages--loading' : ''}${sessionLoading ? ' chat-messages--session-loading' : ''}`}
+            className={`chat-messages${effectiveLoading ? ' chat-messages--loading' : ''}${sessionLoading ? ' chat-messages--session-loading' : ''}`}
             onClick={handleMessageClick}
             onKeyDown={handleMessageKeyDown}
             onScroll={handleScroll}
@@ -210,15 +214,17 @@ export const ChatMessages = ({
           >
             {skeletonVisible ? <ChatThreadSkeleton /> : <>
             {messages.map((message, index) => {
-              const isStreaming = loading && message.role === 'assistant' && index === messages.length - 1;
-              const tools = isStreaming ? streamingTools : (messageTools.get(index) ?? message.toolCalls);
+              const isStreaming = effectiveLoading && message.role === 'assistant' && index === messages.length - 1;
+              const tools = isStreaming
+                ? (loading ? streamingTools : message.toolCalls)
+                : (messageTools.get(index) ?? message.toolCalls);
               return (
                 <ChatMessage
                   key={conversationKey ? `${conversationKey}:${index}` : index}
                   index={index}
                   message={message}
                   isStreaming={isStreaming}
-                  loading={loading || sessionLoading || interactionDisabled}
+                  loading={effectiveLoading || sessionLoading || interactionDisabled}
                   tools={tools}
                   collapsed={collapsedSections.has(index)}
                   expandedTools={expandedTools}
@@ -247,7 +253,7 @@ export const ChatMessages = ({
                 onRetry={interactionDisabled ? undefined : rowHandlers.onRegenerate}
               />
             )}
-            {(loading || pendingLabel) && !hasStreamingAssistantMessage && (
+            {(effectiveLoading || pendingLabel) && !hasStreamingAssistantMessage && (
               <LoadingPlaceholder label={pendingLabel} startedAt={messages[messages.length - 1]?.timestamp} />
             )}
             </>}

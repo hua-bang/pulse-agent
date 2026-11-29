@@ -1,17 +1,21 @@
 import type { RemoteVpsApi } from '../../../../shared/api/remote-vps';
-import { parseInviteInput, saveWebHostCredentials } from './authGate';
+import {
+  parseInviteInput,
+  saveWebHostCredentials,
+  upsertSavedWebWorkspace,
+  verifyWebHostCredentials,
+} from './authGate';
 import { WEB_HOST_ACTIVE_WS_KEY, normalizeEndpoint, type WebHostAuthSession } from './types';
 
 type JoinShareResult = Awaited<ReturnType<RemoteVpsApi['joinShare']>>;
 
 export interface WebJoinShareDeps {
-  confirm: (message: string) => boolean;
   reload: () => void;
   setActiveWorkspace: (workspaceId: string) => void;
+  verify: typeof verifyWebHostCredentials;
 }
 
 const browserDeps: WebJoinShareDeps = {
-  confirm: (message) => window.confirm(message),
   reload: () => window.location.reload(),
   setActiveWorkspace: (workspaceId) => {
     try {
@@ -20,15 +24,16 @@ const browserDeps: WebJoinShareDeps = {
       // Ignore storage errors; the reload still opens the session.
     }
   },
+  verify: verifyWebHostCredentials,
 };
 
 /** The page reloads into the joined workspace, so the dialog keeps its busy state. */
 const untilReload = (): Promise<JoinShareResult> => new Promise(() => {});
 
 /**
- * Join a shared canvas from the in-app dialog. Web keeps one credential at a
- * time, so a join either opens a workspace this session can already read, or
- * replaces the session with the invite's token after the user confirms.
+ * Join a shared canvas from the in-app dialog. Web saves each joined workspace's
+ * credentials in localStorage so users can keep and switch between multiple
+ * shared canvases in the sidebar.
  */
 export async function joinShareFromWeb(
   session: WebHostAuthSession,
@@ -50,15 +55,47 @@ export async function joinShareFromWeb(
     return { ok: false, error: 'You have already joined this canvas.' };
   }
 
-  const confirmed = deps.confirm(
-    'Web keeps one sign-in at a time. Joining this canvas signs you out of the current one. Continue?',
-  );
-  if (!confirmed) return { ok: false, error: 'Join canceled.' };
-  saveWebHostCredentials({
+  const nextCreds = {
     endpoint,
     token: invite.token,
     senderName: session.senderName,
     ...(invite.workspaceName ? { workspaceName: invite.workspaceName } : {}),
+  };
+  const verified = await deps.verify(nextCreds);
+  if (!verified.ok) {
+    return { ok: false, error: verified.error };
+  }
+
+  // Keep the current workspace in the saved list before switching.
+  if (session.workspaceId) {
+    upsertSavedWebWorkspace({
+      workspaceId: session.workspaceId,
+      ...(session.workspaceName ? { workspaceName: session.workspaceName } : {}),
+      ...(session.shareLabel ? { shareLabel: session.shareLabel } : {}),
+      endpoint: normalizeEndpoint(session.endpoint),
+      token: session.token,
+      senderName: session.senderName,
+    });
+  }
+
+  const joinedWorkspaceId = verified.session.workspaceId || invite.workspaceId;
+  if (joinedWorkspaceId) {
+    upsertSavedWebWorkspace({
+      workspaceId: joinedWorkspaceId,
+      ...(verified.session.workspaceName || invite.workspaceName
+        ? { workspaceName: verified.session.workspaceName || invite.workspaceName }
+        : {}),
+      ...(verified.session.shareLabel ? { shareLabel: verified.session.shareLabel } : {}),
+      endpoint: verified.session.endpoint,
+      token: verified.session.token,
+      senderName: verified.session.senderName,
+    });
+    deps.setActiveWorkspace(joinedWorkspaceId);
+  }
+
+  saveWebHostCredentials({
+    ...nextCreds,
+    ...(verified.session.workspaceName ? { workspaceName: verified.session.workspaceName } : {}),
   });
   deps.reload();
   return untilReload();

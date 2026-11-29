@@ -92,4 +92,40 @@ describe('ChatMessages scheduled pending state', () => {
     await act(async () => { setConversationCompacting('session-compacting', false); });
     expect(host.querySelector('.chat-activity-status--compacting')).toBeNull();
   });
+
+  it('renders animated ChatActivityStatus for a peerStreaming turn with empty content', async () => {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+
+    await act(async () => {
+      root?.render(
+        <I18nProvider>
+          <ChatMessages
+            messages={[
+              { role: 'user', senderName: 'jasperhu', content: '一期做的啥', timestamp: 100 },
+              { role: 'assistant', content: '', timestamp: 100 },
+            ]}
+            loading={false}
+            peerStreaming
+            workspaceId="ws"
+            conversationKey="session-peer"
+            streamingTools={[]}
+            messageTools={new Map()}
+            collapsedSections={new Set()}
+            expandedTools={new Set()}
+            pendingClarify={null}
+            clarifyInput=""
+            onClarifyInputChange={vi.fn()}
+            onAnswerClarification={vi.fn(async () => undefined)}
+            onToggleSection={vi.fn()}
+            onToggleToolExpand={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    expect(host.querySelector('.chat-activity-status')).not.toBeNull();
+    expect(host.querySelector('.chat-interrupted-turn')).toBeNull();
+  });
 });

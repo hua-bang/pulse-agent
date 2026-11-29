@@ -7,7 +7,12 @@ import type {
   RemoteVpsShareRole,
   RemoteVpsWorkspaceConfigDto,
 } from '../../../../shared/api/remote-vps';
-import type { WebHostAuthSession } from './types';
+import {
+  clearWebHostCredentials,
+  removeSavedWebWorkspace,
+  saveWebHostCredentials,
+} from './authGate';
+import { WEB_HOST_ACTIVE_WS_KEY, type WebHostAuthSession } from './types';
 import { joinShareFromWeb } from './webJoinShare';
 
 function isSelfClientId(candidate: string | undefined, selfId: string): boolean {
@@ -187,7 +192,29 @@ export function createWebRemoteVpsApi(session: WebHostAuthSession): RemoteVpsApi
       }
     },
     saveConfig: async () => ({ ok: false, error: 'VPS configuration is managed from the desktop app.' }),
-    removeConfig: async () => ({ ok: false, error: 'VPS configuration is managed from the desktop app.' }),
+    removeConfig: async (workspaceId) => {
+      const remaining = removeSavedWebWorkspace(workspaceId);
+      if (workspaceId === session.workspaceId) {
+        const next = remaining[0];
+        if (next) {
+          saveWebHostCredentials({
+            endpoint: next.endpoint,
+            token: next.token,
+            ...(next.senderName ? { senderName: next.senderName } : {}),
+            ...(next.workspaceName ? { workspaceName: next.workspaceName } : {}),
+          });
+          try {
+            window.localStorage.setItem(WEB_HOST_ACTIVE_WS_KEY, next.workspaceId);
+          } catch {
+            // Ignore storage errors.
+          }
+        } else {
+          clearWebHostCredentials();
+        }
+        window.location.reload();
+      }
+      return { ok: true };
+    },
     testAndBootstrap: async () => ({ ok: false, error: 'SSH bootstrap is only available in the desktop app.' }),
     migrateLocal: async () => ({ ok: false, error: 'Local migration is only available in the desktop app.' }),
     readWorkspaceDoc: async (_workspaceId, cwd) => {

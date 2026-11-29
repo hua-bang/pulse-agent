@@ -297,6 +297,31 @@ const REMOTE_URI_PREFIX = 'pulse-remote://';
  * Remote WorkspaceFiles adapter backed by the VPS daemon's `/v1/files` endpoints.
  * Files are addressed via `pulse-remote://<posix-path>` URIs and versioned by `sha256:`.
  */
+function decodeBase64(base64: string): Uint8Array {
+  if (typeof Buffer !== 'undefined') {
+    return new Uint8Array(Buffer.from(base64, 'base64'));
+  }
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function encodeBase64(content: string | Uint8Array): string {
+  const bytes = typeof content === 'string' ? new TextEncoder().encode(content) : content;
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+  }
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
 export function createRemoteWorkspaceFiles(options: RemoteStorageOptions): WorkspaceFiles {
   const { requestJson } = createRequester(options);
 
@@ -327,7 +352,7 @@ export function createRemoteWorkspaceFiles(options: RemoteStorageOptions): Works
         return {
           uri: res.uri,
           version: res.version,
-          bytes: Buffer.from(res.base64, 'base64'),
+          bytes: decodeBase64(res.base64),
         };
       } catch (error) {
         if (error instanceof StorageError && error.code === 'not_found') return null;
@@ -350,15 +375,13 @@ export function createRemoteWorkspaceFiles(options: RemoteStorageOptions): Works
       content: string | Uint8Array,
       writeOptions?: FileWriteOptions,
     ): Promise<FileWriteReceipt> {
-      const bytes =
-        typeof content === 'string' ? Buffer.from(content, 'utf8') : Buffer.from(content);
       const res = await requestJson<{ ok: true; uri: string; version: FileContentVersion }>(
         `/v1/files?uri=${encodeUriParam(uri)}`,
         {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            base64: bytes.toString('base64'),
+            base64: encodeBase64(content),
             ...(writeOptions && 'expectedVersion' in writeOptions
               ? { expectedVersion: writeOptions.expectedVersion }
               : {}),

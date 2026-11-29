@@ -2,17 +2,20 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FitAddon } from '@xterm/addon-fit';
 import type { Terminal } from '@xterm/xterm';
 import type { AgentNodeData, CanvasNode } from '../../../../types';
-import { getAgentCommand } from '../../../../config/agentRegistry';
 import { buildNodeMentionInsertion } from '../../../../utils/nodeMention';
 import { handleTerminalShortcut } from '../../../../shortcuts/terminalShortcuts';
 import {
+  buildCodingAgentLaunchData,
   getCodingAgentResumeBinding,
-  resolveCodingAgentView,
+  resolveInitialCodingAgentView,
   shouldAutoResumeCodingAgentSession,
 } from '../../session/sessionLifecycle';
 import { mountMirrorTerminal } from '../../session/mirrorTerminal';
 import { mountOwnerTerminal, mountReadonlyTerminal, readLiveAgentOutput } from '../../session/ownerTerminal';
 import {
+  mintCodingAgentSessionId,
+  normalizeAgentType,
+  resolveAutoResumeSession,
   useAgentSessionActivation,
   type AgentSessionActivationIntent,
 } from '../../session/useAgentSessionActivation';
@@ -29,10 +32,6 @@ import {
   syncTerminalFontSizeToCanvas,
 } from './utils/terminal';
 
-const mintSessionId = (nodeId: string): string => `${nodeId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-const DEFAULT_AGENT_TYPE = 'claude-code';
-const normalizeAgentType = (agentType?: string): string =>
-  agentType && getAgentCommand(agentType) ? agentType : DEFAULT_AGENT_TYPE;
 export const useAgentNodeController = ({
   node,
   getAllNodes,
@@ -42,7 +41,8 @@ export const useAgentNodeController = ({
   readOnly = false,
   terminalMode = 'owner',
   forceTeamWarmup = false,
-}: AgentNodeBodyProps) => {
+  isRemoteVps = false,
+}: AgentNodeBodyProps & { isRemoteVps?: boolean }) => {
   const rawData = node.data as AgentNodeData;
   const data = forceTeamWarmup && rawData.agentTeamId
     ? {
@@ -65,16 +65,9 @@ export const useAgentNodeController = ({
   const [dangerousMode, setDangerousMode] = useState(data.dangerousMode ?? isTeamManagedAgent);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [recentCwds, setRecentCwds] = useState<string[]>(loadRecentCwds);
-  const [viewMode, setViewMode] = useState<ViewMode>(() => {
-    if (isMirrorTerminal) return 'running';
-    if (shouldResumeOnMount) return 'running';
-    if (isTeamManagedAgent && (data.viewMode === 'running' || data.status === 'running')) return 'restart';
-    const hasPriorSession =
-      !!(data.sessionId && data.sessionId.length > 0)
-      || !!(data.scrollback && data.scrollback.length > 0);
-    if (data.viewMode === 'running' && hasPriorSession) return 'restart';
-    return resolveCodingAgentView(data);
-  });
+  const [viewMode, setViewMode] = useState<ViewMode>(() =>
+    resolveInitialCodingAgentView(data, { isMirrorTerminal, shouldResumeOnMount, isTeamManagedAgent }),
+  );
   const [fromRestart, setFromRestart] = useState(false);
   const [loading, setLoading] = useState(false);
   const [launchErrorCommand, setLaunchErrorCommand] = useState<string | null>(null);
@@ -83,6 +76,7 @@ export const useAgentNodeController = ({
   const pendingCwdRef = useRef(data.cwd || '');
   const pendingPromptRef = useRef(data.inlinePrompt || '');
   const pendingResumeRef = useRef(shouldResumeOnMount);
+  const pendingAttachOnlyRef = useRef(false);
   const needsAutoMintRef = useRef(shouldResumeOnMount);
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -109,6 +103,8 @@ export const useAgentNodeController = ({
     pendingCwdRef.current = intent.cwd;
     pendingPromptRef.current = intent.prompt;
     pendingResumeRef.current = intent.resume;
+    pendingAttachOnlyRef.current = Boolean(intent.attachOnly);
+    setSelectedAgent(intent.agentType);
     if (intent.mintSession) needsAutoMintRef.current = true;
     if (intent.nextData) {
       dataRef.current = intent.nextData;
@@ -121,6 +117,7 @@ export const useAgentNodeController = ({
     viewMode,
     disabled: readOnly || isMirrorTerminal,
     teamManaged: isTeamManagedAgent,
+    isRemoteVps,
     workspaceId,
     rootFolder,
     api: window.canvasWorkspace?.agentTeams,
@@ -226,6 +223,7 @@ export const useAgentNodeController = ({
           resume: resumeMode,
           rootFolder,
           workspaceId,
+          attachOnly: pendingAttachOnlyRef.current,
         },
         state: {
           get: () => dataRef.current,
@@ -263,26 +261,32 @@ export const useAgentNodeController = ({
 
   const mirrorSessionId = isMirrorTerminal ? data.sessionId : undefined;
   useEffect(() => {
+    let cancelled = false;
     if (viewMode === 'running' && !spawnedRef.current) {
-      let runSessionId = dataRef.current.sessionId || nodeIdRef.current;
+      const existingSessionId = dataRef.current.sessionId || nodeIdRef.current;
       if (!isMirrorTerminal && needsAutoMintRef.current) {
         needsAutoMintRef.current = false;
-        const apiPty = window.canvasWorkspace?.pty;
-        if (apiPty && runSessionId) apiPty.kill(runSessionId);
-        runSessionId = mintSessionId(nodeIdRef.current);
-        onUpdateRef.current(nodeIdRef.current, {
-          data: { ...dataRef.current, sessionId: runSessionId, scrollback: '' },
+        void resolveAutoResumeSession(
+          window.canvasWorkspace?.pty,
+          existingSessionId,
+          () => mintCodingAgentSessionId(nodeIdRef.current),
+          isRemoteVps || document.documentElement.dataset.pulseWeb === 'true',
+        ).then(({ sessionId: nextSessionId, attachOnly }) => {
+          if (cancelled || spawnedRef.current) return;
+          pendingAttachOnlyRef.current = attachOnly;
+          if (!attachOnly) {
+            onUpdateRef.current(nodeIdRef.current, {
+              data: { ...dataRef.current, sessionId: nextSessionId, scrollback: '' },
+            });
+          }
+          void spawnAgent(pendingAgentRef.current, pendingCwdRef.current, pendingPromptRef.current, pendingResumeRef.current, nextSessionId);
         });
+      } else {
+        void spawnAgent(pendingAgentRef.current, pendingCwdRef.current, pendingPromptRef.current, pendingResumeRef.current, existingSessionId);
       }
-      void spawnAgent(
-        pendingAgentRef.current,
-        pendingCwdRef.current,
-        pendingPromptRef.current,
-        pendingResumeRef.current,
-        runSessionId,
-    );
     }
     return () => {
+      cancelled = true;
       const term = termRef.current;
       const cleanup = cleanupRef.current;
       cleanup?.();
@@ -355,27 +359,21 @@ export const useAgentNodeController = ({
     pendingCwdRef.current = effectiveCwd;
     pendingPromptRef.current = prompt;
     pendingResumeRef.current = false;
+    pendingAttachOnlyRef.current = false;
     if (effectiveCwd) setRecentCwds(pushRecentCwd(effectiveCwd));
     const api = window.canvasWorkspace?.pty;
     const oldSessionId = dataRef.current.sessionId;
     if (api && oldSessionId) api.kill(oldSessionId);
-    const freshSessionId = mintSessionId(nodeIdRef.current);
+    const freshSessionId = mintCodingAgentSessionId(nodeIdRef.current);
     const freshCliSessionId = selectedAgent === 'claude-code' ? crypto.randomUUID() : undefined;
-    const nextData = {
-      ...dataRef.current,
+    const nextData = buildCodingAgentLaunchData(dataRef.current, {
       agentType: selectedAgent,
       cwd: effectiveCwd,
-      inlinePrompt: prompt,
-      lastInitPrompt: prompt || dataRef.current.lastInitPrompt || '',
-      draftPrompt: undefined,
+      prompt,
       dangerousMode: effectiveDangerousMode,
-      status: 'running' as const,
       sessionId: freshSessionId,
-      scrollback: '',
       cliSessionId: freshCliSessionId,
-      codexSessionId: undefined,
-      codexSessionMarker: undefined,
-    };
+    });
     dataRef.current = nextData;
     onUpdateRef.current(nodeIdRef.current, {
       data: nextData,
@@ -413,10 +411,11 @@ export const useAgentNodeController = ({
     pendingCwdRef.current = savedCwd;
     pendingPromptRef.current = shouldResumeSavedSession ? '' : savedPrompt;
     pendingResumeRef.current = shouldResumeSavedSession;
+    pendingAttachOnlyRef.current = false;
     const api = window.canvasWorkspace?.pty;
     const oldSessionId = dataRef.current.sessionId;
     if (api && oldSessionId) api.kill(oldSessionId);
-    const freshSessionId = mintSessionId(nodeIdRef.current);
+    const freshSessionId = mintCodingAgentSessionId(nodeIdRef.current);
     const nextData = {
       ...dataRef.current,
       agentType: savedAgent,

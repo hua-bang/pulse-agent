@@ -249,4 +249,64 @@ describe('useSharedChatRoom streaming deduplication', () => {
       root.unmount();
     });
   });
+
+  it('exposes peerStreaming without static ellipsis text while a peer turn or queue is waiting', async () => {
+    const root = createRoot(host);
+
+    await act(async () => {
+      root.render(
+        createElement(I18nProvider, null, createElement(Harness, { messages: [], loading: false })),
+      );
+      await Promise.resolve();
+    });
+
+    act(() => {
+      emitEvent?.({
+        workspaceId: 'ws-1',
+        conversationId: 'sess-1',
+        activeTurn: {
+          clientId: 'peer-a',
+          senderName: 'jasperhu',
+          conversationId: 'sess-1',
+          prompt: '一期做的啥',
+          text: '',
+          startedAt: 100,
+          updatedAt: 100,
+          self: false,
+        },
+        queue: [],
+      });
+    });
+
+    expect(latest?.peerStreaming).toBe(true);
+    expect(latest?.displayMessages).toHaveLength(2);
+    expect(latest?.displayMessages[0]).toMatchObject({ role: 'user', senderName: 'jasperhu', content: '一期做的啥' });
+    expect(latest?.displayMessages[1]).toMatchObject({ role: 'assistant', content: '' });
+
+    act(() => {
+      emitEvent?.({
+        workspaceId: 'ws-1',
+        conversationId: 'sess-1',
+        activeTurn: null,
+        queue: [
+          {
+            id: 'q-1',
+            clientId: 'peer-a',
+            senderName: 'jasperhu',
+            message: 'queued question',
+            createdAt: 200,
+            self: false,
+          },
+        ],
+      });
+    });
+
+    expect(latest?.peerStreaming).toBe(true);
+    expect(latest?.displayMessages).toHaveLength(1);
+    expect(latest?.displayMessages[0]).toMatchObject({ role: 'user', content: 'queued question' });
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
 });

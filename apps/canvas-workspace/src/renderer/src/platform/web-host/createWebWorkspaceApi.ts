@@ -6,6 +6,10 @@ import {
 } from '@pulse-coder/storage/remote';
 import type { CanvasSaveData, CanvasSummary } from '../../../../shared/canvas';
 import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
+import {
+  readSavedWebWorkspaces,
+  saveWebHostCredentials,
+} from './authGate';
 import { createWebRemoteVpsApi } from './chatRoomClient';
 import {
   extractConversationMessages,
@@ -13,7 +17,12 @@ import {
   toRemoteFileUri,
   toSummaryBox,
 } from './remotePaths';
-import { WEB_HOST_ACTIVE_WS_KEY, type WebHostAuthSession } from './types';
+import {
+  WEB_HOST_ACTIVE_WS_KEY,
+  normalizeEndpoint,
+  type WebHostAuthSession,
+  type WebHostSavedWorkspace,
+} from './types';
 import { createWebAgentRuntime } from './webAgentClient';
 import { createWebPtyClient } from './webPtyClient';
 import { createWebSessionClient } from './webSessionClient';
@@ -112,22 +121,56 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
     watchedStops.set(workspaceId, stop);
   }
 
+  const sessionEndpoint = normalizeEndpoint(session.endpoint);
+  let switchingSession = false;
+
+  function findDifferentSavedWorkspace(workspaceId: string): WebHostSavedWorkspace | undefined {
+    const saved = readSavedWebWorkspaces().find((item) => item.workspaceId === workspaceId);
+    if (!saved) return undefined;
+    if (normalizeEndpoint(saved.endpoint) === sessionEndpoint && saved.token === session.token) {
+      return undefined;
+    }
+    return saved;
+  }
+
+  function switchToSavedWorkspace(saved: WebHostSavedWorkspace): void {
+    if (switchingSession) return;
+    switchingSession = true;
+    saveWebHostCredentials({
+      endpoint: saved.endpoint,
+      token: saved.token,
+      ...(saved.senderName || session.senderName ? { senderName: saved.senderName || session.senderName } : {}),
+      ...(saved.workspaceName ? { workspaceName: saved.workspaceName } : {}),
+    });
+    writeStoredActiveWorkspace(saved.workspaceId);
+    if (typeof window !== 'undefined' && typeof window.location?.reload === 'function') {
+      window.location.reload();
+    }
+  }
+
   async function listWorkspaceIds(): Promise<string[]> {
+    const savedIds = readSavedWebWorkspaces().map((item) => item.workspaceId);
+    const ids: string[] = [];
+    const pushUnique = (id: string) => {
+      if (id && !ids.includes(id)) ids.push(id);
+    };
     if (session.workspaceId) {
-      return [session.workspaceId];
+      pushUnique(session.workspaceId);
+      for (const id of savedIds) pushUnique(id);
+      return ids;
     }
     const storage = await getStorage();
-    const ids: string[] = [];
     let cursor: string | undefined;
     do {
       const page = await storage.canvas.list({ cursor, limit: 200 });
       for (const item of page.items) {
         if (!item.workspaceId.startsWith('__')) {
-          ids.push(item.workspaceId);
+          pushUnique(item.workspaceId);
         }
       }
       cursor = page.nextCursor;
     } while (cursor);
+    for (const id of savedIds) pushUnique(id);
     return ids;
   }
 
@@ -144,17 +187,22 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
     load: async (id) => {
       try {
         if (id === MANIFEST_ID) {
+          const savedById = new Map(readSavedWebWorkspaces().map((item) => [item.workspaceId, item]));
           const ids = await listWorkspaceIds();
-          const workspaces = ids.map((wsId) => ({
-            id: wsId,
-            name:
+          const workspaces = ids.map((wsId) => {
+            const saved = savedById.get(wsId);
+            const name =
               wsId === session.workspaceId
-                ? session.workspaceName || session.shareLabel || wsId
-                : wsId,
-          }));
+                ? session.workspaceName || saved?.workspaceName || session.shareLabel || saved?.shareLabel || wsId
+                : saved?.workspaceName || saved?.shareLabel || wsId;
+            return { id: wsId, name };
+          });
           const storedActive = readStoredActiveWorkspace();
           const activeId =
-            (storedActive && ids.includes(storedActive) ? storedActive : undefined) ?? ids[0] ?? 'default';
+            session.workspaceId ??
+            (storedActive && ids.includes(storedActive) ? storedActive : undefined) ??
+            ids[0] ??
+            'default';
           if (activeId && activeId !== 'default') {
             currentWorkspaceId = activeId;
           }
@@ -162,6 +210,11 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
             ok: true,
             data: { workspaces, folders: [], activeId } as unknown as CanvasSaveData,
           };
+        }
+        const otherSaved = findDifferentSavedWorkspace(id);
+        if (otherSaved) {
+          switchToSavedWorkspace(otherSaved);
+          return { ok: true, data: null };
         }
         currentWorkspaceId = id;
         ensureCanvasStream(id);
@@ -175,7 +228,14 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
     save: async (id, data) => {
       if (id === MANIFEST_ID) {
         const activeId = (data as { activeId?: string } | null)?.activeId;
-        if (activeId) currentWorkspaceId = activeId;
+        if (activeId) {
+          const otherSaved = findDifferentSavedWorkspace(activeId);
+          if (otherSaved) {
+            switchToSavedWorkspace(otherSaved);
+            return { ok: true };
+          }
+          currentWorkspaceId = activeId;
+        }
         writeStoredActiveWorkspace(activeId);
         return { ok: true };
       }
@@ -297,8 +357,10 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
           err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
             ? (err as { code: string }).code
             : undefined;
+        const conflict = code === 'file_write_conflict' || code === 'revision_conflict';
         return {
           ok: false,
+          ...(conflict ? { conflict: true } : {}),
           ...(code ? { code } : {}),
           error: err instanceof Error ? err.message : String(err),
         };

@@ -33,6 +33,8 @@ export interface SharedChatRoomState {
   noteOnly: boolean;
   toggleNoteOnly: () => void;
   displayMessages: AgentChatMessage[];
+  /** True when a peer's turn or queued turn is active in this conversation while local loading is false. */
+  peerStreaming: boolean;
   cancelQueued: (itemId: string) => void;
   onSubmit: () => Promise<boolean>;
   onKeyDown: KeyboardEventHandler<HTMLDivElement>;
@@ -163,6 +165,9 @@ export function useSharedChatRoom({
       if (res.ok) {
         setActiveTurn(res.activeTurn);
         setQueue(res.queue);
+        if (res.activeTurn?.runId && !res.activeTurn.self && !loadingRef.current) {
+          requestConversationAttach(conversationId);
+        }
       }
     }).catch(() => undefined);
 
@@ -367,12 +372,14 @@ export function useSharedChatRoom({
     [conversationId, workspaceId],
   );
 
+  const turnMatchesView = Boolean(activeTurn && activeTurn.conversationId === conversationId);
+  const hasPeerTurn = Boolean(isRemote && !loading && turnMatchesView && activeTurn && !activeTurn.self);
+  const peerStreaming = Boolean(isRemote && !loading && (hasPeerTurn || queue.length > 0));
+
   const displayMessages = useMemo<AgentChatMessage[]>(() => {
     if (!isRemote) return messages as AgentChatMessage[];
     // Never overlay a peer streaming bubble while this client is already streaming locally,
     // or if a stale activeTurn belongs to a different conversation.
-    const turnMatchesView = Boolean(activeTurn && activeTurn.conversationId === conversationId);
-    const hasPeerTurn = Boolean(!loading && turnMatchesView && activeTurn && !activeTurn.self);
     if (!hasPeerTurn && queue.length === 0) {
       return messages as AgentChatMessage[];
     }
@@ -382,9 +389,9 @@ export function useSharedChatRoom({
       const prev = next.length >= 2 ? next[next.length - 2] : undefined;
       const peerAssistant: AgentChatMessage = {
         role: 'assistant',
-        content: activeTurn.text || (activeTurn.toolName ? '' : '…'),
+        content: activeTurn.text || '',
         ...(activeTurn.toolName
-          ? { toolCalls: [{ id: 1, name: activeTurn.toolName, status: 'running' as const }] }
+          ? { toolCalls: [{ id: 1, name: activeTurn.toolName, status: 'running' as const, startedAt: activeTurn.updatedAt }] }
           : {}),
         timestamp: activeTurn.updatedAt,
       };
@@ -404,7 +411,9 @@ export function useSharedChatRoom({
             timestamp: activeTurn.startedAt,
           });
         }
-        next.push(peerAssistant);
+        if (activeTurn.text || activeTurn.toolName || queue.length === 0) {
+          next.push(peerAssistant);
+        }
       }
     }
     for (const item of queue) {
@@ -417,15 +426,8 @@ export function useSharedChatRoom({
         timestamp: item.createdAt,
       });
     }
-    if (queue.length > 0 && next[next.length - 1]?.role === 'user') {
-      next.push({
-        role: 'assistant',
-        content: '…',
-        timestamp: queue[queue.length - 1].createdAt,
-      });
-    }
     return next;
-  }, [activeTurn, conversationId, isRemote, loading, messages, queue]);
+  }, [activeTurn, hasPeerTurn, isRemote, messages, queue]);
 
   if (!isRemote) {
     return {
@@ -436,6 +438,7 @@ export function useSharedChatRoom({
       noteOnly: false,
       toggleNoteOnly,
       displayMessages: messages as AgentChatMessage[],
+      peerStreaming: false,
       cancelQueued,
       onSubmit,
       onKeyDown,
@@ -450,6 +453,7 @@ export function useSharedChatRoom({
     noteOnly,
     toggleNoteOnly,
     displayMessages,
+    peerStreaming,
     cancelQueued,
     onSubmit: wrappedOnSubmit,
     onKeyDown: wrappedOnKeyDown,

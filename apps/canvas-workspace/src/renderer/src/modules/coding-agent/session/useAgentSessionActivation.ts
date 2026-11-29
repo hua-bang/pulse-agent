@@ -9,8 +9,10 @@ import {
 } from './sessionLifecycle';
 
 const DEFAULT_AGENT_TYPE = 'claude-code';
-const normalizeAgentType = (agentType?: string): string =>
+export const normalizeAgentType = (agentType?: string): string =>
   agentType && getAgentCommand(agentType) ? agentType : DEFAULT_AGENT_TYPE;
+export const mintCodingAgentSessionId = (nodeId: string): string =>
+  `${nodeId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const hasQueuedLaunchPrompt = (data: AgentNodeData): boolean =>
   !!(data.inlinePrompt?.trim() || data.promptFile?.trim());
 const hasTeamWarmupLaunch = (data: AgentNodeData): boolean =>
@@ -22,7 +24,40 @@ export interface AgentSessionActivationIntent {
   prompt: string;
   resume: boolean;
   mintSession: boolean;
+  attachOnly?: boolean;
   nextData?: AgentNodeData;
+}
+
+export async function isLivePtySession(
+  pty: { getCwd?: (id: string) => Promise<{ ok: boolean; cwd?: string | null }> } | undefined,
+  sessionId: string | undefined,
+): Promise<string | null> {
+  if (!pty?.getCwd || !sessionId) return null;
+  try {
+    const res = await pty.getCwd(sessionId);
+    if (res?.ok && typeof res.cwd === 'string' && res.cwd.trim().length > 0) {
+      return res.cwd.trim();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function resolveAutoResumeSession(
+  pty: {
+    getCwd?: (id: string) => Promise<{ ok: boolean; cwd?: string | null }>;
+    kill?: (id: string) => void;
+  } | undefined,
+  existingSessionId: string,
+  mint: () => string,
+  checkLive = true,
+): Promise<{ sessionId: string; attachOnly: boolean }> {
+  if (checkLive && await isLivePtySession(pty, existingSessionId)) {
+    return { sessionId: existingSessionId, attachOnly: true };
+  }
+  if (pty?.kill && existingSessionId) pty.kill(existingSessionId);
+  return { sessionId: mint(), attachOnly: false };
 }
 
 interface UseAgentSessionActivationOptions {
@@ -30,9 +65,11 @@ interface UseAgentSessionActivationOptions {
   viewMode: 'setup' | 'running' | 'restart';
   disabled: boolean;
   teamManaged: boolean;
+  isRemoteVps?: boolean;
   workspaceId?: string;
   rootFolder?: string;
   api?: Pick<AgentTeamsApi, 'prepareAgentAutoResume'>;
+  pty?: { getCwd?: (id: string) => Promise<{ ok: boolean; cwd?: string | null }> };
   onActivate: (intent: AgentSessionActivationIntent) => void;
 }
 
@@ -41,9 +78,11 @@ export const useAgentSessionActivation = ({
   viewMode,
   disabled,
   teamManaged,
+  isRemoteVps = false,
   workspaceId,
   rootFolder,
   api,
+  pty,
   onActivate,
 }: UseAgentSessionActivationOptions): { pending: boolean } => {
   const [pending, setPending] = useState(false);
@@ -75,6 +114,42 @@ export const useAgentSessionActivation = ({
     data.viewMode,
     disabled,
     onActivate,
+    rootFolder,
+    teamManaged,
+    viewMode,
+  ]);
+
+  // Attach to an already-running remote/peer PTY when another client launched this node.
+  useEffect(() => {
+    if (disabled || teamManaged || !isRemoteVps || viewMode === 'running') return;
+    if (data.viewMode !== 'running' && data.status !== 'running') return;
+    if (!data.sessionId) return;
+    const targetPty = pty ?? (typeof window !== 'undefined' ? window.canvasWorkspace?.pty : undefined);
+    let cancelled = false;
+    void isLivePtySession(targetPty, data.sessionId).then((liveCwd) => {
+      if (cancelled || !liveCwd) return;
+      onActivate({
+        agentType: normalizeAgentType(data.agentType),
+        cwd: data.cwd || liveCwd || rootFolder || '',
+        prompt: '',
+        resume: false,
+        mintSession: false,
+        attachOnly: true,
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    data.agentType,
+    data.cwd,
+    data.sessionId,
+    data.status,
+    data.viewMode,
+    disabled,
+    isRemoteVps,
+    onActivate,
+    pty,
     rootFolder,
     teamManaged,
     viewMode,
