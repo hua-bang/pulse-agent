@@ -407,16 +407,19 @@ export function createWebPtyClient(
         set?.delete(callback);
         if (set && set.size === 0) {
           dataListeners.delete(id);
-          const ws = sockets.get(id);
-          if (ws) {
-            sockets.delete(id);
-            try { ws.close(); } catch { /* ignore */ }
-          }
-          const ctrl = streamControllers.get(id);
-          if (ctrl) {
-            ctrl.abort();
-            streamControllers.delete(id);
-          }
+          queueMicrotask(() => {
+            if (dataListeners.has(id)) return;
+            const ws = sockets.get(id);
+            if (ws) {
+              sockets.delete(id);
+              try { ws.close(); } catch { /* ignore */ }
+            }
+            const ctrl = streamControllers.get(id);
+            if (ctrl) {
+              ctrl.abort();
+              streamControllers.delete(id);
+            }
+          });
         }
       };
     },
