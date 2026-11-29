@@ -90,16 +90,6 @@ export const AgentNodeBody = ({
   terminalMode = 'owner',
   forceTeamWarmup = false,
 }: AgentNodeBodyProps) => {
-  const controller = useAgentNodeController({
-    node,
-    getAllNodes,
-    rootFolder,
-    workspaceId,
-    onUpdate,
-    readOnly,
-    terminalMode,
-    forceTeamWarmup,
-  });
   const [leadSnapshot, setLeadSnapshot] = useState<AgentTeamSnapshot | null>(null);
   const [remoteVpsBound, setRemoteVpsBound] = useState(false);
   const [remoteVpsCwd, setRemoteVpsCwd] = useState<string | undefined>(undefined);
@@ -132,6 +122,18 @@ export const AgentNodeBody = ({
       cancelled = true;
     };
   }, [workspaceId]);
+
+  const controller = useAgentNodeController({
+    node,
+    getAllNodes,
+    rootFolder,
+    workspaceId,
+    onUpdate,
+    readOnly,
+    terminalMode,
+    forceTeamWarmup,
+    isRemoteVps: remoteVpsBound,
+  });
 
   const handlePickFolder = useCallback(async () => {
     if (readOnly || terminalMode === 'mirror') return;

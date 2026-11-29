@@ -33,6 +33,47 @@ export const resolveCodingAgentView = (data: AgentNodeData): CodingAgentView => 
   return 'setup';
 };
 
+export const resolveInitialCodingAgentView = (
+  data: AgentNodeData,
+  options: { isMirrorTerminal: boolean; shouldResumeOnMount: boolean; isTeamManagedAgent: boolean },
+): CodingAgentView => {
+  if (options.isMirrorTerminal || options.shouldResumeOnMount) return 'running';
+  if (options.isTeamManagedAgent && (data.viewMode === 'running' || data.status === 'running')) {
+    return 'restart';
+  }
+  const hasPriorSession =
+    !!(data.sessionId && data.sessionId.length > 0)
+    || !!(data.scrollback && data.scrollback.length > 0);
+  if (data.viewMode === 'running' && hasPriorSession) return 'restart';
+  return resolveCodingAgentView(data);
+};
+
+export const buildCodingAgentLaunchData = (
+  current: AgentNodeData,
+  params: {
+    agentType: string;
+    cwd: string;
+    prompt: string;
+    dangerousMode: boolean;
+    sessionId: string;
+    cliSessionId?: string;
+  },
+): AgentNodeData => ({
+  ...current,
+  agentType: params.agentType,
+  cwd: params.cwd,
+  inlinePrompt: params.prompt,
+  lastInitPrompt: params.prompt || current.lastInitPrompt || '',
+  draftPrompt: undefined,
+  dangerousMode: params.dangerousMode,
+  status: 'running',
+  sessionId: params.sessionId,
+  scrollback: '',
+  cliSessionId: params.cliSessionId,
+  codexSessionId: undefined,
+  codexSessionMarker: undefined,
+});
+
 export interface CodingAgentResumeBinding {
   canResume: boolean;
   sessionKey: string | undefined;

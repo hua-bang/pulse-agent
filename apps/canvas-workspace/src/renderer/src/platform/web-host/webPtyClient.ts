@@ -405,7 +405,19 @@ export function createWebPtyClient(
       set.add(callback);
       return () => {
         set?.delete(callback);
-        if (set && set.size === 0) dataListeners.delete(id);
+        if (set && set.size === 0) {
+          dataListeners.delete(id);
+          const ws = sockets.get(id);
+          if (ws) {
+            sockets.delete(id);
+            try { ws.close(); } catch { /* ignore */ }
+          }
+          const ctrl = streamControllers.get(id);
+          if (ctrl) {
+            ctrl.abort();
+            streamControllers.delete(id);
+          }
+        }
       };
     },
     onExit: (id, callback) => {

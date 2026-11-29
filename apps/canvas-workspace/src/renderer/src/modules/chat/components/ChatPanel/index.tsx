@@ -30,6 +30,7 @@ export const ChatPanel = (props: ChatPanelProps) => {
       thread={{
         ...viewProps.thread,
         messages: sharedRoom.displayMessages,
+        peerStreaming: sharedRoom.peerStreaming,
       }}
       composer={{
         ...viewProps.composer,

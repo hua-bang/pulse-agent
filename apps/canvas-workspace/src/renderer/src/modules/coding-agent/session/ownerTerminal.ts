@@ -37,6 +37,8 @@ export interface OwnerTerminalRequest {
   resume: boolean;
   rootFolder?: string;
   workspaceId?: string;
+  /** True when attaching to an already-running remote/peer PTY: never kill on unmount. */
+  attachOnly?: boolean;
 }
 
 export interface OwnerTerminalState {
@@ -302,8 +304,12 @@ export const mountOwnerTerminal = ({
       scheduleQuiescence();
     });
   };
+  let spawnResolved = false;
+  let sawDataBeforeSpawn = false;
+  let reusedSession = false;
+
   const startInitialCommand = () => {
-    if (prompted || spawnLifecycle.isCancelled()) return;
+    if (prompted || reusedSession || spawnLifecycle.isCancelled()) return;
     prompted = true;
     if (promptFallbackTimer) clearTimeout(promptFallbackTimer);
     promptFallbackTimer = null;
@@ -318,7 +324,11 @@ export const mountOwnerTerminal = ({
 
   removePromptData = api.onData(request.sessionId, (data) => {
     writeTerminalOutput(term, data, snapshotPersister);
-    startInitialCommand();
+    if (!spawnResolved) {
+      sawDataBeforeSpawn = true;
+      return;
+    }
+    if (!reusedSession) startInitialCommand();
   });
   removeExit = api.onExit(request.sessionId, (code) => {
     writeTerminalOutput(term, `\r\n\x1b[2m[Agent exited with code ${code}]\x1b[0m`, snapshotPersister, true);
@@ -356,7 +366,9 @@ export const mountOwnerTerminal = ({
       PULSE_CANVAS_TEAM_ROLE: state.get().agentTeamRole,
     },
   ).then((result) => {
-    if (spawnLifecycle.reclaimIfCancelled(result, (leaseId) => api.kill(request.sessionId, leaseId))) return;
+    if (spawnLifecycle.reclaimIfCancelled(result, (leaseId) => {
+      if (!request.attachOnly) api.kill(request.sessionId, leaseId);
+    })) return;
     if (!result.ok) {
       cleanupSpawnResources();
       sessionOwner.finishFinalization();
@@ -364,26 +376,43 @@ export const mountOwnerTerminal = ({
       state.update((current) => ({ ...current, status: 'error' }));
       return;
     }
+    spawnResolved = true;
+    reusedSession = Boolean(result.reused);
     killSession = () => {
-      try { api.kill(request.sessionId, result.leaseId); }
-      finally { sessionOwner.finishFinalization(); }
+      try {
+        if (!request.attachOnly) api.kill(request.sessionId, result.leaseId);
+      } finally {
+        sessionOwner.finishFinalization();
+      }
     };
-    promptFallbackTimer = setTimeout(startInitialCommand, 500);
+    if (reusedSession) {
+      prompted = true;
+      removePromptData?.();
+      removePromptData = null;
+      attachPermanentListener();
+      dismissLoading();
+    } else if (sawDataBeforeSpawn) {
+      startInitialCommand();
+    } else {
+      promptFallbackTimer = setTimeout(startInitialCommand, 500);
+    }
     term.onData((data) => api.write(request.sessionId, data));
     term.onResize(({ cols, rows }) => api.resize(request.sessionId, cols, rows));
-    state.update((current) => ({
-      ...current,
-      agentType: request.agentType,
-      cwd: spawnCwd ?? '',
-      status: 'running',
-      sessionId: request.sessionId,
-      // Output saved by earlier versions would read as current; drop it.
-      scrollback: undefined,
-      cliSessionId: request.agentType === 'claude-code' ? current.cliSessionId : undefined,
-      codexSessionId: request.agentType === 'codex' && request.resume
-        ? current.codexSessionId
-        : undefined,
-    }));
+    if (!request.attachOnly) {
+      state.update((current) => ({
+        ...current,
+        agentType: request.agentType,
+        cwd: spawnCwd ?? '',
+        status: 'running',
+        sessionId: request.sessionId,
+        // Output saved by earlier versions would read as current; drop it.
+        scrollback: undefined,
+        cliSessionId: request.agentType === 'claude-code' ? current.cliSessionId : undefined,
+        codexSessionId: request.agentType === 'codex' && request.resume
+          ? current.codexSessionId
+          : undefined,
+      }));
+    }
     saveTimer = setInterval(
       () => void snapshotPersister.flush().catch(() => undefined),
       SCROLLBACK_SAVE_INTERVAL,

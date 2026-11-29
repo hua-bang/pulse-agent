@@ -290,4 +290,119 @@ describe('createWebWorkspaceApi', () => {
     expect(exitCode).toBe(0);
     expect(chunks.join('')).toContain('$ ls');
   });
+
+  it('reads and writes UTF-8 remote files without Node Buffer and maps write conflicts', async () => {
+    const savedBodies: Array<{ base64?: string; expectedVersion?: string }> = [];
+    const sample = '# 一期最小范围与报价方案 V1.0\n| # | 问题 |\n|---|---|\n| 1 | 询价量 |\n';
+    const sampleBase64 = Buffer.from(sample, 'utf8').toString('base64');
+    let writeCount = 0;
+
+    globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/v1/files') && (init?.method ?? 'GET') === 'GET') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            uri: 'pulse-remote:///ws-1/notes/plan.md',
+            version: 'sha256:v1',
+            base64: sampleBase64,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.includes('/v1/files') && init?.method === 'PUT') {
+        writeCount += 1;
+        savedBodies.push(JSON.parse(String(init.body ?? '{}')) as { base64?: string; expectedVersion?: string });
+        if (writeCount === 2) {
+          return new Response(
+            JSON.stringify({ ok: false, code: 'file_write_conflict', message: 'External change' }),
+            { status: 409, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            uri: 'pulse-remote:///ws-1/notes/plan.md',
+            version: 'sha256:v2',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const api = createWebWorkspaceApi(createSession({ role: 'collaborator', workspaceId: 'ws-1' }));
+    const originalBuffer = globalThis.Buffer;
+    (globalThis as { Buffer?: typeof Buffer }).Buffer = undefined;
+    try {
+      const readRes = await api.file.read('pulse-remote:///ws-1/notes/plan.md');
+      expect(readRes).toEqual({ ok: true, content: sample, version: 'sha256:v1' });
+
+      const writeRes = await api.file.write('pulse-remote:///ws-1/notes/plan.md', sample, 'sha256:v1');
+      expect(writeRes).toEqual({ ok: true, version: 'sha256:v2' });
+      expect(savedBodies[0]).toEqual({ base64: sampleBase64, expectedVersion: 'sha256:v1' });
+
+      const conflictRes = await api.file.write('pulse-remote:///ws-1/notes/plan.md', sample, 'sha256:v1');
+      expect(conflictRes).toMatchObject({ ok: false, conflict: true, code: 'file_write_conflict' });
+    } finally {
+      globalThis.Buffer = originalBuffer;
+    }
+  });
+
+  it('lists all saved shared workspaces in the manifest and switches credentials when selecting another', async () => {
+    window.localStorage.setItem(
+      'pulse.webHost.workspaces.v1',
+      JSON.stringify([
+        {
+          workspaceId: 'ws-1',
+          workspaceName: 'wayzao',
+          endpoint: 'http://127.0.0.1:4770',
+          token: 'sh-1',
+          senderName: 'Jasper',
+        },
+        {
+          workspaceId: 'ws-2',
+          workspaceName: 'Design Review',
+          endpoint: 'https://vps2.example.test',
+          token: 'sh-2',
+          senderName: 'Jasper',
+        },
+      ]),
+    );
+    const reloadSpy = vi.fn();
+    const originalReload = window.location.reload;
+    Object.defineProperty(window.location, 'reload', { value: reloadSpy, configurable: true });
+    try {
+      const api = createWebWorkspaceApi(
+        createSession({
+          role: 'collaborator',
+          workspaceId: 'ws-1',
+          workspaceName: 'wayzao',
+          token: 'sh-1',
+        }),
+      );
+      const manifest = await api.store.load('__workspaces__');
+      expect(manifest.ok).toBe(true);
+      expect(manifest.data).toEqual({
+        workspaces: [
+          { id: 'ws-1', name: 'wayzao' },
+          { id: 'ws-2', name: 'Design Review' },
+        ],
+        folders: [],
+        activeId: 'ws-1',
+      });
+
+      await api.store.save('__workspaces__', { activeId: 'ws-2' } as never);
+      expect(reloadSpy).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(window.localStorage.getItem('pulse.webHost.auth.v1') ?? '{}')).toEqual({
+        endpoint: 'https://vps2.example.test',
+        token: 'sh-2',
+        senderName: 'Jasper',
+        workspaceName: 'Design Review',
+      });
+    } finally {
+      Object.defineProperty(window.location, 'reload', { value: originalReload, configurable: true });
+      window.localStorage.clear();
+    }
+  });
 });

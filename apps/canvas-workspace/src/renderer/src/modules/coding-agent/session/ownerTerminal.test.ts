@@ -111,4 +111,53 @@ describe('owner terminal lifecycle', () => {
     expect(terminalHarness.instances[0].output.join('\n')).toContain('first line\r\nsecond line');
     mount.dispose();
   });
+
+  it('skips re-sending the CLI launch command on reused PTY and does not kill attachOnly sessions on dispose', async () => {
+    vi.useFakeTimers();
+    let shellData: ((chunk: string) => void) | undefined;
+    let data: AgentNodeData = {
+      agentType: 'codex',
+      cwd: '/root/project/wayzao',
+      status: 'running',
+      sessionId: 'pty-shared-1',
+    };
+    const pty = {
+      spawn: vi.fn().mockResolvedValue({ ok: true, pid: 42, reused: true }),
+      write: vi.fn(),
+      resize: vi.fn(),
+      kill: vi.fn(),
+      getCwd: vi.fn().mockResolvedValue({ ok: true, cwd: '/root/project/wayzao' }),
+      publishSnapshot: vi.fn(),
+      checkCommand: vi.fn(),
+      onData: vi.fn((_id: string, cb: (chunk: string) => void) => { shellData = cb; return () => {}; }),
+      onExit: vi.fn(() => () => {}),
+    } as unknown as CanvasWorkspaceApi['pty'];
+
+    const mount = mountOwnerTerminal({
+      container: document.createElement('div'),
+      request: {
+        nodeId: 'node-1',
+        sessionId: 'pty-shared-1',
+        agentType: 'codex',
+        cwd: '/root/project/wayzao',
+        resume: false,
+        attachOnly: true,
+      },
+      state: {
+        get: () => data,
+        update: (mutate) => { data = mutate(data); return data; },
+      },
+      adapters: { pty },
+      events: { onLoadingChange: vi.fn(), onExit: vi.fn(), onKeyEvent: () => true },
+    });
+
+    await vi.waitFor(() => expect(pty.spawn).toHaveBeenCalledTimes(1));
+    shellData?.('Codex TUI running...');
+    await vi.advanceTimersByTimeAsync(700);
+    expect(pty.write).not.toHaveBeenCalled();
+
+    mount.dispose();
+    await Promise.resolve();
+    expect(pty.kill).not.toHaveBeenCalled();
+  });
 });

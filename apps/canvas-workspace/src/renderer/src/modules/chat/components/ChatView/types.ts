@@ -39,6 +39,8 @@ export interface ChatViewThread {
   messages: AgentChatMessage[];
   agentScope?: AgentScope;
   loading: boolean;
+  /** True when a shared-room peer turn or queued turn is active while this client is not locally loading. */
+  peerStreaming?: boolean;
   sessionLoading?: boolean;
   workspaceId: string;
   rootFolder?: string;

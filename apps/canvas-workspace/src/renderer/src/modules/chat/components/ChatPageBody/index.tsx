@@ -40,6 +40,7 @@ export const ChatPageBody = (props: ChatPageBodyProps) => {
           thread={{
             ...viewProps.thread,
             messages: sharedRoom.displayMessages,
+            peerStreaming: sharedRoom.peerStreaming,
           }}
           composer={{
             ...viewProps.composer,

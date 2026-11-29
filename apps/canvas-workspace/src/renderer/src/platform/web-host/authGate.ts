@@ -1,9 +1,11 @@
 import type { RemoteVpsShareRole } from '../../../../shared/api/remote-vps';
 import {
   WEB_HOST_STORAGE_KEY,
+  WEB_HOST_WORKSPACES_KEY,
   getOrCreateWebClientId,
   normalizeEndpoint,
   type WebHostAuthSession,
+  type WebHostSavedWorkspace,
   type WebHostStoredCredentials,
 } from './types';
 
@@ -113,6 +115,7 @@ function readCredentialsFromUrl(): WebHostStoredCredentials | null {
 
     let token = (url.searchParams.get('token') ?? hashParams.get('token') ?? '').trim();
     let endpoint = (url.searchParams.get('endpoint') ?? hashParams.get('endpoint') ?? '').trim();
+    let workspaceName = '';
 
     if (inviteParam) {
       const decoded = inviteParam.includes('pulse-share://v1/')
@@ -121,11 +124,15 @@ function readCredentialsFromUrl(): WebHostStoredCredentials | null {
             const payload = decodeBase64UrlJson(inviteParam);
             const t = typeof payload?.token === 'string' ? payload.token.trim() : '';
             const ep = typeof payload?.endpoint === 'string' ? payload.endpoint.trim() : '';
-            return t ? { token: t, ...(ep ? { endpoint: ep } : {}) } : null;
+            const name = typeof payload?.name === 'string' ? payload.name.trim() : '';
+            return t
+              ? { token: t, ...(ep ? { endpoint: ep } : {}), ...(name ? { workspaceName: name } : {}) }
+              : null;
           })();
       if (decoded?.token) {
         token = decoded.token;
         if (decoded.endpoint) endpoint = decoded.endpoint;
+        if (decoded.workspaceName) workspaceName = decoded.workspaceName;
       }
     }
 
@@ -139,7 +146,12 @@ function readCredentialsFromUrl(): WebHostStoredCredentials | null {
     const nextHash = hashParams.toString();
     url.hash = nextHash ? `#${nextHash}` : '';
     window.history.replaceState(null, '', url.toString());
-    return { endpoint, token, ...(senderName ? { senderName } : {}) };
+    return {
+      endpoint,
+      token,
+      ...(senderName ? { senderName } : {}),
+      ...(workspaceName ? { workspaceName } : {}),
+    };
   } catch {
     return null;
   }
@@ -174,7 +186,92 @@ export function saveWebHostCredentials(creds: WebHostStoredCredentials): void {
   }
 }
 
-async function verifyWebHostCredentials(
+export function clearWebHostCredentials(): void {
+  try {
+    window.localStorage.removeItem(WEB_HOST_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export function readSavedWebWorkspaces(): WebHostSavedWorkspace[] {
+  try {
+    const raw = window.localStorage.getItem(WEB_HOST_WORKSPACES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const list: WebHostSavedWorkspace[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const entry = item as Partial<WebHostSavedWorkspace>;
+      const workspaceId = typeof entry.workspaceId === 'string' ? entry.workspaceId.trim() : '';
+      const token = typeof entry.token === 'string' ? entry.token.trim() : '';
+      const endpoint = typeof entry.endpoint === 'string' ? entry.endpoint.trim() : '';
+      if (!workspaceId || !token || !endpoint) continue;
+      list.push({
+        workspaceId,
+        endpoint: normalizeEndpoint(endpoint),
+        token,
+        ...(typeof entry.workspaceName === 'string' && entry.workspaceName.trim()
+          ? { workspaceName: entry.workspaceName.trim() }
+          : {}),
+        ...(typeof entry.shareLabel === 'string' && entry.shareLabel.trim()
+          ? { shareLabel: entry.shareLabel.trim() }
+          : {}),
+        ...(typeof entry.senderName === 'string' && entry.senderName.trim()
+          ? { senderName: entry.senderName.trim() }
+          : {}),
+      });
+    }
+    return list;
+  } catch {
+    return [];
+  }
+}
+
+function writeSavedWebWorkspaces(list: WebHostSavedWorkspace[]): void {
+  try {
+    window.localStorage.setItem(WEB_HOST_WORKSPACES_KEY, JSON.stringify(list));
+  } catch {
+    // Ignore storage quota / private mode errors.
+  }
+}
+
+export function upsertSavedWebWorkspace(entry: WebHostSavedWorkspace): WebHostSavedWorkspace[] {
+  const workspaceId = entry.workspaceId.trim();
+  const token = entry.token.trim();
+  const endpoint = normalizeEndpoint(entry.endpoint);
+  if (!workspaceId || !token) return readSavedWebWorkspaces();
+  const existing = readSavedWebWorkspaces();
+  const prev = existing.find((item) => item.workspaceId === workspaceId);
+  const merged: WebHostSavedWorkspace = {
+    workspaceId,
+    endpoint,
+    token,
+    ...(entry.workspaceName || prev?.workspaceName
+      ? { workspaceName: entry.workspaceName || prev?.workspaceName }
+      : {}),
+    ...(entry.shareLabel || prev?.shareLabel
+      ? { shareLabel: entry.shareLabel || prev?.shareLabel }
+      : {}),
+    ...(entry.senderName || prev?.senderName
+      ? { senderName: entry.senderName || prev?.senderName }
+      : {}),
+  };
+  const next = existing.some((item) => item.workspaceId === workspaceId)
+    ? existing.map((item) => (item.workspaceId === workspaceId ? merged : item))
+    : [...existing, merged];
+  writeSavedWebWorkspaces(next);
+  return next;
+}
+
+export function removeSavedWebWorkspace(workspaceId: string): WebHostSavedWorkspace[] {
+  const next = readSavedWebWorkspaces().filter((item) => item.workspaceId !== workspaceId);
+  writeSavedWebWorkspaces(next);
+  return next;
+}
+
+export async function verifyWebHostCredentials(
   creds: WebHostStoredCredentials,
 ): Promise<{ ok: true; session: WebHostAuthSession } | { ok: false; error: string }> {
   const endpoint = normalizeEndpoint(creds.endpoint);
@@ -333,6 +430,18 @@ function mountAuthGate(
   });
 }
 
+function rememberSessionWorkspace(session: WebHostAuthSession): void {
+  if (!session.workspaceId) return;
+  upsertSavedWebWorkspace({
+    workspaceId: session.workspaceId,
+    ...(session.workspaceName ? { workspaceName: session.workspaceName } : {}),
+    ...(session.shareLabel ? { shareLabel: session.shareLabel } : {}),
+    endpoint: session.endpoint,
+    token: session.token,
+    senderName: session.senderName,
+  });
+}
+
 export async function resolveWebHostSession(root: HTMLElement): Promise<WebHostAuthSession> {
   const fromUrl = readCredentialsFromUrl();
   const candidate = fromUrl ?? readStoredCredentials();
@@ -340,9 +449,14 @@ export async function resolveWebHostSession(root: HTMLElement): Promise<WebHostA
     const verified = await verifyWebHostCredentials(candidate);
     if (verified.ok) {
       if (fromUrl) saveWebHostCredentials(candidate);
+      rememberSessionWorkspace(verified.session);
       return verified.session;
     }
-    return mountAuthGate(root, candidate, verified.error);
+    const session = await mountAuthGate(root, candidate, verified.error);
+    rememberSessionWorkspace(session);
+    return session;
   }
-  return mountAuthGate(root, {});
+  const session = await mountAuthGate(root, {});
+  rememberSessionWorkspace(session);
+  return session;
 }

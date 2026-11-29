@@ -446,14 +446,39 @@ export class PtyHub {
     if (!cleaned || /[\s;&|<>`$()]/.test(cleaned)) {
       return Promise.resolve({ ok: true, available: false });
     }
-    const finder = platform() === 'win32' ? 'where' : 'which';
-    return new Promise((resolve) => {
-      execFile(finder, [cleaned], { timeout: 3_000 }, (err, stdout) => {
-        const found = stdout?.trim().split('\n')[0]?.trim();
-        if (err || !found) resolve({ ok: true, available: false });
-        else resolve({ ok: true, available: true, path: found });
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    const vpsBinDir = `${homedir()}/.pulse-vps-daemon/bin`;
+    if (existsSync(vpsBinDir)) {
+      env.PATH = env.PATH ? `${vpsBinDir}:${env.PATH}` : vpsBinDir;
+    }
+    if (platform() === 'win32') {
+      return new Promise((resolve) => {
+        execFile('where', [cleaned], { timeout: 3_000, env }, (err, stdout) => {
+          const found = stdout?.trim().split(/\r?\n/)[0]?.trim();
+          if (err || !found) resolve({ ok: true, available: false });
+          else resolve({ ok: true, available: true, path: found });
+        });
       });
-    });
+    }
+    const shell = pickShell();
+    const runProbe = (file: string, args: string[]): Promise<string | undefined> =>
+      new Promise((resolve) => {
+        execFile(file, args, { timeout: 3_000, env }, (err, stdout) => {
+          const lines = (stdout ?? '')
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter(Boolean);
+          const found = lines[lines.length - 1];
+          resolve(err || !found ? undefined : found);
+        });
+      });
+    return (async () => {
+      const fromLoginShell = await runProbe(shell, ['-lc', 'command -v "$1" 2>/dev/null', '--', cleaned]);
+      if (fromLoginShell) return { ok: true as const, available: true, path: fromLoginShell };
+      const fromWhich = await runProbe('which', [cleaned]);
+      if (fromWhich) return { ok: true as const, available: true, path: fromWhich };
+      return { ok: true as const, available: false };
+    })();
   }
 
   closeAll(): void {
