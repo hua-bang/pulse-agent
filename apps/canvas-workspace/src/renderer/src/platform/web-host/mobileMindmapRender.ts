@@ -1,5 +1,21 @@
 import type { CanvasNode, MindmapNodeData, MindmapTopic } from '../../../../shared/canvas';
-import { layoutMindmap } from '../../modules/canvas/mindmap/layout';
+
+const BRANCH_COLORS = ['#D9A13B', '#9AA0A6', '#E07B4A', '#3B8FD6', '#4CAF50', '#9B6BCC'];
+
+interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  depth: number;
+  text: string;
+  color: string;
+}
+
+interface Branch {
+  path: string;
+  color: string;
+}
 
 function escapeXml(value: string): string {
   return value
@@ -35,9 +51,71 @@ function pruneForThumb(topic: MindmapTopic, depth = 0): MindmapTopic {
   };
 }
 
+/** Lightweight horizontal tree layout (self-contained so platform/ never imports modules/). */
+function layoutTree(
+  root: MindmapTopic,
+  opts: { hGap: number; vGap: number; topicWidth: number; topicHeight: number },
+): { topics: Box[]; branches: Branch[]; width: number; height: number } {
+  const { hGap, vGap, topicWidth, topicHeight } = opts;
+  const heights = new Map<MindmapTopic, number>();
+
+  const measure = (t: MindmapTopic): number => {
+    const kids = t.collapsed ? [] : (t.children ?? []);
+    if (kids.length === 0) {
+      heights.set(t, topicHeight);
+      return topicHeight;
+    }
+    let sum = 0;
+    for (let i = 0; i < kids.length; i++) {
+      if (i > 0) sum += vGap;
+      sum += measure(kids[i]);
+    }
+    const h = Math.max(topicHeight, sum);
+    heights.set(t, h);
+    return h;
+  };
+
+  const totalHeight = measure(root);
+  const topics: Box[] = [];
+  const branches: Branch[] = [];
+  let maxRight = topicWidth;
+
+  const place = (t: MindmapTopic, depth: number, top: number, branchColor: string): { x: number; cy: number } => {
+    const slotH = heights.get(t) ?? topicHeight;
+    const x = depth * (topicWidth + hGap);
+    const y = top + (slotH - topicHeight) / 2;
+    const cy = y + topicHeight / 2;
+    const color = t.color || branchColor;
+    topics.push({ x, y, width: topicWidth, height: topicHeight, depth, text: t.text, color });
+    if (x + topicWidth > maxRight) maxRight = x + topicWidth;
+
+    const kids = t.collapsed ? [] : (t.children ?? []);
+    let cursor = top;
+    for (let i = 0; i < kids.length; i++) {
+      const child = kids[i];
+      const childColor = depth === 0 ? (child.color || BRANCH_COLORS[i % BRANCH_COLORS.length]) : color;
+      const childPos = place(child, depth + 1, cursor, childColor);
+      const sx = x + topicWidth;
+      const mx = sx + hGap * 0.5;
+      branches.push({
+        path: `M ${sx} ${cy} C ${mx} ${cy}, ${mx} ${childPos.cy}, ${childPos.x} ${childPos.cy}`,
+        color: childColor,
+      });
+      cursor += (heights.get(child) ?? topicHeight) + vGap;
+    }
+    return { x, cy };
+  };
+
+  place(root, 0, 0, BRANCH_COLORS[0]);
+  return { topics, branches, width: maxRight, height: totalHeight };
+}
+
 function buildMindmapSvg(root: MindmapTopic, compact: boolean): { svg: string; width: number; height: number } {
   const tree = compact ? pruneForThumb(root) : root;
-  const layout = layoutMindmap(tree, compact ? { hGap: 36, vGap: 10, topicWidth: 116, topicHeight: 28 } : { hGap: 52, vGap: 14, topicWidth: 156, topicHeight: 34 });
+  const layout = layoutTree(
+    tree,
+    compact ? { hGap: 36, vGap: 10, topicWidth: 116, topicHeight: 28 } : { hGap: 52, vGap: 14, topicWidth: 156, topicHeight: 34 },
+  );
   const pad = compact ? 12 : 20;
   const width = Math.max(120, Math.ceil(layout.width + pad * 2));
   const height = Math.max(64, Math.ceil(layout.height + pad * 2));
