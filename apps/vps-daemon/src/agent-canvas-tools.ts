@@ -26,6 +26,7 @@ interface CanvasEdgeRecord {
 }
 
 export type CanvasAgentToolName =
+  | 'canvas_list_workspaces'
   | 'canvas_get_overview'
   | 'canvas_read_node'
   | 'canvas_create_node'
@@ -36,6 +37,7 @@ export type CanvasAgentToolName =
   | 'canvas_arrange_nodes';
 
 export const CANVAS_AGENT_TOOL_NAMES = new Set<string>([
+  'canvas_list_workspaces',
   'canvas_get_overview',
   'canvas_read_node',
   'canvas_create_node',
@@ -45,6 +47,25 @@ export const CANVAS_AGENT_TOOL_NAMES = new Set<string>([
   'canvas_delete_edge',
   'canvas_arrange_nodes',
 ]);
+
+const GLOBAL_CHAT_SCOPE_ID = '__global_chat__';
+
+async function readWorkspaceManifest(
+  storage: PulseStorage,
+): Promise<Array<{ id: string; name: string }>> {
+  try {
+    const store = createCanvasCompatibilityStore(storage.canvas);
+    const raw = (await store.readCanvas('__workspaces__')) as unknown as {
+      workspaces?: Array<{ id?: unknown; name?: unknown }>;
+    } | null;
+    if (!Array.isArray(raw?.workspaces)) return [];
+    return raw.workspaces
+      .filter((w): w is { id: string; name?: string } => typeof w?.id === 'string' && w.id.length > 0)
+      .map((w) => ({ id: w.id, name: typeof w.name === 'string' && w.name.trim() ? w.name.trim() : w.id }));
+  } catch {
+    return [];
+  }
+}
 
 function edgeConnectsNode(edge: CanvasEdgeRecord, nodeId: string): boolean {
   if (edge.fromNode === nodeId || edge.toNode === nodeId) return true;
@@ -125,6 +146,20 @@ export async function summarizeCanvasForPrompt(
 ): Promise<string> {
   try {
     const store = createCanvasCompatibilityStore(storage.canvas);
+    if (workspaceId === GLOBAL_CHAT_SCOPE_ID) {
+      const workspaces = await readWorkspaceManifest(storage);
+      if (workspaces.length === 0) {
+        return 'Global Agent scope (all workspaces on this VPS). No workspaces exist yet.';
+      }
+      const lines = await Promise.all(
+        workspaces.slice(0, 15).map(async (ws) => {
+          const canvas = await store.readCanvas(ws.id).catch(() => null);
+          const count = Array.isArray(canvas?.nodes) ? canvas.nodes.length : 0;
+          return `- [${ws.id}] ${ws.name} (${count} nodes)`;
+        }),
+      );
+      return `Global Agent scope across ${workspaces.length} workspaces on this VPS (pass workspaceId to canvas_* tools to inspect or edit a workspace):\n${lines.join('\n')}`;
+    }
     const canvas = await store.readCanvas(workspaceId);
     if (!canvas) return 'Canvas workspace is currently empty.';
     const nodes = (Array.isArray(canvas.nodes) ? canvas.nodes : []) as CanvasNodeRecord[];
@@ -149,7 +184,25 @@ export async function executeCanvasAgentTool(
   onMutation?: () => void,
 ): Promise<unknown> {
   const store = createCanvasCompatibilityStore(storage.canvas);
-  const existing = (await store.readCanvas(workspaceId)) ?? {
+  if (tool === 'canvas_list_workspaces') {
+    if (workspaceId !== GLOBAL_CHAT_SCOPE_ID) {
+      return { ok: true, workspaces: [{ id: workspaceId, name: workspaceId }] };
+    }
+    const workspaces = await readWorkspaceManifest(storage);
+    return { ok: true, workspaces };
+  }
+  const requestedWs =
+    workspaceId === GLOBAL_CHAT_SCOPE_ID && typeof input.workspaceId === 'string' && input.workspaceId.trim()
+      ? input.workspaceId.trim()
+      : workspaceId;
+  if (requestedWs === GLOBAL_CHAT_SCOPE_ID) {
+    return {
+      ok: false,
+      error: 'In global scope, pass workspaceId (call canvas_list_workspaces first to see available workspace IDs).',
+    };
+  }
+  const targetWorkspaceId = requestedWs;
+  const existing = (await store.readCanvas(targetWorkspaceId)) ?? {
     version: 1,
     nodes: [],
     edges: [],
@@ -234,7 +287,7 @@ export async function executeCanvasAgentTool(
         }
       }
 
-      await store.writeCanvas(workspaceId, { ...existing, nodes, edges } as LegacyCanvas, { allowEmpty: true });
+      await store.writeCanvas(targetWorkspaceId, { ...existing, nodes, edges } as LegacyCanvas, { allowEmpty: true });
       onMutation?.();
       return { ok: true, node, ...(createdEdge ? { edge: createdEdge } : {}) };
     }
@@ -258,7 +311,7 @@ export async function executeCanvasAgentTool(
       if (typeof input.width === 'number') next.width = input.width;
       if (typeof input.height === 'number') next.height = input.height;
       nodes[idx] = next;
-      await store.writeCanvas(workspaceId, { ...existing, nodes, edges } as LegacyCanvas, { allowEmpty: true });
+      await store.writeCanvas(targetWorkspaceId, { ...existing, nodes, edges } as LegacyCanvas, { allowEmpty: true });
       onMutation?.();
       return { ok: true, node: next };
     }
@@ -271,7 +324,7 @@ export async function executeCanvasAgentTool(
         return { ok: false, error: `Node not found: ${nodeId}` };
       }
       const nextEdges = edges.filter((e) => !edgeConnectsNode(e, nodeId));
-      await store.writeCanvas(workspaceId, { ...existing, nodes: nextNodes, edges: nextEdges } as LegacyCanvas, {
+      await store.writeCanvas(targetWorkspaceId, { ...existing, nodes: nextNodes, edges: nextEdges } as LegacyCanvas, {
         allowEmpty: true,
       });
       onMutation?.();
@@ -294,7 +347,7 @@ export async function executeCanvasAgentTool(
         ...(typeof input.label === 'string' && input.label.trim() ? { label: input.label.trim() } : {}),
       };
       edges.push(edge);
-      await store.writeCanvas(workspaceId, { ...existing, nodes, edges } as LegacyCanvas, { allowEmpty: true });
+      await store.writeCanvas(targetWorkspaceId, { ...existing, nodes, edges } as LegacyCanvas, { allowEmpty: true });
       onMutation?.();
       return { ok: true, edge };
     }
@@ -306,7 +359,7 @@ export async function executeCanvasAgentTool(
       if (nextEdges.length === edges.length) {
         return { ok: false, error: `Edge not found: ${edgeId}` };
       }
-      await store.writeCanvas(workspaceId, { ...existing, nodes, edges: nextEdges } as LegacyCanvas, { allowEmpty: true });
+      await store.writeCanvas(targetWorkspaceId, { ...existing, nodes, edges: nextEdges } as LegacyCanvas, { allowEmpty: true });
       onMutation?.();
       return { ok: true, deletedEdgeId: edgeId };
     }
@@ -340,7 +393,7 @@ export async function executeCanvasAgentTool(
         n.x = Math.round(x);
         n.y = Math.round(y);
       });
-      await store.writeCanvas(workspaceId, { ...existing, nodes, edges } as LegacyCanvas, { allowEmpty: true });
+      await store.writeCanvas(targetWorkspaceId, { ...existing, nodes, edges } as LegacyCanvas, { allowEmpty: true });
       onMutation?.();
       return { ok: true, arranged: targets.length, layout };
     }

@@ -41,14 +41,14 @@ export function scopeIdFromRef(scopeRef: AgentScopeRef, fallbackWorkspaceId?: st
       const inner = scopeRef.scope;
       if (inner.kind === 'workspace' && inner.workspaceId) return inner.workspaceId;
       if (inner.kind === 'scheduled' && inner.taskId) return `scheduled:${inner.taskId}`;
-      if (inner.kind === 'global') return fallbackWorkspaceId || 'global';
+      if (inner.kind === 'global') return '__global_chat__';
     }
     const legacyWs = (scopeRef as { workspaceId?: unknown }).workspaceId;
     if (typeof legacyWs === 'string' && legacyWs) {
       return legacyWs;
     }
   }
-  return fallbackWorkspaceId || 'global';
+  return fallbackWorkspaceId || '__global_chat__';
 }
 
 function hasPathTraversal(rel: string): boolean {

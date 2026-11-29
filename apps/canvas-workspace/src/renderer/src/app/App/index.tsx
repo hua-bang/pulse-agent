@@ -235,7 +235,6 @@ const AppContent = () => {
   }, [setLocation]);
 
   useScheduledRunChatOpener({ activeView, chatRoute: ROUTE_CHAT, onOpenSessionInScope: openSessionInOwningScope });
-  useH5WorkspaceEvents({ create: workspaceActions.create, select: workspaceActions.select, openJoinShared });
 
   useEffect(() => {
     ensureWorkspaceNodesLoaded(activeId);
@@ -265,6 +264,11 @@ const AppContent = () => {
     requestNodeFocus(workspaceId, nodeId);
     setLocation(ROUTE_CANVAS);
   }, [activeId, selectWorkspace, requestNodeFocus, setLocation]);
+
+  useH5WorkspaceEvents({
+    create: workspaceActions.create, select: workspaceActions.select, openJoinShared,
+    openGlobalChat: enterChatView, exitGlobalChat: exitChatView, focusNode: focusNodeOnCanvas,
+  });
 
   const openNodePage = useCallback((workspaceId: string, nodeId: string) => {
     setSelectedNode({ workspaceId, nodeId });

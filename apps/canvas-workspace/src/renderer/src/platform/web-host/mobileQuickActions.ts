@@ -269,3 +269,106 @@ export function openConnectionMenuSheet(opts: {
     window.location.reload();
   });
 }
+
+/** Populate the shared contentEditable ChatInput (or textarea fallback) and focus it. */
+export function prefillChatComposer(text: string): void {
+  const apply = () => {
+    const editable =
+      document.querySelector<HTMLElement>('.chat-page [contenteditable="true"][role="textbox"]') ??
+      document.querySelector<HTMLElement>('.right-dock [contenteditable="true"][role="textbox"]') ??
+      document.querySelector<HTMLElement>('.chat-page [contenteditable="true"]') ??
+      document.querySelector<HTMLElement>('.right-dock [contenteditable="true"]');
+    if (editable) {
+      if (!(editable.textContent ?? '').trim()) {
+        editable.textContent = text;
+        editable.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+      }
+      editable.focus();
+      const sel = window.getSelection();
+      if (sel) {
+        const range = document.createRange();
+        range.selectNodeContents(editable);
+        range.collapse(false);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+      return true;
+    }
+    const textarea = document.querySelector<HTMLTextAreaElement>('.right-dock textarea');
+    if (textarea) {
+      if (!textarea.value.trim()) {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+        setter?.call(textarea, text);
+        textarea.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      textarea.focus();
+      return true;
+    }
+    return false;
+  };
+  if (apply()) return;
+  window.setTimeout(() => {
+    if (!apply()) window.setTimeout(apply, 180);
+  }, 80);
+}
+
+/** Delete a node and its incident edges from a workspace. */
+export async function deleteMobileNode(
+  api: CanvasWorkspaceApi,
+  workspaceId: string,
+  nodeId: string,
+): Promise<boolean> {
+  const loaded = await api.store.load(workspaceId);
+  const existing = loaded.data;
+  if (!existing) return false;
+  const nodes = (existing.nodes ?? []).filter((n) => n.id !== nodeId);
+  const edges = (existing.edges ?? []).filter((e) => {
+    const rec = e as unknown as {
+      fromNode?: string;
+      toNode?: string;
+      source?: { nodeId?: string };
+      target?: { nodeId?: string };
+    };
+    return (
+      rec.fromNode !== nodeId &&
+      rec.toNode !== nodeId &&
+      rec.source?.nodeId !== nodeId &&
+      rec.target?.nodeId !== nodeId
+    );
+  });
+  const saved = await api.store.save(workspaceId, { ...existing, nodes, edges });
+  return Boolean(saved.ok);
+}
+
+/** Persist title/body edits for a node, writing backing markdown files when applicable. */
+export async function saveMobileNodeEdit(
+  api: CanvasWorkspaceApi,
+  workspaceId: string,
+  nodeId: string,
+  titleVal: string,
+  bodyVal: string | undefined,
+): Promise<{ ok: boolean; error?: string }> {
+  const loaded = await api.store.load(workspaceId);
+  const existing = loaded.data;
+  if (!existing) return { ok: false, error: '无法加载工作区' };
+  const targetNode = (existing.nodes ?? []).find((n) => n.id === nodeId);
+  const filePath =
+    targetNode?.type === 'file' ? ((targetNode.data as { filePath?: string } | undefined)?.filePath ?? '') : '';
+  if (filePath && bodyVal !== undefined) {
+    const written = await api.file.write(filePath, bodyVal);
+    if (!written.ok) return { ok: false, error: written.error || '写入笔记文件失败' };
+  }
+  const nodes = (existing.nodes ?? []).map((n) => {
+    if (n.id !== nodeId) return n;
+    const prevData = (n.data ?? {}) as Record<string, unknown>;
+    const nextData =
+      bodyVal === undefined
+        ? prevData
+        : n.type === 'iframe'
+          ? { ...prevData, url: bodyVal.trim() }
+          : { ...prevData, content: bodyVal, saved: true, modified: false };
+    return { ...n, title: titleVal || n.title, data: nextData } as CanvasNode;
+  });
+  const saved = await api.store.save(workspaceId, { ...existing, nodes });
+  return saved.ok ? { ok: true } : { ok: false, error: saved.error || '保存失败' };
+}

@@ -1,5 +1,6 @@
 import type { CanvasNode } from '../../../../shared/canvas';
 import { toFileUrl } from '../../utils/fileUrl';
+import { renderMindmapReaderHtml, renderMindmapThumbnailHtml } from './mobileMindmapRender';
 
 export function escapeHtml(text: string): string {
   return text
@@ -115,19 +116,15 @@ export function findParentFrame(node: CanvasNode, frames: CanvasNode[]): CanvasN
 export function renderCardHtml(node: CanvasNode, frames: CanvasNode[]): string {
   const parentFrame = findParentFrame(node, frames);
   const imgSrc = extractNodeImagePath(node);
-  const mindmapTopics = extractMindmapTopics(node);
+  const mindmapThumb = node.type === 'mindmap' ? renderMindmapThumbnailHtml(node) : '';
   const data = nodeData(node);
   const urlStr = typeof data.url === 'string' ? data.url.trim() : '';
 
   let bodyHtml = '';
   if (imgSrc) {
     bodyHtml = `<img class="pulse-h5-card-img" src="${escapeHtml(imgSrc)}" alt="${escapeHtml(node.title || '图片')}" loading="lazy" />`;
-  } else if (mindmapTopics.length > 1) {
-    const pills = mindmapTopics
-      .slice(1, 5)
-      .map((topic) => `<span class="pulse-h5-topic-pill">${escapeHtml(topic)}</span>`)
-      .join('');
-    bodyHtml = `<div class="pulse-h5-topic-list">${pills}</div>`;
+  } else if (mindmapThumb) {
+    bodyHtml = mindmapThumb;
   } else if (urlStr) {
     bodyHtml = `<div class="pulse-h5-card-url">${escapeHtml(extractHostname(urlStr))}</div>`;
   } else {
@@ -148,14 +145,21 @@ export function renderCardHtml(node: CanvasNode, frames: CanvasNode[]): string {
   `;
 }
 
-export function renderReaderHtml(node: CanvasNode, workspaceId: string, terminalOutput?: string): string {
+export function renderReaderHtml(
+  node: CanvasNode,
+  workspaceId: string,
+  terminalOutput?: string,
+  mindmapZoom = 1,
+): string {
   const imgSrc = extractNodeImagePath(node);
   const data = nodeData(node);
   const urlStr = typeof data.url === 'string' ? data.url.trim() : '';
   const body = extractNodeText(node);
 
   let contentHtml = '';
-  if (node.type === 'terminal') {
+  if (node.type === 'mindmap') {
+    contentHtml = renderMindmapReaderHtml(node, mindmapZoom);
+  } else if (node.type === 'terminal') {
     const outputText = terminalOutput?.trim()
       ? escapeHtml(terminalOutput)
       : '暂无终端输出（终端可能尚未启动）';
@@ -220,4 +224,35 @@ export function renderReaderEditorHtml(node: CanvasNode): string {
       </div>
     </form>
   `;
+}
+
+export type CardFilter = { kind: 'all' } | { kind: 'type'; type: string } | { kind: 'frame'; frameId: string };
+
+/** Build filter chip HTML for node types and canvas Frames. */
+export function renderFilterChipsHtml(
+  contentNodes: CanvasNode[],
+  frames: CanvasNode[],
+  activeFilter: CardFilter,
+): string {
+  const typeCounts = new Map<string, number>();
+  for (const node of contentNodes) {
+    typeCounts.set(node.type, (typeCounts.get(node.type) ?? 0) + 1);
+  }
+  const chips: string[] = [
+    `<button type="button" class="pulse-h5-chip ${activeFilter.kind === 'all' ? 'is-active' : ''}" data-filter-kind="all">全部 <span class="pulse-h5-chip-count">${contentNodes.length}</span></button>`,
+  ];
+  for (const [type, count] of typeCounts.entries()) {
+    const active = activeFilter.kind === 'type' && activeFilter.type === type;
+    chips.push(
+      `<button type="button" class="pulse-h5-chip ${active ? 'is-active' : ''}" data-filter-kind="type" data-filter-value="${escapeHtml(type)}">${escapeHtml(nodeTypeLabel(type))} <span class="pulse-h5-chip-count">${count}</span></button>`,
+    );
+  }
+  for (const frame of frames) {
+    const label = (frame.title || '分组').trim();
+    const active = activeFilter.kind === 'frame' && activeFilter.frameId === frame.id;
+    chips.push(
+      `<button type="button" class="pulse-h5-chip pulse-h5-chip--frame ${active ? 'is-active' : ''}" data-filter-kind="frame" data-filter-value="${escapeHtml(frame.id)}"># ${escapeHtml(label)}</button>`,
+    );
+  }
+  return chips.join('');
 }

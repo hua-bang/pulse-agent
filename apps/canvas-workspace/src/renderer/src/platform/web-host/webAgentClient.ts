@@ -28,8 +28,9 @@ type ClarifyRequestCb = Parameters<AgentApi['onClarifyRequest']>[1];
 type ChatCompleteCb = Parameters<AgentApi['onChatComplete']>[1];
 
 function workspaceIdFromScope(scope: AgentScope, fallback?: string): string {
-  if (scope && typeof scope === 'object' && scope.kind === 'workspace' && scope.workspaceId) {
-    return scope.workspaceId;
+  if (scope && typeof scope === 'object') {
+    if (scope.kind === 'workspace' && scope.workspaceId) return scope.workspaceId;
+    if (scope.kind === 'global') return '__global_chat__';
   }
   return fallback || '';
 }
@@ -184,7 +185,7 @@ export function createWebAgentRuntime(
     },
     getScopeRunningSessions: async (scopeRef) => {
       const workspaceId = session.workspaceId || scopeIdFromRef(scopeRef, getActiveWorkspaceId());
-      if (!workspaceId || workspaceId === 'global') {
+      if (!workspaceId) {
         return { ok: true, conversationSessionIds: [] };
       }
       try {
@@ -196,7 +197,7 @@ export function createWebAgentRuntime(
     },
     getScopeRunStatus: async (scopeRef, sessionId) => {
       const workspaceId = session.workspaceId || scopeIdFromRef(scopeRef, getActiveWorkspaceId());
-      if (!workspaceId || workspaceId === 'global' || !sessionId) {
+      if (!workspaceId || !sessionId) {
         return { ok: true, active: false };
       }
       try {
