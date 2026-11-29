@@ -85,17 +85,27 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
       }),
       execute: runBuiltin('grep'),
     },
+    canvas_list_workspaces: {
+      name: 'canvas_list_workspaces',
+      description:
+        'List all Pulse Canvas workspaces available on this VPS (id and name). Use in global scope before calling other canvas_* tools with workspaceId.',
+      inputSchema: z.object({}),
+      execute: runCanvas('canvas_list_workspaces'),
+    },
     canvas_get_overview: {
       name: 'canvas_get_overview',
       description:
-        'List all nodes (id, type, title, position, preview) and edges on the current Pulse Canvas workspace.',
-      inputSchema: z.object({}),
+        'List all nodes (id, type, title, position, preview) and edges on a Pulse Canvas workspace.',
+      inputSchema: z.object({
+        workspaceId: z.string().optional().describe('Target workspace ID (required when in global scope).'),
+      }),
       execute: runCanvas('canvas_get_overview'),
     },
     canvas_read_node: {
       name: 'canvas_read_node',
       description: 'Read the full content and metadata of a specific canvas node by nodeId.',
       inputSchema: z.object({
+        workspaceId: z.string().optional().describe('Target workspace ID (required when in global scope).'),
         nodeId: z.string().describe('Target canvas node ID.'),
       }),
       execute: runCanvas('canvas_read_node'),
@@ -105,6 +115,7 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
       description:
         'Create a new card/node on the Pulse Canvas (text note, frame, url/iframe, file, mindmap, terminal, or image) and optionally connect it from an existing node.',
       inputSchema: z.object({
+        workspaceId: z.string().optional().describe('Target workspace ID (required when in global scope).'),
         type: z
           .enum(['text', 'frame', 'url', 'iframe', 'file', 'mindmap', 'terminal', 'image'])
           .optional()

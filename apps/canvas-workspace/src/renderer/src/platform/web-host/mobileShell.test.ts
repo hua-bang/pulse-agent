@@ -2,7 +2,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
 import { mountMobileWebShell } from './mobileShell';
-import { H5_SELECT_WORKSPACE_EVENT, type WebHostAuthSession } from './types';
+import {
+  H5_EXIT_GLOBAL_CHAT_EVENT,
+  H5_OPEN_GLOBAL_CHAT_EVENT,
+  H5_SELECT_WORKSPACE_EVENT,
+  type WebHostAuthSession,
+} from './types';
 
 function createMockApi(): CanvasWorkspaceApi {
   const canvasData = {
@@ -163,5 +168,81 @@ describe('mountMobileWebShell', () => {
     document.querySelector<HTMLButtonElement>('[data-h5-action="delete-node"]')!.click();
     await new Promise((r) => setTimeout(r, 20));
     expect(document.querySelectorAll('.pulse-h5-card')).toHaveLength(3);
+  });
+
+  it('renders visual SVG mindmaps in cards/reader with zoom and exposes Global Agent tab', async () => {
+    const api = createMockApi();
+    const baseLoad = api.store.load;
+    api.store.load = vi.fn(async (wsId: string) => {
+      const res = await baseLoad(wsId);
+      if (wsId !== '__workspaces__' && res.data) {
+        return {
+          ...res,
+          data: {
+            ...res.data,
+            nodes: [
+              ...(res.data.nodes ?? []),
+              {
+                id: 'mm1',
+                type: 'mindmap',
+                title: 'Product Map',
+                x: 40,
+                y: 260,
+                width: 400,
+                height: 240,
+                data: {
+                  layout: 'right',
+                  root: {
+                    id: 'r',
+                    text: 'Pulse Canvas',
+                    children: [
+                      { id: 'c1', text: 'Web H5', children: [] },
+                      { id: 'c2', text: 'Global Agent', children: [] },
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+        };
+      }
+      return res;
+    }) as typeof api.store.load;
+
+    const events: string[] = [];
+    const onOpen = () => events.push('open-global');
+    const onExit = () => events.push('exit-global');
+    window.addEventListener(H5_OPEN_GLOBAL_CHAT_EVENT, onOpen);
+    window.addEventListener(H5_EXIT_GLOBAL_CHAT_EVENT, onExit);
+    try {
+      unmount = mountMobileWebShell(api, session);
+      await new Promise((r) => setTimeout(r, 10));
+
+      // Unified 3-tab bar defaults to Global Agent chat when not workspace-locked
+      expect(document.querySelectorAll('.pulse-h5-tab')).toHaveLength(3);
+      expect(document.documentElement.dataset.pulseH5Tab).toBe('chat');
+      expect(events).toEqual(['open-global']);
+
+      // Switching to Cards exits global chat and renders real SVG mindmap preview
+      document.querySelector<HTMLButtonElement>('[data-h5-tab="cards"]')!.click();
+      expect(events).toEqual(['open-global', 'exit-global']);
+      const mmCard = document.querySelector<HTMLButtonElement>('[data-h5-node="mm1"]')!;
+      expect(mmCard.querySelector('svg.pulse-h5-mindmap-thumb-svg')).toBeTruthy();
+
+      // Opening reader renders full SVG mindmap with zoom controls
+      mmCard.click();
+      expect(document.querySelector('svg.pulse-h5-mindmap-svg')).toBeTruthy();
+      expect(document.querySelector('.pulse-h5-mindmap-pct')?.textContent).toBe('100%');
+      document.querySelector<HTMLButtonElement>('[data-h5-action="mm-zoom-in"]')!.click();
+      expect(document.querySelector('.pulse-h5-mindmap-pct')?.textContent).toBe('125%');
+
+      // Switching back to unified chat tab re-enters Global Agent route
+      document.querySelector<HTMLButtonElement>('[data-h5-tab="chat"]')!.click();
+      expect(document.documentElement.dataset.pulseH5Tab).toBe('chat');
+      expect(events).toEqual(['open-global', 'exit-global', 'open-global']);
+    } finally {
+      window.removeEventListener(H5_OPEN_GLOBAL_CHAT_EVENT, onOpen);
+      window.removeEventListener(H5_EXIT_GLOBAL_CHAT_EVENT, onExit);
+    }
   });
 });

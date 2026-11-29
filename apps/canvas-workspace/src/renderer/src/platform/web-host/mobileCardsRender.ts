@@ -1,5 +1,6 @@
 import type { CanvasNode } from '../../../../shared/canvas';
 import { toFileUrl } from '../../utils/fileUrl';
+import { renderMindmapReaderHtml, renderMindmapThumbnailHtml } from './mobileMindmapRender';
 
 export function escapeHtml(text: string): string {
   return text
@@ -115,19 +116,15 @@ export function findParentFrame(node: CanvasNode, frames: CanvasNode[]): CanvasN
 export function renderCardHtml(node: CanvasNode, frames: CanvasNode[]): string {
   const parentFrame = findParentFrame(node, frames);
   const imgSrc = extractNodeImagePath(node);
-  const mindmapTopics = extractMindmapTopics(node);
+  const mindmapThumb = node.type === 'mindmap' ? renderMindmapThumbnailHtml(node) : '';
   const data = nodeData(node);
   const urlStr = typeof data.url === 'string' ? data.url.trim() : '';
 
   let bodyHtml = '';
   if (imgSrc) {
     bodyHtml = `<img class="pulse-h5-card-img" src="${escapeHtml(imgSrc)}" alt="${escapeHtml(node.title || '图片')}" loading="lazy" />`;
-  } else if (mindmapTopics.length > 1) {
-    const pills = mindmapTopics
-      .slice(1, 5)
-      .map((topic) => `<span class="pulse-h5-topic-pill">${escapeHtml(topic)}</span>`)
-      .join('');
-    bodyHtml = `<div class="pulse-h5-topic-list">${pills}</div>`;
+  } else if (mindmapThumb) {
+    bodyHtml = mindmapThumb;
   } else if (urlStr) {
     bodyHtml = `<div class="pulse-h5-card-url">${escapeHtml(extractHostname(urlStr))}</div>`;
   } else {
@@ -148,14 +145,21 @@ export function renderCardHtml(node: CanvasNode, frames: CanvasNode[]): string {
   `;
 }
 
-export function renderReaderHtml(node: CanvasNode, workspaceId: string, terminalOutput?: string): string {
+export function renderReaderHtml(
+  node: CanvasNode,
+  workspaceId: string,
+  terminalOutput?: string,
+  mindmapZoom = 1,
+): string {
   const imgSrc = extractNodeImagePath(node);
   const data = nodeData(node);
   const urlStr = typeof data.url === 'string' ? data.url.trim() : '';
   const body = extractNodeText(node);
 
   let contentHtml = '';
-  if (node.type === 'terminal') {
+  if (node.type === 'mindmap') {
+    contentHtml = renderMindmapReaderHtml(node, mindmapZoom);
+  } else if (node.type === 'terminal') {
     const outputText = terminalOutput?.trim()
       ? escapeHtml(terminalOutput)
       : '暂无终端输出（终端可能尚未启动）';

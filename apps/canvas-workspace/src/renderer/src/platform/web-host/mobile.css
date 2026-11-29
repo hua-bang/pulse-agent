@@ -179,6 +179,22 @@ html[data-pulse-web='true'] .canvas-container {
     display: none !important;
   }
 
+  /* Full-screen Global Agent chat page on mobile */
+  html[data-pulse-web='true'][data-pulse-h5-tab='chat'] .chat-page {
+    position: fixed !important;
+    top: var(--h5-vv-offset-top, 0px) !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: auto !important;
+    height: calc(var(--h5-vv-height, 100dvh) - 42px - env(safe-area-inset-bottom)) !important;
+    width: 100vw !important;
+    z-index: var(--layer-dock);
+  }
+
+  html[data-pulse-web='true'][data-pulse-h5-tab='chat'][data-pulse-h5-keyboard='true'] .chat-page {
+    height: var(--h5-vv-height, 100dvh) !important;
+  }
+
   /* Keep the top bar crisp when in Canvas tab */
   html[data-pulse-web='true'] .workspace-tabs {
     padding-left: 10px !important;
@@ -648,6 +664,69 @@ html[data-pulse-web='true'] .canvas-container {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     z-index: var(--layer-search);
+  }
+
+  .pulse-h5-mindmap-thumb {
+    width: 100%;
+    border-radius: var(--radius-md);
+    background: var(--bg-canvas);
+    border: 1px solid var(--border);
+    padding: 4px;
+    box-sizing: border-box;
+    overflow: hidden;
+  }
+
+  .pulse-h5-mindmap-thumb-svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: 140px;
+  }
+
+  .pulse-h5-mindmap-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+
+  .pulse-h5-mindmap-hint {
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  .pulse-h5-mindmap-zoom {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .pulse-h5-mindmap-pct {
+    font-size: 12px;
+    color: var(--text-secondary);
+    min-width: 38px;
+    text-align: center;
+  }
+
+  .pulse-h5-mindmap-stage {
+    width: 100%;
+    max-height: 62vh;
+    overflow: auto;
+    -webkit-overflow-scrolling: touch;
+    background: var(--bg-canvas);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 8px;
+    box-sizing: border-box;
+  }
+
+  .pulse-h5-mindmap-canvas {
+    position: relative;
+  }
+
+  .pulse-h5-mindmap-svg {
+    display: block;
   }
 
   .pulse-h5-tab {

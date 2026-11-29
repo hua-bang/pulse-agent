@@ -235,7 +235,13 @@ const AppContent = () => {
   }, [setLocation]);
 
   useScheduledRunChatOpener({ activeView, chatRoute: ROUTE_CHAT, onOpenSessionInScope: openSessionInOwningScope });
-  useH5WorkspaceEvents({ create: workspaceActions.create, select: workspaceActions.select, openJoinShared });
+  useH5WorkspaceEvents({
+    create: workspaceActions.create,
+    select: workspaceActions.select,
+    openJoinShared,
+    openGlobalChat: enterChatView,
+    exitGlobalChat: exitChatView,
+  });
 
   useEffect(() => {
     ensureWorkspaceNodesLoaded(activeId);

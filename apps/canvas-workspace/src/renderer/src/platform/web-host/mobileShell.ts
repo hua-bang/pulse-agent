@@ -9,69 +9,33 @@ import {
   renderReaderEditorHtml,
   renderReaderHtml,
 } from './mobileCardsRender';
-import { openConnectionMenuSheet, openQuickCreateSheet } from './mobileQuickActions';
+import { openConnectionMenuSheet, openQuickCreateSheet, prefillChatComposer } from './mobileQuickActions';
 import {
   H5_CREATE_WORKSPACE_EVENT,
+  H5_EXIT_GLOBAL_CHAT_EVENT,
   H5_JOIN_SHARED_EVENT,
+  H5_OPEN_GLOBAL_CHAT_EVENT,
   H5_SELECT_WORKSPACE_EVENT,
   H5_WORKSPACE_CREATED_EVENT,
   type WebHostAuthSession,
 } from './types';
 
-type MobileTab = 'cards' | 'canvas' | 'chat';
+type MobileTab = 'chat' | 'cards' | 'canvas';
 type CardFilter = { kind: 'all' } | { kind: 'type'; type: string } | { kind: 'frame'; frameId: string };
-
-/** Populate the shared contentEditable ChatInput (or textarea fallback) and focus it. */
-function prefillChatComposer(text: string): void {
-  const apply = () => {
-    const editable =
-      document.querySelector<HTMLElement>('.right-dock [contenteditable="true"][role="textbox"]') ??
-      document.querySelector<HTMLElement>('.right-dock [contenteditable="true"]');
-    if (editable) {
-      if (!(editable.textContent ?? '').trim()) {
-        editable.textContent = text;
-        editable.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
-      }
-      editable.focus();
-      const sel = window.getSelection();
-      if (sel) {
-        const range = document.createRange();
-        range.selectNodeContents(editable);
-        range.collapse(false);
-        sel.removeAllRanges();
-        sel.addRange(range);
-      }
-      return true;
-    }
-    const textarea = document.querySelector<HTMLTextAreaElement>('.right-dock textarea');
-    if (textarea) {
-      if (!textarea.value.trim()) {
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
-        setter?.call(textarea, text);
-        textarea.dispatchEvent(new Event('input', { bubbles: true }));
-      }
-      textarea.focus();
-      return true;
-    }
-    return false;
-  };
-  if (apply()) return;
-  window.setTimeout(() => {
-    if (!apply()) window.setTimeout(apply, 180);
-  }, 80);
-}
 
 /**
  * Mounts a compact, native-feeling H5 mobile shell (`<= 768px` only) over the
- * shared Pulse Canvas renderer: 2-column masonry cards with type/frame filter
- * chips, quick create FAB, inline card editor & terminal viewer, connection
- * menu, IME-safe search, slim 42px bottom tab bar, and `visualViewport`
- * keyboard adaptation.
+ * shared Pulse Canvas renderer: unified 3-tab bottom bar (对话 / 卡片 / 画布)
+ * defaulting to Global Agent chat when not workspace-locked, 2-column masonry
+ * cards with SVG mindmap previews & type/frame filters, quick create FAB,
+ * inline card editor & terminal viewer, connection menu, IME-safe search, and
+ * `visualViewport` keyboard adaptation.
  */
 export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAuthSession): () => void {
   const host = document.createElement('div');
   host.className = 'pulse-h5-shell';
   const canCreateWorkspace = session.role === 'admin' && !session.workspaceId;
+  const usesGlobalChat = !session.workspaceId;
   const canEdit = session.role !== 'viewer';
 
   host.innerHTML = `
@@ -108,17 +72,17 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
       <div class="pulse-h5-reader" data-h5-reader-body></div>
     </div>
     <nav class="pulse-h5-tabbar" aria-label="Mobile Navigation">
-      <button type="button" class="pulse-h5-tab is-active" data-h5-tab="cards">
+      <button type="button" class="pulse-h5-tab" data-h5-tab="chat">
+        <span class="pulse-h5-tab-icon">✦</span>
+        <span>对话</span>
+      </button>
+      <button type="button" class="pulse-h5-tab" data-h5-tab="cards">
         <span class="pulse-h5-tab-icon">◫</span>
         <span>卡片</span>
       </button>
       <button type="button" class="pulse-h5-tab" data-h5-tab="canvas">
         <span class="pulse-h5-tab-icon">❖</span>
         <span>画布</span>
-      </button>
-      <button type="button" class="pulse-h5-tab" data-h5-tab="chat">
-        <span class="pulse-h5-tab-icon">✦</span>
-        <span>对话</span>
       </button>
     </nav>
   `;
@@ -135,7 +99,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   const cardsEl = host.querySelector<HTMLElement>('[data-h5-cards]')!;
   const tabButtons = Array.from(host.querySelectorAll<HTMLButtonElement>('[data-h5-tab]'));
 
-  let activeTab: MobileTab = 'cards';
+  let activeTab: MobileTab = usesGlobalChat ? 'chat' : 'cards';
   let workspaces: Array<{ id: string; name: string }> = [];
   let activeWorkspaceId = session.workspaceId ?? '';
   let canvasData: CanvasSaveData | null = null;
@@ -144,6 +108,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   let selectedNodeId: string | null = null;
   let editingReader = false;
   let terminalOutput = '';
+  let mindmapZoom = 1;
   let peerCount = 1;
 
   const syncModeDataset = () => {
@@ -231,11 +196,11 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     }
     if (editToggleBtn) {
       editToggleBtn.textContent = editingReader ? '取消' : '编辑';
-      editToggleBtn.hidden = node.type === 'terminal';
+      editToggleBtn.hidden = node.type === 'terminal' || node.type === 'mindmap';
     }
     readerBodyEl.innerHTML = editingReader
       ? renderReaderEditorHtml(node)
-      : renderReaderHtml(node, activeWorkspaceId, terminalOutput);
+      : renderReaderHtml(node, activeWorkspaceId, terminalOutput, mindmapZoom);
     readerOverlay.hidden = activeTab !== 'cards';
   }
 
@@ -248,9 +213,17 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   }
 
   function switchTab(next: MobileTab): void {
+    const prev = activeTab;
     activeTab = next;
     syncTabVisibility();
-    if ((next === 'chat' || next === 'canvas') && activeWorkspaceId && !document.querySelector('.right-dock')) {
+    if (usesGlobalChat) {
+      if (next === 'chat') {
+        window.dispatchEvent(new CustomEvent(H5_OPEN_GLOBAL_CHAT_EVENT));
+      } else if (prev === 'chat') {
+        window.dispatchEvent(new CustomEvent(H5_EXIT_GLOBAL_CHAT_EVENT));
+      }
+    }
+    if ((next === 'canvas' || (next === 'chat' && !usesGlobalChat)) && activeWorkspaceId && !document.querySelector('.right-dock')) {
       window.dispatchEvent(new CustomEvent(H5_SELECT_WORKSPACE_EVENT, { detail: { id: activeWorkspaceId } }));
     }
     syncModeDataset();
@@ -309,6 +282,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     selectedNodeId = btn.dataset.h5Node;
     editingReader = false;
     terminalOutput = '';
+    mindmapZoom = 1;
     const node = (canvasData?.nodes ?? []).find((n) => n.id === selectedNodeId);
     renderReader();
     syncTabVisibility();
@@ -328,6 +302,21 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
 
   readerBodyEl.addEventListener('click', (event) => {
     const target = event.target as Element | null;
+    if (target?.closest('[data-h5-action="mm-zoom-in"]')) {
+      mindmapZoom = Math.min(2, Math.round((mindmapZoom + 0.25) * 100) / 100);
+      renderReader();
+      return;
+    }
+    if (target?.closest('[data-h5-action="mm-zoom-out"]')) {
+      mindmapZoom = Math.max(0.5, Math.round((mindmapZoom - 0.25) * 100) / 100);
+      renderReader();
+      return;
+    }
+    if (target?.closest('[data-h5-action="mm-zoom-reset"]')) {
+      mindmapZoom = 1;
+      renderReader();
+      return;
+    }
     if (target?.closest('[data-h5-action="refresh-term"]') && selectedNodeId) {
       void loadTerminalOutput(selectedNodeId);
       return;
@@ -482,8 +471,14 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     }
   });
 
+  if (usesGlobalChat) {
+    document.documentElement.dataset.pulseH5Global = 'true';
+  }
   syncTabVisibility();
   syncModeDataset();
+  if (usesGlobalChat) {
+    window.dispatchEvent(new CustomEvent(H5_OPEN_GLOBAL_CHAT_EVENT));
+  }
   void refreshWorkspaces();
 
   return () => {
@@ -494,6 +489,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     document.getElementById('pulse-h5-sheet-backdrop')?.remove();
     host.remove();
     delete document.documentElement.dataset.pulseH5Tab;
+    delete document.documentElement.dataset.pulseH5Global;
     delete document.documentElement.dataset.pulseH5Keyboard;
   };
 }
