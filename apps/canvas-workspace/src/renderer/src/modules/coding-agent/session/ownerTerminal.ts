@@ -313,9 +313,9 @@ export const mountOwnerTerminal = ({
     prompted = true;
     if (promptFallbackTimer) clearTimeout(promptFallbackTimer);
     promptFallbackTimer = null;
+    attachPermanentListener();
     removePromptData?.();
     removePromptData = null;
-    attachPermanentListener();
     commandStartTimer = setTimeout(() => {
       commandStartTimer = null;
       void writeCommand();
@@ -387,9 +387,9 @@ export const mountOwnerTerminal = ({
     };
     if (reusedSession) {
       prompted = true;
+      attachPermanentListener();
       removePromptData?.();
       removePromptData = null;
-      attachPermanentListener();
       dismissLoading();
     } else if (sawDataBeforeSpawn) {
       startInitialCommand();
