@@ -5,6 +5,7 @@ import { homedir, platform } from 'node:os';
 import { readlink } from 'node:fs/promises';
 import type { Duplex } from 'node:stream';
 import { readJsonBody, sendJson, writeSseFrame } from './auth.js';
+import type { WorkspaceDirRegistry } from './agent-workdir.js';
 import type { AuthPrincipal } from './shares.js';
 import { acceptWebSocket, rejectUpgrade, type WsConnection } from './ws-frame.js';
 
@@ -124,6 +125,7 @@ export class PtyHub {
     private readonly defaultCwd: string = homedir(),
     spawner?: PtySpawner,
     private readonly dataDir?: string,
+    private readonly workspaceDirs?: WorkspaceDirRegistry,
   ) {
     this.spawner = spawner ?? defaultPtySpawner;
   }
@@ -184,7 +186,14 @@ export class PtyHub {
       return { ok: true, pid: existing.proc.pid, reused: true };
     }
 
-    const cwd = resolveSpawnCwd([payload.cwd, payload.fallbackCwd], this.defaultCwd);
+    // Web clients do not know the workspace folder, so a workspace terminal
+    // opens where that workspace's agent runs, not in the daemon default.
+    const cwd = effectiveWorkspaceId && this.workspaceDirs
+      ? resolveSpawnCwd(
+          [payload.cwd],
+          await this.workspaceDirs.resolve(effectiveWorkspaceId, payload.fallbackCwd, principal),
+        )
+      : resolveSpawnCwd([payload.cwd, payload.fallbackCwd], this.defaultCwd);
     const baseEnv: Record<string, string> = {};
     for (const [k, v] of Object.entries(process.env)) {
       if (typeof v === 'string') baseEnv[k] = v;
