@@ -311,3 +311,64 @@ export function prefillChatComposer(text: string): void {
     if (!apply()) window.setTimeout(apply, 180);
   }, 80);
 }
+
+/** Delete a node and its incident edges from a workspace. */
+export async function deleteMobileNode(
+  api: CanvasWorkspaceApi,
+  workspaceId: string,
+  nodeId: string,
+): Promise<boolean> {
+  const loaded = await api.store.load(workspaceId);
+  const existing = loaded.data;
+  if (!existing) return false;
+  const nodes = (existing.nodes ?? []).filter((n) => n.id !== nodeId);
+  const edges = (existing.edges ?? []).filter((e) => {
+    const rec = e as unknown as {
+      fromNode?: string;
+      toNode?: string;
+      source?: { nodeId?: string };
+      target?: { nodeId?: string };
+    };
+    return (
+      rec.fromNode !== nodeId &&
+      rec.toNode !== nodeId &&
+      rec.source?.nodeId !== nodeId &&
+      rec.target?.nodeId !== nodeId
+    );
+  });
+  const saved = await api.store.save(workspaceId, { ...existing, nodes, edges });
+  return Boolean(saved.ok);
+}
+
+/** Persist title/body edits for a node, writing backing markdown files when applicable. */
+export async function saveMobileNodeEdit(
+  api: CanvasWorkspaceApi,
+  workspaceId: string,
+  nodeId: string,
+  titleVal: string,
+  bodyVal: string | undefined,
+): Promise<{ ok: boolean; error?: string }> {
+  const loaded = await api.store.load(workspaceId);
+  const existing = loaded.data;
+  if (!existing) return { ok: false, error: '无法加载工作区' };
+  const targetNode = (existing.nodes ?? []).find((n) => n.id === nodeId);
+  const filePath =
+    targetNode?.type === 'file' ? ((targetNode.data as { filePath?: string } | undefined)?.filePath ?? '') : '';
+  if (filePath && bodyVal !== undefined) {
+    const written = await api.file.write(filePath, bodyVal);
+    if (!written.ok) return { ok: false, error: written.error || '写入笔记文件失败' };
+  }
+  const nodes = (existing.nodes ?? []).map((n) => {
+    if (n.id !== nodeId) return n;
+    const prevData = (n.data ?? {}) as Record<string, unknown>;
+    const nextData =
+      bodyVal === undefined
+        ? prevData
+        : n.type === 'iframe'
+          ? { ...prevData, url: bodyVal.trim() }
+          : { ...prevData, content: bodyVal, saved: true, modified: false };
+    return { ...n, title: titleVal || n.title, data: nextData } as CanvasNode;
+  });
+  const saved = await api.store.save(workspaceId, { ...existing, nodes });
+  return saved.ok ? { ok: true } : { ok: false, error: saved.error || '保存失败' };
+}

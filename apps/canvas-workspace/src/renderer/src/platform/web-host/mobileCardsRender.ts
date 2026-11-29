@@ -225,3 +225,34 @@ export function renderReaderEditorHtml(node: CanvasNode): string {
     </form>
   `;
 }
+
+export type CardFilter = { kind: 'all' } | { kind: 'type'; type: string } | { kind: 'frame'; frameId: string };
+
+/** Build filter chip HTML for node types and canvas Frames. */
+export function renderFilterChipsHtml(
+  contentNodes: CanvasNode[],
+  frames: CanvasNode[],
+  activeFilter: CardFilter,
+): string {
+  const typeCounts = new Map<string, number>();
+  for (const node of contentNodes) {
+    typeCounts.set(node.type, (typeCounts.get(node.type) ?? 0) + 1);
+  }
+  const chips: string[] = [
+    `<button type="button" class="pulse-h5-chip ${activeFilter.kind === 'all' ? 'is-active' : ''}" data-filter-kind="all">全部 <span class="pulse-h5-chip-count">${contentNodes.length}</span></button>`,
+  ];
+  for (const [type, count] of typeCounts.entries()) {
+    const active = activeFilter.kind === 'type' && activeFilter.type === type;
+    chips.push(
+      `<button type="button" class="pulse-h5-chip ${active ? 'is-active' : ''}" data-filter-kind="type" data-filter-value="${escapeHtml(type)}">${escapeHtml(nodeTypeLabel(type))} <span class="pulse-h5-chip-count">${count}</span></button>`,
+    );
+  }
+  for (const frame of frames) {
+    const label = (frame.title || '分组').trim();
+    const active = activeFilter.kind === 'frame' && activeFilter.frameId === frame.id;
+    chips.push(
+      `<button type="button" class="pulse-h5-chip pulse-h5-chip--frame ${active ? 'is-active' : ''}" data-filter-kind="frame" data-filter-value="${escapeHtml(frame.id)}"># ${escapeHtml(label)}</button>`,
+    );
+  }
+  return chips.join('');
+}
