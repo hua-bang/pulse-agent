@@ -297,6 +297,7 @@ export const zhMessages: MessageCatalog = {
   'launcher.startSubmit': '开始',
   'launcher.scopeLabel': '提问范围',
   'launcher.scopeGlobal': 'Pulse Agent · 所有工作区',
+  'launcher.scopeWorkspace': 'Pulse Agent · {name}',
   'launcher.starter.weekly': '总结这周各工作区的进展',
   'launcher.starter.find': '查找我关于某个主题的笔记：',
   'launcher.starter.knowledge': '整理最近的知识节点',

@@ -6,10 +6,6 @@ import {
 } from '@pulse-coder/storage/remote';
 import type { CanvasSaveData, CanvasSummary } from '../../../../shared/canvas';
 import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
-import {
-  readSavedWebWorkspaces,
-  saveWebHostCredentials,
-} from './authGate';
 import { createWebRemoteVpsApi } from './chatRoomClient';
 import {
   extractConversationMessages,
@@ -17,15 +13,12 @@ import {
   toRemoteFileUri,
   toSummaryBox,
 } from './remotePaths';
-import {
-  WEB_HOST_ACTIVE_WS_KEY,
-  normalizeEndpoint,
-  type WebHostAuthSession,
-  type WebHostSavedWorkspace,
-} from './types';
+import type { WebHostAuthSession } from './types';
+import { webModelStatus } from './modelSettings';
 import { createWebAgentRuntime } from './webAgentClient';
 import { createWebPtyClient } from './webPtyClient';
 import { createWebSessionClient } from './webSessionClient';
+import { createWebWorkspaceList } from './webWorkspaceList';
 
 const MANIFEST_ID = '__workspaces__';
 
@@ -43,23 +36,6 @@ function createNoopNamespace<T extends object>(overrides: Partial<T> = {}): T {
       return async () => ({ ok: false, error: `Not available in Web mode (${name})` });
     },
   }) as T;
-}
-
-function readStoredActiveWorkspace(): string | undefined {
-  try {
-    return window.localStorage.getItem(WEB_HOST_ACTIVE_WS_KEY)?.trim() || undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function writeStoredActiveWorkspace(id: string | undefined): void {
-  if (!id) return;
-  try {
-    window.localStorage.setItem(WEB_HOST_ACTIVE_WS_KEY, id);
-  } catch {
-    // Ignore storage errors.
-  }
 }
 
 export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorkspaceApi {
@@ -121,65 +97,28 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
     watchedStops.set(workspaceId, stop);
   }
 
-  const sessionEndpoint = normalizeEndpoint(session.endpoint);
-  let switchingSession = false;
-
-  function findDifferentSavedWorkspace(workspaceId: string): WebHostSavedWorkspace | undefined {
-    const saved = readSavedWebWorkspaces().find((item) => item.workspaceId === workspaceId);
-    if (!saved) return undefined;
-    if (normalizeEndpoint(saved.endpoint) === sessionEndpoint && saved.token === session.token) {
-      return undefined;
-    }
-    return saved;
-  }
-
-  function switchToSavedWorkspace(saved: WebHostSavedWorkspace): void {
-    if (switchingSession) return;
-    switchingSession = true;
-    saveWebHostCredentials({
-      endpoint: saved.endpoint,
-      token: saved.token,
-      ...(saved.senderName || session.senderName ? { senderName: saved.senderName || session.senderName } : {}),
-      ...(saved.workspaceName ? { workspaceName: saved.workspaceName } : {}),
-    });
-    writeStoredActiveWorkspace(saved.workspaceId);
-    if (typeof window !== 'undefined' && typeof window.location?.reload === 'function') {
-      window.location.reload();
-    }
-  }
-
-  async function listWorkspaceIds(): Promise<string[]> {
-    const savedIds = readSavedWebWorkspaces().map((item) => item.workspaceId);
+  const workspaceList = createWebWorkspaceList(session, async () => {
     const ids: string[] = [];
-    const pushUnique = (id: string) => {
-      if (id && !ids.includes(id)) ids.push(id);
-    };
-    if (session.workspaceId) {
-      pushUnique(session.workspaceId);
-      for (const id of savedIds) pushUnique(id);
-      return ids;
-    }
     const storage = await getStorage();
     let cursor: string | undefined;
     do {
       const page = await storage.canvas.list({ cursor, limit: 200 });
       for (const item of page.items) {
-        if (!item.workspaceId.startsWith('__')) {
-          pushUnique(item.workspaceId);
+        if (!item.workspaceId.startsWith('__') && !ids.includes(item.workspaceId)) {
+          ids.push(item.workspaceId);
         }
       }
       cursor = page.nextCursor;
     } while (cursor);
-    for (const id of savedIds) pushUnique(id);
     return ids;
-  }
+  });
 
-  let currentWorkspaceId: string | undefined = session.workspaceId || readStoredActiveWorkspace();
+  let currentWorkspaceId: string | undefined = session.workspaceId || workspaceList.initialActiveId();
 
   const store: CanvasWorkspaceApi['store'] = {
     list: async () => {
       try {
-        return { ok: true, ids: await listWorkspaceIds() };
+        return { ok: true, ids: await workspaceList.list() };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
@@ -187,34 +126,17 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
     load: async (id) => {
       try {
         if (id === MANIFEST_ID) {
-          const savedById = new Map(readSavedWebWorkspaces().map((item) => [item.workspaceId, item]));
-          const ids = await listWorkspaceIds();
-          const workspaces = ids.map((wsId) => {
-            const saved = savedById.get(wsId);
-            const name =
-              wsId === session.workspaceId
-                ? session.workspaceName || saved?.workspaceName || session.shareLabel || saved?.shareLabel || wsId
-                : saved?.workspaceName || saved?.shareLabel || wsId;
-            return { id: wsId, name };
-          });
-          const storedActive = readStoredActiveWorkspace();
-          const activeId =
-            session.workspaceId ??
-            (storedActive && ids.includes(storedActive) ? storedActive : undefined) ??
-            ids[0] ??
-            'default';
-          if (activeId && activeId !== 'default') {
-            currentWorkspaceId = activeId;
-          }
+          const { workspaces, activeId } = await workspaceList.manifest();
+          if (activeId !== 'default') currentWorkspaceId = activeId;
           return {
             ok: true,
             data: { workspaces, folders: [], activeId } as unknown as CanvasSaveData,
           };
         }
-        const otherSaved = findDifferentSavedWorkspace(id);
-        if (otherSaved) {
-          switchToSavedWorkspace(otherSaved);
-          return { ok: true, data: null };
+        // Reads (previews, references) never switch sign-ins. Only selecting the
+        // workspace in the list does, through the manifest save below.
+        if (workspaceList.otherSignIn(id)) {
+          return { ok: false, error: 'This workspace uses another sign-in. Open it from the workspace list.' };
         }
         currentWorkspaceId = id;
         ensureCanvasStream(id);
@@ -227,16 +149,8 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
     },
     save: async (id, data) => {
       if (id === MANIFEST_ID) {
-        const activeId = (data as { activeId?: string } | null)?.activeId;
-        if (activeId) {
-          const otherSaved = findDifferentSavedWorkspace(activeId);
-          if (otherSaved) {
-            switchToSavedWorkspace(otherSaved);
-            return { ok: true };
-          }
-          currentWorkspaceId = activeId;
-        }
-        writeStoredActiveWorkspace(activeId);
+        const result = workspaceList.saveManifest(data as Parameters<typeof workspaceList.saveManifest>[0]);
+        if (result.activeId) currentWorkspaceId = result.activeId;
         return { ok: true };
       }
       if (session.role === 'viewer') {
@@ -424,7 +338,7 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
     experimental: createNoopNamespace<CanvasWorkspaceApi['experimental']>(),
     channelConfig: createNoopNamespace<CanvasWorkspaceApi['channelConfig']>(),
     builtInTools: createNoopNamespace<CanvasWorkspaceApi['builtInTools']>(),
-    model: createNoopNamespace<CanvasWorkspaceApi['model']>(),
+    model: createNoopNamespace<CanvasWorkspaceApi['model']>({ status: async () => webModelStatus() }),
     memoryReport: createNoopNamespace<CanvasWorkspaceApi['memoryReport']>(),
     scheduled: createNoopNamespace<CanvasWorkspaceApi['scheduled']>({
       list: async () => ({ ok: true, tasks: [] }),

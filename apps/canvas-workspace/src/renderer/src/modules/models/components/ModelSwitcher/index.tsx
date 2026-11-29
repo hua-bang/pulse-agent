@@ -16,6 +16,8 @@ interface Props {
   disabled?: boolean;
   onSelectModel: (providerId: string, modelId: string) => Promise<void>;
   onOpenSettings: () => void;
+  /** Web has no model menu: the trigger only opens the model settings. */
+  settingsOnly?: boolean;
 }
 
 const MODEL_MENU_GAP = 8;
@@ -29,6 +31,7 @@ export const ModelSwitcher = ({
   disabled = false,
   onSelectModel,
   onOpenSettings,
+  settingsOnly = false,
 }: Props) => {
   const { t } = useI18n();
   const menuId = useId();
@@ -99,11 +102,11 @@ export const ModelSwitcher = ({
     // bubble-phase trigger handler would ever see them — same dead-code
     // drop the API-extension batch made for chat/ChatAnchors migrating onto
     // DropdownShell. This handler now only needs to OPEN a closed menu.
-    if (disabled || notConfigured || open) return;
+    if (disabled || notConfigured || settingsOnly || open) return;
     event.preventDefault();
     event.stopPropagation();
     setOpen(true);
-  }, [disabled, notConfigured, open]);
+  }, [disabled, notConfigured, settingsOnly, open]);
 
   const runSelection = useCallback(async (select: () => Promise<void>) => {
     setSelectionError(undefined);
@@ -161,7 +164,7 @@ export const ModelSwitcher = ({
         disabled={disabled}
         className={`chat-model-switcher-btn${notConfigured ? ' chat-model-switcher-btn--warning' : ''}`}
         onClick={() => {
-          if (notConfigured) {
+          if (notConfigured || settingsOnly) {
             onOpenSettings();
             return;
           }
@@ -170,8 +173,8 @@ export const ModelSwitcher = ({
         onKeyDown={openMenuFromKeyboard}
         title={notConfigured ? t('chat.model.notConfiguredTitle') : t('chat.model.chooseTitle')}
         aria-label={notConfigured ? t('chat.model.configureProviderAria') : t('chat.model.chooseModelAria')}
-        aria-haspopup={!notConfigured ? 'menu' : undefined}
-        aria-expanded={!notConfigured ? open : undefined}
+        aria-haspopup={!notConfigured && !settingsOnly ? 'menu' : undefined}
+        aria-expanded={!notConfigured && !settingsOnly ? open : undefined}
         aria-controls={!notConfigured && open ? menuId : undefined}
       >
         <span className="chat-model-switcher-dot" />

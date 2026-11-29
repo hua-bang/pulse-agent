@@ -308,6 +308,7 @@ export const enMessages = {
   'launcher.startSubmit': 'Start',
   'launcher.scopeLabel': 'Where to ask',
   'launcher.scopeGlobal': 'Pulse Agent · All workspaces',
+  'launcher.scopeWorkspace': 'Pulse Agent · {name}',
   'launcher.starter.weekly': 'Summarize this week across my workspaces',
   'launcher.starter.find': 'Find my notes on a topic: ',
   'launcher.starter.knowledge': 'Tidy up my recent knowledge cards',

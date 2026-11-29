@@ -265,6 +265,31 @@ export function upsertSavedWebWorkspace(entry: WebHostSavedWorkspace): WebHostSa
   return next;
 }
 
+/**
+ * Makes the saved entries of one credential match what it can read now. An
+ * admin sign-in uses this, so its workspaces stay listed after a share join.
+ */
+export function syncSavedWorkspacesForCredential(
+  creds: Pick<WebHostStoredCredentials, 'endpoint' | 'token' | 'senderName'>,
+  workspaceIds: string[],
+): void {
+  const endpoint = normalizeEndpoint(creds.endpoint);
+  const existing = readSavedWebWorkspaces();
+  const byId = new Map(existing.map((item) => [item.workspaceId, item]));
+  const others = existing.filter(
+    (item) =>
+      !(item.endpoint === endpoint && item.token === creds.token) && !workspaceIds.includes(item.workspaceId),
+  );
+  const own = workspaceIds.map((workspaceId) => ({
+    ...byId.get(workspaceId),
+    workspaceId,
+    endpoint,
+    token: creds.token,
+    ...(creds.senderName ? { senderName: creds.senderName } : {}),
+  }));
+  writeSavedWebWorkspaces([...own, ...others]);
+}
+
 export function removeSavedWebWorkspace(workspaceId: string): WebHostSavedWorkspace[] {
   const next = readSavedWebWorkspaces().filter((item) => item.workspaceId !== workspaceId);
   writeSavedWebWorkspaces(next);

@@ -1,3 +1,4 @@
+import type { CanvasModelStatus } from '../../../../shared/model-config';
 import './modelSettings.css';
 import type { WebHostAuthSession } from './types';
 
@@ -32,6 +33,26 @@ function saveStoredWebLlmConfig(config: WebLlmConfig): void {
   } catch {
     // Ignore storage errors in private browsing.
   }
+  window.dispatchEvent(new CustomEvent('pulse-web-model-changed'));
+}
+
+/**
+ * Model status for the shared renderer. The VPS may hold the key itself, so
+ * Web reports a key as present and lets the daemon reject a run without one.
+ */
+export function webModelStatus(): { ok: true; status: CanvasModelStatus } {
+  const stored = readStoredWebLlmConfig();
+  return {
+    ok: true,
+    status: {
+      path: '',
+      providerType: stored?.provider === 'anthropic' ? 'claude' : 'openai',
+      resolvedModel: stored?.model ?? '',
+      apiKeyPresent: true,
+      options: [],
+      providers: [],
+    },
+  };
 }
 
 export function openWebModelSettingsModal(session: WebHostAuthSession): void {

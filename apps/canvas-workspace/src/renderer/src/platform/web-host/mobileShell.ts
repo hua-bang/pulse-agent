@@ -1,6 +1,11 @@
 import type { CanvasNode, CanvasSaveData } from '../../../../shared/canvas';
 import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
-import type { WebHostAuthSession } from './types';
+import {
+  H5_CREATE_WORKSPACE_EVENT,
+  H5_JOIN_SHARED_EVENT,
+  H5_WORKSPACE_CREATED_EVENT,
+  type WebHostAuthSession,
+} from './types';
 
 type MobileTab = 'cards' | 'canvas' | 'chat';
 
@@ -112,6 +117,8 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   let searchQuery = '';
   let selectedNodeId: string | null = null;
   let peerCount = 1;
+  // A share token reads one workspace, so only an admin sign-in can create one.
+  const canCreateWorkspace = session.role === 'admin' && !session.workspaceId;
 
   const syncModeDataset = () => {
     document.documentElement.dataset.pulseH5Tab = activeTab;
@@ -236,7 +243,11 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
             <span class="pulse-h5-dot"></span>
             <select class="pulse-h5-ws-select" id="pulse-h5-ws-select">${wsOptions}</select>
           </div>
-          <span class="pulse-h5-online">${peerCount} 人在线</span>
+          <div class="pulse-h5-ws-actions">
+            ${canCreateWorkspace ? '<button class="pulse-h5-ws-action" data-h5-action="new-ws">新建</button>' : ''}
+            <button class="pulse-h5-ws-action" data-h5-action="join-ws">加入</button>
+            <span class="pulse-h5-online">${peerCount} 人在线</span>
+          </div>
         </div>
         <div class="pulse-h5-search-bar">
           <input id="pulse-h5-search" type="search" placeholder="搜索节点标题或笔记内容..." value="${escapeHtml(searchQuery)}" />
@@ -293,6 +304,16 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
       switchTab('chat');
     });
 
+    // The workspace list lives in React; the shell asks the app to change it.
+    host.querySelector<HTMLButtonElement>('[data-h5-action="new-ws"]')?.addEventListener('click', () => {
+      const name = window.prompt('新工作区名称', '')?.trim();
+      if (name === undefined) return;
+      window.dispatchEvent(new CustomEvent(H5_CREATE_WORKSPACE_EVENT, { detail: { name } }));
+    });
+    host.querySelector<HTMLButtonElement>('[data-h5-action="join-ws"]')?.addEventListener('click', () => {
+      window.dispatchEvent(new CustomEvent(H5_JOIN_SHARED_EVENT));
+    });
+
     const wsSelect = host.querySelector<HTMLSelectElement>('#pulse-h5-ws-select');
     wsSelect?.addEventListener('change', () => {
       activeWorkspaceId = wsSelect.value;
@@ -317,6 +338,16 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   render();
   void refreshWorkspaces();
 
+  // A workspace created from the shell opens on the canvas tab.
+  const onWorkspaceCreated = (event: Event) => {
+    const id = (event as CustomEvent<{ id?: string }>).detail?.id;
+    if (!id) return;
+    activeWorkspaceId = id;
+    selectedNodeId = null;
+    void refreshWorkspaces().then(() => switchTab('canvas'));
+  };
+  window.addEventListener(H5_WORKSPACE_CREATED_EVENT, onWorkspaceCreated);
+
   const unsubscribe = api.store.onExternalUpdate((event) => {
     if (event.workspaceId === activeWorkspaceId) {
       void refreshCanvas();
@@ -324,6 +355,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   });
 
   return () => {
+    window.removeEventListener(H5_WORKSPACE_CREATED_EVENT, onWorkspaceCreated);
     unsubscribe();
     host.remove();
     delete document.documentElement.dataset.pulseH5Tab;

@@ -272,6 +272,22 @@ html[data-pulse-web='true'] .canvas-container {
     outline: none;
   }
 
+  .pulse-h5-ws-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .pulse-h5-ws-action {
+    font-size: 12px;
+    color: var(--text-primary);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    padding: 3px 10px;
+    border-radius: var(--radius-pill);
+  }
+
   .pulse-h5-online {
     font-size: 12px;
     color: var(--text-secondary);

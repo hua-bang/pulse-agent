@@ -6,6 +6,7 @@ import { I18nProvider } from '../../../i18n';
 import { ChatTargetProvider, useChatTargetBroker, type ChatTargetBroker } from '../../../modules/chat';
 import type { CanvasNode } from '../../../types';
 import { Launcher } from '.';
+import { LauncherComposer } from './LauncherComposer';
 import { HomeRouteView } from '../routes/HomeRouteView';
 import { PulseRouter } from '../router';
 
@@ -394,5 +395,31 @@ describe('Launcher', () => {
 
     expect(props.onWorkspaceContextRequest).toHaveBeenCalledWith('b');
     expect((window as any).canvasWorkspace.store.load).not.toHaveBeenCalled();
+  });
+
+  it('offers only real workspaces when chats must run inside one, as on Web', async () => {
+    const onAsk = vi.fn(async () => true);
+    await act(async () => root.render(
+      <I18nProvider>
+        <LauncherComposer
+          workspaces={props.workspaces}
+          workspaceOnly
+          defaultWorkspaceId="b"
+          loadedNodes={loadedNodes}
+          onAsk={onAsk}
+        />
+      </I18nProvider>,
+    ));
+    expect(host.querySelector('.launcher__scope')?.textContent).toContain('Pulse Agent · Beta');
+
+    await act(async () => host.querySelector<HTMLButtonElement>('.launcher__scope .ui-select__trigger')!.click());
+    const labels = [...host.querySelectorAll('.ui-select__option')].map((option) => option.textContent);
+    expect(labels.some((label) => label?.includes('All workspaces'))).toBe(false);
+    expect(labels).toHaveLength(3);
+
+    await act(async () => host.querySelector<HTMLButtonElement>('.launcher__scope .ui-select__trigger')!.click());
+    await typeQuestion('summarize');
+    await act(async () => host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+    expect(onAsk).toHaveBeenCalledWith('summarize', { kind: 'workspace', workspaceId: 'b' }, 'Beta', undefined);
   });
 });
