@@ -170,6 +170,11 @@ export function createVpsAgentController(options: {
         abortSignal: ctx.signal,
         errorMode: 'throw',
         promptCacheKey: `${llmConfig.provider}:${llmConfig.model}:${sessionId}`,
+        // Engine.run does not record step messages itself: without this the
+        // next model call never sees its tool calls and results, and repeats them.
+        onResponse: (messages) => {
+          context.messages.push(...messages);
+        },
         onText: (delta) => {
           fullAssistantText += delta;
           ctx.emit('text_delta', { delta });

@@ -42,10 +42,12 @@ describe('vps-daemon lightweight agent loop', () => {
     // Step 1 -> emits tool calls for load_skill, canvas_create_node, and bash
     // Step 2 -> emits final assistant text
     let llmCallCount = 0;
+    const llmBodies: string[] = [];
     const mockLlm = createServer(async (req, res) => {
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(chunk as Buffer);
       llmCallCount += 1;
+      llmBodies.push(Buffer.concat(chunks).toString('utf8'));
 
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
       const baseChunk = {
@@ -154,6 +156,14 @@ describe('vps-daemon lightweight agent loop', () => {
     expect(sseText).toContain('event: text_delta');
     expect(sseText).toContain('Created the Summary node.');
     expect(sseText).toContain('event: complete');
+    // The model's follow-up call must carry its own tool calls and results;
+    // otherwise it never sees them and repeats the same calls.
+    expect(llmCallCount).toBe(2);
+    const followUp = JSON.parse(llmBodies[1]) as { messages: Array<{ role: string; tool_call_id?: string; content?: unknown }> };
+    expect(followUp.messages.some((m) => m.role === 'assistant')).toBe(true);
+    const toolMessages = followUp.messages.filter((m) => m.role === 'tool');
+    expect(toolMessages.map((m) => m.tool_call_id).sort()).toEqual(['call_bash', 'call_canvas', 'call_skill']);
+    expect(JSON.stringify(toolMessages)).toContain('hello-vps');
 
     // A finished run stays resumable: a client that lost its stream replays the tail.
     const resumeRes = await fetch(`${daemon.url}/v1/agent/runs/run-1/events?after=0`, { headers: authHeaders });
