@@ -5,7 +5,12 @@
  */
 export function installMobileTouchBridge(): () => void {
   let lastSingle: { x: number; y: number } | null = null;
+  let startSingle: { x: number; y: number } | null = null;
+  let isSinglePanning = false;
+  let dragTarget: Element | null = null;
+  let isNodeDragging = false;
   let lastPinchDist: number | null = null;
+  const PAN_DEADZONE_PX = 8;
 
   const isInteractiveTarget = (target: EventTarget | null): boolean => {
     if (!(target instanceof Element)) return false;
@@ -13,6 +18,14 @@ export function installMobileTouchBridge(): () => void {
       target.closest(
         'button, a, input, textarea, select, [contenteditable="true"], .right-dock, .floating-toolbar, .zoom-indicator-group, .workspace-tabs, .pulse-h5-shell',
       ),
+    );
+  };
+
+  /** Match canvas node drag/resize handles whose React handlers listen to mouse events. */
+  const findNodeDragHandle = (target: EventTarget | null): Element | null => {
+    if (!(target instanceof Element)) return null;
+    return target.closest(
+      '.node-header, .resize-handle, .canvas-node--image, .canvas-node--shape, .text-node-body:not(.text-node-body--editing)',
     );
   };
 
@@ -35,6 +48,45 @@ export function installMobileTouchBridge(): () => void {
   const findCanvasSurface = (target: EventTarget | null): Element | null => {
     if (!(target instanceof Element)) return null;
     return target.closest('.canvas-container, .canvas-root');
+  };
+
+  const dispatchMouse = (
+    target: EventTarget,
+    type: 'mousedown' | 'mousemove' | 'mouseup',
+    x: number,
+    y: number,
+  ) => {
+    target.dispatchEvent(
+      new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        view: window,
+        button: 0,
+        buttons: type === 'mouseup' ? 0 : 1,
+        clientX: x,
+        clientY: y,
+      }),
+    );
+  };
+
+  const endNodeDrag = (x: number, y: number) => {
+    if (isNodeDragging) {
+      dispatchMouse(window, 'mouseup', x, y);
+    }
+    isNodeDragging = false;
+    dragTarget = null;
+  };
+
+  const resetSingleTouch = () => {
+    if (isNodeDragging && lastSingle) {
+      endNodeDrag(lastSingle.x, lastSingle.y);
+    } else {
+      isNodeDragging = false;
+      dragTarget = null;
+    }
+    lastSingle = null;
+    startSingle = null;
+    isSinglePanning = false;
   };
 
   const pinchDistance = (touches: TouchList): number => {
@@ -66,21 +118,27 @@ export function installMobileTouchBridge(): () => void {
 
   const onTouchStart = (event: TouchEvent) => {
     if (isInteractiveTarget(event.target) || !findCanvasSurface(event.target)) {
-      lastSingle = null;
+      resetSingleTouch();
       lastPinchDist = null;
       return;
     }
     if (event.touches.length === 1) {
-      if (isScrollableNodeBody(event.target)) {
-        lastSingle = null;
+      const handle = findNodeDragHandle(event.target);
+      if (!handle && isScrollableNodeBody(event.target)) {
+        resetSingleTouch();
         lastPinchDist = null;
         return;
       }
-      lastSingle = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+      const pt = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+      lastSingle = pt;
+      startSingle = pt;
+      isSinglePanning = false;
+      dragTarget = handle ? (event.target as Element) : null;
+      isNodeDragging = false;
       lastPinchDist = null;
     } else if (event.touches.length === 2) {
       event.preventDefault();
-      lastSingle = null;
+      resetSingleTouch();
       lastPinchDist = pinchDistance(event.touches);
       setPinching(true);
     }
@@ -112,18 +170,44 @@ export function installMobileTouchBridge(): () => void {
     const surface = findCanvasSurface(event.target);
     if (!surface || isInteractiveTarget(event.target)) return;
 
-    if (event.touches.length === 1 && lastSingle) {
-      const dx = lastSingle.x - event.touches[0].clientX;
-      const dy = lastSingle.y - event.touches[0].clientY;
-      lastSingle = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+    if (event.touches.length === 1 && lastSingle && startSingle) {
+      const curX = event.touches[0].clientX;
+      const curY = event.touches[0].clientY;
+
+      // Node drag mode: bridge touch gestures on drag handles to mouse drag events.
+      if (dragTarget) {
+        if (!isNodeDragging) {
+          if (Math.hypot(curX - startSingle.x, curY - startSingle.y) < PAN_DEADZONE_PX) {
+            return;
+          }
+          isNodeDragging = true;
+          dispatchMouse(dragTarget, 'mousedown', startSingle.x, startSingle.y);
+        }
+        event.preventDefault();
+        lastSingle = { x: curX, y: curY };
+        dispatchMouse(window, 'mousemove', curX, curY);
+        return;
+      }
+
+      if (!isSinglePanning) {
+        if (Math.hypot(curX - startSingle.x, curY - startSingle.y) < PAN_DEADZONE_PX) {
+          return;
+        }
+        isSinglePanning = true;
+        lastSingle = { x: curX, y: curY };
+        return;
+      }
+      const dx = lastSingle.x - curX;
+      const dy = lastSingle.y - curY;
+      lastSingle = { x: curX, y: curY };
       if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
         event.preventDefault();
         surface.dispatchEvent(
           new WheelEvent('wheel', {
             deltaX: dx,
             deltaY: dy,
-            clientX: event.touches[0].clientX,
-            clientY: event.touches[0].clientY,
+            clientX: curX,
+            clientY: curY,
             bubbles: true,
             cancelable: true,
           }),
@@ -169,10 +253,17 @@ export function installMobileTouchBridge(): () => void {
       }
     }
     if (event.touches.length === 1) {
-      lastSingle = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+      resetSingleTouch();
+      const pt = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+      lastSingle = pt;
+      startSingle = pt;
       lastPinchDist = null;
     } else if (event.touches.length === 0) {
-      lastSingle = null;
+      const changed = event.changedTouches[0];
+      if (isNodeDragging) {
+        endNodeDrag(changed?.clientX ?? lastSingle?.x ?? 0, changed?.clientY ?? lastSingle?.y ?? 0);
+      }
+      resetSingleTouch();
       lastPinchDist = null;
     }
   };
@@ -193,6 +284,7 @@ export function installMobileTouchBridge(): () => void {
   window.addEventListener('gestureend', preventSafariGesture, { passive: false });
 
   return () => {
+    resetSingleTouch();
     clearPendingPinch();
     if (pinchClearTimer !== null) window.clearTimeout(pinchClearTimer);
     delete document.documentElement.dataset.pulsePinching;

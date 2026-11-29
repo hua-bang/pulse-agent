@@ -362,10 +362,20 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     const titleVal = form.querySelector<HTMLInputElement>('#pulse-h5-edit-title')?.value.trim() ?? '';
     const bodyEl = form.querySelector<HTMLInputElement | HTMLTextAreaElement>('#pulse-h5-edit-body');
     const bodyVal = bodyEl?.value;
+    const errorEl = form.querySelector<HTMLElement>('#pulse-h5-edit-error');
     void (async () => {
       const loaded = await api.store.load(activeWorkspaceId);
       const existing = loaded.data;
       if (!existing) return;
+      const targetNode = (existing.nodes ?? []).find((n) => n.id === targetId);
+      const filePath = targetNode?.type === 'file' ? ((targetNode.data as { filePath?: string } | undefined)?.filePath ?? '') : '';
+      if (filePath && bodyVal !== undefined) {
+        const written = await api.file.write(filePath, bodyVal);
+        if (!written.ok) {
+          if (errorEl) { errorEl.textContent = written.error || '写入笔记文件失败'; errorEl.hidden = false; }
+          return;
+        }
+      }
       const nodes = (existing.nodes ?? []).map((n) => {
         if (n.id !== targetId) return n;
         const prevData = (n.data ?? {}) as Record<string, unknown>;
@@ -374,13 +384,16 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
             ? prevData
             : n.type === 'iframe'
               ? { ...prevData, url: bodyVal.trim() }
-              : { ...prevData, content: bodyVal };
+              : { ...prevData, content: bodyVal, saved: true, modified: false };
         return { ...n, title: titleVal || n.title, data: nextData } as CanvasNode;
       });
       const saved = await api.store.save(activeWorkspaceId, { ...existing, nodes });
       if (saved.ok) {
         editingReader = false;
         await refreshCanvas();
+      } else if (errorEl) {
+        errorEl.textContent = saved.error || '保存失败';
+        errorEl.hidden = false;
       }
     })();
   });
