@@ -380,6 +380,7 @@ export const useCanvasDocument = (
     void api.load(canvasId).then((result) => {
       if (!active) return;
       if (!result.ok) {
+        console.warn(`[canvas] load failed for ${canvasId}:`, result.error);
         markLoadFailed(true);
         return;
       }

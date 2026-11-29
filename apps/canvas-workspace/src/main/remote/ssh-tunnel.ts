@@ -28,6 +28,40 @@ function notifyTunnelExit(endpoint: string): void {
   }
 }
 
+/**
+ * The tunnel must be its own SSH connection. With `ControlMaster auto` in the
+ * user's ssh config and a live master, `ssh -N -L` hands the forward to the
+ * master and exits at once. The app then sees the tunnel exit before it is
+ * ready, and the workspace cannot load.
+ */
+export function buildSshTunnelArgs(options: {
+  sshHost: string;
+  sshPort: number;
+  localPort: number;
+  remotePort: number;
+}): string[] {
+  return [
+    '-N',
+    '-o',
+    'BatchMode=yes',
+    '-o',
+    'ControlMaster=no',
+    '-o',
+    'ControlPath=none',
+    '-o',
+    'ExitOnForwardFailure=yes',
+    '-o',
+    'ServerAliveInterval=15',
+    '-o',
+    'ServerAliveCountMax=3',
+    '-p',
+    String(options.sshPort),
+    '-L',
+    `127.0.0.1:${options.localPort}:127.0.0.1:${options.remotePort}`,
+    options.sshHost,
+  ];
+}
+
 async function allocateFreeLocalPort(): Promise<number> {
   return await new Promise((resolve, reject) => {
     const srv = createServer();
@@ -95,22 +129,7 @@ export async function ensureSshTunnel(options: {
   const pending = (async (): Promise<ActiveTunnel> => {
     const localPort = await allocateFreeLocalPort();
     const endpoint = `http://127.0.0.1:${localPort}`;
-    const args = [
-      '-N',
-      '-o',
-      'BatchMode=yes',
-      '-o',
-      'ExitOnForwardFailure=yes',
-      '-o',
-      'ServerAliveInterval=15',
-      '-o',
-      'ServerAliveCountMax=3',
-      '-p',
-      String(sshPort),
-      '-L',
-      `127.0.0.1:${localPort}:127.0.0.1:${remotePort}`,
-      options.sshHost,
-    ];
+    const args = buildSshTunnelArgs({ sshHost: options.sshHost, sshPort, localPort, remotePort });
     const child = spawn('ssh', args, { stdio: ['ignore', 'ignore', 'pipe'] });
     child.unref();
 

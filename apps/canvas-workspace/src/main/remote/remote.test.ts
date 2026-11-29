@@ -17,6 +17,22 @@ import {
   saveRemoteCanvas,
 } from './client';
 import { connectRemotePty, runRemoteJsonlCli } from './runtime-client';
+import { buildSshTunnelArgs } from './ssh-tunnel';
+
+describe('ssh tunnel args', () => {
+  it('opens its own connection instead of handing the forward to a ControlMaster', () => {
+    const args = buildSshTunnelArgs({
+      sshHost: 'vps',
+      sshPort: 22,
+      localPort: 5000,
+      remotePort: 4770,
+    });
+    // A live mux master makes `ssh -N -L` exit at once, so the tunnel never becomes ready.
+    expect(args.join(' ')).toContain('-o ControlMaster=no -o ControlPath=none');
+    expect(args).toContain('127.0.0.1:5000:127.0.0.1:4770');
+    expect(args.at(-1)).toBe('vps');
+  });
+});
 
 describe('remote VPS workspace client', () => {
   const cleanups: Array<() => Promise<void>> = [];
