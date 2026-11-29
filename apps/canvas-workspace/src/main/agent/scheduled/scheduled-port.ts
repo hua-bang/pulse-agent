@@ -5,7 +5,8 @@ import type {
 } from '../../../shared/scheduled';
 
 export interface AgentScheduledPort {
-  listTasks: () => Promise<ScheduledTask[]>;
+  /** `localOnly` skips the VPS mirror read, for callers that must not wait on the network. */
+  listTasks: (options?: { localOnly?: boolean }) => Promise<ScheduledTask[]>;
   createTask: (input: ScheduledTaskInput) => Promise<ScheduledTask>;
   updateTask: (taskId: string, patch: ScheduledTaskPatch) => Promise<ScheduledTask>;
 }

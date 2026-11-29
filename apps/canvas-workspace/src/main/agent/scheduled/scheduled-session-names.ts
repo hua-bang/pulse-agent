@@ -8,7 +8,9 @@ import { getAgentScheduledPort } from './scheduled-port';
 
 export async function scheduledTaskTitles(): Promise<Map<string, string>> {
   try {
-    const tasks = await getAgentScheduledPort().listTasks();
+    // Session lists only need titles. Waiting on the VPS mirror stalled the
+    // chat menu for as long as an unreachable VPS took to time out.
+    const tasks = await getAgentScheduledPort().listTasks({ localOnly: true });
     return new Map(tasks.map((task) => [task.id, task.title]));
   } catch {
     return new Map();

@@ -49,6 +49,8 @@ export function buildSshTunnelArgs(options: {
     '-o',
     'ControlPath=none',
     '-o',
+    'ConnectTimeout=10',
+    '-o',
     'ExitOnForwardFailure=yes',
     '-o',
     'ServerAliveInterval=15',
