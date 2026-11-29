@@ -60,8 +60,9 @@ export function getOrCreateWebClientId(): string {
   }
 }
 
-/** The H5 shell asks the app to create or join a workspace with these events. */
+/** The H5 shell asks the app to create, select, or join a workspace with these events. */
 export const H5_CREATE_WORKSPACE_EVENT = 'pulse-h5-create-workspace';
+export const H5_SELECT_WORKSPACE_EVENT = 'pulse-h5-select-workspace';
 export const H5_JOIN_SHARED_EVENT = 'pulse-h5-join-shared';
 /** The app reports the created workspace id back to the H5 shell. */
 export const H5_WORKSPACE_CREATED_EVENT = 'pulse-h5-workspace-created';

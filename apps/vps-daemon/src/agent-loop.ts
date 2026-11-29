@@ -2,8 +2,20 @@ import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { PulseStorage } from '@pulse-coder/storage';
 import { Engine, type Context } from 'pulse-coder-engine';
-import { readJsonBody, sendJson } from './auth.js';
-import { appendConversationMessages, extractStoredMessages, type StoredChatMessage } from './agent-conversation-store.js';
+import { readJsonBody, resolveRemoteFilePath, sendJson } from './auth.js';
+import {
+  appendConversationMessages,
+  extractStoredMessages,
+  replaceConversationMessages,
+  type StoredChatAttachment,
+  type StoredChatMessage,
+} from './agent-conversation-store.js';
+import {
+  buildVpsTurnUserMessage,
+  storedMessageToModelMessage,
+  type VpsResolvedAttachment,
+  type VpsTurnRequestContext,
+} from './agent-turn-context.js';
 import type { WorkspaceDirRegistry } from './agent-workdir.js';
 import { AgentRunHub, type AgentRunContext } from './agent-runs.js';
 import { summarizeCanvasForPrompt } from './agent-canvas-tools.js';
@@ -45,13 +57,14 @@ function serializeToolOutput(value: unknown): string {
 
 export function createVpsAgentController(options: {
   storage: PulseStorage;
+  dataDir: string;
   workDir: string;
   /** Each workspace's run folder, shared with the terminal hub. */
   workspaceDirs: WorkspaceDirRegistry;
   chatRoomHub: ChatRoomHub;
   onMutation?: () => void;
 }): VpsAgentController {
-  const { storage, workDir, workspaceDirs, chatRoomHub, onMutation } = options;
+  const { storage, dataDir, workDir, workspaceDirs, chatRoomHub, onMutation } = options;
   const runs = new AgentRunHub({
     onSessionChange: (workspaceId, sessionId, active, queued) => {
       chatRoomHub.setRun(workspaceId, sessionId, active, queued);
@@ -65,24 +78,72 @@ export function createVpsAgentController(options: {
     principal.kind === 'share' ? principal.share.workspaceId : ''
   );
 
+  interface ExecuteRunInput {
+    requestContext?: VpsTurnRequestContext;
+    mentionedWorkspaceIds?: string[];
+    attachments?: StoredChatAttachment[];
+    truncateAt?: number;
+  }
+
+  function resolveAttachmentsForModel(
+    workspaceId: string,
+    attachments: StoredChatAttachment[] | undefined,
+  ): VpsResolvedAttachment[] {
+    if (!Array.isArray(attachments) || attachments.length === 0) return [];
+    const out: VpsResolvedAttachment[] = [];
+    for (const att of attachments.slice(0, 8)) {
+      if (!att || typeof att.path !== 'string' || !att.path.trim()) continue;
+      const uri = att.path.trim();
+      if (uri.startsWith('pulse-remote://')) {
+        const rel = uri.slice('pulse-remote://'.length).replace(/^\/+/, '');
+        if (!rel.startsWith(`${workspaceId}/`)) continue;
+        const resolved = resolveRemoteFilePath(dataDir, uri);
+        if (resolved) {
+          out.push({
+            localPath: resolved,
+            ...(att.fileName ? { fileName: att.fileName } : {}),
+            ...(att.mimeType ? { mimeType: att.mimeType } : {}),
+          });
+        }
+      }
+    }
+    return out;
+  }
+
   async function executeRun(
     ctx: AgentRunContext,
     llmConfig: NonNullable<ReturnType<typeof resolveAgentLlmConfig>>,
     runDir: string,
+    turnInput: ExecuteRunInput = {},
   ): Promise<Record<string, unknown>> {
     const { workspaceId, sessionId, runId, prompt: userText, senderName, clientId } = ctx.info;
     ctx.emit('session', { sessionId, runId, provider: llmConfig.provider, model: llmConfig.model });
 
     const existingConv = await storage.conversations.read(workspaceId, sessionId).catch(() => null);
-    const storedHistory = extractStoredMessages(existingConv);
-    // The user turn is durable before the model runs, so peers that reload
-    // mid-run see it and a daemon crash cannot lose it.
-    await appendConversationMessages(storage, workspaceId, sessionId, [{
+    const rawHistory = extractStoredMessages(existingConv);
+    const truncateAt = typeof turnInput.truncateAt === 'number' && Number.isInteger(turnInput.truncateAt) && turnInput.truncateAt >= 0
+      ? Math.min(turnInput.truncateAt, rawHistory.length)
+      : null;
+    const storedHistory = truncateAt !== null ? rawHistory.slice(0, truncateAt) : rawHistory;
+    const storedAttachments = Array.isArray(turnInput.attachments) && turnInput.attachments.length > 0
+      ? turnInput.attachments
+      : undefined;
+    const titleHint = userText || storedAttachments?.[0]?.fileName || 'Image attachment';
+    const userMessage: StoredChatMessage = {
       role: 'user',
       content: userText,
       timestamp: Date.now(),
       senderName,
-    }], userText);
+      ...(storedAttachments ? { attachments: storedAttachments } : {}),
+      ...(turnInput.requestContext?.contextSnapshot ? { contextSnapshot: turnInput.requestContext.contextSnapshot } : {}),
+    };
+    // The user turn is durable before the model runs, so peers that reload
+    // mid-run see it and a daemon crash cannot lose it.
+    if (truncateAt !== null) {
+      await replaceConversationMessages(storage, workspaceId, sessionId, [...storedHistory, userMessage], titleHint);
+    } else {
+      await appendConversationMessages(storage, workspaceId, sessionId, [userMessage], titleHint);
+    }
     onMutation?.();
 
     const [skills, canvasSummary] = await Promise.all([
@@ -101,13 +162,21 @@ export function createVpsAgentController(options: {
       `Working directory: ${runDir}`,
       canvasSummary,
       skillsSection,
-      'Use environment tools (bash, read, write, edit, ls, grep) to inspect or run code in the workspace, and canvas_* tools to read or organize the Pulse Canvas.',
+      'Use environment tools (bash, read, write, edit, ls, grep) to inspect or run code in the workspace, canvas_* tools to read or organize the Pulse Canvas, and clarify when you need user input or confirmation.',
+      'Per-message selection, mentions, or quick actions may appear inside a `<turn_context>` block at the start of the latest user message.',
       'Be concise, direct, and reply in the user’s language.',
     ].join('\n\n');
+    const resolvedAttachments = resolveAttachmentsForModel(workspaceId, storedAttachments);
+    const modelUserContent = buildVpsTurnUserMessage(
+      userText,
+      turnInput.requestContext,
+      turnInput.mentionedWorkspaceIds,
+      resolvedAttachments,
+    );
     const context: Context = {
       messages: [
-        ...storedHistory.slice(-MAX_HISTORY_MESSAGES).map((m) => ({ role: m.role, content: m.content })),
-        { role: 'user', content: userText },
+        ...storedHistory.slice(-MAX_HISTORY_MESSAGES).map(storedMessageToModelMessage),
+        { role: 'user', content: modelUserContent },
       ],
     };
 
@@ -151,7 +220,7 @@ export function createVpsAgentController(options: {
         runId,
         ...(turnStatus ? { turnStatus } : {}),
         ...(toolCalls.length > 0 ? { toolCalls } : {}),
-      }], userText);
+      }], titleHint);
       onMutation?.();
     };
 
@@ -159,7 +228,14 @@ export function createVpsAgentController(options: {
       const engine = new Engine({
         disableBuiltInPlugins: true,
         builtInTools: {},
-        tools: createVpsEngineTools({ storage, workspaceId, workDir: runDir, signal: ctx.signal, onMutation }),
+        tools: createVpsEngineTools({
+          storage,
+          workspaceId,
+          workDir: runDir,
+          signal: ctx.signal,
+          onMutation,
+          requestClarification: ctx.requestClarification,
+        }),
       });
       await engine.initialize();
       const engineText = await engine.run(context, {
@@ -178,6 +254,15 @@ export function createVpsAgentController(options: {
           fullAssistantText += delta;
           ctx.emit('text_delta', { delta });
           mirrorRoom();
+        },
+        onToolInputStart: (chunk) => {
+          ctx.emit('tool_input_start', { id: chunk.id, toolName: chunk.toolName });
+        },
+        onToolInputDelta: (chunk) => {
+          ctx.emit('tool_input_delta', { id: chunk.id, delta: chunk.delta });
+        },
+        onToolInputEnd: (chunk) => {
+          ctx.emit('tool_input_end', { id: chunk.id });
         },
         onToolCall: (toolCall: { toolCallId?: string; toolName?: string; input?: unknown; args?: unknown }) => {
           const callId = typeof toolCall?.toolCallId === 'string' ? toolCall.toolCallId : `call-${++toolSeq}`;
@@ -251,6 +336,10 @@ export function createVpsAgentController(options: {
       /** The workspace's folder on the VPS; remembered for clients that omit it. */
       cwd?: string;
       llm?: AgentLlmOverride;
+      requestContext?: VpsTurnRequestContext;
+      mentionedWorkspaceIds?: string[];
+      attachments?: StoredChatAttachment[];
+      truncateAt?: number;
     };
     try {
       body = await readJsonBody(req);
@@ -278,8 +367,14 @@ export function createVpsAgentController(options: {
     }
 
     const userText = typeof body.message === 'string' ? body.message.trim() : '';
-    if (!userText) {
-      sendJson(res, 400, { ok: false, error: 'message is required.' });
+    const attachments = Array.isArray(body.attachments)
+      ? body.attachments.filter(
+          (item): item is StoredChatAttachment =>
+            Boolean(item && typeof item === 'object' && typeof item.id === 'string' && typeof item.path === 'string' && item.path.trim()),
+        )
+      : [];
+    if (!userText && attachments.length === 0) {
+      sendJson(res, 400, { ok: false, error: 'message or attachments is required.' });
       return;
     }
 
@@ -312,7 +407,12 @@ export function createVpsAgentController(options: {
       clientId: scopeClientId(principal, rawClientId),
       senderName: resolvePrincipalName(principal, body.senderName),
       prompt: userText,
-    }, (ctx) => executeRun(ctx, llmConfig, runDir));
+    }, (ctx) => executeRun(ctx, llmConfig, runDir, {
+      requestContext: body.requestContext,
+      mentionedWorkspaceIds: body.mentionedWorkspaceIds,
+      attachments: attachments.length > 0 ? attachments : undefined,
+      truncateAt: body.truncateAt,
+    }));
     if ('error' in submitted) {
       sendJson(res, 429, { ok: false, code: 'queue_full', error: submitted.error });
       return;
@@ -328,8 +428,16 @@ export function createVpsAgentController(options: {
     if (url.pathname === '/v1/agent/runs') {
       const workspaceId = tokenWs || url.searchParams.get('workspaceId')?.trim() || '';
       const sessionId = url.searchParams.get('sessionId')?.trim() || '';
-      if (!isSafeWorkspaceId(workspaceId) || !sessionId || !visible(workspaceId)) {
-        sendJson(res, 400, { ok: false, error: 'Valid workspaceId and sessionId are required.' });
+      if (!isSafeWorkspaceId(workspaceId) || !visible(workspaceId)) {
+        sendJson(res, 400, { ok: false, error: 'Valid workspaceId is required.' });
+        return true;
+      }
+      if (!sessionId) {
+        sendJson(res, 200, {
+          ok: true,
+          workspaceId,
+          conversationSessionIds: runs.activeSessions(workspaceId),
+        });
         return true;
       }
       const active = runs.activeRun(workspaceId, sessionId);
@@ -475,6 +583,40 @@ export function createVpsAgentController(options: {
           const target = requested?.workspaceId === wsId ? requested : runs.activeRun(wsId, sessionId);
           const aborted = target ? runs.abort(target.runId) : false;
           sendJson(res, 200, { ok: true, aborted, ...(target ? { runId: target.runId } : {}) });
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return true;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/v1/agent/clarify') {
+        if (!canUseRuntime(principal)) {
+          sendJson(res, 403, { ok: false, error: 'forbidden' });
+          return true;
+        }
+        try {
+          const body = await readJsonBody<{
+            workspaceId?: string;
+            sessionId?: string;
+            runId?: string;
+            requestId?: string;
+            answer?: string;
+          }>(req);
+          const wsId = tokenWorkspace(principal) || (body.workspaceId?.trim() ?? '');
+          const sessionId = body.sessionId?.trim() ?? '';
+          const requestId = body.requestId?.trim() ?? '';
+          const answer = typeof body.answer === 'string' ? body.answer : '';
+          if (!wsId || !requestId) {
+            sendJson(res, 400, { ok: false, error: 'workspaceId and requestId are required.' });
+            return true;
+          }
+          const requested = body.runId?.trim() ? runs.get(body.runId.trim()) : null;
+          const target = requested?.workspaceId === wsId ? requested : runs.activeRun(wsId, sessionId);
+          const answered = target ? runs.answerClarification(target.runId, requestId, answer) : false;
+          sendJson(res, answered ? 200 : 404, {
+            ok: answered,
+            ...(answered ? {} : { error: 'No matching pending clarification request.' }),
+          });
         } catch (err) {
           sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
         }

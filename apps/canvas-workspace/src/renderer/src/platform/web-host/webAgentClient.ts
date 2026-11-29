@@ -1,10 +1,12 @@
 import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
-import type { AgentChatMessage, AgentScope } from '../../../../shared/agent-chat';
+import type { AgentChatMessage, AgentRequestContext, AgentScope } from '../../../../shared/agent-chat';
 import { conversationKey } from '../../../../shared/conversation-runtime';
 import {
   abortVpsRun,
+  answerVpsClarification,
   conversationSnapshotFromVpsRun,
   fetchVpsActiveRun,
+  fetchVpsRunningSessions,
   followVpsRun,
   VpsRunStartError,
   type FollowVpsRunOptions,
@@ -12,12 +14,17 @@ import {
   type VpsRunResult,
 } from '../../../../shared/vps-agent/run-stream';
 import { openWebModelSettingsModal, readStoredWebLlmConfig } from './modelSettings';
+import { scopeIdFromRef } from './remotePaths';
 import type { WebHostAuthSession } from './types';
 
 type AgentApi = CanvasWorkspaceApi['agent'];
 type TextDeltaCb = Parameters<AgentApi['onTextDelta']>[1];
 type ToolCallCb = Parameters<AgentApi['onToolCall']>[1];
 type ToolResultCb = Parameters<AgentApi['onToolResult']>[1];
+type ToolInputStartCb = Parameters<AgentApi['onToolInputStart']>[1];
+type ToolInputDeltaCb = Parameters<AgentApi['onToolInputDelta']>[1];
+type ToolInputEndCb = Parameters<AgentApi['onToolInputEnd']>[1];
+type ClarifyRequestCb = Parameters<AgentApi['onClarifyRequest']>[1];
 type ChatCompleteCb = Parameters<AgentApi['onChatComplete']>[1];
 
 function workspaceIdFromScope(scope: AgentScope, fallback?: string): string {
@@ -25,6 +32,26 @@ function workspaceIdFromScope(scope: AgentScope, fallback?: string): string {
     return scope.workspaceId;
   }
   return fallback || '';
+}
+
+function sanitizeRequestContext(ctx?: AgentRequestContext): Record<string, unknown> | undefined {
+  if (!ctx || typeof ctx !== 'object') return undefined;
+  const selectedNodes = Array.isArray(ctx.selectedNodes)
+    ? ctx.selectedNodes.map((n) => ({
+        id: n.id,
+        title: n.title,
+        type: n.type,
+        ...(n.workspaceId ? { workspaceId: n.workspaceId } : {}),
+      }))
+    : undefined;
+  const out: Record<string, unknown> = {
+    ...(ctx.executionMode ? { executionMode: ctx.executionMode } : {}),
+    ...(ctx.scope ? { scope: ctx.scope } : {}),
+    ...(selectedNodes && selectedNodes.length > 0 ? { selectedNodes } : {}),
+    ...(ctx.quickAction ? { quickAction: ctx.quickAction } : {}),
+    ...(ctx.contextSnapshot ? { contextSnapshot: ctx.contextSnapshot } : {}),
+  };
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 function createListenerRegistry<T>() {
@@ -64,6 +91,10 @@ export function createWebAgentRuntime(
   const textListeners = createListenerRegistry<TextDeltaCb>();
   const toolCallListeners = createListenerRegistry<ToolCallCb>();
   const toolResultListeners = createListenerRegistry<ToolResultCb>();
+  const toolInputStartListeners = createListenerRegistry<ToolInputStartCb>();
+  const toolInputDeltaListeners = createListenerRegistry<ToolInputDeltaCb>();
+  const toolInputEndListeners = createListenerRegistry<ToolInputEndCb>();
+  const clarifyListeners = createListenerRegistry<ClarifyRequestCb>();
   const completeListeners = createListenerRegistry<ChatCompleteCb>();
   /** Runs this tab follows, by session. Detaching stops following, never the run. */
   const following = new Map<string, { runId: string; detach: AbortController }>();
@@ -85,6 +116,10 @@ export function createWebAgentRuntime(
       toolCallId: result.toolCallId,
       ...(result.error ? { error: result.error } : {}),
     })),
+    onToolInputStart: (chunk) => toolInputStartListeners.emit(sessionId, (cb) => cb(chunk)),
+    onToolInputDelta: (chunk) => toolInputDeltaListeners.emit(sessionId, (cb) => cb(chunk)),
+    onToolInputEnd: (chunk) => toolInputEndListeners.emit(sessionId, (cb) => cb(chunk)),
+    onClarifyRequest: (request) => clarifyListeners.emit(sessionId, (cb) => cb(request)),
   });
 
   const emitComplete = (sessionId: string, result: VpsRunResult) => {
@@ -147,17 +182,50 @@ export function createWebAgentRuntime(
         return { ok: true, skills: [] };
       }
     },
+    getScopeRunningSessions: async (scopeRef) => {
+      const workspaceId = session.workspaceId || scopeIdFromRef(scopeRef, getActiveWorkspaceId());
+      if (!workspaceId || workspaceId === 'global') {
+        return { ok: true, conversationSessionIds: [] };
+      }
+      try {
+        const conversationSessionIds = await fetchVpsRunningSessions(session.endpoint, session.token, workspaceId);
+        return { ok: true, conversationSessionIds };
+      } catch {
+        return { ok: true, conversationSessionIds: [] };
+      }
+    },
+    getScopeRunStatus: async (scopeRef, sessionId) => {
+      const workspaceId = session.workspaceId || scopeIdFromRef(scopeRef, getActiveWorkspaceId());
+      if (!workspaceId || workspaceId === 'global' || !sessionId) {
+        return { ok: true, active: false };
+      }
+      try {
+        const active = await fetchVpsActiveRun(session.endpoint, session.token, workspaceId, sessionId);
+        return active
+          ? { ok: true, active: true, sessionId: active.runId, conversationSessionId: sessionId }
+          : { ok: true, active: false };
+      } catch {
+        return { ok: true, active: false };
+      }
+    },
     newSession: async () => {
       const sessionId = `vps-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       return { ok: true, sessionId, activeSessionId: sessionId };
     },
-    conversationChat: async (scope, sessionId, message, _mentioned, _ctx, _attachments, _truncateAt, trace) => {
+    conversationChat: async (scope, sessionId, message, mentionedWorkspaceIds, requestContext, attachments, truncateAt, trace) => {
       const workspaceId = workspaceFor(scope);
       if (!workspaceId) {
         return { ok: false, error: 'No active workspace selected.' };
       }
       const llm = readStoredWebLlmConfig();
       const runId = trace?.runId || crypto.randomUUID();
+      const sanitizedContext = sanitizeRequestContext(requestContext);
+      const mentioned = Array.isArray(mentionedWorkspaceIds) && mentionedWorkspaceIds.length > 0
+        ? mentionedWorkspaceIds
+        : undefined;
+      const readyAttachments = Array.isArray(attachments)
+        ? attachments.filter((att) => Boolean(att && att.path))
+        : [];
       // Resolve once the daemon accepts (or refuses) the run; the reply streams after.
       return await new Promise((resolve) => {
         let settled = false;
@@ -176,6 +244,10 @@ export function createWebAgentRuntime(
             ...(session.senderName ? { senderName: session.senderName } : {}),
             ...(session.clientId ? { clientId: session.clientId } : {}),
             ...(llm ? { llm } : {}),
+            ...(sanitizedContext ? { requestContext: sanitizedContext } : {}),
+            ...(mentioned ? { mentionedWorkspaceIds: mentioned } : {}),
+            ...(readyAttachments.length > 0 ? { attachments: readyAttachments } : {}),
+            ...(typeof truncateAt === 'number' && truncateAt >= 0 ? { truncateAt } : {}),
           },
         }, {
           onAccepted: () => settle({ ok: true, sessionId }),
@@ -221,9 +293,46 @@ export function createWebAgentRuntime(
       }
       return { ok: true };
     },
+    conversationStopRelay: async () => ({ ok: true }),
+    conversationClarifyAnswer: async (scope, sessionId, requestId, answer) => {
+      const workspaceId = workspaceFor(scope);
+      if (!workspaceId) return { ok: false, error: 'No active workspace selected.' };
+      const active = following.get(sessionId);
+      try {
+        return await answerVpsClarification(session.endpoint, session.token, {
+          workspaceId,
+          sessionId,
+          ...(active ? { runId: active.runId } : {}),
+          requestId,
+          answer,
+        });
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+    answerClarification: async (sessionId, requestId, answer) => {
+      const workspaceId = session.workspaceId || getActiveWorkspaceId() || '';
+      if (!workspaceId) return { ok: false, error: 'No active workspace selected.' };
+      const active = following.get(sessionId);
+      try {
+        return await answerVpsClarification(session.endpoint, session.token, {
+          workspaceId,
+          sessionId,
+          ...(active ? { runId: active.runId } : {}),
+          requestId,
+          answer,
+        });
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
     onTextDelta: (sessionId, cb) => textListeners.subscribe(sessionId, cb),
     onToolCall: (sessionId, cb) => toolCallListeners.subscribe(sessionId, cb),
     onToolResult: (sessionId, cb) => toolResultListeners.subscribe(sessionId, cb),
+    onToolInputStart: (sessionId, cb) => toolInputStartListeners.subscribe(sessionId, cb),
+    onToolInputDelta: (sessionId, cb) => toolInputDeltaListeners.subscribe(sessionId, cb),
+    onToolInputEnd: (sessionId, cb) => toolInputEndListeners.subscribe(sessionId, cb),
+    onClarifyRequest: (sessionId, cb) => clarifyListeners.subscribe(sessionId, cb),
     onChatComplete: (sessionId, cb) => completeListeners.subscribe(sessionId, cb),
   };
 }

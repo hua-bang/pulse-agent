@@ -36,14 +36,9 @@
     content-visibility: visible !important;
   }
 
-  /*
-   * While two fingers are actively pinching, hide heavy card inner bodies (ProseMirror,
-   * iframes, images, mindmaps) and the overflow:visible SVG edges layer so iOS WebKit only
-   * scales lightweight card shells + headers and re-rasterizes full content ONCE at settle.
-   */
-  html[data-pulse-web='true'][data-pulse-pinching='true'] .canvas-node .node-body,
-  html[data-pulse-web='true'][data-pulse-pinching='true'] .canvas-edges {
-    visibility: hidden !important;
+  /* During active pinch, disable pointer events on heavy inner bodies without blanking them out. */
+  html[data-pulse-web='true'][data-pulse-pinching='true'] .canvas-node .node-body {
+    pointer-events: none !important;
   }
 
   /* Free iOS WebKit GPU backing stores for off-tab canvas nodes when reading cards or chatting. */

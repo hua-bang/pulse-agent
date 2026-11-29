@@ -162,7 +162,10 @@ export class ShareTokenStore {
   authenticate(req: IncomingMessage, adminToken: string): AuthPrincipal | null {
     const header = req.headers.authorization;
     if (typeof header !== 'string' || !header.startsWith('Bearer ')) return null;
-    const provided = header.slice('Bearer '.length).trim();
+    return this.authenticateToken(header.slice('Bearer '.length).trim(), adminToken);
+  }
+
+  authenticateToken(provided: string, adminToken: string): AuthPrincipal | null {
     if (!provided) return null;
     if (safeEqual(provided, adminToken)) {
       return { kind: 'admin' };

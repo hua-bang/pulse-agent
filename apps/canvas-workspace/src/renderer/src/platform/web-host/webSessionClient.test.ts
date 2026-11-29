@@ -58,6 +58,37 @@ function makeMockStorage() {
     return { revision: (prev?.revision ?? 0) + 1 };
   });
 
+  const commitConversation = vi.fn(
+    async (input: {
+      scopeId: string;
+      sessionId: string;
+      metadata?: Record<string, unknown>;
+      replaceMessages?: unknown[];
+    }) => {
+      const list = conversations.get(input.scopeId) ?? [];
+      const existingIdx = list.findIndex((item) => item.sessionId === input.sessionId);
+      const nextEntry = {
+        sessionId: input.sessionId,
+        revision: (existingIdx >= 0 ? ((list[existingIdx] as { revision?: number }).revision ?? 1) : 0) + 1,
+        metadata: input.metadata ?? (existingIdx >= 0 ? list[existingIdx].metadata : {}),
+        messages: input.replaceMessages ?? (existingIdx >= 0 ? list[existingIdx].messages : []),
+      };
+      if (existingIdx >= 0) list[existingIdx] = nextEntry;
+      else list.push(nextEntry);
+      conversations.set(input.scopeId, list);
+      return { revision: nextEntry.revision };
+    },
+  );
+
+  const removeConversation = vi.fn(async (scopeId: string, sessionId: string) => {
+    const list = conversations.get(scopeId) ?? [];
+    conversations.set(
+      scopeId,
+      list.filter((item) => item.sessionId !== sessionId),
+    );
+    return { revision: 1 };
+  });
+
   const storage = {
     conversationScopes: {
       read: vi.fn(async (scopeId: string) => scopes.get(scopeId) ?? null),
@@ -70,12 +101,15 @@ function makeMockStorage() {
       })),
       read: vi.fn(async (scopeId: string, sessionId: string) => {
         const list = conversations.get(scopeId) ?? [];
-        return list.find((item) => item.sessionId === sessionId) ?? null;
+        const found = list.find((item) => item.sessionId === sessionId);
+        return found ? { revision: 1, ...found } : null;
       }),
+      commit: commitConversation,
+      remove: removeConversation,
     },
   } as unknown as PulseStorage;
 
-  return { storage, commitScope };
+  return { storage, commitScope, commitConversation, removeConversation };
 }
 
 describe('createWebSessionClient', () => {
@@ -134,5 +168,71 @@ describe('createWebSessionClient', () => {
     expect(commitScope).toHaveBeenCalledWith(
       expect.objectContaining({ scopeId: 'ws-1', currentSessionId: 'vps-old' }),
     );
+  });
+
+  it('renames, pins, branches, rewinds, searches, and deletes sessions', async () => {
+    const { storage, removeConversation } = makeMockStorage();
+    const client = createWebSessionClient(
+      { endpoint: 'https://vps.example', token: 'tok', role: 'admin', clientId: 'c1', senderName: 'Alice' },
+      async () => storage,
+      () => 'ws-1',
+      async () => [
+        { id: 'ws-1', name: 'Main WS' },
+        { id: 'ws-2', name: 'Second WS' },
+      ],
+    );
+    const scopeRef = { scope: { kind: 'workspace' as const, workspaceId: 'ws-1' } };
+
+    const renamed = await client.renameSession(scopeRef, 'vps-old', 'Renamed Chat');
+    expect(renamed.ok).toBe(true);
+
+    const pinned = await client.setSessionPinned(scopeRef, 'vps-old', true);
+    expect(pinned.ok).toBe(true);
+
+    const listed = await client.listSessions(scopeRef);
+    expect(listed.sessions?.[0]?.sessionId).toBe('vps-old');
+    expect(listed.sessions?.[0]?.title).toBe('Renamed Chat');
+    expect(listed.sessions?.[0]?.pinned).toBe(true);
+
+    // Search by title and by content
+    const titleSearch = await client.searchSessions('Renamed', 5, 'title');
+    expect(titleSearch.ok).toBe(true);
+    expect(titleSearch.hits?.map((h) => h.sessionId)).toEqual(['vps-old']);
+
+    const contentSearch = await client.searchSessions('hello', 5, 'content');
+    expect(contentSearch.ok).toBe(true);
+    expect(contentSearch.hits?.map((h) => h.sessionId)).toEqual(['vps-old']);
+
+    // Branch from first message of vps-old
+    const branched = await client.branchSession(scopeRef, 1, 'vps-old');
+    expect(branched.ok).toBe(true);
+    expect(branched.sourceSessionId).toBe('vps-old');
+    expect(branched.messages).toHaveLength(1);
+    expect(branched.activeSessionId).toBeTruthy();
+
+    // Rewind active session to 0 messages
+    const rewound = await client.rewindMessages(scopeRef, 0);
+    expect(rewound.ok).toBe(true);
+
+    // Delete vps-old
+    const deleted = await client.deleteSession(scopeRef, 'vps-old');
+    expect(deleted.ok).toBe(true);
+    expect(removeConversation).toHaveBeenCalledWith('ws-1', 'vps-old', expect.any(Number));
+  });
+
+  it('blocks session mutations for viewer role', async () => {
+    const { storage } = makeMockStorage();
+    const client = createWebSessionClient(
+      { endpoint: 'https://vps.example', token: 'tok', role: 'viewer', workspaceId: 'ws-1', clientId: 'c1', senderName: 'Viewer' },
+      async () => storage,
+      () => 'ws-1',
+    );
+    const scopeRef = { scope: { kind: 'workspace' as const, workspaceId: 'ws-1' } };
+
+    expect((await client.renameSession(scopeRef, 'vps-old', 'Nope')).ok).toBe(false);
+    expect((await client.setSessionPinned(scopeRef, 'vps-old', true)).ok).toBe(false);
+    expect((await client.deleteSession(scopeRef, 'vps-old')).ok).toBe(false);
+    expect((await client.branchSession(scopeRef, 1, 'vps-old')).ok).toBe(false);
+    expect((await client.rewindMessages(scopeRef, 0)).ok).toBe(false);
   });
 });

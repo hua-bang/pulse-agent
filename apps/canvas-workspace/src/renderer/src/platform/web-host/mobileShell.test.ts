@@ -1,0 +1,167 @@
+// @vitest-environment happy-dom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
+import { mountMobileWebShell } from './mobileShell';
+import { H5_SELECT_WORKSPACE_EVENT, type WebHostAuthSession } from './types';
+
+function createMockApi(): CanvasWorkspaceApi {
+  const canvasData = {
+    version: 1,
+    nodes: [
+      { id: 'f1', type: 'frame', title: 'Sprint', x: 0, y: 0, width: 500, height: 500, data: {} },
+      { id: 'n1', type: 'text', title: 'Architecture', x: 50, y: 50, width: 300, height: 200, data: { content: 'Design notes' } },
+      { id: 'n2', type: 'image', title: 'Diagram', x: 600, y: 50, width: 300, height: 200, data: { filePath: 'pulse-remote:///ws-1/assets/a.png' } },
+      { id: 'n3', type: 'mindmap', title: 'Roadmap', x: 100, y: 120, width: 400, height: 300, data: { root: { id: 'r1', text: 'Roadmap', children: [{ id: 'c1', text: 'Q1' }] } } },
+    ],
+    edges: [],
+  };
+
+  return {
+    store: {
+      load: vi.fn(async (id: string) => {
+        if (id === '__workspaces__') {
+          return { ok: true, data: { workspaces: [{ id: 'ws-1', name: 'Main' }, { id: 'ws-2', name: 'Second' }], activeId: 'ws-1' } };
+        }
+        return { ok: true, data: canvasData };
+      }),
+      save: vi.fn(async (_id: string, next: typeof canvasData) => {
+        if (next && Array.isArray(next.nodes)) {
+          canvasData.nodes = next.nodes;
+          canvasData.edges = next.edges ?? [];
+        }
+        return { ok: true };
+      }),
+      onExternalUpdate: vi.fn(() => () => {}),
+    },
+    pty: {
+      getScrollback: vi.fn(async () => ({ ok: true, text: '$ npm test\nAll green!' })),
+    },
+    remoteVps: {
+      getPresence: vi.fn(async () => ({ ok: true, peers: [{ clientId: 'c1', name: 'Alice' }] })),
+    },
+  } as unknown as CanvasWorkspaceApi;
+}
+
+const session: WebHostAuthSession = {
+  endpoint: 'https://vps.example.test',
+  token: 'tok',
+  role: 'admin',
+  clientId: 'c1',
+  senderName: 'Alice',
+};
+
+describe('mountMobileWebShell', () => {
+  let unmount: (() => void) | null = null;
+
+  afterEach(() => {
+    unmount?.();
+    unmount = null;
+    document.body.innerHTML = '';
+  });
+
+  it('filters masonry cards by type, frame, and search without recreating the search input', async () => {
+    unmount = mountMobileWebShell(createMockApi(), session);
+    await new Promise((r) => setTimeout(r, 10));
+
+    const searchInput = document.querySelector<HTMLInputElement>('#pulse-h5-search')!;
+    expect(searchInput).toBeTruthy();
+    expect(document.querySelectorAll('.pulse-h5-card')).toHaveLength(3);
+
+    // Filter by type: image
+    const imageChip = document.querySelector<HTMLButtonElement>('[data-filter-kind="type"][data-filter-value="image"]')!;
+    imageChip.click();
+    expect(document.querySelectorAll('.pulse-h5-card')).toHaveLength(1);
+    expect(document.querySelector('.pulse-h5-card-title')?.textContent).toBe('Diagram');
+
+    // Filter by frame: f1 (contains n1 and n3)
+    const frameChip = document.querySelector<HTMLButtonElement>('[data-filter-kind="frame"][data-filter-value="f1"]')!;
+    frameChip.click();
+    expect(document.querySelectorAll('.pulse-h5-card')).toHaveLength(2);
+
+    // Reset to all and search — input DOM node identity must remain identical (IME-safe).
+    document.querySelector<HTMLButtonElement>('[data-filter-kind="all"]')!.click();
+    searchInput.value = 'Design';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(document.querySelector('#pulse-h5-search')).toBe(searchInput);
+    expect(document.querySelectorAll('.pulse-h5-card')).toHaveLength(1);
+    expect(document.querySelector('.pulse-h5-card-title')?.textContent).toBe('Architecture');
+  });
+
+  it('syncs workspace selection to React and switches to chat without double-toggling the FAB', async () => {
+    const fab = document.createElement('button');
+    fab.className = 'chat-floating-button';
+    const fabClick = vi.fn();
+    fab.addEventListener('click', fabClick);
+    document.body.appendChild(fab);
+
+    const selectedIds: string[] = [];
+    const onSelect = (e: Event) => selectedIds.push((e as CustomEvent<{ id: string }>).detail.id);
+    window.addEventListener(H5_SELECT_WORKSPACE_EVENT, onSelect);
+
+    const tabs: string[] = [];
+    const onTab = (e: Event) => tabs.push((e as CustomEvent<string>).detail);
+    window.addEventListener('pulse-h5-tab-change', onTab);
+
+    try {
+      unmount = mountMobileWebShell(createMockApi(), session);
+      await new Promise((r) => setTimeout(r, 10));
+
+      const wsSelect = document.querySelector<HTMLSelectElement>('#pulse-h5-ws-select')!;
+      wsSelect.value = 'ws-2';
+      wsSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      expect(selectedIds).toContain('ws-2');
+
+      document.querySelector<HTMLButtonElement>('[data-h5-tab="canvas"]')!.click();
+      document.querySelector<HTMLButtonElement>('[data-h5-tab="chat"]')!.click();
+      expect(document.documentElement.dataset.pulseH5Tab).toBe('chat');
+      expect(tabs.slice(-2)).toEqual(['canvas', 'chat']);
+      // Must never click .chat-floating-button (which caused the double-toggle bug).
+      expect(fabClick).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener(H5_SELECT_WORKSPACE_EVENT, onSelect);
+      window.removeEventListener('pulse-h5-tab-change', onTab);
+    }
+  });
+
+  it('supports quick-create note, inline card edit/delete, and Ask Agent contentEditable prefill', async () => {
+    const dock = document.createElement('div');
+    dock.className = 'right-dock';
+    const editable = document.createElement('div');
+    editable.setAttribute('contenteditable', 'true');
+    editable.setAttribute('role', 'textbox');
+    dock.appendChild(editable);
+    document.body.appendChild(dock);
+
+    unmount = mountMobileWebShell(createMockApi(), session);
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Quick create a new note
+    document.querySelector<HTMLButtonElement>('[data-h5-action="quick-create"]')!.click();
+    const titleInput = document.querySelector<HTMLInputElement>('#pulse-h5-create-title')!;
+    const contentInput = document.querySelector<HTMLTextAreaElement>('#pulse-h5-create-content')!;
+    titleInput.value = 'Quick Idea';
+    contentInput.value = 'Ship H5 fast';
+    document.querySelector<HTMLFormElement>('#pulse-h5-create-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(document.querySelectorAll('.pulse-h5-card')).toHaveLength(4);
+
+    // Open first card -> Ask Agent prefills contentEditable
+    document.querySelector<HTMLButtonElement>('[data-h5-node="n1"]')!.click();
+    document.querySelector<HTMLButtonElement>('[data-h5-action="ask-node"]')!.click();
+    expect(editable.textContent).toContain('Architecture');
+
+    // Switch back to cards -> edit and delete n1
+    document.querySelector<HTMLButtonElement>('[data-h5-tab="cards"]')!.click();
+    document.querySelector<HTMLButtonElement>('[data-h5-action="toggle-edit"]')!.click();
+    const editTitle = document.querySelector<HTMLInputElement>('#pulse-h5-edit-title')!;
+    editTitle.value = 'Updated Architecture';
+    document.querySelector<HTMLFormElement>('#pulse-h5-edit-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(document.querySelector('.pulse-h5-reader-title')?.textContent).toBe('Updated Architecture');
+
+    document.querySelector<HTMLButtonElement>('[data-h5-action="toggle-edit"]')!.click();
+    document.querySelector<HTMLButtonElement>('[data-h5-action="delete-node"]')!.click();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(document.querySelectorAll('.pulse-h5-card')).toHaveLength(3);
+  });
+});

@@ -353,6 +353,36 @@ export async function handleFileRequest(
         });
         return;
       }
+      if (url.searchParams.get('raw') === '1') {
+        const lower = resolved.toLowerCase();
+        const contentType = lower.endsWith('.png')
+          ? 'image/png'
+          : lower.endsWith('.jpg') || lower.endsWith('.jpeg')
+            ? 'image/jpeg'
+            : lower.endsWith('.webp')
+              ? 'image/webp'
+              : lower.endsWith('.gif')
+                ? 'image/gif'
+                : lower.endsWith('.svg')
+                  ? 'image/svg+xml'
+                  : lower.endsWith('.avif')
+                    ? 'image/avif'
+                    : lower.endsWith('.ico')
+                      ? 'image/x-icon'
+                      : lower.endsWith('.bmp')
+                        ? 'image/bmp'
+                        : 'application/octet-stream';
+        const buf = Buffer.from(file.bytes);
+        res.writeHead(200, {
+          'Content-Type': contentType,
+          'Content-Length': buf.byteLength,
+          'X-Content-Type-Options': 'nosniff',
+          'Cache-Control': 'private, max-age=3600',
+          ...(contentType === 'image/svg+xml' ? { 'Content-Security-Policy': 'sandbox' } : {}),
+        });
+        res.end(buf);
+        return;
+      }
       sendJson(res, 200, {
         ok: true,
         uri: remoteUri,

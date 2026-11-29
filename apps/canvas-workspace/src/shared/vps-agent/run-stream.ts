@@ -7,7 +7,7 @@
  * web host.
  */
 
-import type { AgentChatMessage, AgentChatToolCall } from '../agent-chat';
+import type { AgentChatMessage, AgentChatToolCall, AgentClarificationRequest, ChatImageAttachment } from '../agent-chat';
 import type { ConversationKey, ConversationSnapshot } from '../conversation-runtime';
 
 export interface VpsRunToolCall {
@@ -28,6 +28,10 @@ export interface VpsRunHandlers {
   onText?: (delta: string) => void;
   onToolCall?: (call: VpsRunToolCall) => void;
   onToolResult?: (result: VpsRunToolResult) => void;
+  onToolInputStart?: (chunk: { id: string; toolName: string }) => void;
+  onToolInputDelta?: (chunk: { id: string; delta: string }) => void;
+  onToolInputEnd?: (chunk: { id: string }) => void;
+  onClarifyRequest?: (request: AgentClarificationRequest) => void;
   /** The run waits behind other runs of the same conversation. */
   onQueued?: (position: number) => void;
   onStarted?: () => void;
@@ -55,6 +59,10 @@ export interface VpsRunStartBody {
   senderName?: string;
   clientId?: string;
   llm?: unknown;
+  requestContext?: unknown;
+  mentionedWorkspaceIds?: string[];
+  attachments?: ChatImageAttachment[];
+  truncateAt?: number;
 }
 
 export interface FollowVpsRunOptions {
@@ -151,6 +159,17 @@ export function applyVpsRunEvent(
     if (!result || (state.tools.get(result.toolCallId) ?? 'running') !== 'running') return;
     state.tools.set(result.toolCallId, result.status);
     handlers.onToolResult?.(result);
+  } else if (event === 'tool_input_start' && typeof payload.id === 'string') {
+    handlers.onToolInputStart?.({
+      id: payload.id,
+      toolName: typeof payload.toolName === 'string' ? payload.toolName : 'unknown',
+    });
+  } else if (event === 'tool_input_delta' && typeof payload.id === 'string' && typeof payload.delta === 'string') {
+    handlers.onToolInputDelta?.({ id: payload.id, delta: payload.delta });
+  } else if (event === 'tool_input_end' && typeof payload.id === 'string') {
+    handlers.onToolInputEnd?.({ id: payload.id });
+  } else if (event === 'clarify_request' && typeof payload.id === 'string' && typeof payload.question === 'string') {
+    handlers.onClarifyRequest?.(payload as unknown as AgentClarificationRequest);
   } else if (event === 'queued') {
     handlers.onQueued?.(typeof payload.position === 'number' ? payload.position : 1);
   } else if (event === 'started') {
@@ -171,6 +190,9 @@ export function applyVpsRunEvent(
       if (tool.status === 'succeeded' || tool.status === 'failed') {
         applyVpsRunEvent(state, runId, 'tool_result', tool, handlers);
       }
+    }
+    if (payload.pendingClarification && typeof payload.pendingClarification === 'object') {
+      applyVpsRunEvent(state, runId, 'clarify_request', payload.pendingClarification as Record<string, unknown>, handlers);
     }
     if (payload.status === 'running') handlers.onStarted?.();
     if (payload.complete && typeof payload.complete === 'object') {
@@ -302,6 +324,7 @@ export interface VpsActiveRun {
   status: 'queued' | 'running' | 'done';
   text: string;
   tools: Array<{ toolCallId: string; name: string; args?: Record<string, unknown>; status: 'running' | 'succeeded' | 'failed'; result?: string; error?: string }>;
+  pendingClarification?: AgentClarificationRequest | null;
 }
 
 export async function fetchVpsActiveRun(
@@ -318,6 +341,20 @@ export async function fetchVpsActiveRun(
   return body?.active && body.active.status === 'running' ? body.active : null;
 }
 
+export async function fetchVpsRunningSessions(
+  endpoint: string,
+  token: string,
+  workspaceId: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<string[]> {
+  const qs = `workspaceId=${encodeURIComponent(workspaceId)}`;
+  const res = await fetchImpl(`${endpoint}/v1/agent/runs?${qs}`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) return [];
+  const body = await res.json().catch(() => null) as { conversationSessionIds?: unknown } | null;
+  if (!Array.isArray(body?.conversationSessionIds)) return [];
+  return body.conversationSessionIds.filter((id): id is string => typeof id === 'string' && Boolean(id));
+}
+
 export async function abortVpsRun(
   endpoint: string,
   token: string,
@@ -331,6 +368,21 @@ export async function abortVpsRun(
   });
   const json = await res.json().catch(() => ({})) as { aborted?: boolean };
   return Boolean(json.aborted);
+}
+
+export async function answerVpsClarification(
+  endpoint: string,
+  token: string,
+  body: { workspaceId: string; sessionId: string; runId?: string; requestId: string; answer: string },
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: boolean; error?: string }> {
+  const res = await fetchImpl(`${endpoint}/v1/agent/clarify`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const json = await res.json().catch(() => ({})) as { ok?: boolean; error?: string };
+  return { ok: Boolean(res.ok && json.ok), ...(json.error ? { error: json.error } : {}) };
 }
 
 /**
@@ -365,7 +417,7 @@ export function conversationSnapshotFromVpsRun(
       messages: withPrompt,
       streamingTools,
       draft: { role: 'assistant', content: run.text, timestamp: Date.now() },
-      clarification: null,
+      clarification: run.pendingClarification ?? null,
       error: null,
       runId: run.runId,
       sequence: run.seq,

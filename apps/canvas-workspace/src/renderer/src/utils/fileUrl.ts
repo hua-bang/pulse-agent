@@ -19,9 +19,20 @@ const encodeAbsolutePath = (absPath: string): string => {
     .join('/');
 };
 
+let webFileUrlResolver: ((filePath: string) => string) | null = null;
+
+/** Registers a Web-host resolver that maps workspace paths to authenticated HTTP URLs. */
+export const setWebFileUrlResolver = (resolver: ((filePath: string) => string) | null): void => {
+  webFileUrlResolver = resolver;
+};
+
 export const toFileUrl = (filePath: string): string => {
   const value = filePath.trim();
   if (!value) return '';
+  if (/^(?:https?:|data:|blob:)/i.test(value)) return value;
+  if (webFileUrlResolver) {
+    return webFileUrlResolver(value);
+  }
   if (value.startsWith(`${SCHEME}/`)) return value;
 
   // Migrate legacy `file://` URLs persisted in markdown notes or returned
