@@ -4,6 +4,7 @@ import type { PulseStorage } from '@pulse-coder/storage';
 import { Engine, type Context } from 'pulse-coder-engine';
 import { readJsonBody, sendJson } from './auth.js';
 import { appendConversationMessages, extractStoredMessages, type StoredChatMessage } from './agent-conversation-store.js';
+import { WorkspaceDirRegistry } from './agent-workdir.js';
 import { AgentRunHub, type AgentRunContext } from './agent-runs.js';
 import { summarizeCanvasForPrompt } from './agent-canvas-tools.js';
 import { createVpsEngineTools } from './agent-engine-tools.js';
@@ -45,10 +46,13 @@ function serializeToolOutput(value: unknown): string {
 export function createVpsAgentController(options: {
   storage: PulseStorage;
   workDir: string;
+  /** Where per-workspace run directories are remembered. */
+  dataDir: string;
   chatRoomHub: ChatRoomHub;
   onMutation?: () => void;
 }): VpsAgentController {
   const { storage, workDir, chatRoomHub, onMutation } = options;
+  const workspaceDirs = new WorkspaceDirRegistry(options.dataDir, workDir);
   const runs = new AgentRunHub({
     onSessionChange: (workspaceId, sessionId, active, queued) => {
       chatRoomHub.setRun(workspaceId, sessionId, active, queued);
@@ -65,6 +69,7 @@ export function createVpsAgentController(options: {
   async function executeRun(
     ctx: AgentRunContext,
     llmConfig: NonNullable<ReturnType<typeof resolveAgentLlmConfig>>,
+    runDir: string,
   ): Promise<Record<string, unknown>> {
     const { workspaceId, sessionId, runId, prompt: userText, senderName, clientId } = ctx.info;
     ctx.emit('session', { sessionId, runId, provider: llmConfig.provider, model: llmConfig.model });
@@ -82,7 +87,7 @@ export function createVpsAgentController(options: {
     onMutation?.();
 
     const [skills, canvasSummary] = await Promise.all([
-      listVpsSkills(workDir),
+      listVpsSkills(runDir),
       summarizeCanvasForPrompt(storage, workspaceId),
     ]);
     const skillsSection =
@@ -94,7 +99,7 @@ export function createVpsAgentController(options: {
     const systemPrompt = [
       'You are Pulse Canvas Agent running directly on the remote VPS workspace.',
       `Workspace ID: ${workspaceId}`,
-      `Working directory: ${workDir}`,
+      `Working directory: ${runDir}`,
       canvasSummary,
       skillsSection,
       'Use environment tools (bash, read, write, edit, ls, grep) to inspect or run code in the workspace, and canvas_* tools to read or organize the Pulse Canvas.',
@@ -155,7 +160,7 @@ export function createVpsAgentController(options: {
       const engine = new Engine({
         disableBuiltInPlugins: true,
         builtInTools: {},
-        tools: createVpsEngineTools({ storage, workspaceId, workDir, signal: ctx.signal, onMutation }),
+        tools: createVpsEngineTools({ storage, workspaceId, workDir: runDir, signal: ctx.signal, onMutation }),
       });
       await engine.initialize();
       const engineText = await engine.run(context, {
@@ -239,6 +244,8 @@ export function createVpsAgentController(options: {
       senderName?: string;
       clientId?: string;
       runId?: string;
+      /** The workspace's folder on the VPS; remembered for clients that omit it. */
+      cwd?: string;
       llm?: AgentLlmOverride;
     };
     try {
@@ -293,6 +300,7 @@ export function createVpsAgentController(options: {
         ? body.clientId.trim().slice(0, 64)
         : `vps-agent-${principal.kind}`;
 
+    const runDir = await workspaceDirs.resolve(workspaceId, body.cwd, principal);
     const submitted = runs.submit({
       runId,
       workspaceId,
@@ -300,7 +308,7 @@ export function createVpsAgentController(options: {
       clientId: scopeClientId(principal, rawClientId),
       senderName: resolvePrincipalName(principal, body.senderName),
       prompt: userText,
-    }, (ctx) => executeRun(ctx, llmConfig));
+    }, (ctx) => executeRun(ctx, llmConfig, runDir));
     if ('error' in submitted) {
       sendJson(res, 429, { ok: false, code: 'queue_full', error: submitted.error });
       return;

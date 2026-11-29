@@ -103,6 +103,7 @@ export function createVpsConversationRunner(
             sessionId,
             runId,
             message: stripSenderPrefix(ctx.message, senderName),
+            ...(target.cwd ? { cwd: target.cwd } : {}),
             clientId: deps.clientId,
             ...(senderName ? { senderName } : {}),
           },

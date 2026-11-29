@@ -37,6 +37,10 @@ Or configure the SSH host directly in `~/.pulse-coder/canvas/remote-workspaces.j
 }
 ```
 
+## One daemon, several workspaces
+
+A daemon can serve several workspaces. Agent chat runs in each workspace's own folder: the desktop sends the workspace `cwd` with every chat, and the daemon remembers it in `$PULSE_VPS_DATA_DIR/workspace-dirs.json` (`{ "<workspaceId>": "/abs/path" }`) for web and shared members. `PULSE_VPS_WORKDIR` is only the fallback.
+
 ## Private deployment (without publishing to public npm)
 
 You do **not** need to publish `@pulse-coder/vps-daemon` to npm:
