@@ -23,6 +23,7 @@ import {
   type AuthPrincipal,
 } from './shares.js';
 import { createVpsAgentController } from './agent-loop.js';
+import { WorkspaceDirRegistry } from './agent-workdir.js';
 import { handleStaticWebRequest } from './static-web.js';
 import { ChangeBroadcaster, handleFileRequest, handleStorageRpc } from './storage-rpc.js';
 import { handleToolExecRequest } from './tools-rpc.js';
@@ -129,14 +130,16 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
   const files = createLocalWorkspaceFiles();
   const broadcaster = new ChangeBroadcaster(storage, options.pollIntervalMs ?? 1_500);
   await broadcaster.start();
-  const ptyHub = new PtyHub(workDir, options.ptySpawner, dataDir);
+  // Terminals and agent runs share one record of each workspace's folder.
+  const workspaceDirs = new WorkspaceDirRegistry(dataDir, workDir);
+  const ptyHub = new PtyHub(workDir, options.ptySpawner, dataDir, workspaceDirs);
   const capabilityRelay = new CapabilityRelay();
   const presenceHub = new PresenceHub();
   const chatRoomHub = new ChatRoomHub();
   const agentController = createVpsAgentController({
     storage,
     workDir,
-    dataDir,
+    workspaceDirs,
     chatRoomHub,
     onMutation: () => broadcaster.wake(),
   });

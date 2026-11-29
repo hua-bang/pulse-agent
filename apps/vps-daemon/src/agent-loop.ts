@@ -4,7 +4,7 @@ import type { PulseStorage } from '@pulse-coder/storage';
 import { Engine, type Context } from 'pulse-coder-engine';
 import { readJsonBody, sendJson } from './auth.js';
 import { appendConversationMessages, extractStoredMessages, type StoredChatMessage } from './agent-conversation-store.js';
-import { WorkspaceDirRegistry } from './agent-workdir.js';
+import type { WorkspaceDirRegistry } from './agent-workdir.js';
 import { AgentRunHub, type AgentRunContext } from './agent-runs.js';
 import { summarizeCanvasForPrompt } from './agent-canvas-tools.js';
 import { createVpsEngineTools } from './agent-engine-tools.js';
@@ -46,13 +46,12 @@ function serializeToolOutput(value: unknown): string {
 export function createVpsAgentController(options: {
   storage: PulseStorage;
   workDir: string;
-  /** Where per-workspace run directories are remembered. */
-  dataDir: string;
+  /** Each workspace's run folder, shared with the terminal hub. */
+  workspaceDirs: WorkspaceDirRegistry;
   chatRoomHub: ChatRoomHub;
   onMutation?: () => void;
 }): VpsAgentController {
-  const { storage, workDir, chatRoomHub, onMutation } = options;
-  const workspaceDirs = new WorkspaceDirRegistry(options.dataDir, workDir);
+  const { storage, workDir, workspaceDirs, chatRoomHub, onMutation } = options;
   const runs = new AgentRunHub({
     onSessionChange: (workspaceId, sessionId, active, queued) => {
       chatRoomHub.setRun(workspaceId, sessionId, active, queued);
