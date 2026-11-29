@@ -8,6 +8,7 @@ import type {
   RemoteVpsWorkspaceConfigDto,
 } from '../../../../shared/api/remote-vps';
 import type { WebHostAuthSession } from './types';
+import { joinShareFromWeb } from './webJoinShare';
 
 function isSelfClientId(candidate: string | undefined, selfId: string): boolean {
   return Boolean(candidate && (candidate === selfId || candidate.endsWith(`:${selfId}`)));
@@ -253,7 +254,7 @@ export function createWebRemoteVpsApi(session: WebHostAuthSession): RemoteVpsApi
         ReturnType<RemoteVpsApi['revokeShare']>
       >;
     },
-    joinShare: async () => ({ ok: false, error: 'Use a share URL with ?token=... to join from Web.' }),
+    joinShare: (_workspaceId, inviteCode) => joinShareFromWeb(session, inviteCode),
 
     getPresence: async (workspaceId) => {
       try {

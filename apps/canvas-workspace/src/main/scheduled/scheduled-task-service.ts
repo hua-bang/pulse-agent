@@ -92,8 +92,8 @@ export class ScheduledTaskService {
     this.onChange = options.onChange;
   }
 
-  async listTasks(): Promise<ScheduledTask[]> {
-    const state = await this.readState();
+  async listTasks(options: { localOnly?: boolean } = {}): Promise<ScheduledTask[]> {
+    const state = await this.readState(options.localOnly);
     return state.tasks.map((task) => ({ ...task, status: this.running.has(task.id) ? 'running' : 'idle' }));
   }
 
@@ -390,7 +390,7 @@ export class ScheduledTaskService {
     return this.statePath === defaultStatePath() && !process.env.PULSE_CANVAS_SCHEDULED_TASKS_PATH;
   }
 
-  private async readState(): Promise<ScheduledTaskState> {
+  private async readState(localOnly = false): Promise<ScheduledTaskState> {
     let tasks: ScheduledTask[] = [];
     let deletedTaskIds: Record<string, number> | undefined;
     try {
@@ -401,7 +401,7 @@ export class ScheduledTaskService {
     } catch {
       tasks = [];
     }
-    if (this.useRemoteSync()) {
+    if (!localOnly && this.useRemoteSync()) {
       try {
         const { readMergedRemoteScheduledTasks } = await import('../remote/workspace-files');
         ({ tasks, deletedTaskIds } = await readMergedRemoteScheduledTasks(

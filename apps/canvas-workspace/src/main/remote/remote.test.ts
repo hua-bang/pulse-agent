@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   getRemoteWorkspaceConfig,
   listConfiguredRemoteWorkspaceIds,
@@ -29,6 +29,8 @@ describe('ssh tunnel args', () => {
     });
     // A live mux master makes `ssh -N -L` exit at once, so the tunnel never becomes ready.
     expect(args.join(' ')).toContain('-o ControlMaster=no -o ControlPath=none');
+    // An unreachable host must fail fast instead of waiting for the OS TCP timeout.
+    expect(args.join(' ')).toContain('-o ConnectTimeout=10');
     expect(args).toContain('127.0.0.1:5000:127.0.0.1:4770');
     expect(args.at(-1)).toBe('vps');
   });
@@ -36,6 +38,14 @@ describe('ssh tunnel args', () => {
 
 describe('remote VPS workspace client', () => {
   const cleanups: Array<() => Promise<void>> = [];
+
+  // Tests that do not pick a config path must never write the real
+  // ~/.pulse-coder/canvas/remote-workspaces.json.
+  beforeEach(async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'pulse-remote-config-'));
+    cleanups.push(async () => rm(dir, { recursive: true, force: true }));
+    process.env.PULSE_CANVAS_REMOTE_CONFIG = join(dir, 'remote-workspaces.json');
+  });
 
   afterEach(async () => {
     delete process.env.PULSE_CANVAS_REMOTE_CONFIG;

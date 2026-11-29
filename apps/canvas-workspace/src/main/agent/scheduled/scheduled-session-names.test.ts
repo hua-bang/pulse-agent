@@ -35,6 +35,21 @@ describe('scheduledTaskTitles', () => {
     ]));
   });
 
+  it('reads local state only, so session lists never wait on a VPS', async () => {
+    const calls: unknown[] = [];
+    setAgentScheduledPort({
+      listTasks: async (options) => {
+        calls.push(options);
+        return [];
+      },
+      createTask: unavailableMutation,
+      updateTask: unavailableMutation,
+    });
+
+    await scheduledTaskTitles();
+    expect(calls).toEqual([{ localOnly: true }]);
+  });
+
   it('degrades to an empty map when scheduled storage is unavailable', async () => {
     setAgentScheduledPort({
       listTasks: async () => { throw new Error('storage unavailable'); },

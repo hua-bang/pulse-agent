@@ -126,13 +126,13 @@ describe('createWebWorkspaceApi', () => {
     };
     const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
     const fromChat = parseInviteInput(`快加入我的画布：pulse-share://v1/${encoded} 试试看`);
-    expect(fromChat).toEqual({ endpoint: 'https://my-vps.ts.net', token: 'sh_secret_123' });
+    expect(fromChat).toEqual({ endpoint: 'https://my-vps.ts.net', token: 'sh_secret_123', workspaceId: 'ws-demo' });
 
     const fromWebUrl = parseInviteInput(`https://pulse-canvas-web.pages.dev/?invite=${encoded}`);
-    expect(fromWebUrl).toEqual({ endpoint: 'https://my-vps.ts.net', token: 'sh_secret_123' });
+    expect(fromWebUrl).toEqual({ endpoint: 'https://my-vps.ts.net', token: 'sh_secret_123', workspaceId: 'ws-demo' });
 
     const fromDeepLink = parseInviteInput(`点此加入：pulse-canvas://join?code=${encoded}`);
-    expect(fromDeepLink).toEqual({ endpoint: 'https://my-vps.ts.net', token: 'sh_secret_123' });
+    expect(fromDeepLink).toEqual({ endpoint: 'https://my-vps.ts.net', token: 'sh_secret_123', workspaceId: 'ws-demo' });
   });
 
   it('normalizes desktop absolute file paths to pulse-remote:/// URIs and blocks out-of-scope paths', async () => {

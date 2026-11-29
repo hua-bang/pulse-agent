@@ -37,6 +37,7 @@ function decodeBase64UrlJson(encoded: string): Record<string, unknown> | null {
 export function parseInviteInput(raw: string): {
   endpoint?: string;
   token: string;
+  workspaceId?: string;
   workspaceName?: string;
 } {
   const trimmed = raw.trim();
@@ -44,10 +45,12 @@ export function parseInviteInput(raw: string): {
     const token = typeof payload?.token === 'string' ? payload.token.trim() : '';
     const endpoint = typeof payload?.endpoint === 'string' ? payload.endpoint.trim() : '';
     const workspaceName = typeof payload?.name === 'string' ? payload.name.trim() : '';
+    const workspaceId = typeof payload?.workspaceId === 'string' ? payload.workspaceId.trim() : '';
     if (!token) return null;
     return {
       token,
       ...(endpoint ? { endpoint } : {}),
+      ...(workspaceId ? { workspaceId } : {}),
       ...(workspaceName ? { workspaceName } : {}),
     };
   };
@@ -163,7 +166,7 @@ function readStoredCredentials(): WebHostStoredCredentials | null {
   }
 }
 
-function saveWebHostCredentials(creds: WebHostStoredCredentials): void {
+export function saveWebHostCredentials(creds: WebHostStoredCredentials): void {
   try {
     window.localStorage.setItem(WEB_HOST_STORAGE_KEY, JSON.stringify(creds));
   } catch {
