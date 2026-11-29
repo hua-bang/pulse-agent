@@ -29,6 +29,13 @@ import {
 import { listVpsSkills } from './agent-skills.js';
 import type { ChatRoomHub } from './chat-room.js';
 import {
+  DelegationSessionMap,
+  runRemoteDelegation,
+  type DelegationRequest,
+  type DelegationResult,
+} from './agent-delegate.js';
+import { formatNodesTopologyForPrompt, probeNodesTopology, readNodeRegistry } from './nodes-registry.js';
+import {
   canUseRuntime,
   isSafeWorkspaceId,
   resolvePrincipalName,
@@ -38,6 +45,7 @@ import {
 
 const MAX_HISTORY_MESSAGES = 48;
 const MAX_TOOL_OUTPUT_CHARS = 16_000;
+const GLOBAL_CHAT_SCOPE_ID = '__global_chat__';
 
 export interface VpsAgentController {
   handleRequest: (
@@ -70,6 +78,7 @@ export function createVpsAgentController(options: {
       chatRoomHub.setRun(workspaceId, sessionId, active, queued);
     },
   });
+  const delegations = new DelegationSessionMap();
   chatRoomHub.cancelRun = (workspaceId, runId) => (
     runs.get(runId)?.workspaceId === workspaceId && runs.abort(runId)
   );
@@ -83,6 +92,7 @@ export function createVpsAgentController(options: {
     mentionedWorkspaceIds?: string[];
     attachments?: StoredChatAttachment[];
     truncateAt?: number;
+    titlePrefix?: string;
   }
 
   function resolveAttachmentsForModel(
@@ -128,7 +138,8 @@ export function createVpsAgentController(options: {
     const storedAttachments = Array.isArray(turnInput.attachments) && turnInput.attachments.length > 0
       ? turnInput.attachments
       : undefined;
-    const titleHint = userText || storedAttachments?.[0]?.fileName || 'Image attachment';
+    const baseTitle = userText || storedAttachments?.[0]?.fileName || 'Image attachment';
+    const titleHint = turnInput.titlePrefix ? `${turnInput.titlePrefix}${baseTitle}` : baseTitle;
     const userMessage: StoredChatMessage = {
       role: 'user',
       content: userText,
@@ -146,10 +157,13 @@ export function createVpsAgentController(options: {
     }
     onMutation?.();
 
-    const [skills, canvasSummary] = await Promise.all([
+    const isGlobalScope = workspaceId === GLOBAL_CHAT_SCOPE_ID;
+    const [skills, canvasSummary, remoteNodes] = await Promise.all([
       listVpsSkills(runDir),
       summarizeCanvasForPrompt(storage, workspaceId),
+      isGlobalScope ? probeNodesTopology(dataDir) : Promise.resolve([]),
     ]);
+    const nodesSection = formatNodesTopologyForPrompt(remoteNodes);
     const skillsSection =
       skills.length > 0
         ? `Available skills (call load_skill(name) before applying one):\n${skills
@@ -161,8 +175,11 @@ export function createVpsAgentController(options: {
       `Workspace ID: ${workspaceId}`,
       `Working directory: ${runDir}`,
       canvasSummary,
+      ...(nodesSection ? [nodesSection] : []),
       skillsSection,
-      'Use environment tools (bash, read, write, edit, ls, grep) to inspect or run code in the workspace, canvas_* tools to read or organize the Pulse Canvas, and clarify when you need user input or confirmation.',
+      isGlobalScope
+        ? 'You are the Global Router Agent. Use fast-path canvas_* tools directly for simple lookups or quick notes. For multi-step workspace work (running tests, editing code, deep investigations), call delegate_to_workspace to dispatch a Worker Agent session (which reuses the same session on follow-ups). If the target workspace or VPS node is ambiguous, call clarify first.'
+        : 'Use environment tools (bash, read, write, edit, ls, grep) to inspect or run code in the workspace, canvas_* tools to read or organize the Pulse Canvas, and clarify when you need user input or confirmation.',
       'Per-message selection, mentions, or quick actions may appear inside a `<turn_context>` block at the start of the latest user message.',
       'Be concise, direct, and reply in the user’s language.',
     ].join('\n\n');
@@ -224,6 +241,72 @@ export function createVpsAgentController(options: {
       onMutation?.();
     };
 
+    const delegateTask = isGlobalScope
+      ? async (req: DelegationRequest): Promise<DelegationResult> => {
+          const targetWs = req.workspaceId?.trim() || '';
+          const nodeId = req.nodeId?.trim() || 'local';
+          if (!targetWs || targetWs === GLOBAL_CHAT_SCOPE_ID || !isSafeWorkspaceId(targetWs)) {
+            return { ok: false, nodeId, workspaceId: targetWs, sessionId: '', reused: false, error: 'Invalid target workspaceId.' };
+          }
+          const { sessionId: workerSessionId, reused } = delegations.resolve(sessionId, nodeId, targetWs, req.sessionId);
+          if (nodeId !== 'local') {
+            const node = readNodeRegistry(dataDir).find((n) => n.id === nodeId);
+            if (!node) {
+              return { ok: false, nodeId, workspaceId: targetWs, sessionId: workerSessionId, reused, error: `Unknown VPS node: ${nodeId}` };
+            }
+            return runRemoteDelegation(node, { workspaceId: targetWs, sessionId: workerSessionId, task: req.task, reused, signal: ctx.signal });
+          }
+          const targetRunDir = await workspaceDirs.resolve(targetWs, undefined, { kind: 'admin' });
+          const workerRunId = `run-${randomUUID().slice(0, 12)}`;
+          return new Promise<DelegationResult>((resolve) => {
+            const onAbort = () => {
+              runs.abort(workerRunId);
+            };
+            ctx.signal.addEventListener('abort', onAbort, { once: true });
+            const submitted = runs.submit(
+              {
+                runId: workerRunId,
+                workspaceId: targetWs,
+                sessionId: workerSessionId,
+                clientId,
+                senderName: '全局派发',
+                prompt: req.task,
+              },
+              async (workerCtx) => {
+                try {
+                  const res = await executeRun(workerCtx, llmConfig, targetRunDir, { titlePrefix: '[全局派发] ' });
+                  ctx.signal.removeEventListener('abort', onAbort);
+                  resolve({
+                    ok: true,
+                    nodeId: 'local',
+                    workspaceId: targetWs,
+                    sessionId: workerSessionId,
+                    reused,
+                    summary: typeof res.text === 'string' && res.text.trim() ? res.text.trim() : '(Worker completed)',
+                  });
+                  return res;
+                } catch (err) {
+                  ctx.signal.removeEventListener('abort', onAbort);
+                  resolve({
+                    ok: false,
+                    nodeId: 'local',
+                    workspaceId: targetWs,
+                    sessionId: workerSessionId,
+                    reused,
+                    error: err instanceof Error ? err.message : String(err),
+                  });
+                  throw err;
+                }
+              },
+            );
+            if ('error' in submitted) {
+              ctx.signal.removeEventListener('abort', onAbort);
+              resolve({ ok: false, nodeId: 'local', workspaceId: targetWs, sessionId: workerSessionId, reused, error: submitted.error });
+            }
+          });
+        }
+      : undefined;
+
     try {
       const engine = new Engine({
         disableBuiltInPlugins: true,
@@ -235,6 +318,7 @@ export function createVpsAgentController(options: {
           signal: ctx.signal,
           onMutation,
           requestClarification: ctx.requestClarification,
+          delegateTask,
         }),
       });
       await engine.initialize();

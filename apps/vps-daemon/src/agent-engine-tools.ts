@@ -3,6 +3,7 @@ import type { PulseStorage } from '@pulse-coder/storage';
 import type { Tool } from 'pulse-coder-engine';
 import { z } from 'zod';
 import { executeCanvasAgentTool, type CanvasAgentToolName } from './agent-canvas-tools.js';
+import type { DelegationRequest, DelegationResult } from './agent-delegate.js';
 import type { AgentRunClarificationRequest } from './agent-runs.js';
 import { loadVpsSkill } from './agent-skills.js';
 import { executeRemoteBuiltinTool, type RemoteBuiltinToolName } from './tools-rpc.js';
@@ -14,6 +15,7 @@ export interface VpsEngineToolsContext {
   signal: AbortSignal;
   onMutation?: () => void;
   requestClarification?: (request: AgentRunClarificationRequest) => Promise<string>;
+  delegateTask?: (request: DelegationRequest) => Promise<DelegationResult>;
 }
 
 export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string, Tool> {
@@ -214,6 +216,25 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
               });
               return { ok: true, answer };
             },
+          },
+        }
+      : {}),
+    ...(ctx.delegateTask
+      ? {
+          delegate_to_workspace: {
+            name: 'delegate_to_workspace',
+            description:
+              'Delegate a multi-step workspace task (running tests, editing code, investigating files, organizing a canvas) to a dedicated Worker Agent session on a local workspace or registered remote VPS node. Automatically reuses the same worker session for follow-ups in this global chat; use fast-path canvas_* tools directly for simple read-only lookups.',
+            inputSchema: z.object({
+              workspaceId: z.string().describe('Target workspace ID.'),
+              task: z.string().describe('Clear, self-contained task instruction for the Worker Agent.'),
+              nodeId: z
+                .string()
+                .optional()
+                .describe('Optional remote VPS node ID from the registered nodes list (omit or "local" for this VPS).'),
+              sessionId: z.string().optional().describe('Optional explicit worker session ID to continue.'),
+            }),
+            execute: async (input: DelegationRequest) => ctx.delegateTask!(input),
           },
         }
       : {}),

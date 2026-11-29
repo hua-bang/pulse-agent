@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { PulseStorage } from '@pulse-coder/storage';
+import type { EntityRecord, PulseStorage } from '@pulse-coder/storage';
 
 export interface StoredChatAttachment {
   id: string;
@@ -70,13 +70,13 @@ function isRevisionConflict(err: unknown): boolean {
   return code === 'revision_conflict' || code === 'conflict';
 }
 
-function toStoredRecord(msg: StoredChatMessage): { id: string; [key: string]: unknown } {
+function toStoredRecord(msg: StoredChatMessage): EntityRecord {
   return JSON.parse(
     JSON.stringify({
       id: `msg-${randomUUID().slice(0, 8)}`,
       ...msg,
     }),
-  ) as { id: string; [key: string]: unknown };
+  ) as EntityRecord;
 }
 
 /**
