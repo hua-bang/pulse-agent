@@ -10,6 +10,7 @@ import { isPathWithin, readJsonBody, sendJson } from './auth.js';
 import { CapabilityRelay, type RelayResponsePayload } from './capability-relay.js';
 import { ChatRoomHub, handleChatRoomRequest } from './chat-room.js';
 import { handleExecJsonl } from './exec-jsonl.js';
+import { handleNodesRequest } from './nodes-registry.js';
 import { PresenceHub, type PresenceViewport } from './presence.js';
 import { PtyHub, type PtySpawner } from './pty-hub.js';
 import {
@@ -229,8 +230,13 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
           'presence',
           'chat-room',
           'agent-loop',
+          'nodes',
         ],
       });
+      return;
+    }
+
+    if (await handleNodesRequest(req, res, url, principal, options.dataDir)) {
       return;
     }
 
