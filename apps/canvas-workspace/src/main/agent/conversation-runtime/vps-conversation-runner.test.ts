@@ -23,6 +23,7 @@ const target = {
   remoteWorkspaceId: 'ws-remote',
   endpoint: 'http://vps',
   token: 'tok',
+  cwd: '/home/dev/project',
 };
 
 function deps(fetchImpl: typeof fetch): VpsRunnerDeps {
@@ -63,6 +64,7 @@ describe('VPS conversation runner', () => {
       workspaceId: 'ws-remote',
       sessionId: 'sess-1',
       message: 'list files',
+      cwd: '/home/dev/project',
       senderName: 'Jasper',
       clientId: 'c_self',
     });

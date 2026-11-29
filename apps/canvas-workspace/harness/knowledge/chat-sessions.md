@@ -178,6 +178,12 @@ on the VPS daemon, not on the desktop agent.
   The shared chat room requests an attach for a peer turn with a `runId` while
   this window is idle. Chat-room events and turns filter strictly by
   `conversationId`, so a new draft never shows another session's live turn.
+- Each run executes in its workspace's VPS folder, not one daemon-wide folder.
+  The desktop sends the workspace `cwd` with each start; the daemon
+  (`apps/vps-daemon/src/agent-workdir.ts`) keeps it per workspace in
+  `<dataDir>/workspace-dirs.json`, so web and shared members, who omit it, run
+  in the same folder. Only admin tokens rebind a folder; share tokens stay
+  inside `PULSE_VPS_WORKDIR`, which is also the fallback.
 - While the VPS runtime is active, the desktop chat-room enqueue/stream path
   returns `fallback`; the daemon queue replaces the client lease queue.
 - Known gaps: the daemon queue is memory-only; the VPS runner does not send

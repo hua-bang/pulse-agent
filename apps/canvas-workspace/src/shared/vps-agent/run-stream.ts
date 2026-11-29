@@ -50,6 +50,8 @@ export interface VpsRunStartBody {
   /** Client-chosen id, so a stream that drops before its first event can still resume. */
   runId: string;
   message: string;
+  /** The workspace's folder on the VPS; the daemon remembers it per workspace. */
+  cwd?: string;
   senderName?: string;
   clientId?: string;
   llm?: unknown;

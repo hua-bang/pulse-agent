@@ -136,6 +136,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
   const agentController = createVpsAgentController({
     storage,
     workDir,
+    dataDir,
     chatRoomHub,
     onMutation: () => broadcaster.wake(),
   });
