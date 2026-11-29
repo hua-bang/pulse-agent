@@ -267,7 +267,8 @@ const AppContent = () => {
 
   useH5WorkspaceEvents({
     create: workspaceActions.create, select: workspaceActions.select, openJoinShared,
-    openGlobalChat: enterChatView, exitGlobalChat: exitChatView, focusNode: focusNodeOnCanvas,
+    enterChatTarget, collapseDock: dock.collapse, globalChatLabel: t('chat.scope.global'),
+    exitGlobalChat: exitChatView, focusNode: focusNodeOnCanvas,
   });
 
   const openNodePage = useCallback((workspaceId: string, nodeId: string) => {
