@@ -168,15 +168,16 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   }
 
   function switchTab(next: MobileTab): void {
-    const prev = activeTab;
     activeTab = next;
     syncTabVisibility();
     if (usesGlobalChat) {
       if (next === 'chat') {
         window.dispatchEvent(new CustomEvent(H5_OPEN_GLOBAL_CHAT_EVENT));
-      } else if (prev === 'chat') {
+      } else {
         window.dispatchEvent(new CustomEvent(H5_EXIT_GLOBAL_CHAT_EVENT));
       }
+    } else if (next !== 'chat') {
+      window.dispatchEvent(new CustomEvent(H5_EXIT_GLOBAL_CHAT_EVENT));
     }
     if ((next === 'canvas' || (next === 'chat' && !usesGlobalChat)) && activeWorkspaceId && !document.querySelector('.right-dock')) {
       window.dispatchEvent(new CustomEvent(H5_SELECT_WORKSPACE_EVENT, { detail: { id: activeWorkspaceId } }));
