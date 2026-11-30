@@ -131,7 +131,9 @@ export const setupFileManagerIpc = () => {
         }
         const filePath = join(notesDir, fileName);
         await workspaceFiles.write(workspaceFiles.uriForPath(filePath), "");
-        await (await import("../remote/workspace-files")).tryMirrorLocalPathToRemote(filePath);
+        void import("../remote/workspace-files").then(({ tryMirrorLocalPathToRemote }) =>
+          tryMirrorLocalPathToRemote(filePath),
+        );
         return { ok: true, filePath, fileName };
       } catch (err) {
         return { ok: false, error: String(err) };
@@ -283,7 +285,9 @@ export const setupFileManagerIpc = () => {
           data: payload.data,
           ext: payload.ext,
         });
-        await (await import("../remote/workspace-files")).tryMirrorLocalPathToRemote(filePath);
+        void import("../remote/workspace-files").then(({ tryMirrorLocalPathToRemote }) =>
+          tryMirrorLocalPathToRemote(filePath),
+        );
         return { ok: true, filePath, fileName };
       } catch (err) {
         return { ok: false, error: String(err) };
