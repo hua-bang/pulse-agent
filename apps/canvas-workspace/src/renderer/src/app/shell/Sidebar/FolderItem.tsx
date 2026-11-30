@@ -1,12 +1,16 @@
 import type React from 'react';
 import { lazy, Suspense, useRef, useState } from 'react';
 import type { FolderEntry, WorkspaceEntry } from '../../../shared/workspaces';
-import { CloseIcon, ChevronRightIcon, FolderIcon, PencilIcon, PlusIcon } from '../../../components/icons';
+import { CloseIcon, ChevronRightIcon, PencilIcon, PlusIcon } from '../../../components/icons';
 import { useI18n } from '../../../i18n';
 import { isImeComposing } from '../../../utils/ime';
+import { WorkspaceGlyph } from './IconPicker/WorkspaceGlyph';
 
 // Loads on first right-click, like the workspace row's menu.
 const FolderItemMenu = lazy(() => import('./FolderItemMenu').then((m) => ({ default: m.FolderItemMenu })));
+const IconPickerPopover = lazy(() =>
+  import('./IconPicker/IconPickerPopover').then((m) => ({ default: m.IconPickerPopover })),
+);
 
 interface FolderItemProps {
   folder: FolderEntry;
@@ -26,6 +30,7 @@ interface FolderItemProps {
   onRenameChange: (value: string) => void;
   onRenameCommit: () => void;
   onRenameCancel: () => void;
+  onSetIcon?: (icon?: string) => void;
   onDelete: () => void;
   onCreateWorkspace: () => void;
   renderWorkspace: (ws: WorkspaceEntry) => React.ReactNode;
@@ -50,15 +55,18 @@ export const FolderItem = ({
   onRenameChange,
   onRenameCommit,
   onRenameCancel,
+  onSetIcon,
   onDelete,
   onCreateWorkspace,
   renderWorkspace,
   inlineCreateSlot,
 }: FolderItemProps) => {
-  const { t } = useI18n();
+  const { language, t } = useI18n();
   const isOpen = !folder.collapsed;
   const toggleRef = useRef<HTMLButtonElement>(null);
+  const iconAnchorRef = useRef<HTMLSpanElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const run = (action: () => void) => {
     setMenuOpen(false);
     action();
@@ -113,11 +121,34 @@ export const FolderItem = ({
             <span className={`sidebar-folder-chevron${isOpen ? ' sidebar-folder-chevron--open' : ''}`}>
               <ChevronRightIcon size={10} />
             </span>
-            <span className="sidebar-folder-icon">
-              <FolderIcon size={14} open={isOpen} strokeWidth={isOpen ? 1.1 : 1.2} />
+            <span
+              ref={iconAnchorRef}
+              className={`sidebar-folder-icon${onSetIcon ? ' sidebar-icon-trigger' : ''}`}
+              title={onSetIcon ? (language === 'zh' ? '点击更换图标' : 'Change icon') : undefined}
+              onClick={
+                onSetIcon
+                  ? (e) => {
+                      e.stopPropagation();
+                      setIconPickerOpen((open) => !open);
+                    }
+                  : undefined
+              }
+              onDoubleClick={onSetIcon ? (e) => e.stopPropagation() : undefined}
+            >
+              <WorkspaceGlyph icon={folder.icon} kind="folder" open={isOpen} size={14} />
             </span>
             <span className="sidebar-folder-name">{folder.name}</span>
           </button>
+        )}
+        {iconPickerOpen && onSetIcon && (
+          <Suspense fallback={null}>
+            <IconPickerPopover
+              anchorRef={iconAnchorRef}
+              currentIcon={folder.icon}
+              onSelect={onSetIcon}
+              onClose={() => setIconPickerOpen(false)}
+            />
+          </Suspense>
         )}
         {!isRenaming && (
           <div className="sidebar-folder-actions">

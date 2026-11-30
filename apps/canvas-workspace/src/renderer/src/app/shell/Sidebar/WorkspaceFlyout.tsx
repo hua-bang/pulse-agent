@@ -1,6 +1,7 @@
 import { useEffect, useState, type RefObject } from 'react';
 import type { FolderEntry, WorkspaceEntry } from '../../../shared/workspaces';
-import { PlusIcon, WorkspaceIcon } from '../../../components/icons';
+import { PlusIcon } from '../../../components/icons';
+import { WorkspaceGlyph } from './IconPicker/WorkspaceGlyph';
 import { Button, Popover } from '../../../components/ui';
 import { useI18n } from '../../../i18n';
 
@@ -74,7 +75,7 @@ const WorkspaceFlyout = ({
         close();
       }}
     >
-      <WorkspaceIcon size={13} />
+      <WorkspaceGlyph icon={ws.icon} size={13} />
       <span className="sidebar-flyout-name">{ws.name}</span>
     </Button>
   );

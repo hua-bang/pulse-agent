@@ -32,6 +32,8 @@ export const Sidebar = ({
   onJoinShared,
   onCreateFolder,
   onRenameFolder,
+  onSetWorkspaceIcon,
+  onSetFolderIcon,
   onDeleteFolder,
   onToggleFolder,
   onMoveWorkspace,
@@ -87,6 +89,7 @@ export const Sidebar = ({
       onRenameChange={editing.setRenameValue}
       onRenameCommit={editing.commitRename}
       onRenameCancel={() => editing.setRenamingId(null)}
+      onSetIcon={onSetWorkspaceIcon}
       onDelete={onDelete}
       onExport={onExport}
       onOpenSettings={onOpenSettings}
@@ -144,6 +147,7 @@ export const Sidebar = ({
       onFolderRenameChange={editing.setRenameFolderValue}
       onFolderRenameCommit={editing.commitFolderRename}
       onFolderRenameCancel={() => editing.setRenamingFolderId(null)}
+      onSetFolderIcon={onSetFolderIcon}
       onDeleteFolder={onDeleteFolder}
       onCreateWorkspaceInFolder={editing.startCreateInFolder}
       renderWorkspace={renderWorkspaceItem}

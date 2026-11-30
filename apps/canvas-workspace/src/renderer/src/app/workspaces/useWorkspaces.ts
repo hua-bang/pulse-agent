@@ -165,6 +165,30 @@ export const useWorkspaces = () => {
     [saveManifest]
   );
 
+  const setWorkspaceIcon = useCallback(
+    (id: string, icon?: string) => {
+      const cleaned = icon?.trim() || undefined;
+      setWorkspaces((prev) => {
+        const next = prev.map((w) => (w.id === id ? { ...w, icon: cleaned } : w));
+        saveManifest(next);
+        return next;
+      });
+    },
+    [saveManifest]
+  );
+
+  const setFolderIcon = useCallback(
+    (id: string, icon?: string) => {
+      const cleaned = icon?.trim() || undefined;
+      setFolders((prev) => {
+        const next = prev.map((f) => (f.id === id ? { ...f, icon: cleaned } : f));
+        saveManifest(workspacesRef.current, undefined, next);
+        return next;
+      });
+    },
+    [saveManifest]
+  );
+
   /* ---- Folder CRUD ---- */
 
   const createFolder = useCallback(
@@ -331,6 +355,8 @@ export const useWorkspaces = () => {
     deleteWorkspace,
     restoreDeletedWorkspace,
     setRootFolder,
+    setWorkspaceIcon,
+    setFolderIcon,
     importWorkspace,
     createFolder,
     renameFolder,

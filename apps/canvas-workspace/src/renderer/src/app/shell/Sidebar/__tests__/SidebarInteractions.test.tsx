@@ -200,4 +200,35 @@ describe('Sidebar owner interactions', () => {
     expect(props.onMoveWorkspace).not.toHaveBeenCalled();
     expect(host.querySelector('.sidebar-folder--drop-target')).toBeNull();
   });
+
+  it('opens the custom icon picker on workspace icon click and updates or removes the icon', async () => {
+    const onSetWorkspaceIcon = vi.fn();
+    props.onSetWorkspaceIcon = onSetWorkspaceIcon;
+    props.workspaces = [{ id: 'a', name: 'Alpha', icon: '🚀' }, { id: 'b', name: 'Beta' }];
+    await render();
+
+    expect(host.querySelector('.workspace-glyph-emoji')?.textContent).toBe('🚀');
+    click('.sidebar-icon-trigger');
+    expect(props.onSelect).not.toHaveBeenCalled();
+
+    const firstCell = await vi.waitFor(() => {
+      const cell = document.body.querySelector<HTMLButtonElement>('.icon-picker-popover .icon-picker-cell');
+      if (!cell) throw new Error('Missing icon picker cell');
+      return cell;
+    }, { timeout: 15000 });
+    act(() => firstCell.click());
+    expect(onSetWorkspaceIcon).toHaveBeenCalledWith('a', expect.any(String));
+    expect(document.body.querySelector('.icon-picker-popover')).toBeNull();
+
+    click('.sidebar-icon-trigger');
+    const removeBtn = await vi.waitFor(() => {
+      const btn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('.icon-picker-popover button'))
+        .find((el) => el.textContent?.trim() === 'Remove');
+      if (!btn) throw new Error('Missing Remove button');
+      return btn;
+    });
+    act(() => removeBtn.click());
+    expect(onSetWorkspaceIcon).toHaveBeenCalledWith('a', undefined);
+  });
 });
+

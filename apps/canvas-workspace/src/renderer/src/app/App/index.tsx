@@ -144,10 +144,6 @@ const AppContent = () => {
     selectWorkspace,
     renameWorkspace,
     setRootFolder,
-    toggleFolder,
-    moveWorkspace,
-    reorderWorkspace,
-    reorderFolder,
   } = workspaceStore;
 
   const workbench = useWorkbenchState({ activeWorkspaceId: activeId, workspaces });
@@ -322,10 +318,12 @@ const AppContent = () => {
           onCreateFolder={workspaceActions.createFolder}
           onRenameFolder={workspaceActions.renameFolder}
           onDeleteFolder={workspaceActions.removeFolder}
-          onToggleFolder={toggleFolder}
-          onMoveWorkspace={moveWorkspace}
-          onReorderWorkspace={reorderWorkspace}
-          onReorderFolder={reorderFolder}
+          onToggleFolder={workspaceStore.toggleFolder}
+          onMoveWorkspace={workspaceStore.moveWorkspace}
+          onReorderWorkspace={workspaceStore.reorderWorkspace}
+          onReorderFolder={workspaceStore.reorderFolder}
+          onSetWorkspaceIcon={workspaceStore.setWorkspaceIcon}
+          onSetFolderIcon={workspaceStore.setFolderIcon}
           activeNodes={activeNodes}
           onNodeFocus={requestActiveNodeFocus}
           onNodeDelete={requestActiveNodeDelete}
