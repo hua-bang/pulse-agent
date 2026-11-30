@@ -2148,7 +2148,7 @@ export const enMessages = {
   'toolCall.delegateWorkspace.done': 'Delegated to workspace',
   'chat.delegation.openSession': 'Open session',
   'chat.delegation.reused': 'Reused session',
-  'chat.delegation.dispatched': 'Running in background',
+  'chat.delegation.dispatched': 'Background',
   'chat.delegation.running': 'Running in workspace…',
   'chat.delegation.failed': 'Delegation failed',
   'chat.delegation.remoteNode': 'Remote: {nodeId}',

@@ -123,4 +123,20 @@ describe('DelegationCards in ChatToolCalls', () => {
     expect(failedEl.querySelector('.chat-delegation-card--failed')).not.toBeNull();
     expect(failedEl.textContent).toContain('Workspace not found');
   });
+
+  it('recovers session-jump button when tool.result JSON is truncated mid-summary', () => {
+    const truncated = '{"ok":true,"nodeId":"local","workspaceId":"ws-1795484119570","sessionId":"vps-worker-99","reused":false,"summary":"Very long markdown summary that gets cut off at 4000 chars';
+    const tool: ToolCallStatus = {
+      id: 5,
+      name: 'delegate_to_workspace',
+      status: 'succeeded',
+      args: { workspaceId: 'ws-1795484119570', task: 'Pull latest repo' },
+      result: truncated,
+    };
+    const el = renderCalls([tool], { collapsed: true });
+    const jumpBtn = el.querySelector<HTMLButtonElement>('[data-action="session-jump"]');
+    expect(jumpBtn).not.toBeNull();
+    expect(jumpBtn?.dataset.sessionId).toBe('vps-worker-99');
+    expect(jumpBtn?.dataset.workspaceId).toBe('ws-1795484119570');
+  });
 });
