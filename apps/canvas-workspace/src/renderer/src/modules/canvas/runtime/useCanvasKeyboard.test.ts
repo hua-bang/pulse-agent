@@ -548,4 +548,21 @@ describe('useCanvasKeyboard', () => {
 
     expect(setSearchOpen).not.toHaveBeenCalled();
   });
+
+  it('deletes all multi-selected edges (and selected nodes) on Delete/Backspace', () => {
+    const removeEdges = vi.fn();
+    const removeNodes = vi.fn();
+    mountKeyboard({
+      nodes: [node('node-1')],
+      selectedNodeIds: ['node-1'],
+      selectedEdgeIds: ['e1', 'e2', 'e3'],
+      removeEdges,
+      removeNodes,
+    });
+
+    press({ key: 'Backspace' });
+
+    expect(removeEdges).toHaveBeenCalledWith(['e1', 'e2', 'e3']);
+    expect(removeNodes).toHaveBeenCalledWith(['node-1']);
+  });
 });

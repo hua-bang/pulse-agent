@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CanvasNode } from '../../../types';
+import type { CanvasEdge, CanvasNode } from '../../../types';
+import { resolveEdgePathGeometry } from '../model/edgeFactory';
 
 type Point = { x: number; y: number };
 
@@ -20,10 +21,12 @@ interface UseMarqueeSelectOptions {
   getContainer: () => HTMLElement | null;
   /** Snapshot of nodes used for hit-testing when the drag commits. */
   nodes: CanvasNode[];
-  /** Called once on mouseup with every node id whose AABB intersects the
+  /** Optional snapshot of edges used for hit-testing when the drag commits. */
+  edges?: CanvasEdge[];
+  /** Called once on mouseup with every node id (and edge id) intersecting the
    *  marquee. The caller decides how to merge with the current selection
    *  (replace vs extend) based on shift/meta state captured at mousedown. */
-  onSelect: (ids: string[], mods: { shift: boolean; meta: boolean }) => void;
+  onSelect: (ids: string[], mods: { shift: boolean; meta: boolean }, edgeIds?: string[]) => void;
 }
 
 /** Screen-pixel travel after which the gesture counts as a real drag. Until
@@ -53,12 +56,62 @@ export const marqueeHits = (nodes: readonly CanvasNode[], rect: MarqueeRect): Ca
   ))
 );
 
+/** Liang-Barsky segment-vs-AABB intersection test (inclusive on all edges). */
+const segmentIntersectsRect = (a: Point, b: Point, rect: MarqueeRect): boolean => {
+  const minX = rect.x;
+  const maxX = rect.x + rect.width;
+  const minY = rect.y;
+  const maxY = rect.y + rect.height;
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  let t0 = 0;
+  let t1 = 1;
+  const clip = (p: number, q: number): boolean => {
+    if (p === 0) return q >= 0;
+    const r = q / p;
+    if (p < 0) {
+      if (r > t1) return false;
+      if (r > t0) t0 = r;
+    } else {
+      if (r < t0) return false;
+      if (r < t1) t1 = r;
+    }
+    return true;
+  };
+  return (
+    clip(-dx, a.x - minX)
+    && clip(dx, maxX - a.x)
+    && clip(-dy, a.y - minY)
+    && clip(dy, maxY - a.y)
+  );
+};
+
+/**
+ * Edges whose rendered path (approximated by source -> midpoint -> target)
+ * intersects the marquee rectangle.
+ */
+export const marqueeEdgeHits = (
+  edges: readonly CanvasEdge[],
+  nodes: readonly CanvasNode[],
+  rect: MarqueeRect,
+): CanvasEdge[] => {
+  if (edges.length === 0) return [];
+  const nodesById = new Map(nodes.map((node) => [node.id, node]));
+  return edges.filter((edge) => {
+    const geom = resolveEdgePathGeometry(edge, nodesById);
+    return (
+      segmentIntersectsRect(geom.sourcePoint, geom.midpoint, rect)
+      || segmentIntersectsRect(geom.midpoint, geom.targetPoint, rect)
+    );
+  });
+};
+
 /**
  * Drag-on-blank-canvas multi-select. Mousedown on empty canvas starts a
  * draft rectangle; the rectangle follows the cursor until mouseup, at
- * which point every node whose bounding box intersects the rectangle is
- * passed to `onSelect`. A near-zero drag is ignored so simple clicks
- * still fall through to the canvas-click handler that clears selection.
+ * which point every node (and edge) intersecting the rectangle is passed to
+ * `onSelect`. A near-zero drag is ignored so simple clicks still fall through
+ * to the canvas-click handler that clears selection.
  *
  * The hook does not own selection state — it just reports the hit set
  * and the modifier keys captured at mousedown so the caller can replace
@@ -69,6 +122,7 @@ export const useMarqueeSelect = ({
   screenToCanvas,
   getContainer,
   nodes,
+  edges = [],
   onSelect,
 }: UseMarqueeSelectOptions) => {
   const [marquee, setMarquee] = useState<{
@@ -80,10 +134,11 @@ export const useMarqueeSelect = ({
   } | null>(null);
   const marqueeRef = useRef<typeof marquee>(null);
   marqueeRef.current = marquee;
-  // Snapshot of nodes captured at mousedown so the hit-test reflects the
-  // canvas state when the drag started — moves/edits during a marquee
-  // shouldn't change which nodes get selected.
+  // Snapshot of nodes and edges captured at mousedown so the hit-test reflects
+  // the canvas state when the drag started — moves/edits during a marquee
+  // shouldn't change which items get selected.
   const snapshotRef = useRef<CanvasNode[]>([]);
+  const edgesSnapshotRef = useRef<CanvasEdge[]>([]);
 
   const isMarqueeActive = Boolean(marquee);
 
@@ -115,8 +170,14 @@ export const useMarqueeSelect = ({
         return;
       }
 
-      const hits = marqueeHits(snapshotRef.current, rectBetween(m.start, m.current));
-      onSelect(hits.map((node) => node.id), m.mods);
+      const box = rectBetween(m.start, m.current);
+      const hits = marqueeHits(snapshotRef.current, box);
+      const edgeHits = marqueeEdgeHits(edgesSnapshotRef.current, snapshotRef.current, box);
+      if (edgeHits.length > 0) {
+        onSelect(hits.map((node) => node.id), m.mods, edgeHits.map((edge) => edge.id));
+      } else {
+        onSelect(hits.map((node) => node.id), m.mods);
+      }
     };
     // Escape aborts the marquee without touching the selection. Capture
     // phase + stopPropagation so the canvas-level Escape handler doesn't
@@ -148,6 +209,7 @@ export const useMarqueeSelect = ({
       e.preventDefault();
       const start = screenToCanvas(e.clientX, e.clientY, el);
       snapshotRef.current = nodes;
+      edgesSnapshotRef.current = edges;
       setMarquee({
         start,
         current: start,
@@ -156,7 +218,7 @@ export const useMarqueeSelect = ({
         dragging: false,
       });
     },
-    [enabled, getContainer, screenToCanvas, nodes]
+    [enabled, getContainer, screenToCanvas, nodes, edges]
   );
 
   const rect = useMemo(

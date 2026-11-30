@@ -24,6 +24,7 @@ interface SelectionCommands {
   handleMarqueeSelect: (
     ids: string[],
     modifiers: { shift: boolean; meta: boolean },
+    edgeIds?: string[],
   ) => void;
 }
 
@@ -112,6 +113,7 @@ export function useCanvasDrawingGestures({
     screenToCanvas,
     getContainer,
     nodes,
+    edges,
     onSelect: selection.handleMarqueeSelect,
   });
 

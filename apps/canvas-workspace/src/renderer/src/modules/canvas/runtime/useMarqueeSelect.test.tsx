@@ -2,8 +2,8 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CanvasNode } from '../../../types';
-import { marqueeHits, useMarqueeSelect } from './useMarqueeSelect';
+import type { CanvasEdge, CanvasNode } from '../../../types';
+import { marqueeEdgeHits, marqueeHits, useMarqueeSelect } from './useMarqueeSelect';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -110,5 +110,28 @@ describe('marqueeHits', () => {
     const outside = { id: 'o', x: 61, y: 0, width: 10, height: 10 } as CanvasNode;
     expect(marqueeHits([touching, outside], { x: 0, y: 0, width: 50, height: 50 }).map((hit) => hit.id))
       .toEqual(['t']);
+  });
+});
+
+describe('marqueeEdgeHits', () => {
+  it('selects freestanding edges whose path intersects the marquee box', () => {
+    const inside: CanvasEdge = {
+      id: 'e-in',
+      source: { kind: 'point', x: 10, y: 10 },
+      target: { kind: 'point', x: 40, y: 40 },
+    };
+    const crossing: CanvasEdge = {
+      id: 'e-cross',
+      source: { kind: 'point', x: -20, y: 25 },
+      target: { kind: 'point', x: 80, y: 25 },
+    };
+    const outside: CanvasEdge = {
+      id: 'e-out',
+      source: { kind: 'point', x: 100, y: 100 },
+      target: { kind: 'point', x: 150, y: 150 },
+    };
+    expect(
+      marqueeEdgeHits([inside, crossing, outside], [], { x: 0, y: 0, width: 50, height: 50 }).map((e) => e.id),
+    ).toEqual(['e-in', 'e-cross']);
   });
 });

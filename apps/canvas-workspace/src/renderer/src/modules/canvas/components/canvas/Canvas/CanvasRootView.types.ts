@@ -76,6 +76,7 @@ export type CanvasRootViewProps = Pick<
   search: ReturnType<typeof useCanvasSearch>;
   searchOpen: boolean;
   selectedEdgeId: string | null;
+  selectedEdgeIdSet?: ReadonlySet<string>;
   selectedNodeIdSet: Set<string>;
   selectedNodeIds: string[];
   setActiveTool: (tool: string) => void;

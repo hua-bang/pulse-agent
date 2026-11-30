@@ -14,6 +14,7 @@ export interface CanvasEdgesLayerProps {
   edges: CanvasEdge[];
   nodes: CanvasNode[];
   selectedEdgeId: string | null;
+  selectedEdgeIds?: ReadonlySet<string>;
   onSelectEdge?: (id: string | null) => void;
   interactionState?: EdgeInteractionState | null;
   /** Draft edge for the connect gesture; rendered with committed geometry. */
@@ -73,6 +74,7 @@ const CanvasEdgesLayerComponent = ({
   edges,
   nodes,
   selectedEdgeId,
+  selectedEdgeIds,
   onSelectEdge,
   interactionState,
   previewEdge,
@@ -126,7 +128,7 @@ const CanvasEdgesLayerComponent = ({
           key={edge.id}
           edge={edge}
           geometry={geometry}
-          selected={edge.id === selectedEdgeId}
+          selected={selectedEdgeIds ? selectedEdgeIds.has(edge.id) : edge.id === selectedEdgeId}
           onSelectEdge={onSelectEdge}
           onHandleMouseDown={onHandleMouseDown}
           onBodyMouseDown={onBodyMouseDown}
@@ -156,6 +158,7 @@ export const canvasEdgesLayerPropsAreEqual = (
   previous.edges === next.edges
   && previous.nodes === next.nodes
   && previous.selectedEdgeId === next.selectedEdgeId
+  && previous.selectedEdgeIds === next.selectedEdgeIds
   && previous.interactionState === next.interactionState
   && previous.previewEdge === next.previewEdge
 );

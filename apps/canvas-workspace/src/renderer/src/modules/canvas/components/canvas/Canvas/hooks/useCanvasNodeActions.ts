@@ -153,14 +153,21 @@ export const useCanvasNodeActions = ({
 
   // Edge deletes skip the confirm and the toast, like node deletes: the
   // change is visible on the canvas and undo brings the edge back.
-  const requestRemoveEdge = useCallback(
-    async (id: string) => {
-      if (!edges.some((item) => item.id === id)) return;
-      removeEdge(id);
-      setSelectedEdgeId((current) => (current === id ? null : current));
-      if (editingEdgeLabelId === id) setEditingEdgeLabelId(null);
+  const requestRemoveEdges = useCallback(
+    async (ids: string[]) => {
+      const idSet = new Set(ids);
+      const targets = edges.filter((item) => idSet.has(item.id));
+      if (targets.length === 0) return;
+      for (const edge of targets) removeEdge(edge.id);
+      setSelectedEdgeId((current) => (current && idSet.has(current) ? null : current));
+      if (editingEdgeLabelId && idSet.has(editingEdgeLabelId)) setEditingEdgeLabelId(null);
     },
     [edges, removeEdge, editingEdgeLabelId, setEditingEdgeLabelId, setSelectedEdgeId],
+  );
+
+  const requestRemoveEdge = useCallback(
+    async (id: string) => requestRemoveEdges([id]),
+    [requestRemoveEdges],
   );
 
   const handleRemoveNode = useCallback(
@@ -275,6 +282,7 @@ export const useCanvasNodeActions = ({
   return {
     requestRemoveNodes,
     requestRemoveEdge,
+    requestRemoveEdges,
     handleRemoveNode,
     groupSelectedNodes,
     ungroupSelectedNodes,

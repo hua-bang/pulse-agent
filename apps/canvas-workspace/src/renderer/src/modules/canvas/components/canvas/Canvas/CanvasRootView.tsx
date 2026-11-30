@@ -119,6 +119,7 @@ export const CanvasRootView = ({
   search,
   searchOpen,
   selectedEdgeId,
+  selectedEdgeIdSet,
   selectedNodeIdSet,
   selectedNodeIds,
   setActiveTool,
@@ -267,6 +268,7 @@ export const CanvasRootView = ({
         resizePreview={nodeGestures.resizePreview}
         selectedNodeIdSet={selectedNodeIdSet}
         selectedEdgeId={selectedEdgeId}
+        selectedEdgeIds={selectedEdgeIdSet}
         highlightedId={highlightedId}
         renameSignal={renameSignal}
         externallyEditedIds={externallyEditedIds}

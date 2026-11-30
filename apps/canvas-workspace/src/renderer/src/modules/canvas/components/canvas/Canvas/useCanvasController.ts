@@ -136,7 +136,7 @@ export const useCanvasController = ({
 
   const {
     selectedNodeIds, setSelectedNodeIds,
-    selectedEdgeId, setSelectedEdgeId,
+    selectedEdgeId, setSelectedEdgeId, selectedEdgeIds, setSelectedEdgeIds, selectedEdgeIdSet,
     highlightedId, setHighlightedId,
     renameSignal, renameNode,
     editingEdgeLabelId, setEditingEdgeLabelId,
@@ -174,7 +174,7 @@ export const useCanvasController = ({
   });
 
   const { visibleNodes, visibleNodesById, visibleEdges } = useCanvasVisibility({
-    nodes, edges, selectedEdgeId, setSelectedEdgeId, setSelectedNodeIds,
+    nodes, edges, selectedEdgeId, setSelectedEdgeId, selectedEdgeIds, setSelectedEdgeIds, setSelectedNodeIds,
   });
 
   visibleNodesRef.current = visibleNodes;
@@ -286,7 +286,7 @@ export const useCanvasController = ({
     canvasId,
     undo: feedbackCommands.undoWithFeedback, redo: feedbackCommands.redoWithFeedback,
     nodes: visibleNodes, getAllNodes, edges, selectedNodeIds, setSelectedNodeIds,
-    selectedEdgeId, setSelectedEdgeId, removeEdge: actions.requestRemoveEdge,
+    selectedEdgeId, setSelectedEdgeId, selectedEdgeIds, removeEdge: actions.requestRemoveEdge, removeEdges: actions.requestRemoveEdges,
     duplicateNodes,
     setClipboard: onClipboardChange ?? (() => undefined),
     groupSelectedNodes: actions.groupSelectedNodes,
@@ -472,7 +472,7 @@ export const useCanvasController = ({
     rootFolder,
     search,
     searchOpen,
-    selectedEdgeId,
+    selectedEdgeId, selectedEdgeIdSet,
     selectedNodeIdSet,
     selectedNodeIds,
     settledScale,
