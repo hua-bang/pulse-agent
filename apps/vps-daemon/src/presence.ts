@@ -80,6 +80,19 @@ export class PresenceHub {
     return this.sortPeers(peers);
   }
 
+  countAll(now = Date.now()): number {
+    const activeIds = new Set<string>();
+    for (const [wsId, peers] of this.workspaces.entries()) {
+      this.pruneMap(peers, now);
+      if (peers.size === 0) {
+        this.workspaces.delete(wsId);
+        continue;
+      }
+      for (const id of peers.keys()) activeIds.add(id);
+    }
+    return activeIds.size;
+  }
+
   private pruneMap(peers: Map<string, PresencePeer>, now: number): void {
     for (const [id, peer] of peers.entries()) {
       if (now - peer.updatedAt > this.ttlMs) {

@@ -9,7 +9,7 @@ import { isImeComposing } from '../../../utils/ime';
 import { useOpenWorkspaceTabs } from './useOpenWorkspaceTabs';
 import { WorkspacePicker } from './WorkspacePicker';
 import { PresenceAvatars } from './PresenceAvatars';
-import { setRemotePeers, setWorkspaceViewerReadOnly } from '../../../shared/remotePresence';
+import { setRemotePeers, setWorkspaceViewerReadOnly, useRemotePeers } from '../../../shared/remotePresence';
 import './index.css';
 
 // Loads on the first right-click, outside the startup bundle.
@@ -62,6 +62,8 @@ export const WorkspaceTabs = ({
     shareRole?: string;
     onlineClients?: number;
   }>({ hosted: false, connected: true });
+  const remotePeers = useRemotePeers(activeId);
+  const liveOnlineCount = remoteBadge.hosted && remoteBadge.connected ? remotePeers.length + 1 : 0;
   const menuAnchorRef = useRef<HTMLButtonElement | null>(null);
   const [menuTabId, setMenuTabId] = useState<string | null>(null);
   // Like Chrome: closing a tab keeps the others at their width until the
@@ -349,11 +351,11 @@ export const WorkspaceTabs = ({
               : remoteBadge.shareRole
                 ? remoteBadge.shareRole === 'viewer'
                   ? t('workspaceTabs.sharedReadOnly')
-                  : remoteBadge.onlineClients && remoteBadge.onlineClients > 1
-                    ? t('workspaceTabs.sharedOnline', { count: remoteBadge.onlineClients })
+                  : liveOnlineCount > 1
+                    ? t('workspaceTabs.sharedOnline', { count: liveOnlineCount })
                     : t('workspaceTabs.shared')
-                : remoteBadge.onlineClients && remoteBadge.onlineClients > 1
-                  ? t('workspaceTabs.shareOnline', { count: remoteBadge.onlineClients })
+                : liveOnlineCount > 1
+                  ? t('workspaceTabs.shareOnline', { count: liveOnlineCount })
                   : t('workspaceTabs.share')}
           </span>
         </Button>

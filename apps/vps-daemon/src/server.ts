@@ -208,13 +208,18 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
         principal.kind === 'share'
           ? principal.share.workspaceId
           : url.searchParams.get('workspaceId')?.trim() || undefined;
+      const presenceCount = metaWorkspaceId
+        ? presenceHub.list(metaWorkspaceId).length
+        : presenceHub.countAll();
+      const subscriberCount = broadcaster.countSubscribers(metaWorkspaceId);
+      const onlineClients = presenceCount > 0 ? presenceCount : (subscriberCount > 0 ? 1 : 0);
       sendJson(res, 200, {
         ok: true,
         generation: storage.generation,
         version: DAEMON_VERSION,
         ...(bundleHash ? { bundleHash } : {}),
         ...(tailscaleUrl ? { tailscaleUrl } : {}),
-        onlineClients: broadcaster.countSubscribers(metaWorkspaceId),
+        onlineClients,
         role: principal.kind === 'admin' ? 'admin' : principal.share.role,
         ...(principal.kind === 'share' ? { workspaceId: principal.share.workspaceId } : {}),
         ...(principal.kind === 'share' && principal.share.label ? { shareLabel: principal.share.label } : {}),
