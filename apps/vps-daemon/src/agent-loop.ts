@@ -74,9 +74,10 @@ export function createVpsAgentController(options: {
   /** Each workspace's run folder, shared with the terminal hub. */
   workspaceDirs: WorkspaceDirRegistry;
   chatRoomHub: ChatRoomHub;
+  authenticateToken?: (token: string) => AuthPrincipal | null;
   onMutation?: () => void;
 }): VpsAgentController {
-  const { storage, dataDir, workDir, workspaceDirs, chatRoomHub, onMutation } = options;
+  const { storage, dataDir, workDir, workspaceDirs, chatRoomHub, authenticateToken, onMutation } = options;
   const runs = new AgentRunHub({
     onSessionChange: (workspaceId, sessionId, active, queued) => {
       chatRoomHub.setRun(workspaceId, sessionId, active, queued);
@@ -261,8 +262,20 @@ export function createVpsAgentController(options: {
             return { ok: false, nodeId, workspaceId: targetWs, sessionId: '', reused: false, error: 'Invalid target workspaceId.' };
           }
           const fed = federatedById.get(targetWs);
-          const { sessionId: workerSessionId, reused } = delegations.resolve(sessionId, fed ? 'federated' : nodeId, targetWs, req.sessionId);
-          if (fed && ((allowedWorkspaceId && targetWs !== allowedWorkspaceId) || nodeId === 'federated' || !(await storage.canvas.read(targetWs).catch(() => null)))) {
+          const isFedLocal = Boolean(fed?.localAuthorized);
+          const { sessionId: workerSessionId, reused } = delegations.resolve(
+            sessionId,
+            fed && !isFedLocal ? 'federated' : nodeId,
+            targetWs,
+            req.sessionId,
+          );
+          if (
+            fed &&
+            !isFedLocal &&
+            ((allowedWorkspaceId && targetWs !== allowedWorkspaceId) ||
+              nodeId === 'federated' ||
+              !(await storage.canvas.read(targetWs).catch(() => null)))
+          ) {
             return runRemoteDelegation(
               {
                 id: 'federated',
@@ -278,7 +291,7 @@ export function createVpsAgentController(options: {
           if (allowedWorkspaceId && nodeId !== 'local') {
             return { ok: false, nodeId, workspaceId: targetWs, sessionId: '', reused: false, error: 'Remote VPS delegation requires admin access.' };
           }
-          if (allowedWorkspaceId && targetWs !== allowedWorkspaceId) {
+          if (allowedWorkspaceId && targetWs !== allowedWorkspaceId && !isFedLocal) {
             return { ok: false, nodeId, workspaceId: targetWs, sessionId: '', reused: false, error: `Access denied: this token is scoped to workspace "${allowedWorkspaceId}".` };
           }
           if (nodeId !== 'local') {
@@ -575,7 +588,17 @@ export function createVpsAgentController(options: {
       truncateAt: body.truncateAt,
       principal,
       isGlobalScope: wantsGlobal,
-      ...(wantsGlobal ? { federatedWorkspaces: sanitizeFederatedWorkspaces(body.federatedWorkspaces) } : {}),
+      ...(wantsGlobal
+        ? {
+            federatedWorkspaces: sanitizeFederatedWorkspaces(body.federatedWorkspaces).map((fed) => {
+              const p = authenticateToken?.(fed.token);
+              const localAuthorized = Boolean(
+                p && (p.kind === 'admin' || (p.share.role !== 'viewer' && p.share.workspaceId === fed.workspaceId)),
+              );
+              return localAuthorized ? { ...fed, localAuthorized: true } : fed;
+            }),
+          }
+        : {}),
     }));
     if ('error' in submitted) {
       sendJson(res, 429, { ok: false, code: 'queue_full', error: submitted.error });

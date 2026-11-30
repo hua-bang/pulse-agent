@@ -182,6 +182,8 @@ export interface FederatedWorkspaceRef {
   workspaceName?: string;
   endpoint: string;
   token: string;
+  /** True when the token authenticates against this VPS daemon itself (avoids HTTP hairpin). */
+  localAuthorized?: boolean;
 }
 
 const MAX_FEDERATED_WORKSPACES = 32;
@@ -208,9 +210,21 @@ export function sanitizeFederatedWorkspaces(raw: unknown): FederatedWorkspaceRef
   return out;
 }
 
+function toRecordList(raw: unknown): Array<Record<string, unknown>> {
+  if (Array.isArray(raw)) {
+    return raw.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
+  }
+  if (raw && typeof raw === 'object') {
+    return Object.values(raw as Record<string, unknown>).filter(
+      (item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'),
+    );
+  }
+  return [];
+}
+
 export async function readFederatedCanvasDoc(
   fed: FederatedWorkspaceRef,
-  timeoutMs = 2500,
+  timeoutMs = 5000,
 ): Promise<{ nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> } | null> {
   try {
     const res = await fetch(`${fed.endpoint}/v1/storage/rpc`, {
@@ -225,13 +239,13 @@ export async function readFederatedCanvasDoc(
     if (!res.ok) return null;
     const json = (await res.json()) as {
       ok?: boolean;
-      result?: { nodes?: unknown[]; edges?: unknown[]; data?: { nodes?: unknown[]; edges?: unknown[] } } | null;
+      result?: { nodes?: unknown; edges?: unknown; data?: { nodes?: unknown; edges?: unknown } } | null;
     };
     if (!json.ok || !json.result) return null;
     const doc = json.result.data ?? json.result;
     return {
-      nodes: Array.isArray(doc.nodes) ? (doc.nodes as Array<Record<string, unknown>>) : [],
-      edges: Array.isArray(doc.edges) ? (doc.edges as Array<Record<string, unknown>>) : [],
+      nodes: toRecordList(doc.nodes),
+      edges: toRecordList(doc.edges),
     };
   } catch {
     return null;
