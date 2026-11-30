@@ -188,7 +188,7 @@ export function createVpsAgentController(options: {
       ...(nodesSection ? [nodesSection] : []),
       skillsSection,
       isGlobalScope
-        ? 'You are the Global Router Agent. Use fast-path canvas_* tools directly for simple lookups or quick notes. For multi-step workspace work (running tests, editing code, deep investigations), call delegate_to_workspace to dispatch a Worker Agent session (which reuses the same session on follow-ups). If the target workspace or VPS node is ambiguous, call clarify first.'
+        ? 'You are the Global Router Agent. Use fast-path canvas_* tools directly for simple lookups or quick notes. For multi-step workspace work (running tests, editing code, deep investigations), call delegate_to_workspace to dispatch a Worker Agent session (which reuses the same session on follow-ups). Use wait=true (default) when the user expects an answer/summary right here; use wait=false to dispatch long or background tasks asynchronously without blocking so the user can open the worker session anytime. If the target workspace or VPS node is ambiguous, call clarify first.'
         : 'Use environment tools (bash, read, write, edit, ls, grep) to inspect or run code in the workspace, canvas_* tools to read or organize the Pulse Canvas, and clarify when you need user input or confirmation.',
       'Per-message selection, mentions, or quick actions may appear inside a `<turn_context>` block at the start of the latest user message.',
       'Be concise, direct, and reply in the user’s language.',
@@ -256,6 +256,7 @@ export function createVpsAgentController(options: {
       ? async (req: DelegationRequest): Promise<DelegationResult> => {
           const targetWs = req.workspaceId?.trim() || '';
           const nodeId = req.nodeId?.trim() || 'local';
+          const wait = req.wait !== false;
           if (!targetWs || targetWs === GLOBAL_CHAT_SCOPE_ID || !isSafeWorkspaceId(targetWs)) {
             return { ok: false, nodeId, workspaceId: targetWs, sessionId: '', reused: false, error: 'Invalid target workspaceId.' };
           }
@@ -271,7 +272,7 @@ export function createVpsAgentController(options: {
                 token: fed.token,
                 createdAt: '',
               },
-              { workspaceId: targetWs, sessionId: workerSessionId, task: req.task, reused, signal: ctx.signal },
+              { workspaceId: targetWs, sessionId: workerSessionId, task: req.task, reused, wait, signal: ctx.signal },
             );
           }
           if (allowedWorkspaceId && nodeId !== 'local') {
@@ -285,10 +286,39 @@ export function createVpsAgentController(options: {
             if (!node) {
               return { ok: false, nodeId, workspaceId: targetWs, sessionId: workerSessionId, reused, error: `Unknown VPS node: ${nodeId}` };
             }
-            return runRemoteDelegation(node, { workspaceId: targetWs, sessionId: workerSessionId, task: req.task, reused, signal: ctx.signal });
+            return runRemoteDelegation(node, { workspaceId: targetWs, sessionId: workerSessionId, task: req.task, reused, wait, signal: ctx.signal });
           }
           const targetRunDir = await workspaceDirs.resolve(targetWs, undefined, turnInput.principal ?? { kind: 'admin' });
           const workerRunId = `run-${randomUUID().slice(0, 12)}`;
+          if (!wait) {
+            const submitted = runs.submit(
+              {
+                runId: workerRunId,
+                workspaceId: targetWs,
+                sessionId: workerSessionId,
+                clientId,
+                senderName: '全局派发',
+                prompt: req.task,
+              },
+              (workerCtx) => executeRun(workerCtx, llmConfig, targetRunDir, {
+                titlePrefix: '[全局派发] ',
+                principal: turnInput.principal,
+                isGlobalScope: false,
+              }),
+            );
+            if ('error' in submitted) {
+              return { ok: false, nodeId: 'local', workspaceId: targetWs, sessionId: workerSessionId, reused, error: submitted.error };
+            }
+            return {
+              ok: true,
+              dispatched: true,
+              nodeId: 'local',
+              workspaceId: targetWs,
+              sessionId: workerSessionId,
+              reused,
+              summary: `Dispatched asynchronously to worker session ${workerSessionId}.`,
+            };
+          }
           return new Promise<DelegationResult>((resolve) => {
             const onAbort = () => {
               runs.abort(workerRunId);
@@ -311,13 +341,20 @@ export function createVpsAgentController(options: {
                     isGlobalScope: false,
                   });
                   ctx.signal.removeEventListener('abort', onAbort);
+                  const replyText =
+                    typeof res.response === 'string' && res.response.trim()
+                      ? res.response.trim()
+                      : typeof res.text === 'string' && res.text.trim()
+                        ? res.text.trim()
+                        : '(Worker completed without text output)';
                   resolve({
-                    ok: true,
+                    ok: res.ok !== false,
                     nodeId: 'local',
                     workspaceId: targetWs,
                     sessionId: workerSessionId,
                     reused,
-                    summary: typeof res.text === 'string' && res.text.trim() ? res.text.trim() : '(Worker completed)',
+                    summary: replyText,
+                    ...(typeof res.error === 'string' && res.error ? { error: res.error } : {}),
                   });
                   return res;
                 } catch (err) {

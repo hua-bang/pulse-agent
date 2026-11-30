@@ -6,6 +6,8 @@ export interface DelegationRequest {
   task: string;
   nodeId?: string;
   sessionId?: string;
+  /** When false, dispatches the worker in the background without blocking the router. Defaults to true. */
+  wait?: boolean;
 }
 
 export interface DelegationResult {
@@ -14,6 +16,7 @@ export interface DelegationResult {
   workspaceId: string;
   sessionId: string;
   reused: boolean;
+  dispatched?: boolean;
   summary?: string;
   error?: string;
 }
@@ -54,10 +57,11 @@ export class DelegationSessionMap {
 /** Forward a delegated task to a remote VPS node's `/v1/agent/chat` SSE endpoint. */
 export async function runRemoteDelegation(
   node: RemoteNodeRecord,
-  input: { workspaceId: string; sessionId: string; task: string; reused: boolean; signal: AbortSignal },
+  input: { workspaceId: string; sessionId: string; task: string; reused: boolean; wait?: boolean; signal?: AbortSignal },
 ): Promise<DelegationResult> {
+  const wait = input.wait !== false;
   try {
-    const res = await fetch(`${node.endpoint}/v1/agent/chat`, {
+    const res = await fetch(`${node.endpoint.replace(/\/+$/, '')}/v1/agent/chat`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -69,7 +73,7 @@ export async function runRemoteDelegation(
         message: input.task,
         senderName: '全局派发',
       }),
-      signal: input.signal,
+      ...(wait && input.signal ? { signal: input.signal } : {}),
     });
     if (!res.ok || !res.body) {
       return {
@@ -79,6 +83,19 @@ export async function runRemoteDelegation(
         sessionId: input.sessionId,
         reused: input.reused,
         error: `Remote node returned HTTP ${res.status}`,
+      };
+    }
+
+    if (!wait) {
+      void res.body.cancel().catch(() => undefined);
+      return {
+        ok: true,
+        dispatched: true,
+        nodeId: node.id,
+        workspaceId: input.workspaceId,
+        sessionId: input.sessionId,
+        reused: input.reused,
+        summary: `Dispatched asynchronously to worker session ${input.sessionId}.`,
       };
     }
 
@@ -97,13 +114,20 @@ export async function runRemoteDelegation(
         const raw = line.slice(5).trim();
         if (!raw) return;
         try {
-          const payload = JSON.parse(raw) as { delta?: string; text?: string; error?: string; message?: string };
+          const payload = JSON.parse(raw) as {
+            delta?: string;
+            response?: string;
+            text?: string;
+            error?: string;
+            message?: string;
+          };
           if (eventName === 'text_delta' && typeof payload.delta === 'string') {
             collectedText += payload.delta;
           } else if (eventName === 'delta' && typeof payload.text === 'string') {
             collectedText += payload.text;
-          } else if (eventName === 'complete' && typeof payload.text === 'string') {
-            finalSummary = payload.text;
+          } else if (eventName === 'complete') {
+            if (typeof payload.response === 'string' && payload.response.trim()) finalSummary = payload.response;
+            else if (typeof payload.text === 'string' && payload.text.trim()) finalSummary = payload.text;
           } else if (eventName === 'error') {
             errorMsg = payload.error || payload.message || 'Remote worker failed';
           }

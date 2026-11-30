@@ -235,6 +235,10 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
                 .optional()
                 .describe('Optional remote VPS node ID from the registered nodes list (omit or "local" for this VPS).'),
               sessionId: z.string().optional().describe('Optional explicit worker session ID to continue.'),
+              wait: z
+                .boolean()
+                .optional()
+                .describe('Wait for worker completion and return its reply (default true). Set false to dispatch asynchronously in the background without blocking.'),
             }),
             execute: async (input: DelegationRequest) => ctx.delegateTask!(input),
           },

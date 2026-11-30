@@ -127,7 +127,8 @@ describe('Super Agent multi-VPS node registry and worker delegation', () => {
         body: JSON.stringify({ workspaceId: '__global_chat__', sessionId: 'global-s1', message }),
       });
       expect(chatRes.status).toBe(200);
-      await chatRes.text();
+      const sseBody = await chatRes.text();
+      expect(sseBody).toContain('Worker finished cleanly.');
     }
 
     // Read ws-target conversation scope -> should contain exactly 1 worker session titled "[全局派发] ..."

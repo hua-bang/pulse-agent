@@ -2132,6 +2132,7 @@ export const zhMessages: MessageCatalog = {
   'toolCall.delegateWorkspace.done': '已派发到工作区',
   'chat.delegation.openSession': '进入会话',
   'chat.delegation.reused': '复用会话',
+  'chat.delegation.dispatched': '后台执行中',
   'chat.delegation.running': '正在工作区执行…',
   'chat.delegation.failed': '派发失败',
   'chat.delegation.remoteNode': '远程节点: {nodeId}',
