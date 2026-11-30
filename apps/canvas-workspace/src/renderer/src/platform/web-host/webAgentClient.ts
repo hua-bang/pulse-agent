@@ -100,7 +100,11 @@ export function createWebAgentRuntime(
   /** Runs this tab follows, by session. Detaching stops following, never the run. */
   const following = new Map<string, { runId: string; detach: AbortController }>();
 
-  const workspaceFor = (scope: AgentScope) => session.workspaceId || workspaceIdFromScope(scope, getActiveWorkspaceId());
+  const canUseGlobal = session.role !== 'viewer';
+  const workspaceFor = (scope: AgentScope) =>
+    scope.kind === 'global' && canUseGlobal
+      ? '__global_chat__'
+      : session.workspaceId || workspaceIdFromScope(scope, getActiveWorkspaceId());
 
   const handlersFor = (sessionId: string, extra: VpsRunHandlers = {}): VpsRunHandlers => ({
     ...extra,
@@ -184,7 +188,9 @@ export function createWebAgentRuntime(
       }
     },
     getScopeRunningSessions: async (scopeRef) => {
-      const workspaceId = session.workspaceId || scopeIdFromRef(scopeRef, getActiveWorkspaceId());
+      const requested = scopeIdFromRef(scopeRef, getActiveWorkspaceId());
+      const workspaceId =
+        requested === '__global_chat__' && canUseGlobal ? '__global_chat__' : (session.workspaceId || requested);
       if (!workspaceId) {
         return { ok: true, conversationSessionIds: [] };
       }
@@ -196,7 +202,9 @@ export function createWebAgentRuntime(
       }
     },
     getScopeRunStatus: async (scopeRef, sessionId) => {
-      const workspaceId = session.workspaceId || scopeIdFromRef(scopeRef, getActiveWorkspaceId());
+      const requested = scopeIdFromRef(scopeRef, getActiveWorkspaceId());
+      const workspaceId =
+        requested === '__global_chat__' && canUseGlobal ? '__global_chat__' : (session.workspaceId || requested);
       if (!workspaceId || !sessionId) {
         return { ok: true, active: false };
       }

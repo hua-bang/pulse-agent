@@ -251,6 +251,25 @@ export function isRemoteFileUriAllowed(
   return Boolean(rel) && !rel.startsWith('..') && !isAbsolute(rel);
 }
 
+export const GLOBAL_CHAT_SCOPE_ID = '__global_chat__';
+
+export function canUseGlobalChat(principal: AuthPrincipal): boolean {
+  if (principal.kind === 'admin') return true;
+  return principal.share.role !== 'viewer';
+}
+
+/**
+ * Maps `__global_chat__` for a share principal onto an isolated per-share
+ * storage scope so share users can use Global Agent without colliding with
+ * admin or other shares' global conversations.
+ */
+export function resolveStorageScopeId(principal: AuthPrincipal, scopeId: string): string {
+  if (principal.kind === 'share' && scopeId === GLOBAL_CHAT_SCOPE_ID) {
+    return `${GLOBAL_CHAT_SCOPE_ID}:${principal.share.id}`;
+  }
+  return scopeId;
+}
+
 export function isRpcCallAllowed(
   principal: AuthPrincipal,
   method: string,
@@ -262,23 +281,30 @@ export function isRpcCallAllowed(
   if (!allowedMethods.has(method)) return false;
 
   const targetWs = principal.share.workspaceId;
+  const allowGlobal = canUseGlobalChat(principal);
+  const isAllowedConvScope = (scopeId: unknown) =>
+    scopeId === targetWs || (allowGlobal && scopeId === GLOBAL_CHAT_SCOPE_ID);
   const first = args[0];
   if (
     method === 'canvas.read' ||
     method === 'canvas.readNode' ||
     method === 'canvas.listNodes' ||
-    method === 'workspaces.getTrashed' ||
+    method === 'workspaces.getTrashed'
+  ) {
+    return first === targetWs;
+  }
+  if (
     method === 'conversations.read' ||
     method === 'conversations.list' ||
     method === 'conversationScopes.read'
   ) {
-    return first === targetWs;
+    return isAllowedConvScope(first);
   }
   if (method === 'canvas.commit') {
     return Boolean(first && typeof first === 'object' && (first as { workspaceId?: string }).workspaceId === targetWs);
   }
   if (method === 'conversations.commit' || method === 'conversationScopes.commit') {
-    return Boolean(first && typeof first === 'object' && (first as { scopeId?: string }).scopeId === targetWs);
+    return Boolean(first && typeof first === 'object' && isAllowedConvScope((first as { scopeId?: string }).scopeId));
   }
   if (method === 'fileWrites.list') {
     if (first === undefined || first === null) return true;
@@ -293,7 +319,7 @@ export function isRpcCallAllowed(
     if (first === undefined || first === null) return true;
     if (typeof first !== 'object') return false;
     const scopeId = (first as { scopeId?: unknown }).scopeId;
-    return scopeId === undefined || scopeId === targetWs;
+    return scopeId === undefined || isAllowedConvScope(scopeId);
   }
   return true;
 }

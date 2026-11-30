@@ -135,5 +135,36 @@ describe('Super Agent multi-VPS node registry and worker delegation', () => {
     expect(page.items).toHaveLength(1);
     const title = (page.items[0].metadata as { title?: string } | undefined)?.title ?? '';
     expect(title).toContain('[全局派发]');
+
+    // 3. Collaborator share token for ws-target can also use __global_chat__ with isolated history
+    const shareCreateRes = await fetch(`${base}/v1/shares`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ workspaceId: 'ws-target', role: 'collaborator', label: 'Guest' }),
+    });
+    expect(shareCreateRes.status).toBe(200);
+    const shareJson = (await shareCreateRes.json()) as { ok: boolean; share: { id: string; token: string } };
+    expect(shareJson.ok).toBe(true);
+    const shareHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${shareJson.share.token}` };
+
+    const shareChatRes = await fetch(`${base}/v1/agent/chat`, {
+      method: 'POST',
+      headers: shareHeaders,
+      body: JSON.stringify({ workspaceId: '__global_chat__', sessionId: 'share-global-1', message: 'Check ws-target' }),
+    });
+    expect(shareChatRes.status).toBe(200);
+    await shareChatRes.text();
+
+    // Share listing __global_chat__ via storage RPC sees only its own isolated session (normalized to __global_chat__), never admin's global-s1
+    const shareListRes = await fetch(`${base}/v1/storage/rpc`, {
+      method: 'POST',
+      headers: shareHeaders,
+      body: JSON.stringify({ method: 'conversations.list', args: ['__global_chat__'] }),
+    });
+    expect(shareListRes.status).toBe(200);
+    const shareListJson = (await shareListRes.json()) as { ok: boolean; result: { items: Array<{ sessionId: string; scopeId: string }> } };
+    expect(shareListJson.ok).toBe(true);
+    expect(shareListJson.result.items.map((i) => i.sessionId)).toEqual(['share-global-1']);
+    expect(shareListJson.result.items[0].scopeId).toBe('__global_chat__');
   });
 });

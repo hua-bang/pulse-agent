@@ -143,11 +143,18 @@ function pickNextPosition(nodes: CanvasNodeRecord[]): { x: number; y: number } {
 export async function summarizeCanvasForPrompt(
   storage: PulseStorage,
   workspaceId: string,
+  allowedWorkspaceId?: string,
 ): Promise<string> {
   try {
     const store = createCanvasCompatibilityStore(storage.canvas);
     if (workspaceId === GLOBAL_CHAT_SCOPE_ID) {
-      const workspaces = await readWorkspaceManifest(storage);
+      const manifestWorkspaces = await readWorkspaceManifest(storage);
+      const workspaces = allowedWorkspaceId
+        ? (() => {
+            const matched = manifestWorkspaces.filter((w) => w.id === allowedWorkspaceId);
+            return matched.length > 0 ? matched : [{ id: allowedWorkspaceId, name: allowedWorkspaceId }];
+          })()
+        : manifestWorkspaces;
       if (workspaces.length === 0) {
         return 'Global Agent scope (all workspaces on this VPS). No workspaces exist yet.';
       }
@@ -158,7 +165,7 @@ export async function summarizeCanvasForPrompt(
           return `- [${ws.id}] ${ws.name} (${count} nodes)`;
         }),
       );
-      return `Global Agent scope across ${workspaces.length} workspaces on this VPS (pass workspaceId to canvas_* tools to inspect or edit a workspace):\n${lines.join('\n')}`;
+      return `Global Agent scope across ${workspaces.length} accessible workspace(s) on this VPS (pass workspaceId to canvas_* tools to inspect or edit a workspace):\n${lines.join('\n')}`;
     }
     const canvas = await store.readCanvas(workspaceId);
     if (!canvas) return 'Canvas workspace is currently empty.';
@@ -182,9 +189,15 @@ export async function executeCanvasAgentTool(
   storage: PulseStorage,
   workspaceId: string,
   onMutation?: () => void,
+  allowedWorkspaceId?: string,
 ): Promise<unknown> {
   const store = createCanvasCompatibilityStore(storage.canvas);
   if (tool === 'canvas_list_workspaces') {
+    if (allowedWorkspaceId) {
+      const manifest = await readWorkspaceManifest(storage);
+      const matched = manifest.filter((w) => w.id === allowedWorkspaceId);
+      return { ok: true, workspaces: matched.length > 0 ? matched : [{ id: allowedWorkspaceId, name: allowedWorkspaceId }] };
+    }
     if (workspaceId !== GLOBAL_CHAT_SCOPE_ID) {
       return { ok: true, workspaces: [{ id: workspaceId, name: workspaceId }] };
     }
@@ -195,6 +208,12 @@ export async function executeCanvasAgentTool(
     workspaceId === GLOBAL_CHAT_SCOPE_ID && typeof input.workspaceId === 'string' && input.workspaceId.trim()
       ? input.workspaceId.trim()
       : workspaceId;
+  if (allowedWorkspaceId && requestedWs !== allowedWorkspaceId) {
+    return {
+      ok: false,
+      error: `Access denied: this token is scoped to workspace "${allowedWorkspaceId}".`,
+    };
+  }
   if (requestedWs === GLOBAL_CHAT_SCOPE_ID) {
     return {
       ok: false,

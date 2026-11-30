@@ -215,6 +215,26 @@ export const RemoteVpsCard = ({ workspaceId, currentConfig, onConfigChange }: Pr
   };
 
   const hostSummary = currentConfig?.sshHost || currentConfig?.endpoint || '';
+  const globalConnectEndpoint = (liveStatus?.tailscaleUrl || currentConfig?.endpoint || '').trim();
+  const canCopyGlobalCode = Boolean(
+    bound && !isSharedGuest && currentConfig?.token && /^https?:\/\//i.test(globalConnectEndpoint),
+  );
+
+  const handleCopyGlobalCode = async () => {
+    if (!canCopyGlobalCode || !currentConfig?.token) return;
+    const payload = JSON.stringify({ endpoint: globalConnectEndpoint, token: currentConfig.token });
+    const bytes = new TextEncoder().encode(payload);
+    let binary = '';
+    for (const b of bytes) binary += String.fromCharCode(b);
+    const b64url = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const code = `pulse-share://v1/${b64url}`;
+    try {
+      await navigator.clipboard.writeText(code);
+      setStatusMsg({ kind: 'ok', text: copy.copiedGlobalConnectCode });
+    } catch {
+      setStatusMsg({ kind: 'ok', text: code });
+    }
+  };
 
   return (
     <div className="remote-vps-panel">
@@ -242,13 +262,24 @@ export const RemoteVpsCard = ({ workspaceId, currentConfig, onConfigChange }: Pr
                 {busy === 'remove' ? copy.unbinding : copy.unbind}
               </Button>
             ) : (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setExpanded((prev) => !prev)}
-              >
-                {expanded ? copy.collapse : copy.manageConnection}
-              </Button>
+              <>
+                {canCopyGlobalCode && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void handleCopyGlobalCode()}
+                  >
+                    {copy.copyGlobalConnectCode}
+                  </Button>
+                )}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setExpanded((prev) => !prev)}
+                >
+                  {expanded ? copy.collapse : copy.manageConnection}
+                </Button>
+              </>
             )}
           </div>
         </div>

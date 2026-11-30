@@ -15,8 +15,10 @@ const MAX_FILE_BODY_BYTES = 256 * 1024 * 1024;
 const MAX_RPC_BODY_BYTES = 128 * 1024 * 1024;
 import {
   canWriteWorkspace,
+  GLOBAL_CHAT_SCOPE_ID,
   isRemoteFileUriAllowed,
   isRpcCallAllowed,
+  resolveStorageScopeId,
   type AuthPrincipal,
 } from './shares.js';
 
@@ -178,28 +180,57 @@ async function dispatchRpc(
       return storage.workspaces.removeBundle(a[0], a[1], a[2], a[3]);
 
     case 'conversations.read': {
-      const snap = await storage.conversations.read(a[0], a[1]);
-      return normalizeConversationSessionMeta(snap, a[0]);
+      const requestedScope = typeof a[0] === 'string' ? a[0] : '';
+      const storageScope = resolveStorageScopeId(principal, requestedScope);
+      const snap = await storage.conversations.read(storageScope, a[1]);
+      const normalized = normalizeConversationSessionMeta(snap, requestedScope);
+      if (normalized && storageScope !== requestedScope) {
+        return { ...normalized, scopeId: requestedScope };
+      }
+      return normalized;
     }
     case 'conversations.list': {
-      const page = await storage.conversations.list(a[0], a[1]);
+      const requestedScope = typeof a[0] === 'string' ? a[0] : '';
+      const storageScope = resolveStorageScopeId(principal, requestedScope);
+      const page = await storage.conversations.list(storageScope, a[1]);
       if (!page || !Array.isArray(page.items)) return page;
       return {
         ...page,
-        items: page.items.map((item) => normalizeConversationSessionMeta(item, a[0])),
+        items: page.items.map((item) => {
+          const normalized = normalizeConversationSessionMeta(item, requestedScope);
+          return storageScope !== requestedScope ? { ...normalized, scopeId: requestedScope } : normalized;
+        }),
       };
     }
-    case 'conversations.commit':
-      return storage.conversations.commit(a[0]);
-    case 'conversations.remove':
-      return storage.conversations.remove(a[0], a[1], a[2]);
+    case 'conversations.commit': {
+      const input = a[0] && typeof a[0] === 'object' ? { ...a[0] } : a[0];
+      if (input && typeof input.scopeId === 'string') {
+        const storageScope = resolveStorageScopeId(principal, input.scopeId);
+        if (storageScope !== input.scopeId) input.scopeId = storageScope;
+      }
+      return storage.conversations.commit(input);
+    }
+    case 'conversations.remove': {
+      const requestedScope = typeof a[0] === 'string' ? a[0] : '';
+      return storage.conversations.remove(resolveStorageScopeId(principal, requestedScope), a[1], a[2]);
+    }
 
-    case 'conversationScopes.read':
-      return storage.conversationScopes.read(a[0]);
+    case 'conversationScopes.read': {
+      const requestedScope = typeof a[0] === 'string' ? a[0] : '';
+      const storageScope = resolveStorageScopeId(principal, requestedScope);
+      const snap = await storage.conversationScopes.read(storageScope);
+      return snap && storageScope !== requestedScope ? { ...snap, scopeId: requestedScope } : snap;
+    }
     case 'conversationScopes.list':
       return storage.conversationScopes.list(a[0]);
-    case 'conversationScopes.commit':
-      return storage.conversationScopes.commit(a[0]);
+    case 'conversationScopes.commit': {
+      const input = a[0] && typeof a[0] === 'object' ? { ...a[0] } : a[0];
+      if (input && typeof input.scopeId === 'string') {
+        const storageScope = resolveStorageScopeId(principal, input.scopeId);
+        if (storageScope !== input.scopeId) input.scopeId = storageScope;
+      }
+      return storage.conversationScopes.commit(input);
+    }
 
     case 'fileWrites.get': {
       const record = await storage.fileWrites.get(a[0]);
@@ -231,9 +262,12 @@ async function dispatchRpc(
     case 'changes.read': {
       const page = await storage.changes.read(a[0]);
       if (principal.kind === 'share') {
+        const shareGlobal = resolveStorageScopeId(principal, GLOBAL_CHAT_SCOPE_ID);
         return {
           ...page,
-          items: page.items.filter((item) => item.scopeId === principal.share.workspaceId),
+          items: page.items
+            .filter((item) => item.scopeId === principal.share.workspaceId || item.scopeId === shareGlobal)
+            .map((item) => (item.scopeId === shareGlobal ? { ...item, scopeId: GLOBAL_CHAT_SCOPE_ID } : item)),
         };
       }
       return page;

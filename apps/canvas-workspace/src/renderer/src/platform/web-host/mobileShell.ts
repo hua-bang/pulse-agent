@@ -50,7 +50,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   const host = document.createElement('div');
   host.className = 'pulse-h5-shell';
   const canCreateWorkspace = session.role === 'admin' && !session.workspaceId;
-  const usesGlobalChat = !session.workspaceId;
+  const usesGlobalChat = session.role !== 'viewer';
   const canEdit = session.role !== 'viewer';
 
   host.innerHTML = renderMobileShellHtml({ canCreateWorkspace, canEdit });
