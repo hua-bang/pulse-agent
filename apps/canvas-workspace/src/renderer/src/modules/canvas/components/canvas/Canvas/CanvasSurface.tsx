@@ -102,6 +102,7 @@ export const CanvasSurface = ({
   resizePreview,
   selectedNodeIdSet,
   selectedEdgeId,
+  selectedEdgeIds,
   highlightedId,
   renameSignal,
   externallyEditedIds,
@@ -267,6 +268,7 @@ export const CanvasSurface = ({
         edges={edges}
         nodes={edgeNodes}
         selectedEdgeId={selectedEdgeId}
+        selectedEdgeIds={selectedEdgeIds}
         onSelectEdge={onSelectEdge}
         interactionState={edgeInteractionState}
         previewEdge={edgePreview}

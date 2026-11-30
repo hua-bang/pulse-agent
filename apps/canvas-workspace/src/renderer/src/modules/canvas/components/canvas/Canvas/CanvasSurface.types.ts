@@ -60,6 +60,7 @@ export interface CanvasSurfaceProps extends MindmapTransferHandlers {
   resizePreview?: NodeResizePreview | null;
   selectedNodeIdSet: Set<string>;
   selectedEdgeId: string | null;
+  selectedEdgeIds?: ReadonlySet<string>;
   highlightedId: string | null;
   /** Node targeted by the Enter / F2 rename shortcut, with a bump token. */
   renameSignal?: { nodeId: string; token: number } | null;

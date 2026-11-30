@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 import type { CanvasNode } from '../../../../../../types';
 
 interface Options {
@@ -10,7 +10,7 @@ interface Options {
 
 /**
  * Centralizes the canvas's selection-related state — selected node ids,
- * selected edge id, highlighted id with auto-clear timer, and
+ * selected edge ids, highlighted id with auto-clear timer, and
  * the in-flight edge-label edit id. Exposes the click-handler logic for
  * single-node clicks (`handleSelectNode`) and marquee-driven multi-
  * select. The `suppressBlankClickRef` is shared with the root mouse
@@ -19,7 +19,7 @@ interface Options {
  */
 export const useCanvasSelection = ({ nodesRef }: Options) => {
   const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([]);
-  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [selectedEdgeIds, setSelectedEdgeIds] = useState<string[]>([]);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [renameSignal, setRenameSignal] = useState<{ nodeId: string; token: number } | null>(null);
   const renameNode = useCallback((nodeId: string) => {
@@ -30,6 +30,15 @@ export const useCanvasSelection = ({ nodesRef }: Options) => {
   // EdgeLabel) so that selecting a different edge or deleting the edge
   // can forcibly end the edit session.
   const [editingEdgeLabelId, setEditingEdgeLabelId] = useState<string | null>(null);
+
+  const selectedEdgeId = selectedEdgeIds.length === 1 ? selectedEdgeIds[0] : null;
+  const setSelectedEdgeId: Dispatch<SetStateAction<string | null>> = useCallback((value) => {
+    setSelectedEdgeIds((current) => {
+      const prev = current.length === 1 ? current[0] : null;
+      const next = typeof value === 'function' ? value(prev) : value;
+      return next ? [next] : [];
+    });
+  }, []);
 
   // Set to true at the end of a real marquee drag so the click event
   // that fires immediately afterward doesn't fall through to the blank-
@@ -48,13 +57,6 @@ export const useCanvasSelection = ({ nodesRef }: Options) => {
 
   const handleSelectNode = useCallback(
     (id: string, mods?: { shift?: boolean; meta?: boolean }) => {
-      // Shift-click extends the selection (additive); Cmd/Ctrl-click
-      // toggles the clicked id in/out of the selection. Plain click
-      // collapses the selection to just this node — but only if it
-      // wasn't already selected, so a click on a member of an
-      // existing multi-selection preserves the group (matches Figma /
-      // Finder semantics and keeps multi-drag from collapsing on the
-      // mousedown that initiates it).
       if (mods?.shift || mods?.meta) {
         setSelectedNodeIds((current) =>
           current.includes(id) ? current.filter((cid) => cid !== id) : [...current, id],
@@ -64,29 +66,17 @@ export const useCanvasSelection = ({ nodesRef }: Options) => {
           current.length > 1 && current.includes(id) ? current : [id],
         );
       }
-      setSelectedEdgeId(null);
+      setSelectedEdgeIds([]);
     },
     [],
   );
 
   const handleMarqueeSelect = useCallback(
-    (ids: string[], mods: { shift: boolean; meta: boolean }) => {
-      // Suppress the click event that fires right after a real drag
-      // (otherwise the blank-canvas click handler would clear what we
-      // just selected). A zero-distance "drag" still falls through to
-      // the click handler — that's how a plain click on blank canvas
-      // continues to clear the selection.
-      if (ids.length > 0) suppressBlankClickRef.current = true;
+    (ids: string[], mods: { shift: boolean; meta: boolean }, edgeIds: string[] = []) => {
+      if (ids.length > 0 || edgeIds.length > 0) suppressBlankClickRef.current = true;
 
       if (mods.shift || mods.meta) {
-        // The modifier explicitly says "extend", so even an empty-hit
-        // click on blank canvas must NOT collapse the existing
-        // selection. Suppress the trailing click handler regardless of
-        // the hit count.
         suppressBlankClickRef.current = true;
-        // Toggle each hit id in/out of the selection so a marquee with
-        // shift extends the current group and a second pass over the
-        // same nodes deselects them.
         setSelectedNodeIds((current) => {
           const next = new Set(current);
           for (const id of ids) {
@@ -95,20 +85,25 @@ export const useCanvasSelection = ({ nodesRef }: Options) => {
           }
           return Array.from(next);
         });
-        if (ids.length > 0) setSelectedEdgeId(null);
+        setSelectedEdgeIds((current) => {
+          const next = new Set(current);
+          for (const id of edgeIds) {
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+          }
+          return Array.from(next);
+        });
         return;
       }
 
-      // Plain marquee replaces the selection, and an empty one clears it.
-      // A real drag ends on the interaction shield, so no click event
-      // follows to clear the selection for us.
       setSelectedNodeIds(ids);
-      setSelectedEdgeId(null);
+      setSelectedEdgeIds(edgeIds);
     },
     [],
   );
 
   const selectedNodeIdSet = useMemo(() => new Set(selectedNodeIds), [selectedNodeIds]);
+  const selectedEdgeIdSet = useMemo(() => new Set(selectedEdgeIds), [selectedEdgeIds]);
 
   const getAllNodes = useCallback(() => nodesRef.current, [nodesRef]);
 
@@ -117,6 +112,9 @@ export const useCanvasSelection = ({ nodesRef }: Options) => {
     setSelectedNodeIds,
     selectedEdgeId,
     setSelectedEdgeId,
+    selectedEdgeIds,
+    setSelectedEdgeIds,
+    selectedEdgeIdSet,
     highlightedId,
     setHighlightedId,
     renameSignal,

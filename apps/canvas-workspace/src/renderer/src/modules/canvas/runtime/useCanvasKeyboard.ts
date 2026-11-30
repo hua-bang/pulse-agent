@@ -87,7 +87,9 @@ interface Options {
    *  deselects it before falling through to node-deselect. */
   selectedEdgeId: string | null;
   setSelectedEdgeId: (id: string | null) => void;
+  selectedEdgeIds?: string[];
   removeEdge: (id: string) => void | Promise<void>;
+  removeEdges?: (ids: string[]) => void | Promise<void>;
   duplicateNodes: (ids: readonly string[]) => CanvasNode[];
   setClipboard: (clipboard: CanvasClipboard | null) => void;
   /** Group the current node selection in a lightweight container. */
@@ -155,7 +157,7 @@ interface Options {
 export const useCanvasKeyboard = ({
   canvasId,
   undo, redo, nodes, getAllNodes, edges = [], selectedNodeIds, setSelectedNodeIds,
-  selectedEdgeId, setSelectedEdgeId, removeEdge,
+  selectedEdgeId, setSelectedEdgeId, selectedEdgeIds, removeEdge, removeEdges,
   duplicateNodes, setClipboard, groupSelectedNodes, ungroupSelectedNodes, removeNodes,
   moveNodes, commitHistory,
   searchOpen, setSearchOpen,
@@ -238,7 +240,13 @@ export const useCanvasKeyboard = ({
       consume();
       return;
     }
-    if (selectedEdgeId) { setSelectedEdgeId(null); consume(); return; }
+    const activeEdgeIds = selectedEdgeIds ?? (selectedEdgeId ? [selectedEdgeId] : []);
+    if (activeEdgeIds.length > 0) {
+      setSelectedEdgeId(null);
+      if (selectedNodeIds.length > 0) setSelectedNodeIds([]);
+      consume();
+      return;
+    }
     if (selectedNodeIds.length > 0) { setSelectedNodeIds([]); consume(); }
     // Nothing was open or selected — leave Escape to the app shell (return
     // from the chat page) and the dock.
@@ -403,15 +411,13 @@ export const useCanvasKeyboard = ({
     },
     'canvas.delete': (event) => {
       if (fullscreenActive) return;
-      if (selectedEdgeId) {
-        event.preventDefault();
-        void removeEdge(selectedEdgeId);
-        return;
+      const edgeIds = selectedEdgeIds ?? (selectedEdgeId ? [selectedEdgeId] : []);
+      if (edgeIds.length === 0 && selectedNodeIds.length === 0) return;
+      event.preventDefault();
+      if (edgeIds.length > 0) {
+        void (removeEdges ? removeEdges(edgeIds) : Promise.all(edgeIds.map((id) => removeEdge(id))));
       }
-      if (selectedNodeIds.length > 0) {
-        event.preventDefault();
-        void removeNodes(selectedNodeIds);
-      }
+      if (selectedNodeIds.length > 0) void removeNodes(selectedNodeIds);
     },
     'canvas.undo': (event) => { event.preventDefault(); undo(); },
     'canvas.redo': (event) => { event.preventDefault(); redo(); },

@@ -23,6 +23,8 @@ interface Options {
   edges: CanvasEdge[];
   selectedEdgeId: string | null;
   setSelectedEdgeId: Dispatch<SetStateAction<string | null>>;
+  selectedEdgeIds?: string[];
+  setSelectedEdgeIds?: Dispatch<SetStateAction<string[]>>;
   setSelectedNodeIds: Dispatch<SetStateAction<string[]>>;
 }
 
@@ -31,6 +33,8 @@ export const useCanvasVisibility = ({
   edges,
   selectedEdgeId,
   setSelectedEdgeId,
+  selectedEdgeIds,
+  setSelectedEdgeIds,
   setSelectedNodeIds,
 }: Options) => {
   const collapsedFrameHiddenNodeIds = useMemo(
@@ -68,11 +72,20 @@ export const useCanvasVisibility = ({
   }, [collapsedFrameHiddenNodeIds, setSelectedNodeIds]);
 
   useEffect(() => {
+    if (selectedEdgeIds && setSelectedEdgeIds) {
+      if (selectedEdgeIds.length === 0) return;
+      const visibleIds = new Set(visibleEdges.map((edge) => edge.id));
+      setSelectedEdgeIds((current) => {
+        const next = current.filter((id) => visibleIds.has(id));
+        return next.length === current.length ? current : next;
+      });
+      return;
+    }
     if (!selectedEdgeId) return;
     if (!visibleEdges.some((edge) => edge.id === selectedEdgeId)) {
       setSelectedEdgeId(null);
     }
-  }, [selectedEdgeId, setSelectedEdgeId, visibleEdges]);
+  }, [selectedEdgeId, selectedEdgeIds, setSelectedEdgeId, setSelectedEdgeIds, visibleEdges]);
 
   return {
     visibleNodes,
