@@ -16,16 +16,17 @@ export interface VpsEngineToolsContext {
   onMutation?: () => void;
   requestClarification?: (request: AgentRunClarificationRequest) => Promise<string>;
   delegateTask?: (request: DelegationRequest) => Promise<DelegationResult>;
+  allowedWorkspaceId?: string;
 }
 
 export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string, Tool> {
-  const { storage, workspaceId, workDir, signal, onMutation } = ctx;
+  const { storage, workspaceId, workDir, signal, onMutation, allowedWorkspaceId } = ctx;
 
   const runBuiltin = (name: RemoteBuiltinToolName) => async (input: Record<string, unknown>) =>
     executeRemoteBuiltinTool(name, input, workDir, signal);
 
   const runCanvas = (name: CanvasAgentToolName) => async (input: Record<string, unknown>) =>
-    executeCanvasAgentTool(name, input, storage, workspaceId, onMutation);
+    executeCanvasAgentTool(name, input, storage, workspaceId, onMutation, allowedWorkspaceId);
 
   return {
     bash: {

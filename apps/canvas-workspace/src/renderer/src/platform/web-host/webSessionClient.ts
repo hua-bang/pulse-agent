@@ -56,7 +56,9 @@ export function createWebSessionClient(
     return id;
   };
 
-  const canAccessScope = (scopeId: string): boolean => !session.workspaceId || scopeId === session.workspaceId;
+  const canAccessGlobal = session.role !== 'viewer';
+  const canAccessScope = (scopeId: string): boolean =>
+    !session.workspaceId || scopeId === session.workspaceId || (canAccessGlobal && scopeId === '__global_chat__');
 
   const commitScopePointer = async (storage: PulseStorage, scopeId: string, nextSessionId: string | null) => {
     const scope = await storage.conversationScopes.read(scopeId).catch(() => null);
@@ -158,7 +160,7 @@ export function createWebSessionClient(
         const storage = await getStorage();
         const activeWs = getCurrentWorkspaceId();
         const scopeIds = session.workspaceId
-          ? [session.workspaceId]
+          ? (canAccessGlobal ? ['__global_chat__', session.workspaceId] : [session.workspaceId])
           : Array.from(new Set([...Object.keys(workspaceNames ?? {}), ...(activeWs ? [activeWs] : [])])).filter(Boolean);
         const groups: CrossWorkspaceSessionGroup[] = [];
         await Promise.all(
@@ -386,6 +388,7 @@ export function createWebSessionClient(
         if (session.workspaceId) {
           wsMap.clear();
           wsMap.set(session.workspaceId, session.workspaceName || session.workspaceId);
+          if (canAccessGlobal) wsMap.set('__global_chat__', 'All workspaces');
         } else if (activeWs && !wsMap.has(activeWs)) {
           wsMap.set(activeWs, activeWs);
         }

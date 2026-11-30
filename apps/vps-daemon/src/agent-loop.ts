@@ -36,16 +36,18 @@ import {
 } from './agent-delegate.js';
 import { formatNodesTopologyForPrompt, probeNodesTopology, readNodeRegistry } from './nodes-registry.js';
 import {
+  canUseGlobalChat,
   canUseRuntime,
+  GLOBAL_CHAT_SCOPE_ID,
   isSafeWorkspaceId,
   resolvePrincipalName,
+  resolveStorageScopeId,
   scopeClientId,
   type AuthPrincipal,
 } from './shares.js';
 
 const MAX_HISTORY_MESSAGES = 48;
 const MAX_TOOL_OUTPUT_CHARS = 16_000;
-const GLOBAL_CHAT_SCOPE_ID = '__global_chat__';
 
 export interface VpsAgentController {
   handleRequest: (
@@ -93,6 +95,8 @@ export function createVpsAgentController(options: {
     attachments?: StoredChatAttachment[];
     truncateAt?: number;
     titlePrefix?: string;
+    principal?: AuthPrincipal;
+    isGlobalScope?: boolean;
   }
 
   function resolveAttachmentsForModel(
@@ -157,11 +161,13 @@ export function createVpsAgentController(options: {
     }
     onMutation?.();
 
-    const isGlobalScope = workspaceId === GLOBAL_CHAT_SCOPE_ID;
+    const isGlobalScope = turnInput.isGlobalScope ?? (workspaceId === GLOBAL_CHAT_SCOPE_ID);
+    const logicalWorkspaceId = isGlobalScope ? GLOBAL_CHAT_SCOPE_ID : workspaceId;
+    const allowedWorkspaceId = turnInput.principal?.kind === 'share' ? turnInput.principal.share.workspaceId : undefined;
     const [skills, canvasSummary, remoteNodes] = await Promise.all([
       listVpsSkills(runDir),
-      summarizeCanvasForPrompt(storage, workspaceId),
-      isGlobalScope ? probeNodesTopology(dataDir) : Promise.resolve([]),
+      summarizeCanvasForPrompt(storage, logicalWorkspaceId, allowedWorkspaceId),
+      isGlobalScope && !allowedWorkspaceId ? probeNodesTopology(dataDir) : Promise.resolve([]),
     ]);
     const nodesSection = formatNodesTopologyForPrompt(remoteNodes);
     const skillsSection =
@@ -172,7 +178,7 @@ export function createVpsAgentController(options: {
         : 'No custom skills installed in .pulse-coder/skills.';
     const systemPrompt = [
       'You are Pulse Canvas Agent running directly on the remote VPS workspace.',
-      `Workspace ID: ${workspaceId}`,
+      `Workspace ID: ${logicalWorkspaceId}`,
       `Working directory: ${runDir}`,
       canvasSummary,
       ...(nodesSection ? [nodesSection] : []),
@@ -183,7 +189,7 @@ export function createVpsAgentController(options: {
       'Per-message selection, mentions, or quick actions may appear inside a `<turn_context>` block at the start of the latest user message.',
       'Be concise, direct, and reply in the user’s language.',
     ].join('\n\n');
-    const resolvedAttachments = resolveAttachmentsForModel(workspaceId, storedAttachments);
+    const resolvedAttachments = resolveAttachmentsForModel(allowedWorkspaceId ?? workspaceId, storedAttachments);
     const modelUserContent = buildVpsTurnUserMessage(
       userText,
       turnInput.requestContext,
@@ -248,6 +254,12 @@ export function createVpsAgentController(options: {
           if (!targetWs || targetWs === GLOBAL_CHAT_SCOPE_ID || !isSafeWorkspaceId(targetWs)) {
             return { ok: false, nodeId, workspaceId: targetWs, sessionId: '', reused: false, error: 'Invalid target workspaceId.' };
           }
+          if (allowedWorkspaceId && nodeId !== 'local') {
+            return { ok: false, nodeId, workspaceId: targetWs, sessionId: '', reused: false, error: 'Remote VPS delegation requires admin access.' };
+          }
+          if (allowedWorkspaceId && targetWs !== allowedWorkspaceId) {
+            return { ok: false, nodeId, workspaceId: targetWs, sessionId: '', reused: false, error: `Access denied: this token is scoped to workspace "${allowedWorkspaceId}".` };
+          }
           const { sessionId: workerSessionId, reused } = delegations.resolve(sessionId, nodeId, targetWs, req.sessionId);
           if (nodeId !== 'local') {
             const node = readNodeRegistry(dataDir).find((n) => n.id === nodeId);
@@ -256,7 +268,7 @@ export function createVpsAgentController(options: {
             }
             return runRemoteDelegation(node, { workspaceId: targetWs, sessionId: workerSessionId, task: req.task, reused, signal: ctx.signal });
           }
-          const targetRunDir = await workspaceDirs.resolve(targetWs, undefined, { kind: 'admin' });
+          const targetRunDir = await workspaceDirs.resolve(targetWs, undefined, turnInput.principal ?? { kind: 'admin' });
           const workerRunId = `run-${randomUUID().slice(0, 12)}`;
           return new Promise<DelegationResult>((resolve) => {
             const onAbort = () => {
@@ -274,7 +286,11 @@ export function createVpsAgentController(options: {
               },
               async (workerCtx) => {
                 try {
-                  const res = await executeRun(workerCtx, llmConfig, targetRunDir, { titlePrefix: '[全局派发] ' });
+                  const res = await executeRun(workerCtx, llmConfig, targetRunDir, {
+                    titlePrefix: '[全局派发] ',
+                    principal: turnInput.principal,
+                    isGlobalScope: false,
+                  });
                   ctx.signal.removeEventListener('abort', onAbort);
                   resolve({
                     ok: true,
@@ -313,12 +329,13 @@ export function createVpsAgentController(options: {
         builtInTools: {},
         tools: createVpsEngineTools({
           storage,
-          workspaceId,
+          workspaceId: logicalWorkspaceId,
           workDir: runDir,
           signal: ctx.signal,
           onMutation,
           requestClarification: ctx.requestClarification,
           delegateTask,
+          allowedWorkspaceId,
         }),
       });
       await engine.initialize();
@@ -444,11 +461,13 @@ export function createVpsAgentController(options: {
 
     const tokenWs = tokenWorkspace(principal);
     const requestedWs = typeof body.workspaceId === 'string' ? body.workspaceId.trim() : '';
-    const workspaceId = tokenWs || requestedWs;
-    if (!isSafeWorkspaceId(workspaceId) || (tokenWs && requestedWs && requestedWs !== tokenWs)) {
+    const wantsGlobal = requestedWs === GLOBAL_CHAT_SCOPE_ID && canUseGlobalChat(principal);
+    const workspaceId = wantsGlobal ? GLOBAL_CHAT_SCOPE_ID : (tokenWs || requestedWs);
+    if (!isSafeWorkspaceId(workspaceId) || (tokenWs && requestedWs && !wantsGlobal && requestedWs !== tokenWs)) {
       sendJson(res, 400, { ok: false, error: 'Valid workspaceId is required.' });
       return;
     }
+    const storageScopeId = resolveStorageScopeId(principal, workspaceId);
 
     const userText = typeof body.message === 'string' ? body.message.trim() : '';
     const attachments = Array.isArray(body.attachments)
@@ -470,7 +489,7 @@ export function createVpsAgentController(options: {
     const existingRun = requestedRunId ? runs.get(requestedRunId) : null;
     if (existingRun) {
       // A client retrying a start whose response was lost re-attaches instead of running twice.
-      if (existingRun.workspaceId !== workspaceId || existingRun.sessionId !== sessionId) {
+      if (existingRun.workspaceId !== storageScopeId || existingRun.sessionId !== sessionId) {
         sendJson(res, 409, { ok: false, code: 'run_id_conflict', error: 'runId is already used by another conversation.' });
         return;
       }
@@ -483,10 +502,10 @@ export function createVpsAgentController(options: {
         ? body.clientId.trim().slice(0, 64)
         : `vps-agent-${principal.kind}`;
 
-    const runDir = await workspaceDirs.resolve(workspaceId, body.cwd, principal);
+    const runDir = await workspaceDirs.resolve(wantsGlobal && tokenWs ? tokenWs : workspaceId, body.cwd, principal);
     const submitted = runs.submit({
       runId,
-      workspaceId,
+      workspaceId: storageScopeId,
       sessionId,
       clientId: scopeClientId(principal, rawClientId),
       senderName: resolvePrincipalName(principal, body.senderName),
@@ -496,6 +515,8 @@ export function createVpsAgentController(options: {
       mentionedWorkspaceIds: body.mentionedWorkspaceIds,
       attachments: attachments.length > 0 ? attachments : undefined,
       truncateAt: body.truncateAt,
+      principal,
+      isGlobalScope: wantsGlobal,
     }));
     if ('error' in submitted) {
       sendJson(res, 429, { ok: false, code: 'queue_full', error: submitted.error });
@@ -507,12 +528,20 @@ export function createVpsAgentController(options: {
 
   function handleRuns(req: IncomingMessage, res: ServerResponse, url: URL, principal: AuthPrincipal): boolean {
     const tokenWs = tokenWorkspace(principal);
-    const visible = (workspaceId: string) => !tokenWs || tokenWs === workspaceId;
+    const shareGlobalScope =
+      principal.kind === 'share' && canUseGlobalChat(principal)
+        ? resolveStorageScopeId(principal, GLOBAL_CHAT_SCOPE_ID)
+        : '';
+    const visible = (scopeId: string) =>
+      !tokenWs || tokenWs === scopeId || (Boolean(shareGlobalScope) && scopeId === shareGlobalScope);
 
     if (url.pathname === '/v1/agent/runs') {
-      const workspaceId = tokenWs || url.searchParams.get('workspaceId')?.trim() || '';
+      const requestedWs = url.searchParams.get('workspaceId')?.trim() || '';
+      const wantsGlobal = requestedWs === GLOBAL_CHAT_SCOPE_ID && canUseGlobalChat(principal);
+      const workspaceId = wantsGlobal ? GLOBAL_CHAT_SCOPE_ID : (tokenWs || requestedWs);
+      const storageScopeId = resolveStorageScopeId(principal, workspaceId);
       const sessionId = url.searchParams.get('sessionId')?.trim() || '';
-      if (!isSafeWorkspaceId(workspaceId) || !visible(workspaceId)) {
+      if (!isSafeWorkspaceId(workspaceId) || !visible(storageScopeId)) {
         sendJson(res, 400, { ok: false, error: 'Valid workspaceId is required.' });
         return true;
       }
@@ -520,15 +549,15 @@ export function createVpsAgentController(options: {
         sendJson(res, 200, {
           ok: true,
           workspaceId,
-          conversationSessionIds: runs.activeSessions(workspaceId),
+          conversationSessionIds: runs.activeSessions(storageScopeId),
         });
         return true;
       }
-      const active = runs.activeRun(workspaceId, sessionId);
+      const active = runs.activeRun(storageScopeId, sessionId);
       sendJson(res, 200, {
         ok: true,
         active: active ? runs.snapshot(active.runId) : null,
-        queued: runs.queued(workspaceId, sessionId),
+        queued: runs.queued(storageScopeId, sessionId),
       });
       return true;
     }
@@ -661,7 +690,11 @@ export function createVpsAgentController(options: {
         }
         try {
           const body = await readJsonBody<{ workspaceId?: string; sessionId?: string; runId?: string }>(req);
-          const wsId = tokenWorkspace(principal) || (body.workspaceId?.trim() ?? '');
+          const requestedWs = body.workspaceId?.trim() ?? '';
+          const wsId =
+            requestedWs === GLOBAL_CHAT_SCOPE_ID && canUseGlobalChat(principal)
+              ? resolveStorageScopeId(principal, GLOBAL_CHAT_SCOPE_ID)
+              : (tokenWorkspace(principal) || requestedWs);
           const sessionId = body.sessionId?.trim() ?? '';
           const requested = body.runId?.trim() ? runs.get(body.runId.trim()) : null;
           const target = requested?.workspaceId === wsId ? requested : runs.activeRun(wsId, sessionId);
@@ -686,7 +719,11 @@ export function createVpsAgentController(options: {
             requestId?: string;
             answer?: string;
           }>(req);
-          const wsId = tokenWorkspace(principal) || (body.workspaceId?.trim() ?? '');
+          const requestedWs = body.workspaceId?.trim() ?? '';
+          const wsId =
+            requestedWs === GLOBAL_CHAT_SCOPE_ID && canUseGlobalChat(principal)
+              ? resolveStorageScopeId(principal, GLOBAL_CHAT_SCOPE_ID)
+              : (tokenWorkspace(principal) || requestedWs);
           const sessionId = body.sessionId?.trim() ?? '';
           const requestId = body.requestId?.trim() ?? '';
           const answer = typeof body.answer === 'string' ? body.answer : '';
