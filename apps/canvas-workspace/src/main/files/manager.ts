@@ -295,6 +295,26 @@ export const setupFileManagerIpc = () => {
     }
   );
   ipcMain.handle(
+    'file:stageDroppedFile',
+    async (
+      _event,
+      payload: { workspaceId?: string; fileName: string; localPath?: string; base64?: string },
+    ) => {
+      try {
+        const { stageDroppedFile } = await import('./stage-dropped-file');
+        return await stageDroppedFile({
+          storeDir: STORE_DIR,
+          workspaceId: payload.workspaceId ?? 'default',
+          fileName: payload.fileName,
+          localPath: payload.localPath,
+          base64: payload.base64,
+        });
+      } catch (err) {
+        return { ok: false, error: String(err) };
+      }
+    },
+  );
+  ipcMain.handle(
     'file:delete-saved-image',
     async (_event, payload: { workspaceId?: string; filePath: string }) => {
       try {

@@ -141,10 +141,11 @@ export function useChatComposerInput({
     const routed = routeOsFiles(event.clipboardData, {
       onAttachFiles: handleAttachFiles,
       onInsertFile: insertFileMention,
+      scopeId: workspaceId,
     });
     if (routed) return;
     insertPlainText(event.clipboardData.getData('text/plain'));
-  }, [handleAttachFiles, insertFileMention]);
+  }, [handleAttachFiles, insertFileMention, workspaceId]);
 
   return {
     clearInput,

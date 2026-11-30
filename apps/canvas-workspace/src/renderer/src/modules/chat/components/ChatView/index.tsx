@@ -2,12 +2,15 @@ import { useCallback, useRef } from 'react';
 import './index.css';
 import { ChatEmptyState } from './ChatEmptyState';
 import { ChatInput } from '../ChatInput';
+import { useChatFileDrop } from '../ChatInput/useChatFileDrop';
 import { ChatMentionPopup } from '../ChatMentionPopup';
 import { ChatMessages } from '../ChatMessages';
 import { RelayBar } from './RelayBar';
 import { useChatShortcuts } from './useChatShortcuts';
 import { restoreComposerFocusAfterRender } from '../utils/focusRecovery';
 import { McpAppsProvider } from '../../../mcp-apps';
+import { useOptionalAppShell } from '../../../../shared/appShell';
+import { useI18n } from '../../../../i18n';
 import type { ChatViewProps } from './types';
 
 /**
@@ -16,6 +19,8 @@ import type { ChatViewProps } from './types';
  * useChatStream + useChatSessions + useChatComposerInput.
  */
 export const ChatView = ({ chrome, thread, context, composer }: ChatViewProps) => {
+  const appShell = useOptionalAppShell();
+  const { language } = useI18n();
   const { className, header, beforeHeader, banner, onResizeStart, onNewSession, ownsPageFocus } = chrome;
   const {
     pendingLabel, messages, agentScope, loading, peerStreaming = false, sessionLoading = false, workspaceId, rootFolder,
@@ -39,6 +44,20 @@ export const ChatView = ({ chrome, thread, context, composer }: ChatViewProps) =
   const mcpAppScope = agentScope ?? { kind: 'workspace' as const, workspaceId };
   const hasMessages = messages.length > 0 || loading || peerStreaming || sessionLoading || Boolean(pendingLabel);
   const rootRef = useRef<HTMLDivElement>(null);
+  const handleStageError = useCallback((fileName: string, message: string) => {
+    appShell?.notify({
+      tone: 'error',
+      title: language === 'zh' ? `无法导入文件：${fileName}` : `Could not attach ${fileName}`,
+      description: message,
+    });
+  }, [appShell, language]);
+  const viewFileDrop = useChatFileDrop({
+    disabled: interactionDisabled || sessionLoading,
+    onAttachFiles,
+    onInsertFile,
+    scopeId: workspaceId,
+    onStageError: handleStageError,
+  });
   const handleShortcutKeyDown = useChatShortcuts({
     rootRef,
     editableRef,
@@ -71,7 +90,22 @@ export const ChatView = ({ chrome, thread, context, composer }: ChatViewProps) =
   ), [onFork, runRecoveryAction]);
 
   return (
-    <div ref={rootRef} className={className ?? 'chat-view'} onKeyDown={handleShortcutKeyDown}>
+    <div
+      ref={rootRef}
+      className={`${className ?? 'chat-view'}${viewFileDrop.active ? ' chat-view--file-drop' : ''}`}
+      onKeyDown={handleShortcutKeyDown}
+      onDragOver={viewFileDrop.onDragOver}
+      onDragLeave={viewFileDrop.onDragLeave}
+      onDropCapture={viewFileDrop.clear}
+      onDrop={viewFileDrop.onDrop}
+    >
+      {viewFileDrop.active && (
+        <div className="chat-view-drop-overlay" aria-hidden="true">
+          <div className="chat-view-drop-overlay-pill">
+            {language === 'zh' ? '松开以添加文件到对话' : 'Drop files to attach to chat'}
+          </div>
+        </div>
+      )}
       {onResizeStart && (
         <div className="chat-panel-resize" onMouseDown={onResizeStart} />
       )}
@@ -164,6 +198,8 @@ export const ChatView = ({ chrome, thread, context, composer }: ChatViewProps) =
         onPaste={onPaste}
         onAttachFiles={onAttachFiles}
         onInsertFile={onInsertFile}
+        scopeId={workspaceId}
+        onStageError={handleStageError}
         onRemoveAttachment={onRemoveAttachment}
         onRetryAttachment={onRetryAttachment}
         sendDisabled={sendDisabled || sessionLoading}

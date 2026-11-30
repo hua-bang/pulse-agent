@@ -405,7 +405,9 @@ export async function handleFileRequest(
                       ? 'image/x-icon'
                       : lower.endsWith('.bmp')
                         ? 'image/bmp'
-                        : 'application/octet-stream';
+                        : lower.endsWith('.pdf')
+                          ? 'application/pdf'
+                          : 'application/octet-stream';
         const buf = Buffer.from(file.bytes);
         res.writeHead(200, {
           'Content-Type': contentType,
@@ -447,7 +449,7 @@ export async function handleFileRequest(
       );
       const match = /^pulse-remote:\/\/\/([^/]+)\/(.+)$/.exec(remoteUri);
       if (match && onFileChanged) onFileChanged(match[1], remoteUri, match[2], receipt.version);
-      sendJson(res, 200, { ok: true, uri: remoteUri, version: receipt.version });
+      sendJson(res, 200, { ok: true, uri: remoteUri, version: receipt.version, path: resolved });
       return;
     }
 

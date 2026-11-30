@@ -44,6 +44,8 @@ export const AppShellPortProvider = ({
   value: AppShellPort;
 }) => <AppShellContext.Provider value={value}>{children}</AppShellContext.Provider>;
 
+export const useOptionalAppShell = (): AppShellPort | null => useContext(AppShellContext);
+
 export const useAppShell = (): AppShellPort => {
   const context = useContext(AppShellContext);
   if (!context) throw new Error('useAppShell must be used within AppShellProvider');
