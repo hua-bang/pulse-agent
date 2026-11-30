@@ -31,8 +31,10 @@ import type { ChatRoomHub } from './chat-room.js';
 import {
   DelegationSessionMap,
   runRemoteDelegation,
+  sanitizeFederatedWorkspaces,
   type DelegationRequest,
   type DelegationResult,
+  type FederatedWorkspaceRef,
 } from './agent-delegate.js';
 import { formatNodesTopologyForPrompt, probeNodesTopology, readNodeRegistry } from './nodes-registry.js';
 import {
@@ -97,6 +99,7 @@ export function createVpsAgentController(options: {
     titlePrefix?: string;
     principal?: AuthPrincipal;
     isGlobalScope?: boolean;
+    federatedWorkspaces?: FederatedWorkspaceRef[];
   }
 
   function resolveAttachmentsForModel(
@@ -164,9 +167,10 @@ export function createVpsAgentController(options: {
     const isGlobalScope = turnInput.isGlobalScope ?? (workspaceId === GLOBAL_CHAT_SCOPE_ID);
     const logicalWorkspaceId = isGlobalScope ? GLOBAL_CHAT_SCOPE_ID : workspaceId;
     const allowedWorkspaceId = turnInput.principal?.kind === 'share' ? turnInput.principal.share.workspaceId : undefined;
+    const federatedWorkspaces = isGlobalScope ? (turnInput.federatedWorkspaces ?? []) : [];
     const [skills, canvasSummary, remoteNodes] = await Promise.all([
       listVpsSkills(runDir),
-      summarizeCanvasForPrompt(storage, logicalWorkspaceId, allowedWorkspaceId),
+      summarizeCanvasForPrompt(storage, logicalWorkspaceId, allowedWorkspaceId, federatedWorkspaces),
       isGlobalScope && !allowedWorkspaceId ? probeNodesTopology(dataDir) : Promise.resolve([]),
     ]);
     const nodesSection = formatNodesTopologyForPrompt(remoteNodes);
@@ -247,6 +251,7 @@ export function createVpsAgentController(options: {
       onMutation?.();
     };
 
+    const federatedById = new Map(federatedWorkspaces.map((f) => [f.workspaceId, f]));
     const delegateTask = isGlobalScope
       ? async (req: DelegationRequest): Promise<DelegationResult> => {
           const targetWs = req.workspaceId?.trim() || '';
@@ -254,13 +259,27 @@ export function createVpsAgentController(options: {
           if (!targetWs || targetWs === GLOBAL_CHAT_SCOPE_ID || !isSafeWorkspaceId(targetWs)) {
             return { ok: false, nodeId, workspaceId: targetWs, sessionId: '', reused: false, error: 'Invalid target workspaceId.' };
           }
+          const fed = federatedById.get(targetWs);
+          const { sessionId: workerSessionId, reused } = delegations.resolve(sessionId, fed ? 'federated' : nodeId, targetWs, req.sessionId);
+          if (fed && ((allowedWorkspaceId && targetWs !== allowedWorkspaceId) || nodeId === 'federated' || !(await storage.canvas.read(targetWs).catch(() => null)))) {
+            return runRemoteDelegation(
+              {
+                id: 'federated',
+                name: fed.workspaceName || fed.workspaceId,
+                role: 'worker',
+                endpoint: fed.endpoint,
+                token: fed.token,
+                createdAt: '',
+              },
+              { workspaceId: targetWs, sessionId: workerSessionId, task: req.task, reused, signal: ctx.signal },
+            );
+          }
           if (allowedWorkspaceId && nodeId !== 'local') {
             return { ok: false, nodeId, workspaceId: targetWs, sessionId: '', reused: false, error: 'Remote VPS delegation requires admin access.' };
           }
           if (allowedWorkspaceId && targetWs !== allowedWorkspaceId) {
             return { ok: false, nodeId, workspaceId: targetWs, sessionId: '', reused: false, error: `Access denied: this token is scoped to workspace "${allowedWorkspaceId}".` };
           }
-          const { sessionId: workerSessionId, reused } = delegations.resolve(sessionId, nodeId, targetWs, req.sessionId);
           if (nodeId !== 'local') {
             const node = readNodeRegistry(dataDir).find((n) => n.id === nodeId);
             if (!node) {
@@ -336,6 +355,7 @@ export function createVpsAgentController(options: {
           requestClarification: ctx.requestClarification,
           delegateTask,
           allowedWorkspaceId,
+          federatedWorkspaces,
         }),
       });
       await engine.initialize();
@@ -441,6 +461,7 @@ export function createVpsAgentController(options: {
       mentionedWorkspaceIds?: string[];
       attachments?: StoredChatAttachment[];
       truncateAt?: number;
+      federatedWorkspaces?: unknown;
     };
     try {
       body = await readJsonBody(req);
@@ -517,6 +538,7 @@ export function createVpsAgentController(options: {
       truncateAt: body.truncateAt,
       principal,
       isGlobalScope: wantsGlobal,
+      ...(wantsGlobal ? { federatedWorkspaces: sanitizeFederatedWorkspaces(body.federatedWorkspaces) } : {}),
     }));
     if ('error' in submitted) {
       sendJson(res, 429, { ok: false, code: 'queue_full', error: submitted.error });

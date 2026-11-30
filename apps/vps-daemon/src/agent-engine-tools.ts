@@ -3,7 +3,7 @@ import type { PulseStorage } from '@pulse-coder/storage';
 import type { Tool } from 'pulse-coder-engine';
 import { z } from 'zod';
 import { executeCanvasAgentTool, type CanvasAgentToolName } from './agent-canvas-tools.js';
-import type { DelegationRequest, DelegationResult } from './agent-delegate.js';
+import type { DelegationRequest, DelegationResult, FederatedWorkspaceRef } from './agent-delegate.js';
 import type { AgentRunClarificationRequest } from './agent-runs.js';
 import { loadVpsSkill } from './agent-skills.js';
 import { executeRemoteBuiltinTool, type RemoteBuiltinToolName } from './tools-rpc.js';
@@ -17,16 +17,17 @@ export interface VpsEngineToolsContext {
   requestClarification?: (request: AgentRunClarificationRequest) => Promise<string>;
   delegateTask?: (request: DelegationRequest) => Promise<DelegationResult>;
   allowedWorkspaceId?: string;
+  federatedWorkspaces?: FederatedWorkspaceRef[];
 }
 
 export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string, Tool> {
-  const { storage, workspaceId, workDir, signal, onMutation, allowedWorkspaceId } = ctx;
+  const { storage, workspaceId, workDir, signal, onMutation, allowedWorkspaceId, federatedWorkspaces } = ctx;
 
   const runBuiltin = (name: RemoteBuiltinToolName) => async (input: Record<string, unknown>) =>
     executeRemoteBuiltinTool(name, input, workDir, signal);
 
   const runCanvas = (name: CanvasAgentToolName) => async (input: Record<string, unknown>) =>
-    executeCanvasAgentTool(name, input, storage, workspaceId, onMutation, allowedWorkspaceId);
+    executeCanvasAgentTool(name, input, storage, workspaceId, onMutation, allowedWorkspaceId, federatedWorkspaces);
 
   return {
     bash: {

@@ -13,6 +13,7 @@ import {
   type VpsRunHandlers,
   type VpsRunResult,
 } from '../../../../shared/vps-agent/run-stream';
+import { readSavedWebWorkspaces } from './authGate';
 import { openWebModelSettingsModal, readStoredWebLlmConfig } from './modelSettings';
 import { scopeIdFromRef } from './remotePaths';
 import type { WebHostAuthSession } from './types';
@@ -235,6 +236,31 @@ export function createWebAgentRuntime(
       const readyAttachments = Array.isArray(attachments)
         ? attachments.filter((att) => Boolean(att && att.path))
         : [];
+      const federatedWorkspaces = workspaceId === '__global_chat__'
+        ? (() => {
+            const byId = new Map<string, { workspaceId: string; workspaceName?: string; endpoint: string; token: string }>();
+            if (session.workspaceId) {
+              byId.set(session.workspaceId, {
+                workspaceId: session.workspaceId,
+                ...(session.workspaceName ? { workspaceName: session.workspaceName } : {}),
+                endpoint: session.endpoint,
+                token: session.token,
+              });
+            }
+            for (const item of readSavedWebWorkspaces()) {
+              if (!item.workspaceId || !item.endpoint || !item.token) continue;
+              if (!byId.has(item.workspaceId)) {
+                byId.set(item.workspaceId, {
+                  workspaceId: item.workspaceId,
+                  ...(item.workspaceName ? { workspaceName: item.workspaceName } : {}),
+                  endpoint: item.endpoint,
+                  token: item.token,
+                });
+              }
+            }
+            return Array.from(byId.values());
+          })()
+        : [];
       // Resolve once the daemon accepts (or refuses) the run; the reply streams after.
       return await new Promise((resolve) => {
         let settled = false;
@@ -257,6 +283,7 @@ export function createWebAgentRuntime(
             ...(mentioned ? { mentionedWorkspaceIds: mentioned } : {}),
             ...(readyAttachments.length > 0 ? { attachments: readyAttachments } : {}),
             ...(typeof truncateAt === 'number' && truncateAt >= 0 ? { truncateAt } : {}),
+            ...(federatedWorkspaces.length > 0 ? { federatedWorkspaces } : {}),
           },
         }, {
           onAccepted: () => settle({ ok: true, sessionId }),

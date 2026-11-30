@@ -152,3 +152,64 @@ export async function runRemoteDelegation(
     };
   }
 }
+
+export interface FederatedWorkspaceRef {
+  workspaceId: string;
+  workspaceName?: string;
+  endpoint: string;
+  token: string;
+}
+
+const MAX_FEDERATED_WORKSPACES = 32;
+
+export function sanitizeFederatedWorkspaces(raw: unknown): FederatedWorkspaceRef[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: FederatedWorkspaceRef[] = [];
+  for (const item of raw) {
+    if (out.length >= MAX_FEDERATED_WORKSPACES) break;
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const workspaceId = typeof rec.workspaceId === 'string' ? rec.workspaceId.trim() : '';
+    const endpoint = typeof rec.endpoint === 'string' ? rec.endpoint.trim().replace(/\/+$/, '') : '';
+    const token = typeof rec.token === 'string' ? rec.token.trim() : '';
+    const workspaceName = typeof rec.workspaceName === 'string' && rec.workspaceName.trim()
+      ? rec.workspaceName.trim().slice(0, 120)
+      : undefined;
+    if (!workspaceId || !endpoint || !token || seen.has(workspaceId)) continue;
+    if (!/^https?:\/\//i.test(endpoint)) continue;
+    seen.add(workspaceId);
+    out.push({ workspaceId, ...(workspaceName ? { workspaceName } : {}), endpoint, token });
+  }
+  return out;
+}
+
+export async function readFederatedCanvasDoc(
+  fed: FederatedWorkspaceRef,
+  timeoutMs = 2500,
+): Promise<{ nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> } | null> {
+  try {
+    const res = await fetch(`${fed.endpoint}/v1/storage/rpc`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${fed.token}`,
+      },
+      body: JSON.stringify({ method: 'canvas.read', args: [fed.workspaceId] }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      ok?: boolean;
+      result?: { nodes?: unknown[]; edges?: unknown[]; data?: { nodes?: unknown[]; edges?: unknown[] } } | null;
+    };
+    if (!json.ok || !json.result) return null;
+    const doc = json.result.data ?? json.result;
+    return {
+      nodes: Array.isArray(doc.nodes) ? (doc.nodes as Array<Record<string, unknown>>) : [],
+      edges: Array.isArray(doc.edges) ? (doc.edges as Array<Record<string, unknown>>) : [],
+    };
+  } catch {
+    return null;
+  }
+}

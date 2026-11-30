@@ -77,7 +77,7 @@ export const DelegationCards = ({ items }: DelegationCardsProps) => {
     <div className="chat-delegation-cards">
       {cards.map((card) => {
         const isLive = card.status === 'running' || card.status === 'queued';
-        const isRemote = card.nodeId !== 'local';
+        const isRemote = card.nodeId !== 'local' && card.nodeId !== 'federated';
         const canJump = Boolean(card.sessionId && card.workspaceId && !isRemote);
         const detailText = card.error
           ? card.error
