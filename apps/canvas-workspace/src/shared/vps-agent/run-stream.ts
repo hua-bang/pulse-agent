@@ -63,6 +63,12 @@ export interface VpsRunStartBody {
   mentionedWorkspaceIds?: string[];
   attachments?: ChatImageAttachment[];
   truncateAt?: number;
+  federatedWorkspaces?: Array<{
+    workspaceId: string;
+    workspaceName?: string;
+    endpoint: string;
+    token: string;
+  }>;
 }
 
 export interface FollowVpsRunOptions {

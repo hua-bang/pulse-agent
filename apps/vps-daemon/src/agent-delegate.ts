@@ -6,6 +6,8 @@ export interface DelegationRequest {
   task: string;
   nodeId?: string;
   sessionId?: string;
+  /** When true, waits for worker completion and returns its reply. Defaults to false (async background dispatch). */
+  wait?: boolean;
 }
 
 export interface DelegationResult {
@@ -14,6 +16,7 @@ export interface DelegationResult {
   workspaceId: string;
   sessionId: string;
   reused: boolean;
+  dispatched?: boolean;
   summary?: string;
   error?: string;
 }
@@ -54,10 +57,11 @@ export class DelegationSessionMap {
 /** Forward a delegated task to a remote VPS node's `/v1/agent/chat` SSE endpoint. */
 export async function runRemoteDelegation(
   node: RemoteNodeRecord,
-  input: { workspaceId: string; sessionId: string; task: string; reused: boolean; signal: AbortSignal },
+  input: { workspaceId: string; sessionId: string; task: string; reused: boolean; wait?: boolean; signal?: AbortSignal },
 ): Promise<DelegationResult> {
+  const wait = input.wait === true;
   try {
-    const res = await fetch(`${node.endpoint}/v1/agent/chat`, {
+    const res = await fetch(`${node.endpoint.replace(/\/+$/, '')}/v1/agent/chat`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -69,7 +73,7 @@ export async function runRemoteDelegation(
         message: input.task,
         senderName: '全局派发',
       }),
-      signal: input.signal,
+      ...(wait && input.signal ? { signal: input.signal } : {}),
     });
     if (!res.ok || !res.body) {
       return {
@@ -79,6 +83,19 @@ export async function runRemoteDelegation(
         sessionId: input.sessionId,
         reused: input.reused,
         error: `Remote node returned HTTP ${res.status}`,
+      };
+    }
+
+    if (!wait) {
+      void res.body.cancel().catch(() => undefined);
+      return {
+        ok: true,
+        dispatched: true,
+        nodeId: node.id,
+        workspaceId: input.workspaceId,
+        sessionId: input.sessionId,
+        reused: input.reused,
+        summary: `Dispatched asynchronously to worker session ${input.sessionId}.`,
       };
     }
 
@@ -97,13 +114,20 @@ export async function runRemoteDelegation(
         const raw = line.slice(5).trim();
         if (!raw) return;
         try {
-          const payload = JSON.parse(raw) as { delta?: string; text?: string; error?: string; message?: string };
+          const payload = JSON.parse(raw) as {
+            delta?: string;
+            response?: string;
+            text?: string;
+            error?: string;
+            message?: string;
+          };
           if (eventName === 'text_delta' && typeof payload.delta === 'string') {
             collectedText += payload.delta;
           } else if (eventName === 'delta' && typeof payload.text === 'string') {
             collectedText += payload.text;
-          } else if (eventName === 'complete' && typeof payload.text === 'string') {
-            finalSummary = payload.text;
+          } else if (eventName === 'complete') {
+            if (typeof payload.response === 'string' && payload.response.trim()) finalSummary = payload.response;
+            else if (typeof payload.text === 'string' && payload.text.trim()) finalSummary = payload.text;
           } else if (eventName === 'error') {
             errorMsg = payload.error || payload.message || 'Remote worker failed';
           }
@@ -150,5 +174,66 @@ export async function runRemoteDelegation(
       reused: input.reused,
       error: err instanceof Error ? err.message : String(err),
     };
+  }
+}
+
+export interface FederatedWorkspaceRef {
+  workspaceId: string;
+  workspaceName?: string;
+  endpoint: string;
+  token: string;
+}
+
+const MAX_FEDERATED_WORKSPACES = 32;
+
+export function sanitizeFederatedWorkspaces(raw: unknown): FederatedWorkspaceRef[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: FederatedWorkspaceRef[] = [];
+  for (const item of raw) {
+    if (out.length >= MAX_FEDERATED_WORKSPACES) break;
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const workspaceId = typeof rec.workspaceId === 'string' ? rec.workspaceId.trim() : '';
+    const endpoint = typeof rec.endpoint === 'string' ? rec.endpoint.trim().replace(/\/+$/, '') : '';
+    const token = typeof rec.token === 'string' ? rec.token.trim() : '';
+    const workspaceName = typeof rec.workspaceName === 'string' && rec.workspaceName.trim()
+      ? rec.workspaceName.trim().slice(0, 120)
+      : undefined;
+    if (!workspaceId || !endpoint || !token || seen.has(workspaceId)) continue;
+    if (!/^https?:\/\//i.test(endpoint)) continue;
+    seen.add(workspaceId);
+    out.push({ workspaceId, ...(workspaceName ? { workspaceName } : {}), endpoint, token });
+  }
+  return out;
+}
+
+export async function readFederatedCanvasDoc(
+  fed: FederatedWorkspaceRef,
+  timeoutMs = 2500,
+): Promise<{ nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> } | null> {
+  try {
+    const res = await fetch(`${fed.endpoint}/v1/storage/rpc`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${fed.token}`,
+      },
+      body: JSON.stringify({ method: 'canvas.read', args: [fed.workspaceId] }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      ok?: boolean;
+      result?: { nodes?: unknown[]; edges?: unknown[]; data?: { nodes?: unknown[]; edges?: unknown[] } } | null;
+    };
+    if (!json.ok || !json.result) return null;
+    const doc = json.result.data ?? json.result;
+    return {
+      nodes: Array.isArray(doc.nodes) ? (doc.nodes as Array<Record<string, unknown>>) : [],
+      edges: Array.isArray(doc.edges) ? (doc.edges as Array<Record<string, unknown>>) : [],
+    };
+  } catch {
+    return null;
   }
 }

@@ -10,6 +10,7 @@ export interface DelegationCardData {
   workspaceId: string;
   sessionId?: string;
   reused: boolean;
+  dispatched: boolean;
   task?: string;
   error?: string;
 }
@@ -45,6 +46,7 @@ export function parseDelegationCard(
   const sessionId = readString(parsedResult, 'sessionId') ?? readString(args, 'sessionId');
   const task = readString(args, 'task');
   const reused = parsedResult?.reused === true;
+  const dispatched = parsedResult?.dispatched === true;
   const error = readString(parsedResult, 'error') ?? (status === 'failed' ? tool.error : undefined);
 
   if (!workspaceId && !task && !sessionId) return null;
@@ -56,6 +58,7 @@ export function parseDelegationCard(
     workspaceId,
     sessionId,
     reused,
+    dispatched,
     task,
     error,
   };
@@ -77,7 +80,7 @@ export const DelegationCards = ({ items }: DelegationCardsProps) => {
     <div className="chat-delegation-cards">
       {cards.map((card) => {
         const isLive = card.status === 'running' || card.status === 'queued';
-        const isRemote = card.nodeId !== 'local';
+        const isRemote = card.nodeId !== 'local' && card.nodeId !== 'federated';
         const canJump = Boolean(card.sessionId && card.workspaceId && !isRemote);
         const detailText = card.error
           ? card.error
@@ -114,6 +117,11 @@ export const DelegationCards = ({ items }: DelegationCardsProps) => {
               {isRemote && (
                 <span className="chat-delegation-card__badge">
                   {t('chat.delegation.remoteNode', { nodeId: card.nodeId })}
+                </span>
+              )}
+              {card.dispatched && (
+                <span className="chat-delegation-card__badge">
+                  {t('chat.delegation.dispatched')}
                 </span>
               )}
               {card.reused && (

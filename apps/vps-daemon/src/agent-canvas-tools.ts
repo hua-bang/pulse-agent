@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { PulseStorage } from '@pulse-coder/storage';
 import { createCanvasCompatibilityStore, type LegacyCanvas } from '@pulse-coder/storage/canvas';
+import { readFederatedCanvasDoc, type FederatedWorkspaceRef } from './agent-delegate.js';
 
 interface CanvasNodeRecord {
   id: string;
@@ -144,28 +145,55 @@ export async function summarizeCanvasForPrompt(
   storage: PulseStorage,
   workspaceId: string,
   allowedWorkspaceId?: string,
+  federatedWorkspaces: FederatedWorkspaceRef[] = [],
 ): Promise<string> {
   try {
     const store = createCanvasCompatibilityStore(storage.canvas);
     if (workspaceId === GLOBAL_CHAT_SCOPE_ID) {
       const manifestWorkspaces = await readWorkspaceManifest(storage);
-      const workspaces = allowedWorkspaceId
+      const localList = allowedWorkspaceId
         ? (() => {
             const matched = manifestWorkspaces.filter((w) => w.id === allowedWorkspaceId);
             return matched.length > 0 ? matched : [{ id: allowedWorkspaceId, name: allowedWorkspaceId }];
           })()
         : manifestWorkspaces;
-      if (workspaces.length === 0) {
-        return 'Global Agent scope (all workspaces on this VPS). No workspaces exist yet.';
+
+      const fedById = new Map(federatedWorkspaces.map((f) => [f.workspaceId, f]));
+      const merged = new Map<string, { id: string; name: string; local: boolean; fed?: FederatedWorkspaceRef }>();
+      for (const ws of localList) {
+        const fed = fedById.get(ws.id);
+        const name = fed?.workspaceName || (ws.name !== ws.id ? ws.name : ws.id);
+        merged.set(ws.id, { id: ws.id, name, local: true, fed });
+      }
+      for (const fed of federatedWorkspaces) {
+        if (!merged.has(fed.workspaceId)) {
+          merged.set(fed.workspaceId, {
+            id: fed.workspaceId,
+            name: fed.workspaceName || fed.workspaceId,
+            local: false,
+            fed,
+          });
+        }
+      }
+
+      const list = Array.from(merged.values());
+      if (list.length === 0) {
+        return 'Global Agent scope (all workspaces). No workspaces exist yet.';
       }
       const lines = await Promise.all(
-        workspaces.slice(0, 15).map(async (ws) => {
-          const canvas = await store.readCanvas(ws.id).catch(() => null);
-          const count = Array.isArray(canvas?.nodes) ? canvas.nodes.length : 0;
-          return `- [${ws.id}] ${ws.name} (${count} nodes)`;
+        list.slice(0, 20).map(async (ws) => {
+          if (ws.local) {
+            const canvas = await store.readCanvas(ws.id).catch(() => null);
+            const count = Array.isArray(canvas?.nodes) ? canvas.nodes.length : 0;
+            return `- [${ws.id}] ${ws.name} (${count} nodes, local VPS)`;
+          }
+          const remoteDoc = ws.fed ? await readFederatedCanvasDoc(ws.fed) : null;
+          const count = remoteDoc ? remoteDoc.nodes.length : null;
+          const countLabel = count !== null ? `${count} nodes` : 'remote';
+          return `- [${ws.id}] ${ws.name} (${countLabel}, federated VPS: ${ws.fed?.endpoint ?? 'remote'})`;
         }),
       );
-      return `Global Agent scope across ${workspaces.length} accessible workspace(s) on this VPS (pass workspaceId to canvas_* tools to inspect or edit a workspace):\n${lines.join('\n')}`;
+      return `Global Agent scope across ${list.length} accessible workspace(s) (pass workspaceId to canvas_* tools or delegate_to_workspace):\n${lines.join('\n')}`;
     }
     const canvas = await store.readCanvas(workspaceId);
     if (!canvas) return 'Canvas workspace is currently empty.';
@@ -190,25 +218,83 @@ export async function executeCanvasAgentTool(
   workspaceId: string,
   onMutation?: () => void,
   allowedWorkspaceId?: string,
+  federatedWorkspaces: FederatedWorkspaceRef[] = [],
 ): Promise<unknown> {
   const store = createCanvasCompatibilityStore(storage.canvas);
+  const fedById = new Map(federatedWorkspaces.map((f) => [f.workspaceId, f]));
+
   if (tool === 'canvas_list_workspaces') {
-    if (allowedWorkspaceId) {
-      const manifest = await readWorkspaceManifest(storage);
-      const matched = manifest.filter((w) => w.id === allowedWorkspaceId);
-      return { ok: true, workspaces: matched.length > 0 ? matched : [{ id: allowedWorkspaceId, name: allowedWorkspaceId }] };
+    const manifest = await readWorkspaceManifest(storage);
+    const localList = allowedWorkspaceId
+      ? (() => {
+          const matched = manifest.filter((w) => w.id === allowedWorkspaceId);
+          return matched.length > 0 ? matched : [{ id: allowedWorkspaceId, name: allowedWorkspaceId }];
+        })()
+      : workspaceId !== GLOBAL_CHAT_SCOPE_ID
+        ? [{ id: workspaceId, name: workspaceId }]
+        : manifest;
+    const out = new Map<string, { id: string; name: string; source: 'local' | 'federated'; endpoint?: string }>();
+    for (const ws of localList) {
+      const fed = fedById.get(ws.id);
+      out.set(ws.id, {
+        id: ws.id,
+        name: fed?.workspaceName || ws.name,
+        source: 'local',
+      });
     }
-    if (workspaceId !== GLOBAL_CHAT_SCOPE_ID) {
-      return { ok: true, workspaces: [{ id: workspaceId, name: workspaceId }] };
+    if (workspaceId === GLOBAL_CHAT_SCOPE_ID) {
+      for (const fed of federatedWorkspaces) {
+        if (!out.has(fed.workspaceId)) {
+          out.set(fed.workspaceId, {
+            id: fed.workspaceId,
+            name: fed.workspaceName || fed.workspaceId,
+            source: 'federated',
+            endpoint: fed.endpoint,
+          });
+        }
+      }
     }
-    const workspaces = await readWorkspaceManifest(storage);
-    return { ok: true, workspaces };
+    return { ok: true, workspaces: Array.from(out.values()) };
   }
   const requestedWs =
     workspaceId === GLOBAL_CHAT_SCOPE_ID && typeof input.workspaceId === 'string' && input.workspaceId.trim()
       ? input.workspaceId.trim()
       : workspaceId;
-  if (allowedWorkspaceId && requestedWs !== allowedWorkspaceId) {
+
+  const federatedTarget = fedById.get(requestedWs);
+  const isLocallyAllowed = !allowedWorkspaceId || requestedWs === allowedWorkspaceId;
+  const shouldUseFederated =
+    Boolean(federatedTarget)
+    && (!isLocallyAllowed || !(await store.readCanvas(requestedWs).catch(() => null)));
+  if (shouldUseFederated && federatedTarget) {
+    if (tool === 'canvas_get_overview') {
+      const doc = await readFederatedCanvasDoc(federatedTarget, 5000);
+      if (!doc) return { ok: false, error: `Failed to read federated workspace "${requestedWs}".` };
+      return {
+        ok: true,
+        workspaceId: requestedWs,
+        workspaceName: federatedTarget.workspaceName || requestedWs,
+        nodeCount: doc.nodes.length,
+        edgeCount: doc.edges.length,
+        nodes: doc.nodes.map((n) => ({
+          id: n.id,
+          type: n.type,
+          title: typeof n.title === 'string' ? n.title : '',
+        })),
+      };
+    }
+    if (tool === 'canvas_read_node') {
+      const nodeId = typeof input.nodeId === 'string' ? input.nodeId.trim() : '';
+      const doc = await readFederatedCanvasDoc(federatedTarget, 5000);
+      const node = doc?.nodes.find((n) => n.id === nodeId);
+      return node ? { ok: true, node } : { ok: false, error: `Node "${nodeId}" not found in "${requestedWs}".` };
+    }
+    return {
+      ok: false,
+      error: `Use delegate_to_workspace(workspaceId="${requestedWs}") to edit federated workspace "${federatedTarget.workspaceName || requestedWs}".`,
+    };
+  }
+  if (!isLocallyAllowed) {
     return {
       ok: false,
       error: `Access denied: this token is scoped to workspace "${allowedWorkspaceId}".`,

@@ -31,8 +31,10 @@ import type { ChatRoomHub } from './chat-room.js';
 import {
   DelegationSessionMap,
   runRemoteDelegation,
+  sanitizeFederatedWorkspaces,
   type DelegationRequest,
   type DelegationResult,
+  type FederatedWorkspaceRef,
 } from './agent-delegate.js';
 import { formatNodesTopologyForPrompt, probeNodesTopology, readNodeRegistry } from './nodes-registry.js';
 import {
@@ -97,6 +99,7 @@ export function createVpsAgentController(options: {
     titlePrefix?: string;
     principal?: AuthPrincipal;
     isGlobalScope?: boolean;
+    federatedWorkspaces?: FederatedWorkspaceRef[];
   }
 
   function resolveAttachmentsForModel(
@@ -164,9 +167,10 @@ export function createVpsAgentController(options: {
     const isGlobalScope = turnInput.isGlobalScope ?? (workspaceId === GLOBAL_CHAT_SCOPE_ID);
     const logicalWorkspaceId = isGlobalScope ? GLOBAL_CHAT_SCOPE_ID : workspaceId;
     const allowedWorkspaceId = turnInput.principal?.kind === 'share' ? turnInput.principal.share.workspaceId : undefined;
+    const federatedWorkspaces = isGlobalScope ? (turnInput.federatedWorkspaces ?? []) : [];
     const [skills, canvasSummary, remoteNodes] = await Promise.all([
       listVpsSkills(runDir),
-      summarizeCanvasForPrompt(storage, logicalWorkspaceId, allowedWorkspaceId),
+      summarizeCanvasForPrompt(storage, logicalWorkspaceId, allowedWorkspaceId, federatedWorkspaces),
       isGlobalScope && !allowedWorkspaceId ? probeNodesTopology(dataDir) : Promise.resolve([]),
     ]);
     const nodesSection = formatNodesTopologyForPrompt(remoteNodes);
@@ -184,7 +188,7 @@ export function createVpsAgentController(options: {
       ...(nodesSection ? [nodesSection] : []),
       skillsSection,
       isGlobalScope
-        ? 'You are the Global Router Agent. Use fast-path canvas_* tools directly for simple lookups or quick notes. For multi-step workspace work (running tests, editing code, deep investigations), call delegate_to_workspace to dispatch a Worker Agent session (which reuses the same session on follow-ups). If the target workspace or VPS node is ambiguous, call clarify first.'
+        ? 'You are the Global Router Agent. Use fast-path canvas_* tools directly for simple lookups or quick notes. For multi-step workspace work (running tests, editing code, deep investigations), call delegate_to_workspace to dispatch a Worker Agent session (which reuses the same session on follow-ups). By default (wait=false), delegation dispatches asynchronously in the background without blocking so you can reply immediately and the user can open the worker session anytime; pass wait=true only when the user explicitly needs the worker result synthesized right here. If the target workspace or VPS node is ambiguous, call clarify first.'
         : 'Use environment tools (bash, read, write, edit, ls, grep) to inspect or run code in the workspace, canvas_* tools to read or organize the Pulse Canvas, and clarify when you need user input or confirmation.',
       'Per-message selection, mentions, or quick actions may appear inside a `<turn_context>` block at the start of the latest user message.',
       'Be concise, direct, and reply in the user’s language.',
@@ -247,12 +251,29 @@ export function createVpsAgentController(options: {
       onMutation?.();
     };
 
+    const federatedById = new Map(federatedWorkspaces.map((f) => [f.workspaceId, f]));
     const delegateTask = isGlobalScope
       ? async (req: DelegationRequest): Promise<DelegationResult> => {
           const targetWs = req.workspaceId?.trim() || '';
           const nodeId = req.nodeId?.trim() || 'local';
+          const wait = req.wait === true;
           if (!targetWs || targetWs === GLOBAL_CHAT_SCOPE_ID || !isSafeWorkspaceId(targetWs)) {
             return { ok: false, nodeId, workspaceId: targetWs, sessionId: '', reused: false, error: 'Invalid target workspaceId.' };
+          }
+          const fed = federatedById.get(targetWs);
+          const { sessionId: workerSessionId, reused } = delegations.resolve(sessionId, fed ? 'federated' : nodeId, targetWs, req.sessionId);
+          if (fed && ((allowedWorkspaceId && targetWs !== allowedWorkspaceId) || nodeId === 'federated' || !(await storage.canvas.read(targetWs).catch(() => null)))) {
+            return runRemoteDelegation(
+              {
+                id: 'federated',
+                name: fed.workspaceName || fed.workspaceId,
+                role: 'worker',
+                endpoint: fed.endpoint,
+                token: fed.token,
+                createdAt: '',
+              },
+              { workspaceId: targetWs, sessionId: workerSessionId, task: req.task, reused, wait, signal: ctx.signal },
+            );
           }
           if (allowedWorkspaceId && nodeId !== 'local') {
             return { ok: false, nodeId, workspaceId: targetWs, sessionId: '', reused: false, error: 'Remote VPS delegation requires admin access.' };
@@ -260,16 +281,44 @@ export function createVpsAgentController(options: {
           if (allowedWorkspaceId && targetWs !== allowedWorkspaceId) {
             return { ok: false, nodeId, workspaceId: targetWs, sessionId: '', reused: false, error: `Access denied: this token is scoped to workspace "${allowedWorkspaceId}".` };
           }
-          const { sessionId: workerSessionId, reused } = delegations.resolve(sessionId, nodeId, targetWs, req.sessionId);
           if (nodeId !== 'local') {
             const node = readNodeRegistry(dataDir).find((n) => n.id === nodeId);
             if (!node) {
               return { ok: false, nodeId, workspaceId: targetWs, sessionId: workerSessionId, reused, error: `Unknown VPS node: ${nodeId}` };
             }
-            return runRemoteDelegation(node, { workspaceId: targetWs, sessionId: workerSessionId, task: req.task, reused, signal: ctx.signal });
+            return runRemoteDelegation(node, { workspaceId: targetWs, sessionId: workerSessionId, task: req.task, reused, wait, signal: ctx.signal });
           }
           const targetRunDir = await workspaceDirs.resolve(targetWs, undefined, turnInput.principal ?? { kind: 'admin' });
           const workerRunId = `run-${randomUUID().slice(0, 12)}`;
+          if (!wait) {
+            const submitted = runs.submit(
+              {
+                runId: workerRunId,
+                workspaceId: targetWs,
+                sessionId: workerSessionId,
+                clientId,
+                senderName: '全局派发',
+                prompt: req.task,
+              },
+              (workerCtx) => executeRun(workerCtx, llmConfig, targetRunDir, {
+                titlePrefix: '[全局派发] ',
+                principal: turnInput.principal,
+                isGlobalScope: false,
+              }),
+            );
+            if ('error' in submitted) {
+              return { ok: false, nodeId: 'local', workspaceId: targetWs, sessionId: workerSessionId, reused, error: submitted.error };
+            }
+            return {
+              ok: true,
+              dispatched: true,
+              nodeId: 'local',
+              workspaceId: targetWs,
+              sessionId: workerSessionId,
+              reused,
+              summary: `Dispatched asynchronously to worker session ${workerSessionId}.`,
+            };
+          }
           return new Promise<DelegationResult>((resolve) => {
             const onAbort = () => {
               runs.abort(workerRunId);
@@ -292,13 +341,20 @@ export function createVpsAgentController(options: {
                     isGlobalScope: false,
                   });
                   ctx.signal.removeEventListener('abort', onAbort);
+                  const replyText =
+                    typeof res.response === 'string' && res.response.trim()
+                      ? res.response.trim()
+                      : typeof res.text === 'string' && res.text.trim()
+                        ? res.text.trim()
+                        : '(Worker completed without text output)';
                   resolve({
-                    ok: true,
+                    ok: res.ok !== false,
                     nodeId: 'local',
                     workspaceId: targetWs,
                     sessionId: workerSessionId,
                     reused,
-                    summary: typeof res.text === 'string' && res.text.trim() ? res.text.trim() : '(Worker completed)',
+                    summary: replyText,
+                    ...(typeof res.error === 'string' && res.error ? { error: res.error } : {}),
                   });
                   return res;
                 } catch (err) {
@@ -336,6 +392,7 @@ export function createVpsAgentController(options: {
           requestClarification: ctx.requestClarification,
           delegateTask,
           allowedWorkspaceId,
+          federatedWorkspaces,
         }),
       });
       await engine.initialize();
@@ -441,6 +498,7 @@ export function createVpsAgentController(options: {
       mentionedWorkspaceIds?: string[];
       attachments?: StoredChatAttachment[];
       truncateAt?: number;
+      federatedWorkspaces?: unknown;
     };
     try {
       body = await readJsonBody(req);
@@ -517,6 +575,7 @@ export function createVpsAgentController(options: {
       truncateAt: body.truncateAt,
       principal,
       isGlobalScope: wantsGlobal,
+      ...(wantsGlobal ? { federatedWorkspaces: sanitizeFederatedWorkspaces(body.federatedWorkspaces) } : {}),
     }));
     if ('error' in submitted) {
       sendJson(res, 429, { ok: false, code: 'queue_full', error: submitted.error });

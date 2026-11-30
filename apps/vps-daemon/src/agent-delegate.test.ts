@@ -75,6 +75,7 @@ describe('Super Agent multi-VPS node registry and worker delegation', () => {
                 arguments: JSON.stringify({
                   workspaceId: 'ws-target',
                   task: globalCall === 1 ? 'Run tests in ws-target' : 'Run lint in ws-target',
+                  ...(globalCall === 1 ? { wait: true } : {}),
                 }),
               },
             },
@@ -120,15 +121,21 @@ describe('Super Agent multi-VPS node registry and worker delegation', () => {
     expect(delRes.status).toBe(200);
 
     // 2. Delegate twice from the same global session -> target workspace should have 1 reused [全局派发] session
-    for (const message of ['Run tests in ws-target', 'Now run lint in ws-target']) {
-      const chatRes = await fetch(`${base}/v1/agent/chat`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ workspaceId: '__global_chat__', sessionId: 'global-s1', message }),
-      });
-      expect(chatRes.status).toBe(200);
-      await chatRes.text();
-    }
+    const firstRes = await fetch(`${base}/v1/agent/chat`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ workspaceId: '__global_chat__', sessionId: 'global-s1', message: 'Run tests in ws-target' }),
+    });
+    expect(firstRes.status).toBe(200);
+    expect(await firstRes.text()).toContain('Worker finished cleanly.');
+
+    const secondRes = await fetch(`${base}/v1/agent/chat`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ workspaceId: '__global_chat__', sessionId: 'global-s1', message: 'Now run lint in ws-target' }),
+    });
+    expect(secondRes.status).toBe(200);
+    expect(await secondRes.text()).toContain('\\"dispatched\\":true');
 
     // Read ws-target conversation scope -> should contain exactly 1 worker session titled "[全局派发] ..."
     const page = await daemon.storage.conversations.list('ws-target');
