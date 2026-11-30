@@ -271,6 +271,7 @@ export const useAgentNodeController = ({
           existingSessionId,
           () => mintCodingAgentSessionId(nodeIdRef.current),
           isRemoteVps || document.documentElement.dataset.pulseWeb === 'true',
+          workspaceId,
         ).then(({ sessionId: nextSessionId, attachOnly }) => {
           if (cancelled || spawnedRef.current) return;
           pendingAttachOnlyRef.current = attachOnly;

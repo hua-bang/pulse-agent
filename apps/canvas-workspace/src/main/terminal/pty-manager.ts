@@ -312,11 +312,18 @@ export const setupPtyIpc = () => {
     }
   );
 
-  ipcMain.handle("pty:getCwd", async (_event, payload: { id: string }) => {
+  ipcMain.handle("pty:getCwd", async (_event, payload: { id: string; workspaceId?: string }) => {
     const proc = sessions.get(payload.id);
-    if (!proc) return { ok: false, error: "session not found" };
-    const cwd = isRemotePty(proc) ? await proc.getCwd() : await getCwd(proc.pid);
-    return { ok: true, cwd };
+    if (proc) {
+      const cwd = isRemotePty(proc) ? await proc.getCwd() : await getCwd(proc.pid);
+      return { ok: true, cwd };
+    }
+    if (payload.workspaceId) {
+      const { tryGetRemotePtyCwd } = await import("../remote/pty-bridge");
+      const cwd = await tryGetRemotePtyCwd(payload.workspaceId, payload.id);
+      if (cwd) return { ok: true, cwd };
+    }
+    return { ok: false, error: "session not found" };
   });
 
   ipcMain.handle("pty:checkCommand", (_event, payload: { command: string }) => {

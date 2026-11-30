@@ -29,12 +29,13 @@ export interface AgentSessionActivationIntent {
 }
 
 export async function isLivePtySession(
-  pty: { getCwd?: (id: string) => Promise<{ ok: boolean; cwd?: string | null }> } | undefined,
+  pty: { getCwd?: (id: string, workspaceId?: string) => Promise<{ ok: boolean; cwd?: string | null }> } | undefined,
   sessionId: string | undefined,
+  workspaceId?: string,
 ): Promise<string | null> {
   if (!pty?.getCwd || !sessionId) return null;
   try {
-    const res = await pty.getCwd(sessionId);
+    const res = await pty.getCwd(sessionId, workspaceId);
     if (res?.ok && typeof res.cwd === 'string' && res.cwd.trim().length > 0) {
       return res.cwd.trim();
     }
@@ -46,14 +47,15 @@ export async function isLivePtySession(
 
 export async function resolveAutoResumeSession(
   pty: {
-    getCwd?: (id: string) => Promise<{ ok: boolean; cwd?: string | null }>;
+    getCwd?: (id: string, workspaceId?: string) => Promise<{ ok: boolean; cwd?: string | null }>;
     kill?: (id: string) => void;
   } | undefined,
   existingSessionId: string,
   mint: () => string,
   checkLive = true,
+  workspaceId?: string,
 ): Promise<{ sessionId: string; attachOnly: boolean }> {
-  if (checkLive && await isLivePtySession(pty, existingSessionId)) {
+  if (checkLive && await isLivePtySession(pty, existingSessionId, workspaceId)) {
     return { sessionId: existingSessionId, attachOnly: true };
   }
   if (pty?.kill && existingSessionId) pty.kill(existingSessionId);
@@ -69,7 +71,7 @@ interface UseAgentSessionActivationOptions {
   workspaceId?: string;
   rootFolder?: string;
   api?: Pick<AgentTeamsApi, 'prepareAgentAutoResume'>;
-  pty?: { getCwd?: (id: string) => Promise<{ ok: boolean; cwd?: string | null }> };
+  pty?: { getCwd?: (id: string, workspaceId?: string) => Promise<{ ok: boolean; cwd?: string | null }> };
   onActivate: (intent: AgentSessionActivationIntent) => void;
 }
 
@@ -126,7 +128,7 @@ export const useAgentSessionActivation = ({
     if (!data.sessionId) return;
     const targetPty = pty ?? (typeof window !== 'undefined' ? window.canvasWorkspace?.pty : undefined);
     let cancelled = false;
-    void isLivePtySession(targetPty, data.sessionId).then((liveCwd) => {
+    void isLivePtySession(targetPty, data.sessionId, workspaceId).then((liveCwd) => {
       if (cancelled || !liveCwd) return;
       onActivate({
         agentType: normalizeAgentType(data.agentType),
@@ -153,6 +155,7 @@ export const useAgentSessionActivation = ({
     rootFolder,
     teamManaged,
     viewMode,
+    workspaceId,
   ]);
 
   useEffect(() => {

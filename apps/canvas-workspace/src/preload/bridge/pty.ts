@@ -14,7 +14,7 @@ export const createPtyApi = (ipcRenderer: IpcRenderer): CanvasWorkspaceApi["pty"
 
   kill: (id, leaseId) => ipcRenderer.send("pty:kill", { id, leaseId }),
 
-  getCwd: (id) => ipcRenderer.invoke("pty:getCwd", { id }),
+  getCwd: (id, workspaceId) => ipcRenderer.invoke("pty:getCwd", { id, workspaceId }),
 
   publishSnapshot: (id, text) => ipcRenderer.send("pty:snapshot", { id, text }),
 
