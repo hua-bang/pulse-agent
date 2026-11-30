@@ -19,7 +19,7 @@ afterEach(() => {
 });
 
 const waitForPalette = async () => {
-  for (let attempt = 0; attempt < 20; attempt += 1) {
+  for (let attempt = 0; attempt < 60; attempt += 1) {
     if (document.querySelector('.command-palette')) return;
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 10));

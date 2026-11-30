@@ -217,7 +217,7 @@ export function createWebSessionClient(
       try {
         const scopeId = scopeIdFromRef(scopeRef, getCurrentWorkspaceId());
         if (!canAccessScope(scopeId)) return { ok: true, sessionId: null };
-        const storage = await getStorage();
+        const storage = await getStorageForScope(scopeId);
         const scope = await storage.conversationScopes.read(scopeId);
         if (scope?.currentSessionId) return { ok: true, sessionId: scope.currentSessionId };
         const page = await storage.conversations.list(scopeId, { limit: 1 });
@@ -232,7 +232,7 @@ export function createWebSessionClient(
         if (!canAccessScope(scopeId)) {
           return { ok: true, messages: [], activeSessionId: null };
         }
-        const storage = await getStorage();
+        const storage = await getStorageForScope(scopeId);
         const scope = await storage.conversationScopes.read(scopeId);
         let activeId = scope?.currentSessionId ?? null;
         if (!activeId) {
@@ -256,7 +256,7 @@ export function createWebSessionClient(
         if (!canAccessScope(scopeId)) {
           return { ok: true, messages: [], activeSessionId: sessionId };
         }
-        const storage = await getStorage();
+        const storage = await getStorageForScope(scopeId);
         const conv = await storage.conversations.read(scopeId, sessionId);
         await commitScopePointer(storage, scopeId, sessionId);
         return {

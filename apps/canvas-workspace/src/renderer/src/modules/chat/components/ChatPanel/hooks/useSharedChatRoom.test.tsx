@@ -309,4 +309,58 @@ describe('useSharedChatRoom streaming deduplication', () => {
       root.unmount();
     });
   });
+
+  it('merges a live peer turn into a checkpointed interrupted assistant message without duplicating or losing tool calls', async () => {
+    const root = createRoot(host);
+    const checkpointedMessages = [
+      { role: 'user' as const, content: '分析下这个项目 [BoxPilot]', timestamp: 90 },
+      {
+        role: 'assistant' as const,
+        content: '我会查看仓库和公网版本。',
+        failureKind: 'interrupted' as const,
+        toolCalls: [{ id: 1, name: 'bash', status: 'succeeded' as const, startedAt: 95 }],
+        timestamp: 100,
+      },
+    ];
+
+    await act(async () => {
+      root.render(
+        createElement(I18nProvider, null, createElement(Harness, { messages: checkpointedMessages, loading: false })),
+      );
+      await Promise.resolve();
+    });
+
+    act(() => {
+      emitEvent?.({
+        workspaceId: 'ws-1',
+        conversationId: 'sess-1',
+        activeTurn: {
+          clientId: 'peer-mac',
+          senderName: 'hb',
+          conversationId: 'sess-1',
+          prompt: '分析下这个项目',
+          text: '我会查看仓库和公网版本。\n我将同步四张卡片。',
+          toolName: 'create_canvas_node',
+          startedAt: 92,
+          updatedAt: 150,
+          self: false,
+        },
+        queue: [],
+      });
+    });
+
+    expect(latest?.peerStreaming).toBe(true);
+    expect(latest?.displayMessages).toHaveLength(2);
+    expect(latest?.displayMessages[1].failureKind).toBeUndefined();
+    expect(latest?.displayMessages[1].content).toBe('我会查看仓库和公网版本。\n我将同步四张卡片。');
+    expect(latest?.displayMessages[1].toolCalls?.map((tc) => `${tc.name}:${tc.status}`)).toEqual([
+      'bash:succeeded',
+      'create_canvas_node:running',
+    ]);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
 });
+
