@@ -6,6 +6,8 @@ interface Options {
   disabled: boolean;
   onAttachFiles?: (files: File[]) => void;
   onInsertFile?: (filePath: string, isDirectory?: boolean) => void;
+  scopeId?: string;
+  onStageError?: (fileName: string, message: string) => void;
 }
 
 const acceptsDrag = (dataTransfer: DataTransfer): boolean => (
@@ -13,12 +15,14 @@ const acceptsDrag = (dataTransfer: DataTransfer): boolean => (
 );
 
 /**
- * Accepts files on the chat composer. Entries dragged from a dock folder tab
- * become file mentions; OS files follow `routeOsFiles`, which paste shares.
+ * Accepts files on the chat composer or full chat view. Entries dragged from
+ * a dock folder tab become file mentions; OS files follow `routeOsFiles`,
+ * which paste shares.
  */
-export const useChatFileDrop = ({ disabled, onAttachFiles, onInsertFile }: Options) => {
+export const useChatFileDrop = ({ disabled, onAttachFiles, onInsertFile, scopeId, onStageError }: Options) => {
   const [active, setActive] = useState(false);
   const enabled = !disabled && Boolean(onAttachFiles || onInsertFile);
+  const clear = () => setActive(false);
 
   const onDragOver = (event: DragEvent<HTMLElement>) => {
     if (!enabled || !acceptsDrag(event.dataTransfer)) return;
@@ -45,8 +49,8 @@ export const useChatFileDrop = ({ disabled, onAttachFiles, onInsertFile }: Optio
       return;
     }
 
-    routeOsFiles(event.dataTransfer, { onAttachFiles, onInsertFile });
+    routeOsFiles(event.dataTransfer, { onAttachFiles, onInsertFile, scopeId, onStageError });
   };
 
-  return { active, onDragOver, onDragLeave, onDrop };
+  return { active, clear, onDragOver, onDragLeave, onDrop };
 };

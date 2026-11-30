@@ -331,6 +331,46 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
     },
+    stageDroppedFile: async (canvasId, payload) => {
+      if (session.role === 'viewer') {
+        return { ok: false, error: 'Read-only viewer role cannot upload files.' };
+      }
+      const targetWs = session.workspaceId || (canvasId && !canvasId.startsWith('__') ? canvasId : currentWorkspaceId);
+      if (!targetWs) {
+        return { ok: false, error: 'No active workspace selected for file upload.' };
+      }
+      if (!payload.base64) {
+        return { ok: false, error: 'Missing file content to upload.' };
+      }
+      const safeName = (payload.fileName || 'dropped-file')
+        .replace(/[\u0000-\u001f<>:"/\\|?*]/g, '_')
+        .replace(/^\.+/, '')
+        .trim()
+        .slice(0, 160) || 'dropped-file';
+      const uri = `pulse-remote:///${targetWs}/uploads/${Date.now()}-${safeName}`;
+      try {
+        const res = await fetch(`${session.endpoint}/v1/files?uri=${encodeURIComponent(uri)}`, {
+          method: 'PUT',
+          headers: {
+            Authorization: `Bearer ${session.token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ base64: payload.base64 }),
+        });
+        const body = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          path?: string;
+          error?: string;
+          message?: string;
+        };
+        if (!res.ok || !body.ok) {
+          return { ok: false, error: body.message || body.error || `File upload failed (HTTP ${res.status})` };
+        }
+        return { ok: true, filePath: body.path || uri, fileName: safeName, remote: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
     deleteSavedImage: async (canvasId, filePath) => {
       if (session.role === 'viewer') {
         return { ok: false, error: 'Read-only viewer role cannot delete images.' };

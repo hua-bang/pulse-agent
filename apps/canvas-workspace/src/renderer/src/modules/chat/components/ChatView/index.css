@@ -237,3 +237,31 @@
 .chat-file-type-icon--code { color: var(--accent); }
 .chat-file-type-icon--data { color: var(--accent-file); }
 .chat-file-type-icon--document { color: var(--success); }
+
+.chat-view--file-drop {
+  position: relative;
+}
+
+.chat-view-drop-overlay {
+  position: absolute;
+  inset: 8px;
+  z-index: 5;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px dashed var(--accent);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+}
+
+.chat-view-drop-overlay-pill {
+  padding: 8px 14px;
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
+}
+

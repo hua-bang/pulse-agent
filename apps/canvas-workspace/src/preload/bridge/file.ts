@@ -48,6 +48,9 @@ export const createFileApi = (ipcRenderer: IpcRenderer): FileApi => ({
   saveImage: (workspaceId, data, ext) =>
     ipcRenderer.invoke("file:saveImage", { workspaceId, data, ext }),
 
+  stageDroppedFile: (workspaceId, payload) =>
+    ipcRenderer.invoke("file:stageDroppedFile", { workspaceId, ...payload }),
+
   deleteSavedImage: (workspaceId, filePath) =>
     ipcRenderer.invoke("file:delete-saved-image", { workspaceId, filePath }),
 

@@ -88,6 +88,16 @@ export interface FileApi {
     data: string,
     ext?: string,
   ) => Promise<{ ok: boolean; filePath?: string; fileName?: string; error?: string }>;
+  /**
+   * Stage a dropped non-image file (such as a PDF) so the workspace agent can
+   * read it directly. For VPS-bound workspaces, uploads the file to the remote
+   * workspace and returns its remote path; for local workspaces, returns the
+   * local path directly (or saves base64 bytes into workspace uploads/).
+   */
+  stageDroppedFile?: (
+    workspaceId: string | undefined,
+    payload: { fileName: string; localPath?: string; base64?: string },
+  ) => Promise<{ ok: boolean; filePath?: string; fileName?: string; remote?: boolean; error?: string }>;
   deleteSavedImage: (
     workspaceId: string | undefined,
     filePath: string,

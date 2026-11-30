@@ -41,6 +41,8 @@ interface ChatInputProps {
   onAttachFiles?: (files: FileList | File[]) => void;
   /** Inserts a dropped file or folder as a mention. */
   onInsertFile?: (filePath: string, isDirectory?: boolean) => void;
+  scopeId?: string;
+  onStageError?: (fileName: string, message: string) => void;
   onRemoveAttachment?: (id: string) => void;
   onRetryAttachment?: (id: string) => void;
   onSend: () => Promise<boolean>;
@@ -100,6 +102,8 @@ export const ChatInput = ({
   onPaste,
   onAttachFiles,
   onInsertFile,
+  scopeId,
+  onStageError,
   onRemoveAttachment,
   onRetryAttachment,
   onSend,
@@ -117,6 +121,8 @@ export const ChatInput = ({
     disabled: interactionDisabled,
     onAttachFiles,
     onInsertFile,
+    scopeId,
+    onStageError,
   });
   const mentionedNodeIds = input ? inlineMentionedNodeIds(editableRef.current) : [];
   const contextChips = (selectedContext ?? []).filter(chip => (

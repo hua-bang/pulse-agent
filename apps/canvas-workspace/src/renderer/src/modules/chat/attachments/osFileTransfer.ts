@@ -6,7 +6,63 @@ interface TransferredOsFile {
 export interface OsFileTargets {
   onAttachFiles?: (files: File[]) => void;
   onInsertFile?: (filePath: string, isDirectory?: boolean) => void;
+  scopeId?: string;
+  onStageError?: (fileName: string, message: string) => void;
 }
+
+const MAX_BROWSER_STAGE_BYTES = 32 * 1024 * 1024;
+
+const readFileAsBase64 = (file: File): Promise<string> => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => {
+    const result = String(reader.result ?? '');
+    const comma = result.indexOf(',');
+    if (comma < 0) {
+      reject(new Error('Failed to read file content'));
+      return;
+    }
+    resolve(result.slice(comma + 1));
+  };
+  reader.onerror = () => reject(reader.error ?? new Error('Failed to read file content'));
+  reader.readAsDataURL(file);
+});
+
+const stageAndInsertFile = (
+  file: File,
+  localPath: string,
+  scopeId: string | undefined,
+  onInsertFile: (filePath: string, isDirectory?: boolean) => void,
+  onStageError?: (fileName: string, message: string) => void,
+): void => {
+  const stageDroppedFile = window.canvasWorkspace?.file?.stageDroppedFile;
+  if (!stageDroppedFile) return;
+  void (async () => {
+    try {
+      if (localPath) {
+        const res = await stageDroppedFile(scopeId, { fileName: file.name, localPath });
+        if (res.ok && res.filePath) {
+          onInsertFile(res.filePath, false);
+          return;
+        }
+        onStageError?.(file.name, res.error || 'Failed to upload file');
+        return;
+      }
+      if (file.size > MAX_BROWSER_STAGE_BYTES) {
+        onStageError?.(file.name, 'File exceeds the 32 MB limit');
+        return;
+      }
+      const base64 = await readFileAsBase64(file);
+      const res = await stageDroppedFile(scopeId, { fileName: file.name, base64 });
+      if (res.ok && res.filePath) {
+        onInsertFile(res.filePath, false);
+        return;
+      }
+      onStageError?.(file.name, res.error || 'Failed to upload file');
+    } catch (err) {
+      onStageError?.(file.name, err instanceof Error ? err.message : String(err));
+    }
+  })();
+};
 
 /**
  * Directory detection must run while the drop or paste event is still
@@ -27,9 +83,9 @@ const readOsFiles = (dataTransfer: DataTransfer): TransferredOsFile[] => {
 
 /**
  * Routes OS files from a drop or a paste into the chat composer. Images
- * become attachments; other files and folders with a real path become file
- * mentions. A file without a path (for example one from a web page) is
- * skipped unless it is an image.
+ * become attachments; other files are staged (uploaded to VPS when needed, or
+ * referenced directly locally) and inserted as file mentions. Folders with a
+ * real path become folder mentions.
  *
  * Returns true when at least one file was routed, so a paste caller knows
  * whether to fall back to the clipboard text (Finder also puts the file
@@ -37,16 +93,22 @@ const readOsFiles = (dataTransfer: DataTransfer): TransferredOsFile[] => {
  */
 export const routeOsFiles = (
   dataTransfer: DataTransfer,
-  { onAttachFiles, onInsertFile }: OsFileTargets,
+  { onAttachFiles, onInsertFile, scopeId, onStageError }: OsFileTargets,
 ): boolean => {
   const images: File[] = [];
   let routed = false;
+  const hasStageApi = typeof window.canvasWorkspace?.file?.stageDroppedFile === 'function';
   for (const { file, isDirectory } of readOsFiles(dataTransfer)) {
     if (!isDirectory && file.type.startsWith('image/') && onAttachFiles) {
       images.push(file);
       continue;
     }
     const filePath = window.canvasWorkspace?.file?.getPathForFile?.(file) ?? '';
+    if (!isDirectory && hasStageApi && onInsertFile) {
+      stageAndInsertFile(file, filePath, scopeId, onInsertFile, onStageError);
+      routed = true;
+      continue;
+    }
     if (filePath && onInsertFile) {
       onInsertFile(filePath, isDirectory);
       routed = true;

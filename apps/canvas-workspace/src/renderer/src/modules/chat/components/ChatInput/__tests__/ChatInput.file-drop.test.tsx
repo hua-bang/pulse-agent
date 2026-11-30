@@ -157,4 +157,70 @@ describe('ChatInput file drop', () => {
       cleanup();
     }
   });
+
+  it('stages a dropped PDF through stageDroppedFile and inserts the returned remote path', async () => {
+    const stageDroppedFile = vi.fn(async () => ({
+      ok: true,
+      filePath: '/vps-data/ws-1/uploads/123-report.pdf',
+      fileName: 'report.pdf',
+      remote: true,
+    }));
+    Object.assign(window, {
+      canvasWorkspace: {
+        file: {
+          getPathForFile: (file: File) => paths.get(file) ?? '',
+          stageDroppedFile,
+        },
+      },
+    });
+    const onInsertFile = vi.fn();
+    const { box, cleanup } = renderInput({ onInsertFile, scopeId: 'ws-1' });
+    try {
+      const pdf = new File(['%PDF-1.7'], 'report.pdf', { type: 'application/pdf' });
+      act(() => {
+        box.dispatchEvent(dragEvent('drop', osTransfer([{ file: pdf, path: '/Users/me/Desktop/report.pdf' }])));
+      });
+      await vi.waitFor(() => {
+        expect(stageDroppedFile).toHaveBeenCalledWith('ws-1', {
+          fileName: 'report.pdf',
+          localPath: '/Users/me/Desktop/report.pdf',
+        });
+        expect(onInsertFile).toHaveBeenCalledWith('/vps-data/ws-1/uploads/123-report.pdf', false);
+      });
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('uploads a dropped PDF via base64 on Web when getPathForFile is unavailable', async () => {
+    const stageDroppedFile = vi.fn(async () => ({
+      ok: true,
+      filePath: '/vps-data/ws-1/uploads/456-web.pdf',
+      fileName: 'web.pdf',
+      remote: true,
+    }));
+    Object.assign(window, {
+      canvasWorkspace: {
+        file: { stageDroppedFile },
+      },
+    });
+    const onInsertFile = vi.fn();
+    const { box, cleanup } = renderInput({ onInsertFile, scopeId: 'ws-1' });
+    try {
+      const pdf = new File(['%PDF-1.7'], 'web.pdf', { type: 'application/pdf' });
+      act(() => {
+        box.dispatchEvent(dragEvent('drop', osTransfer([{ file: pdf, path: '' }])));
+      });
+      await vi.waitFor(() => {
+        expect(stageDroppedFile).toHaveBeenCalledWith('ws-1', {
+          fileName: 'web.pdf',
+          base64: expect.any(String),
+        });
+        expect(onInsertFile).toHaveBeenCalledWith('/vps-data/ws-1/uploads/456-web.pdf', false);
+      });
+    } finally {
+      cleanup();
+    }
+  });
 });
+
