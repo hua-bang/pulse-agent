@@ -6,6 +6,7 @@ import type {
 import { CloseIcon, ExportIcon } from '../../../../components/icons';
 import { Button, FieldRow, Modal, Popover, TextField } from '../../../../components/ui';
 import { useI18n } from '../../../../i18n';
+import { useRemotePeers } from '../../../../shared/remotePresence';
 import { RemoteVpsSharePanel } from '../../internal/WorkspaceSettings/RemoteVpsSharePanel';
 import { canvasShareCopy, remoteShareCopy } from '../RemoteFolderPickerModal/copy';
 import './index.css';
@@ -190,6 +191,7 @@ export const CanvasShareModal = ({
   const [config, setConfig] = useState<RemoteVpsWorkspaceConfigDto | null>(null);
   const [liveStatus, setLiveStatus] = useState<RemoteVpsStatusResult | null>(null);
   const [leaving, setLeaving] = useState(false);
+  const remotePeers = useRemotePeers(workspaceId);
 
   useEffect(() => {
     if (!open) return;
@@ -305,9 +307,7 @@ export const CanvasShareModal = ({
                 <span className="canvas-share-modal__host-text">
                   {copy.hostedOn(hostSummary)}
                   {liveStatus?.connected &&
-                    typeof liveStatus.onlineClients === 'number' &&
-                    liveStatus.onlineClients > 0 &&
-                    ` · ${copy.onlineCount(liveStatus.onlineClients)}`}
+                    ` · ${copy.onlineCount(remotePeers.length + 1)}`}
                 </span>
               </div>
               <Button

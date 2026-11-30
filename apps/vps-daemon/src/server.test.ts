@@ -943,7 +943,31 @@ describe('vps-daemon end-to-end', () => {
       headers: adminHeaders,
     });
     const metaJson = (await metaRes.json()) as { ok: boolean; onlineClients: number };
-    expect(metaJson.onlineClients).toBeGreaterThanOrEqual(1);
+    expect(metaJson.onlineClients).toBe(1);
+
+    // Extra SSE connections from the same/stale sockets should not inflate onlineClients once presence is active.
+    const ac2 = new AbortController();
+    const evRes2 = await fetch(`${daemon.url}/v1/events`, {
+      headers: { Authorization: `Bearer ${shareBody.share.token}` },
+      signal: ac2.signal,
+    });
+    expect(evRes2.status).toBe(200);
+    await fetch(`${daemon.url}/v1/presence`, {
+      method: 'POST',
+      headers: { ...adminHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ workspaceId: 'ws-live-meta', clientId: 'client-admin', name: 'Owner' }),
+    });
+    await fetch(`${daemon.url}/v1/presence`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${shareBody.share.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ workspaceId: 'ws-live-meta', clientId: 'client-alex', name: 'Alex' }),
+    });
+    const presenceMetaRes = await fetch(`${daemon.url}/v1/meta?workspaceId=ws-live-meta`, {
+      headers: adminHeaders,
+    });
+    const presenceMetaJson = (await presenceMetaRes.json()) as { ok: boolean; onlineClients: number };
+    expect(presenceMetaJson.onlineClients).toBe(2);
+    ac2.abort();
 
     const shareMetaRes = await fetch(`${daemon.url}/v1/meta`, {
       headers: { Authorization: `Bearer ${shareBody.share.token}` },
