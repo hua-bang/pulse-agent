@@ -238,7 +238,7 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
               wait: z
                 .boolean()
                 .optional()
-                .describe('Wait for worker completion and return its reply (default true). Set false to dispatch asynchronously in the background without blocking.'),
+                .describe('Wait for worker completion and return its reply (default false: dispatches asynchronously in the background). Set true only when you must block and synthesize the worker reply directly.'),
             }),
             execute: async (input: DelegationRequest) => ctx.delegateTask!(input),
           },

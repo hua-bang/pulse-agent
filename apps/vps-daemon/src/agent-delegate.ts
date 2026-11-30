@@ -6,7 +6,7 @@ export interface DelegationRequest {
   task: string;
   nodeId?: string;
   sessionId?: string;
-  /** When false, dispatches the worker in the background without blocking the router. Defaults to true. */
+  /** When true, waits for worker completion and returns its reply. Defaults to false (async background dispatch). */
   wait?: boolean;
 }
 
@@ -59,7 +59,7 @@ export async function runRemoteDelegation(
   node: RemoteNodeRecord,
   input: { workspaceId: string; sessionId: string; task: string; reused: boolean; wait?: boolean; signal?: AbortSignal },
 ): Promise<DelegationResult> {
-  const wait = input.wait !== false;
+  const wait = input.wait === true;
   try {
     const res = await fetch(`${node.endpoint.replace(/\/+$/, '')}/v1/agent/chat`, {
       method: 'POST',
