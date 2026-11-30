@@ -581,7 +581,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
       return;
     }
 
-    if (url.pathname.startsWith('/v1/pty/')) {
+    if (url.pathname.startsWith('/v1/pty/') || url.pathname === '/v1/runtime/check-command') {
       if (!canUseRuntime(principal)) {
         sendJson(res, 403, { ok: false, code: 'forbidden', message: 'Collaborator or admin role required to access remote terminals' });
         return;
