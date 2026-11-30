@@ -45,9 +45,11 @@ export const saveImageAsNodePatch = async (
   const base64 = dataUrl.split(',')[1];
   if (!base64) return null;
   const ext = blob.type.replace('image/', '').split(';')[0] || 'png';
-  const saved = await api.saveImage(canvasId, base64, ext);
+  const [saved, { width, height }] = await Promise.all([
+    api.saveImage(canvasId, base64, ext),
+    measureImage(dataUrl),
+  ]);
   if (!saved.ok || !saved.filePath) return null;
-  const { width, height } = await measureImage(dataUrl);
   return {
     width,
     height,
