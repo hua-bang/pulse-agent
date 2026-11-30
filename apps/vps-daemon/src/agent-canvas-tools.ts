@@ -170,7 +170,7 @@ export async function summarizeCanvasForPrompt(
           merged.set(fed.workspaceId, {
             id: fed.workspaceId,
             name: fed.workspaceName || fed.workspaceId,
-            local: false,
+            local: Boolean(fed.localAuthorized),
             fed,
           });
         }
@@ -248,8 +248,8 @@ export async function executeCanvasAgentTool(
           out.set(fed.workspaceId, {
             id: fed.workspaceId,
             name: fed.workspaceName || fed.workspaceId,
-            source: 'federated',
-            endpoint: fed.endpoint,
+            source: fed.localAuthorized ? 'local' : 'federated',
+            ...(fed.localAuthorized ? {} : { endpoint: fed.endpoint }),
           });
         }
       }
@@ -262,9 +262,11 @@ export async function executeCanvasAgentTool(
       : workspaceId;
 
   const federatedTarget = fedById.get(requestedWs);
-  const isLocallyAllowed = !allowedWorkspaceId || requestedWs === allowedWorkspaceId;
+  const isLocallyAllowed =
+    !allowedWorkspaceId || requestedWs === allowedWorkspaceId || Boolean(federatedTarget?.localAuthorized);
   const shouldUseFederated =
     Boolean(federatedTarget)
+    && !federatedTarget?.localAuthorized
     && (!isLocallyAllowed || !(await store.readCanvas(requestedWs).catch(() => null)));
   if (shouldUseFederated && federatedTarget) {
     if (tool === 'canvas_get_overview') {

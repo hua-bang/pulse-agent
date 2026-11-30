@@ -143,6 +143,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
     workDir,
     workspaceDirs,
     chatRoomHub,
+    authenticateToken: (tok) => shareStore.authenticateToken(tok, options.token),
     onMutation: () => broadcaster.wake(),
   });
 
