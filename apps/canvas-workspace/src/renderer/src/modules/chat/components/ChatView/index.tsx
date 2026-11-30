@@ -9,7 +9,7 @@ import { RelayBar } from './RelayBar';
 import { useChatShortcuts } from './useChatShortcuts';
 import { restoreComposerFocusAfterRender } from '../utils/focusRecovery';
 import { McpAppsProvider } from '../../../mcp-apps';
-import { useAppShell } from '../../../../shared/appShell';
+import { useOptionalAppShell } from '../../../../shared/appShell';
 import { useI18n } from '../../../../i18n';
 import type { ChatViewProps } from './types';
 
@@ -19,7 +19,7 @@ import type { ChatViewProps } from './types';
  * useChatStream + useChatSessions + useChatComposerInput.
  */
 export const ChatView = ({ chrome, thread, context, composer }: ChatViewProps) => {
-  const { notify } = useAppShell();
+  const appShell = useOptionalAppShell();
   const { language } = useI18n();
   const { className, header, beforeHeader, banner, onResizeStart, onNewSession, ownsPageFocus } = chrome;
   const {
@@ -45,12 +45,12 @@ export const ChatView = ({ chrome, thread, context, composer }: ChatViewProps) =
   const hasMessages = messages.length > 0 || loading || peerStreaming || sessionLoading || Boolean(pendingLabel);
   const rootRef = useRef<HTMLDivElement>(null);
   const handleStageError = useCallback((fileName: string, message: string) => {
-    notify({
+    appShell?.notify({
       tone: 'error',
       title: language === 'zh' ? `无法导入文件：${fileName}` : `Could not attach ${fileName}`,
       description: message,
     });
-  }, [language, notify]);
+  }, [appShell, language]);
   const viewFileDrop = useChatFileDrop({
     disabled: interactionDisabled || sessionLoading,
     onAttachFiles,
