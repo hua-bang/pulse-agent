@@ -18,14 +18,6 @@ import { createEntry, renameEntry, trashEntry } from './file-operations';
 import { workspaceFiles } from './workspace-files';
 import { readFilePreview } from './file-preview';
 import { lookupImagePreview, storeImagePreview } from './image-preview';
-import {
-  createVpsEntry,
-  listVpsDir,
-  previewVpsFile,
-  renameVpsEntry,
-  saveVpsFilePreview,
-  trashVpsEntry,
-} from './vps-fs';
 
 const IGNORED_DIRS = new Set([
   'node_modules', '.git', '.DS_Store', 'dist', '.next', '.nuxt', '__pycache__', '.venv',
@@ -92,24 +84,28 @@ export const setupFileManagerIpc = () => {
   // file:save-preview — compare version and atomically save an edited UTF-8 file.
   ipcMain.handle('file:save-preview', async (_event, request: FileSaveRequest) => {
     const result = parseVpsFsPath(request?.filePath)
-      ? await saveVpsFilePreview(request)
+      ? await (await import('./vps-fs')).saveVpsFilePreview(request)
       : await saveFilePreview(request);
     if (result.ok) broadcastWrite(request.filePath, request.content);
     return result;
   });
   // file:preview — bounded, regular-file-only UTF-8 preview for the Dock browser.
-  ipcMain.handle('file:preview', (_event, payload: { filePath: string }) =>
-    parseVpsFsPath(payload?.filePath) ? previewVpsFile(payload.filePath) : readFilePreview(payload.filePath),
+  ipcMain.handle('file:preview', async (_event, payload: { filePath: string }) =>
+    parseVpsFsPath(payload?.filePath)
+      ? (await import('./vps-fs')).previewVpsFile(payload.filePath)
+      : readFilePreview(payload.filePath),
   );
   // file:create-entry / file:rename-entry / file:trash-entry — root-confined Folder Dock mutations.
-  ipcMain.handle('file:create-entry', (_event, request: FileCreateEntryRequest) =>
-    parseVpsFsPath(request?.rootPath) ? createVpsEntry(request) : createEntry(request),
+  ipcMain.handle('file:create-entry', async (_event, request: FileCreateEntryRequest) =>
+    parseVpsFsPath(request?.rootPath) ? (await import('./vps-fs')).createVpsEntry(request) : createEntry(request),
   );
-  ipcMain.handle('file:rename-entry', (_event, request: FileRenameEntryRequest) =>
-    parseVpsFsPath(request?.rootPath) ? renameVpsEntry(request) : renameEntry(request),
+  ipcMain.handle('file:rename-entry', async (_event, request: FileRenameEntryRequest) =>
+    parseVpsFsPath(request?.rootPath) ? (await import('./vps-fs')).renameVpsEntry(request) : renameEntry(request),
   );
-  ipcMain.handle('file:trash-entry', (_event, request: FileTrashEntryRequest) =>
-    parseVpsFsPath(request?.rootPath) ? trashVpsEntry(request) : trashEntry(request, path => shell.trashItem(path)),
+  ipcMain.handle('file:trash-entry', async (_event, request: FileTrashEntryRequest) =>
+    parseVpsFsPath(request?.rootPath)
+      ? (await import('./vps-fs')).trashVpsEntry(request)
+      : trashEntry(request, path => shell.trashItem(path)),
   );
   // Create a new note file in the workspace-scoped notes directory
   ipcMain.handle(
@@ -164,7 +160,7 @@ export const setupFileManagerIpc = () => {
     "file:listDir",
     async (_event, payload: { dirPath: string; maxDepth?: number; includeHidden?: boolean }) => {
       if (parseVpsFsPath(payload?.dirPath)) {
-        return listVpsDir(payload.dirPath, payload.maxDepth ?? 3, payload.includeHidden === true);
+        return (await import('./vps-fs')).listVpsDir(payload.dirPath, payload.maxDepth ?? 3, payload.includeHidden === true);
       }
       try {
         const entries = await listDirRecursive(payload.dirPath, 0, payload.maxDepth ?? 3, payload.includeHidden === true);
