@@ -18,6 +18,7 @@ import { webModelStatus } from './modelSettings';
 import { createWebAgentRuntime } from './webAgentClient';
 import { createWebPtyClient } from './webPtyClient';
 import { createWebSessionClient } from './webSessionClient';
+import { createWebVpsFsHandlers } from './webVpsFsClient';
 import { createWebWorkspaceList } from './webWorkspaceList';
 import { setWebFileUrlResolver } from '../../utils/fileUrl';
 
@@ -244,7 +245,18 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
     return `${session.endpoint}/v1/files?${qs.toString()}`;
   });
 
+  const emitFileChanged = (filePath: string, content: string) => {
+    for (const listener of fileChangeListeners) {
+      try {
+        listener(filePath, content);
+      } catch {
+        // Ignore subscriber errors.
+      }
+    }
+  };
+
   const file = createNoopNamespace<CanvasWorkspaceApi['file']>({
+    ...createWebVpsFsHandlers(session, emitFileChanged),
     onChanged: (cb) => { fileChangeListeners.add(cb); return () => { fileChangeListeners.delete(cb); }; },
     read: async (filePath) => {
       const uri = toRemoteFileUri(filePath, currentWorkspaceId, session.workspaceId);

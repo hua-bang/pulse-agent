@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { formatVpsFsPath } from '../../../../../../shared/files';
 import type { WorkspaceEntry } from '../../../../shared/workspaces';
 import { useI18n } from '../../../../i18n';
 import { PlusIcon } from '../../../../components/icons';
@@ -39,9 +40,29 @@ export const DockCreationControls = ({ store, workspaces, activeWorkspaceId, sho
     const scope = store.getSnapshot().activeTerminalWorkspaceId;
     const boundFolder = workspaces.find(workspace => workspace.id === scope)?.rootFolder;
     const existing = store.getSnapshot().tabs.find(tab => tab.kind === 'folder');
-    if (boundFolder) { store.openFolder(boundFolder); return; }
-    if (existing) { store.activate(existing.id); return; }
     try {
+      const getVpsConfig = window.canvasWorkspace?.remoteVps?.getConfig;
+      if (typeof getVpsConfig === 'function') {
+        const vpsConfigRes = await getVpsConfig(scope);
+        if (scope !== store.getSnapshot().activeTerminalWorkspaceId) return;
+        const vpsConfig = vpsConfigRes?.ok ? vpsConfigRes.config : null;
+        if (vpsConfig) {
+          const rawCwd = vpsConfig.cwd?.trim() || '';
+          let resolvedRemotePath = rawCwd.startsWith('/') ? rawCwd : '';
+          if (!resolvedRemotePath) {
+            const dirRes = await window.canvasWorkspace?.remoteVps?.listDirs(scope, rawCwd || '~');
+            if (scope !== store.getSnapshot().activeTerminalWorkspaceId) return;
+            if (!dirRes?.ok || !dirRes.path) {
+              throw new Error(dirRes?.error || t('folder.openFailed'));
+            }
+            resolvedRemotePath = dirRes.path;
+          }
+          store.openFolder(formatVpsFsPath(scope, resolvedRemotePath));
+          return;
+        }
+      }
+      if (boundFolder) { store.openFolder(boundFolder); return; }
+      if (existing) { store.activate(existing.id); return; }
       const result = await window.canvasWorkspace?.dialog.openFolder();
       if (result?.canceled || scope !== store.getSnapshot().activeTerminalWorkspaceId) return;
       if (!result?.ok || !result.folderPath) throw new Error(result?.error || t('folder.openFailed'));

@@ -188,3 +188,59 @@ it('opens the bound workspace directory without showing a picker and reuses its 
     Object.defineProperty(window, 'canvasWorkspace', { configurable: true, value: original });
   }
 });
+
+it('opens the VPS-bound workspace directory directly without calling the local folder picker', async () => {
+  const original = window.canvasWorkspace;
+  const picker = vi.fn();
+  const getConfig = vi.fn(async () => ({
+    ok: true,
+    config: { endpoint: 'http://127.0.0.1:4770', token: 'tok', cwd: '/root/project/pulse-agent' },
+  }));
+  const listDirs = vi.fn();
+  Object.defineProperty(window, 'canvasWorkspace', {
+    configurable: true,
+    value: { dialog: { openFolder: picker }, remoteVps: { getConfig, listDirs } },
+  });
+  try {
+    const { trigger, store } = renderControls();
+    act(() => trigger.click());
+    const menu = await waitForMenu();
+    const button = [...menu.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Open folder…');
+    await act(async () => { button?.click(); });
+    expect(picker).not.toHaveBeenCalled();
+    expect(listDirs).not.toHaveBeenCalled();
+    expect(store.getSnapshot().tabs).toEqual([
+      { id: 'folder', kind: 'folder', title: 'pulse-agent', folderPath: 'vps-fs://workspace-1/root/project/pulse-agent' },
+    ]);
+  } finally {
+    Object.defineProperty(window, 'canvasWorkspace', { configurable: true, value: original });
+  }
+});
+
+it('resolves a relative or empty VPS cwd via remoteVps.listDirs before opening the folder tab', async () => {
+  const original = window.canvasWorkspace;
+  const picker = vi.fn();
+  const getConfig = vi.fn(async () => ({
+    ok: true,
+    config: { endpoint: 'http://127.0.0.1:4770', token: 'tok', cwd: '~' },
+  }));
+  const listDirs = vi.fn(async () => ({ ok: true, path: '/root/work' }));
+  Object.defineProperty(window, 'canvasWorkspace', {
+    configurable: true,
+    value: { dialog: { openFolder: picker }, remoteVps: { getConfig, listDirs } },
+  });
+  try {
+    const { trigger, store } = renderControls();
+    act(() => trigger.click());
+    const menu = await waitForMenu();
+    const button = [...menu.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Open folder…');
+    await act(async () => { button?.click(); });
+    expect(picker).not.toHaveBeenCalled();
+    expect(listDirs).toHaveBeenCalledWith('workspace-1', '~');
+    expect(store.getSnapshot().tabs).toEqual([
+      { id: 'folder', kind: 'folder', title: 'work', folderPath: 'vps-fs://workspace-1/root/work' },
+    ]);
+  } finally {
+    Object.defineProperty(window, 'canvasWorkspace', { configurable: true, value: original });
+  }
+});
