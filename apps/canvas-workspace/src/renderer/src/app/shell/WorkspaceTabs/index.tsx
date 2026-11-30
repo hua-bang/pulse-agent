@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { SidebarSimple } from '@phosphor-icons/react';
 import type { WorkspaceEntry } from '../../../shared/workspaces';
-import { CloseIcon, PlusIcon, WorkspaceIcon } from '../../../components/icons';
+import { CloseIcon, PlusIcon } from '../../../components/icons';
+import { WorkspaceGlyph } from '../Sidebar/IconPicker/WorkspaceGlyph';
 import { Button, TextField } from '../../../components/ui';
 import { useI18n } from '../../../i18n';
 import { CLOSE_ACTIVE_TAB_EVENT, REOPEN_CLOSED_TAB_EVENT } from '../../shortcuts/useAppShortcuts';
@@ -259,7 +260,7 @@ export const WorkspaceTabs = ({
             >
               {renamingId === workspace.id ? (
                 <div className="workspace-tabs__select workspace-tabs__select--renaming">
-                  <WorkspaceIcon size={13} />
+                  <WorkspaceGlyph icon={workspace.icon} size={13} />
                   <TextField
                     className="workspace-tabs__rename"
                     value={renameValue}
@@ -292,7 +293,7 @@ export const WorkspaceTabs = ({
                   onDoubleClick={() => startRename(workspace)}
                   title={workspace.name}
                 >
-                  <WorkspaceIcon size={13} />
+                  <WorkspaceGlyph icon={workspace.icon} size={13} />
                   <span className="workspace-tabs__name">{workspace.name}</span>
                 </Button>
               )}

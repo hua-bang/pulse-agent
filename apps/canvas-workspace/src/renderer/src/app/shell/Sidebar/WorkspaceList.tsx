@@ -28,6 +28,7 @@ interface WorkspaceListProps {
   onFolderRenameChange: (value: string) => void;
   onFolderRenameCommit: () => void;
   onFolderRenameCancel: () => void;
+  onSetFolderIcon?: (id: string, icon?: string) => void;
   onDeleteFolder: (id: string) => void;
   onCreateWorkspaceInFolder: (folderId: string) => void;
   renderWorkspace: (ws: WorkspaceEntry) => React.ReactNode;
@@ -61,6 +62,7 @@ export const WorkspaceList = ({
   onFolderRenameChange,
   onFolderRenameCommit,
   onFolderRenameCancel,
+  onSetFolderIcon,
   onDeleteFolder,
   onCreateWorkspaceInFolder,
   renderWorkspace,
@@ -106,6 +108,7 @@ export const WorkspaceList = ({
             onRenameChange={onFolderRenameChange}
             onRenameCommit={onFolderRenameCommit}
             onRenameCancel={onFolderRenameCancel}
+            onSetIcon={onSetFolderIcon ? (icon) => onSetFolderIcon(folder.id, icon) : undefined}
             onDelete={() => onDeleteFolder(folder.id)}
             onCreateWorkspace={() => onCreateWorkspaceInFolder(folder.id)}
             renderWorkspace={renderWorkspace}

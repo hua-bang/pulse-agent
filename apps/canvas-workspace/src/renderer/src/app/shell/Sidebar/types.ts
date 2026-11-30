@@ -25,6 +25,8 @@ export interface SidebarProps {
   onJoinShared?: () => void;
   onCreateFolder: (name: string) => void;
   onRenameFolder: (id: string, name: string) => void;
+  onSetWorkspaceIcon?: (id: string, icon?: string) => void;
+  onSetFolderIcon?: (id: string, icon?: string) => void;
   onDeleteFolder: (id: string) => void;
   onToggleFolder: (id: string) => void;
   onMoveWorkspace: (workspaceId: string, folderId: string | undefined) => void;

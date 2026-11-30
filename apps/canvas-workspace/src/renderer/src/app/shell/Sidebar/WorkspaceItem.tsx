@@ -1,14 +1,18 @@
 import type React from 'react';
 import { lazy, Suspense, useRef, useState } from 'react';
 import type { WorkspaceEntry } from '../../../shared/workspaces';
-import { MoreIcon, WorkspaceIcon } from '../../../components/icons';
+import { MoreIcon } from '../../../components/icons';
 import { Button } from '../../../components/ui';
 import { useI18n } from '../../../i18n';
 import { isImeComposing } from '../../../utils/ime';
+import { WorkspaceGlyph } from './IconPicker/WorkspaceGlyph';
 
 // The menu (and Popover's positioning hooks) loads on first open, which keeps
 // it out of the startup bundle.
 const WorkspaceItemMenu = lazy(() => import('./WorkspaceItemMenu').then((m) => ({ default: m.WorkspaceItemMenu })));
+const IconPickerPopover = lazy(() =>
+  import('./IconPicker/IconPickerPopover').then((m) => ({ default: m.IconPickerPopover })),
+);
 
 export interface WorkspaceItemProps {
   ws: WorkspaceEntry;
@@ -24,6 +28,7 @@ export interface WorkspaceItemProps {
   onRenameChange: (value: string) => void;
   onRenameCommit: () => void;
   onRenameCancel: () => void;
+  onSetIcon?: (id: string, icon?: string) => void;
   onDelete: (id: string) => void;
   onExport: (id: string) => void;
   onOpenSettings: (id: string) => void;
@@ -48,6 +53,7 @@ export const WorkspaceItem = ({
   onRenameChange,
   onRenameCommit,
   onRenameCancel,
+  onSetIcon,
   onDelete,
   onExport,
   onOpenSettings,
@@ -58,14 +64,16 @@ export const WorkspaceItem = ({
   onReorderDrop,
 }: WorkspaceItemProps) => {
   const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const iconAnchorRef = useRef<HTMLSpanElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [iconPickerOpen, setIconPickerOpen] = useState(false);
   // One "more" button keeps the name readable on hover; four inline
   // actions cut most names down to a few characters.
   const run = (action: () => void) => {
     setMenuOpen(false);
     action();
   };
-  const { t } = useI18n();
+  const { language, t } = useI18n();
 
   return (
     <div
@@ -111,8 +119,21 @@ export const WorkspaceItem = ({
             }}
             title={ws.name}
           >
-            <span className="sidebar-item-icon">
-              <WorkspaceIcon size={14} />
+            <span
+              ref={iconAnchorRef}
+              className={`sidebar-item-icon${onSetIcon ? ' sidebar-icon-trigger' : ''}`}
+              title={onSetIcon ? (language === 'zh' ? '点击更换图标' : 'Change icon') : undefined}
+              onClick={
+                onSetIcon
+                  ? (e) => {
+                      e.stopPropagation();
+                      setIconPickerOpen((open) => !open);
+                    }
+                  : undefined
+              }
+              onDoubleClick={onSetIcon ? (e) => e.stopPropagation() : undefined}
+            >
+              <WorkspaceGlyph icon={ws.icon} kind="workspace" size={14} />
             </span>
             <span className="sidebar-item-name">{ws.name}</span>
           </button>
@@ -131,6 +152,16 @@ export const WorkspaceItem = ({
           >
             <MoreIcon size={16} />
           </Button>
+        )}
+        {iconPickerOpen && onSetIcon && (
+          <Suspense fallback={null}>
+            <IconPickerPopover
+              anchorRef={iconAnchorRef}
+              currentIcon={ws.icon}
+              onSelect={(icon) => onSetIcon(ws.id, icon)}
+              onClose={() => setIconPickerOpen(false)}
+            />
+          </Suspense>
         )}
         {menuOpen && (
           <Suspense fallback={null}>

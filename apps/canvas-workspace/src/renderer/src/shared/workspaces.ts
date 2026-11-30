@@ -1,6 +1,7 @@
 export interface WorkspaceEntry {
   id: string;
   name: string;
+  icon?: string;
   rootFolder?: string;
   folderId?: string;
 }
@@ -8,6 +9,7 @@ export interface WorkspaceEntry {
 export interface FolderEntry {
   id: string;
   name: string;
+  icon?: string;
   collapsed?: boolean;
 }
 

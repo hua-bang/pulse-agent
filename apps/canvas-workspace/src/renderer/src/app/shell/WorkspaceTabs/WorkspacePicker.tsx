@@ -1,6 +1,7 @@
 import { useMemo, useState, type KeyboardEvent, type RefObject } from 'react';
 import type { WorkspaceEntry } from '../../../shared/workspaces';
-import { AppLogoIcon, NodeGraphIcon, PlusIcon, WorkspaceIcon } from '../../../components/icons';
+import { AppLogoIcon, NodeGraphIcon, PlusIcon } from '../../../components/icons';
+import { WorkspaceGlyph } from '../Sidebar/IconPicker/WorkspaceGlyph';
 import { Button, Popover, TextField } from '../../../components/ui';
 import { useI18n } from '../../../i18n';
 import { readRecentWorkspaceIds } from '../recentWorkspaces';
@@ -95,7 +96,7 @@ export const WorkspacePicker = ({
             onClick={() => choose(() => onSelect(workspace.id))}
             title={workspace.name}
           >
-            <WorkspaceIcon size={13} />
+            <WorkspaceGlyph icon={workspace.icon} size={13} />
             <span className="workspace-picker__name">{workspace.name}</span>
           </Button>
         ))}
