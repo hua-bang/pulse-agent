@@ -1,5 +1,23 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PulseStorage } from '@pulse-coder/storage';
+
+const { mockOpenRemoteStorage, mockReadSavedWebWorkspaces } = vi.hoisted(() => ({
+  mockOpenRemoteStorage: vi.fn(),
+  mockReadSavedWebWorkspaces: vi.fn(() => [] as Array<{
+    workspaceId: string;
+    workspaceName?: string;
+    endpoint: string;
+    token: string;
+    role: 'admin' | 'collaborator' | 'editor' | 'viewer';
+  }>),
+}));
+vi.mock('@pulse-coder/storage/remote', () => ({
+  openRemoteStorage: mockOpenRemoteStorage,
+}));
+vi.mock('./authGate', () => ({
+  readSavedWebWorkspaces: mockReadSavedWebWorkspaces,
+}));
+
 import { createWebSessionClient } from './webSessionClient';
 
 function makeMockStorage() {
@@ -234,5 +252,52 @@ describe('createWebSessionClient', () => {
     expect((await client.deleteSession(scopeRef, 'vps-old')).ok).toBe(false);
     expect((await client.branchSession(scopeRef, 1, 'vps-old')).ok).toBe(false);
     expect((await client.rewindMessages(scopeRef, 0)).ok).toBe(false);
+  });
+
+  it('lists and loads sessions from federated saved workspaces on other VPS or share tokens', async () => {
+    const primary = makeMockStorage();
+    const federated = makeMockStorage();
+    mockOpenRemoteStorage.mockResolvedValueOnce(federated.storage);
+    mockReadSavedWebWorkspaces.mockReturnValue([
+      {
+        workspaceId: 'ws-2',
+        workspaceName: 'wayzao',
+        endpoint: 'https://vps-b.example',
+        token: 'tok-wayzao',
+        role: 'collaborator',
+      },
+    ]);
+
+    try {
+      const client = createWebSessionClient(
+        {
+          endpoint: 'https://vps-a.example',
+          token: 'tok-primary',
+          role: 'collaborator',
+          workspaceId: 'ws-1',
+          workspaceName: 'Pulse Canvas',
+          clientId: 'c1',
+          senderName: 'Alice',
+        },
+        async () => primary.storage,
+        () => 'ws-1',
+      );
+
+      const all = await client.listAllSessions({ 'ws-1': 'Pulse Canvas', 'ws-2': 'wayzao' });
+      expect(all.ok).toBe(true);
+      expect(mockOpenRemoteStorage).toHaveBeenCalledWith({
+        endpoint: 'https://vps-b.example',
+        token: 'tok-wayzao',
+      });
+      const wayzaoGroup = all.groups?.find((g) => g.workspaceId === 'ws-2');
+      expect(wayzaoGroup?.workspaceName).toBe('wayzao');
+      expect(wayzaoGroup?.sessions.map((s) => s.sessionId)).toEqual(['vps-other']);
+
+      const loaded = await client.loadCrossWorkspaceSession('__global_chat__', 'ws-2', 'vps-other');
+      expect(loaded.ok).toBe(true);
+      expect(federated.storage.conversations.read).toHaveBeenCalledWith('ws-2', 'vps-other');
+    } finally {
+      mockReadSavedWebWorkspaces.mockReturnValue([]);
+    }
   });
 });
