@@ -68,13 +68,9 @@ export const NAMED_ICONS: readonly NamedIconEntry[] = [
   { id: 'icon:sparkle', label: 'Sparkle', keywords: 'sparkle magic ai 魔法' },
   { id: 'icon:book', label: 'Book', keywords: 'book docs notes 文档 书籍' },
   { id: 'icon:globe', label: 'Globe', keywords: 'globe web 网页 全球' },
-  { id: 'icon:briefcase', label: 'Briefcase', keywords: 'work business 工作 项目' },
-  { id: 'icon:compass', label: 'Compass', keywords: 'compass roadmap 指南' },
   { id: 'icon:lightning', label: 'Lightning', keywords: 'fast zap 闪电' },
   { id: 'icon:star', label: 'Star', keywords: 'star favorite 收藏 星星' },
   { id: 'icon:heart', label: 'Heart', keywords: 'heart love 喜欢' },
   { id: 'icon:database', label: 'Database', keywords: 'database storage 数据 存储' },
-  { id: 'icon:cpu', label: 'CPU', keywords: 'cpu server vps 服务器' },
-  { id: 'icon:palette', label: 'Palette', keywords: 'design art 设计' },
   { id: 'icon:chat', label: 'Chat', keywords: 'chat message 对话' },
 ];

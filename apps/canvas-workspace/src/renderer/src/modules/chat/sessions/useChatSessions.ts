@@ -184,7 +184,7 @@ export function useChatSessions({
       return undefined;
     } finally {
       finishChatConversationMutation(mutationRef, mutationGeneration);
-      if (!silent && token === threadRequestRef.current) {
+      if (token === threadRequestRef.current) {
         setSessionLoading(false);
       }
     }
