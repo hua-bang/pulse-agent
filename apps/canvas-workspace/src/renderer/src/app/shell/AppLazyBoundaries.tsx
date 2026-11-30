@@ -17,6 +17,18 @@ const JoinSharedCanvasModal = lazy(() =>
   import('../../modules/settings/workspace').then((module) => ({ default: module.JoinSharedCanvasModal })),
 );
 
+export const GlobalChatLauncherLazy = lazy(() =>
+  import('../../modules/dock/internal/RightDock/GlobalChatLauncher').then((module) => ({ default: module.GlobalChatLauncher })),
+);
+
+export const ConversationCompletionToastBridgeLazy = lazy(() =>
+  import('./ConversationCompletionToastBridge').then((module) => ({ default: module.ConversationCompletionToastBridge })),
+);
+
+export const DockAutoCloseToastsLazy = lazy(() =>
+  import('../../modules/dock/internal/RightDock/tabs/DockAutoCloseToasts').then((module) => ({ default: module.DockAutoCloseToasts })),
+);
+
 interface DeferredSettingsProps {
   workspaceLoaded: boolean;
   workspaceId: string | null;

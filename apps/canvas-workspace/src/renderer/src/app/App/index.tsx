@@ -2,9 +2,8 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useLocation, useSearch } from 'wouter';
 import './index.css';
 import { AppShellProvider, useAppShell } from '../shell/AppShellProvider';
-import { ConversationCompletionToastBridge } from '../shell/ConversationCompletionToastBridge';
-import { DeferredSettings } from '../shell/AppLazyBoundaries';
-import { DockAutoCloseToasts, GlobalChatLauncher, isCanvasTabEditingAllowed, isDockChatTabEnabled, isGlobalChatLauncherVisible, RightDock, RightDockProvider, useChatDockWorkspace, useRightDock } from '../../modules/dock';
+import { ConversationCompletionToastBridgeLazy, DeferredSettings, DockAutoCloseToastsLazy, GlobalChatLauncherLazy } from '../shell/AppLazyBoundaries';
+import { isCanvasTabEditingAllowed, isDockChatTabEnabled, isGlobalChatLauncherVisible, RightDock, RightDockProvider, useChatDockWorkspace, useRightDock } from '../../modules/dock';
 import { Sidebar } from '../shell/Sidebar';
 import { usePluginChatBridge, usePluginNotifications, usePluginRegistry } from './usePluginRegistry';
 import { Workbench, useWorkbenchState } from '../shell/Workbench';
@@ -448,7 +447,7 @@ const AppContent = () => {
           })}
         </PulseRouter>
       </div>
-      <GlobalChatLauncher visible={isGlobalChatLauncherVisible(activeView)} />
+      <Suspense fallback={null}><GlobalChatLauncherLazy visible={isGlobalChatLauncherVisible(activeView)} /></Suspense>
       <RightDock
         readingLeftInset={sidebarWidth}
         hostView={activeView}
@@ -466,9 +465,11 @@ const AppContent = () => {
         onOpenNodePage={openNodePage}
         onActivateWorkspace={activateDockWorkspace}
       />
-      <ConversationCompletionToastBridge onOpenSessionInScope={openSessionInOwningScope} />
-      <DockAutoCloseToasts />
-      <Suspense fallback={null}><MigrationSpinner /></Suspense>
+      <Suspense fallback={null}>
+        <ConversationCompletionToastBridgeLazy onOpenSessionInScope={openSessionInOwningScope} />
+        <DockAutoCloseToastsLazy />
+        <MigrationSpinner />
+      </Suspense>
       <DeferredSettings
         workspaceLoaded={workspaceSettingsLoaded}
         workspaceId={settingsWorkspaceId}
