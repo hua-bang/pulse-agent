@@ -67,7 +67,7 @@ describe('agent session activation', () => {
     const root = createRoot(document.createElement('div'));
     await act(async () => { root.render(<Harness />); });
     await act(async () => { await Promise.resolve(); });
-    expect(pty.getCwd).toHaveBeenCalledWith('agent-live-1');
+    expect(pty.getCwd).toHaveBeenCalledWith('agent-live-1', 'workspace-1');
     expect(onActivate).toHaveBeenCalledWith({
       agentType: 'codex',
       cwd: '/root/project/wayzao',

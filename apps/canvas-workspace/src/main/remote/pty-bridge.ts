@@ -86,3 +86,23 @@ export async function trySpawnRemotePty(payload: {
 
   return { ok: true, adapter, reused: result.reused };
 }
+
+/**
+ * Query the live cwd of a remote VPS PTY session even when this desktop client
+ * did not spawn it locally (for example, a Coding Agent launched from Web/H5).
+ */
+export async function tryGetRemotePtyCwd(workspaceId: string, sessionId: string): Promise<string | null> {
+  try {
+    const target = await resolveRemoteWorkspaceTarget(workspaceId, 'any');
+    if (!target) return null;
+    const res = await fetch(`${target.endpoint}/v1/pty/${encodeURIComponent(sessionId)}/cwd`, {
+      headers: { Authorization: `Bearer ${target.token}` },
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { ok?: boolean; cwd?: string | null };
+    return json.ok && typeof json.cwd === 'string' && json.cwd.trim() ? json.cwd : null;
+  } catch {
+    return null;
+  }
+}

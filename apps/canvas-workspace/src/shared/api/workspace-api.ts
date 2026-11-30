@@ -67,7 +67,7 @@ export interface CanvasWorkspaceApi {
     write: (id: string, data: string) => void;
     resize: (id: string, cols: number, rows: number) => void;
     kill: (id: string, leaseId?: string) => void;
-    getCwd: (id: string) => Promise<{ ok: boolean; cwd?: string | null }>;
+    getCwd: (id: string, workspaceId?: string) => Promise<{ ok: boolean; cwd?: string | null }>;
     /** Hand main the rendered text of a session; it is kept in memory, never saved. */
     publishSnapshot: (id: string, text: string) => void;
     /** Plain-text tail of a session's output held by main. */
