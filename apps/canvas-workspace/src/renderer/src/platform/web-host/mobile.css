@@ -193,6 +193,7 @@ html[data-pulse-web='true'] .canvas-container {
   }
 
   html[data-pulse-web='true'][data-pulse-h5-global='true'][data-pulse-h5-tab='chat'] .right-dock,
+  html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .right-dock,
   html[data-pulse-web='true'][data-pulse-h5-tab='cards'] .right-dock,
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .chat-page,
   html[data-pulse-web='true'][data-pulse-h5-tab='cards'] .chat-page {
