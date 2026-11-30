@@ -10,6 +10,7 @@ import { isPathWithin, readJsonBody, sendJson } from './auth.js';
 import { CapabilityRelay, type RelayResponsePayload } from './capability-relay.js';
 import { ChatRoomHub, handleChatRoomRequest } from './chat-room.js';
 import { handleExecJsonl } from './exec-jsonl.js';
+import { handleFsBrowseRequest } from './fs-browse.js';
 import { handleNodesRequest } from './nodes-registry.js';
 import { PresenceHub, type PresenceViewport } from './presence.js';
 import { PtyHub, type PtySpawner } from './pty-hub.js';
@@ -448,6 +449,10 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
           error: err instanceof Error ? err.message : String(err),
         });
       }
+      return;
+    }
+
+    if (await handleFsBrowseRequest(req, res, url, principal, workDir)) {
       return;
     }
 
