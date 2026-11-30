@@ -3,7 +3,14 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { WorkspaceDirRegistry } from './agent-workdir.js';
-import { type ManagedPtyProcess, PtyHub, type PtySpawner, missedOutput, resolveSpawnCwd } from './pty-hub.js';
+import {
+  buildAugmentedPath,
+  type ManagedPtyProcess,
+  PtyHub,
+  type PtySpawner,
+  missedOutput,
+  resolveSpawnCwd,
+} from './pty-hub.js';
 
 describe('resolveSpawnCwd', () => {
   const existing = mkdtempSync(join(tmpdir(), 'pty-cwd-'));
@@ -97,5 +104,26 @@ describe('PtyHub workspace folder', () => {
     await hub.spawnOrReuse({ id: 'web', workspaceId: 'ws-wayzao' });
 
     expect(cwds).toEqual([projectDir, projectDir]);
+  });
+});
+
+describe('buildAugmentedPath', () => {
+  it('prepends existing user CLI bins and newest nvm version ahead of existing PATH', () => {
+    const fakeHome = mkdtempSync(join(tmpdir(), 'pty-home-'));
+    const localBin = join(fakeHome, '.local', 'bin');
+    const pnpmBin = join(fakeHome, '.local', 'share', 'pnpm');
+    const nvm20 = join(fakeHome, '.nvm', 'versions', 'node', 'v20.11.0', 'bin');
+    const nvm22 = join(fakeHome, '.nvm', 'versions', 'node', 'v22.14.0', 'bin');
+    mkdirSync(localBin, { recursive: true });
+    mkdirSync(pnpmBin, { recursive: true });
+    mkdirSync(nvm20, { recursive: true });
+    mkdirSync(nvm22, { recursive: true });
+
+    const parts = buildAugmentedPath('/usr/bin:/bin', fakeHome).split(':');
+    expect(parts.indexOf(localBin)).toBeGreaterThanOrEqual(0);
+    expect(parts.indexOf(pnpmBin)).toBeGreaterThanOrEqual(0);
+    expect(parts.indexOf(nvm22)).toBeGreaterThanOrEqual(0);
+    expect(parts.indexOf(nvm20)).toBeGreaterThan(parts.indexOf(nvm22));
+    expect(parts.indexOf('/usr/bin')).toBeGreaterThan(parts.indexOf(nvm20));
   });
 });
