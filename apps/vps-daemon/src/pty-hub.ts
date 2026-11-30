@@ -564,8 +564,6 @@ export class PtyHub {
     return (async () => {
       const fromLoginShell = await runProbe(shell, ['-lc', 'command -v "$1" 2>/dev/null', '--', cleaned]);
       if (fromLoginShell) return { ok: true as const, available: true, path: fromLoginShell };
-      const fromInteractiveShell = await runProbe(shell, ['-lic', 'command -v "$1" 2>/dev/null', '--', cleaned]);
-      if (fromInteractiveShell) return { ok: true as const, available: true, path: fromInteractiveShell };
       const fromWhich = await runProbe('which', [cleaned]);
       if (fromWhich) return { ok: true as const, available: true, path: fromWhich };
       return { ok: true as const, available: false };
