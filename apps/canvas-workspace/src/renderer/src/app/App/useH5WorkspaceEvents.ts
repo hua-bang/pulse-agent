@@ -56,7 +56,10 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
     };
     const onJoin = () => latest.current.openJoinShared?.();
     const onOpenGlobalChat = () => openGlobal();
-    const onExitGlobalChat = () => latest.current.exitGlobalChat?.();
+    const onExitGlobalChat = () => {
+      latest.current.collapseDock?.();
+      latest.current.exitGlobalChat?.();
+    };
     const onFocusNode = (event: Event) => {
       const detail = (event as CustomEvent<{ workspaceId?: string; nodeId?: string }>).detail;
       if (detail?.workspaceId && detail?.nodeId) {
