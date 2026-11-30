@@ -387,23 +387,39 @@ export function useSharedChatRoom({
     if (hasPeerTurn && activeTurn) {
       const last = next[next.length - 1];
       const prev = next.length >= 2 ? next[next.length - 2] : undefined;
+      const liveTool = activeTurn.toolName
+        ? { id: (last?.toolCalls?.length ?? 0) + 1, name: activeTurn.toolName, status: 'running' as const, startedAt: activeTurn.updatedAt }
+        : null;
       const peerAssistant: AgentChatMessage = {
         role: 'assistant',
         content: activeTurn.text || '',
-        ...(activeTurn.toolName
-          ? { toolCalls: [{ id: 1, name: activeTurn.toolName, status: 'running' as const, startedAt: activeTurn.updatedAt }] }
-          : {}),
+        ...(liveTool ? { toolCalls: [liveTool] } : {}),
         timestamp: activeTurn.updatedAt,
       };
-      if (
-        last?.role === 'assistant'
-        && activeTurn.prompt
-        && prev?.role === 'user'
-        && prev.content === activeTurn.prompt
-      ) {
-        next[next.length - 1] = peerAssistant;
+      const lastPrefix = (last?.content ?? '').trim().slice(0, 40);
+      const livePrefix = (activeTurn.text ?? '').trim().slice(0, 40);
+      const isSameAssistantTurn = last?.role === 'assistant' && (
+        last.failureKind === 'interrupted'
+        || Boolean(activeTurn.prompt && prev?.role === 'user' && prev.content.trim() === activeTurn.prompt.trim())
+        || Boolean(lastPrefix && livePrefix && (activeTurn.text!.trim().startsWith(lastPrefix) || last.content.trim().startsWith(livePrefix)))
+      );
+      if (isSameAssistantTurn && last) {
+        const existingTools = last.toolCalls ?? [];
+        const hasSameRunningTool = Boolean(
+          liveTool && existingTools.some((tc) => tc.status === 'running' && tc.name === liveTool.name),
+        );
+        const mergedTools = liveTool && !hasSameRunningTool
+          ? [...existingTools, liveTool]
+          : existingTools;
+        const { failureKind: _droppedFailureKind, ...restLast } = last;
+        next[next.length - 1] = {
+          ...restLast,
+          content: (activeTurn.text?.length ?? 0) >= last.content.length ? (activeTurn.text || '') : last.content,
+          ...(mergedTools.length > 0 ? { toolCalls: mergedTools } : {}),
+          timestamp: activeTurn.updatedAt,
+        };
       } else {
-        if (activeTurn.prompt && !(last?.role === 'user' && last.content === activeTurn.prompt)) {
+        if (activeTurn.prompt && !(last?.role === 'user' && last.content.trim() === activeTurn.prompt.trim())) {
           next.push({
             role: 'user',
             senderName: activeTurn.senderName,
