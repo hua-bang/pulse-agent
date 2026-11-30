@@ -126,4 +126,31 @@ describe('buildAugmentedPath', () => {
     expect(parts.indexOf(nvm20)).toBeGreaterThan(parts.indexOf(nvm22));
     expect(parts.indexOf('/usr/bin')).toBeGreaterThan(parts.indexOf(nvm20));
   });
+
+  it('serves GET /v1/runtime/check-command through the HTTP server', async () => {
+    const { startVpsDaemon } = await import('./server.js');
+    const root = mkdtempSync(join(tmpdir(), 'pty-check-route-'));
+    const dataDir = join(root, 'data');
+    mkdirSync(dataDir, { recursive: true });
+    const daemon = await startVpsDaemon({
+      host: '127.0.0.1',
+      port: 0,
+      token: 'check-cmd-tok',
+      dataDir,
+      workDir: root,
+      writeRuntimeDescriptor: false,
+    });
+    try {
+      const res = await fetch(`${daemon.url}/v1/runtime/check-command?command=node`, {
+        headers: { Authorization: 'Bearer check-cmd-tok' },
+      });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { ok: boolean; available: boolean; path?: string };
+      expect(body.ok).toBe(true);
+      expect(body.available).toBe(true);
+      expect(body.path).toBeTruthy();
+    } finally {
+      await daemon.close();
+    }
+  });
 });
