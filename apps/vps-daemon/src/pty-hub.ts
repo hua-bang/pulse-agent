@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { accessSync, constants, existsSync, readdirSync } from 'node:fs';
+import { readlink } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { homedir, platform } from 'node:os';
-import { readlink } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { readJsonBody, sendJson, writeSseFrame } from './auth.js';
 import type { WorkspaceDirRegistry } from './agent-workdir.js';
@@ -13,6 +14,74 @@ function expandHome(dir: string): string {
   if (dir === '~') return homedir();
   if (dir.startsWith('~/')) return `${homedir()}/${dir.slice(2)}`;
   return dir;
+}
+
+/**
+ * Collect common user CLI bin directories (nvm, fnm, volta, pnpm, npm-global,
+ * bun, ~/.local/bin, etc.) so non-interactive daemons started via SSH/nohup/systemd
+ * still detect CLIs installed in interactive shell profiles (~/.bashrc).
+ */
+export function buildAugmentedPath(existingPath?: string, homeDir = homedir()): string {
+  const candidates: string[] = [
+    join(homeDir, '.pulse-vps-daemon', 'bin'),
+    join(homeDir, '.local', 'bin'),
+    join(homeDir, '.claude', 'local'),
+    join(homeDir, '.local', 'share', 'pnpm'),
+    join(homeDir, '.pnpm-global', 'bin'),
+    join(homeDir, '.npm-global', 'bin'),
+    join(homeDir, '.yarn', 'bin'),
+    join(homeDir, '.volta', 'bin'),
+    join(homeDir, '.bun', 'bin'),
+    join(homeDir, '.cargo', 'bin'),
+    join(homeDir, '.asdf', 'shims'),
+    join(homeDir, '.mise', 'shims'),
+    join(homeDir, '.fnm', 'current', 'bin'),
+  ];
+  const nvmVersionsDir = join(homeDir, '.nvm', 'versions', 'node');
+  try {
+    if (existsSync(nvmVersionsDir)) {
+      const versions = readdirSync(nvmVersionsDir)
+        .filter((name) => name.startsWith('v'))
+        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+      for (const ver of versions) {
+        candidates.push(join(nvmVersionsDir, ver, 'bin'));
+      }
+    }
+  } catch {
+    // Ignore unreadable nvm directory.
+  }
+  candidates.push('/opt/homebrew/bin', '/usr/local/bin');
+
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const dir of candidates) {
+    if (!seen.has(dir) && existsSync(dir)) {
+      seen.add(dir);
+      result.push(dir);
+    }
+  }
+  for (const part of (existingPath ?? '').split(':')) {
+    const trimmed = part.trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      result.push(trimmed);
+    }
+  }
+  return result.join(':');
+}
+
+function findExecutableInPath(command: string, pathValue: string): string | undefined {
+  for (const dir of pathValue.split(':')) {
+    if (!dir) continue;
+    const full = join(dir, command);
+    try {
+      accessSync(full, constants.X_OK);
+      return full;
+    } catch {
+      // Continue searching PATH.
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -213,6 +282,9 @@ export class PtyHub {
     baseEnv.TERM = 'xterm-256color';
     baseEnv.COLORTERM = 'truecolor';
     if (!baseEnv.LANG) baseEnv.LANG = 'en_US.UTF-8';
+    if (platform() !== 'win32') {
+      baseEnv.PATH = buildAugmentedPath(baseEnv.PATH);
+    }
 
     try {
       const proc = await this.spawner({
@@ -456,11 +528,11 @@ export class PtyHub {
       return Promise.resolve({ ok: true, available: false });
     }
     const env: NodeJS.ProcessEnv = { ...process.env };
-    const vpsBinDir = `${homedir()}/.pulse-vps-daemon/bin`;
-    if (existsSync(vpsBinDir)) {
-      env.PATH = env.PATH ? `${vpsBinDir}:${env.PATH}` : vpsBinDir;
-    }
     if (platform() === 'win32') {
+      const vpsBinDir = `${homedir()}/.pulse-vps-daemon/bin`;
+      if (existsSync(vpsBinDir)) {
+        env.PATH = env.PATH ? `${vpsBinDir};${env.PATH}` : vpsBinDir;
+      }
       return new Promise((resolve) => {
         execFile('where', [cleaned], { timeout: 3_000, env }, (err, stdout) => {
           const found = stdout?.trim().split(/\r?\n/)[0]?.trim();
@@ -469,6 +541,14 @@ export class PtyHub {
         });
       });
     }
+    const augmentedPath = buildAugmentedPath(env.PATH);
+    env.PATH = augmentedPath;
+
+    const directHit = findExecutableInPath(cleaned, augmentedPath);
+    if (directHit) {
+      return Promise.resolve({ ok: true, available: true, path: directHit });
+    }
+
     const shell = pickShell();
     const runProbe = (file: string, args: string[]): Promise<string | undefined> =>
       new Promise((resolve) => {
@@ -484,6 +564,8 @@ export class PtyHub {
     return (async () => {
       const fromLoginShell = await runProbe(shell, ['-lc', 'command -v "$1" 2>/dev/null', '--', cleaned]);
       if (fromLoginShell) return { ok: true as const, available: true, path: fromLoginShell };
+      const fromInteractiveShell = await runProbe(shell, ['-lic', 'command -v "$1" 2>/dev/null', '--', cleaned]);
+      if (fromInteractiveShell) return { ok: true as const, available: true, path: fromInteractiveShell };
       const fromWhich = await runProbe('which', [cleaned]);
       if (fromWhich) return { ok: true as const, available: true, path: fromWhich };
       return { ok: true as const, available: false };
