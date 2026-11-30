@@ -459,7 +459,16 @@ export function createVpsAgentController(options: {
           const name = typeof toolResult?.toolName === 'string' ? toolResult.toolName : 'unknown';
           const rawOut = toolResult?.output ?? toolResult?.result;
           const isError = Boolean(toolResult?.isError);
-          const serialized = serializeToolOutput(rawOut);
+          const safeOut =
+            !isError && name === 'delegate_to_workspace' && rawOut && typeof rawOut === 'object' && !Array.isArray(rawOut)
+              ? (() => {
+                  const rec = rawOut as Record<string, unknown>;
+                  return typeof rec.summary === 'string' && rec.summary.length > 3000
+                    ? { ...rec, summary: `${rec.summary.slice(0, 3000)}…` }
+                    : rec;
+                })()
+              : rawOut;
+          const serialized = serializeToolOutput(safeOut);
           const status = isError ? 'failed' : 'succeeded';
           const outcome = isError ? { error: serialized } : { result: serialized.slice(0, 4000) };
           recordedTools.push({

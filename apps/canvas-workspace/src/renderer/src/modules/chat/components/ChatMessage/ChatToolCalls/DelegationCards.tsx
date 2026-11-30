@@ -25,6 +25,35 @@ const readString = (record: Record<string, unknown> | null, key: string): string
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 };
 
+const parseDelegationResult = (raw: string): Record<string, unknown> | null => {
+  try {
+    return asRecord(JSON.parse(raw));
+  } catch {
+    // Long worker summaries may be truncated before the closing brace; recover
+    // leading metadata fields so the session-jump button still works.
+    const matchStr = (key: string): string | undefined => {
+      const m = new RegExp(`"${key}"\\s*:\\s*"([^"]*)"`).exec(raw);
+      return m?.[1]?.trim() || undefined;
+    };
+    const matchBool = (key: string): boolean | undefined => {
+      const m = new RegExp(`"${key}"\\s*:\\s*(true|false)`).exec(raw);
+      return m ? m[1] === 'true' : undefined;
+    };
+    const sessionId = matchStr('sessionId');
+    const workspaceId = matchStr('workspaceId');
+    const nodeId = matchStr('nodeId');
+    if (!sessionId && !workspaceId && !nodeId) return null;
+    return {
+      ...(sessionId ? { sessionId } : {}),
+      ...(workspaceId ? { workspaceId } : {}),
+      ...(nodeId ? { nodeId } : {}),
+      ...(matchBool('reused') !== undefined ? { reused: matchBool('reused') } : {}),
+      ...(matchBool('dispatched') !== undefined ? { dispatched: matchBool('dispatched') } : {}),
+      ...(matchStr('error') ? { error: matchStr('error') } : {}),
+    };
+  }
+};
+
 export function parseDelegationCard(
   tool: ToolCallStatus,
   status: ToolCallStatus['status'],
@@ -32,14 +61,7 @@ export function parseDelegationCard(
   if (tool.name !== 'delegate_to_workspace') return null;
 
   const args = asRecord(tool.args);
-  let parsedResult: Record<string, unknown> | null = null;
-  if (tool.result) {
-    try {
-      parsedResult = asRecord(JSON.parse(tool.result));
-    } catch {
-      parsedResult = null;
-    }
-  }
+  const parsedResult = tool.result ? parseDelegationResult(tool.result) : null;
 
   const workspaceId = readString(parsedResult, 'workspaceId') ?? readString(args, 'workspaceId') ?? '';
   const nodeId = readString(parsedResult, 'nodeId') ?? readString(args, 'nodeId') ?? 'local';
