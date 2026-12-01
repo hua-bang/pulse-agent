@@ -358,8 +358,8 @@
 
 @container chat-page (max-width: 520px) {
   .chat-page-rail {
-    width: min(220px, 42cqw);
-    padding-inline: 6px;
+    width: 100%;
+    padding-inline: 10px;
   }
 }
 

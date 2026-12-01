@@ -248,8 +248,8 @@
   .chat-page-rail-wrapper {
     position: absolute;
     inset: var(--app-topbar-height) auto 0 0;
-    z-index: 4;
-    width: min(260px, calc(100% - 72px));
+    z-index: var(--layer-dock-menu);
+    width: min(300px, calc(100% - 56px));
     background: var(--surface);
     box-shadow: var(--shadow-float);
     transform: translateX(0);
@@ -259,7 +259,7 @@
   }
 
   .chat-page-rail-wrapper--collapsed {
-    width: min(260px, calc(100% - 72px));
+    width: min(300px, calc(100% - 56px));
     border-right-width: 1px;
     transform: translateX(-100%);
     transition:
@@ -272,16 +272,16 @@
   }
 }
 
-/* Browser zoom reduces the CSS-pixel viewport. Keep the optional rail useful
-   without squeezing the conversation into a gutter at 200–400% zoom. */
+/* Browser zoom or mobile phone widths: the rail is already an overlay drawer
+   above, so keep it wide enough to read session titles comfortably. */
 @container chat-page (max-width: 520px) {
 
   .chat-page-rail-wrapper {
-    width: min(220px, 42cqw);
+    width: min(300px, 82cqw);
   }
 
   .chat-page-rail-wrapper--collapsed {
-    width: min(220px, 42cqw);
+    width: min(300px, 82cqw);
   }
 
   .chat-page-body .chat-messages,
