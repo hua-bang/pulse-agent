@@ -126,6 +126,7 @@ export const DockTabStrip = ({
             data-unread={state.chatUnread}
             title={chatVisual.splitPart === 'right' ? `${t('rightDock.rightPane')} · ${t('rightDock.chat')}` : t('rightDock.chat')}
             tabIndex={rovingTabId === CHAT_TAB_ID ? 0 : -1}
+            onMouseDown={(event) => event.preventDefault()}
             onClick={() => store.activate(CHAT_TAB_ID)}
           >
             <DockTabIcon kind="chat" />
