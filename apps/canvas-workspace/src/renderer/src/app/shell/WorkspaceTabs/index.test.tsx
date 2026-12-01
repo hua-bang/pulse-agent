@@ -248,4 +248,47 @@ describe('WorkspaceTabs', () => {
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Expand sidebar"]')!.click());
     expect(onTogglePanel).toHaveBeenCalledTimes(1);
   });
+
+  it('opens workspace settings from the tab bar and groups picker workspaces by folder', async () => {
+    const onOpenSettings = vi.fn();
+    const groupedWorkspaces = [
+      { id: 'a', name: 'Alpha', folderId: 'f1' },
+      { id: 'b', name: 'Beta', folderId: 'f2' },
+      { id: 'c', name: 'Gamma' },
+    ];
+    const folders = [
+      { id: 'f1', name: 'Product', collapsed: false },
+      { id: 'f2', name: 'Research', collapsed: false },
+    ];
+    await act(async () => root.render(
+      <I18nProvider>
+        <WorkspaceTabs
+          workspaces={groupedWorkspaces}
+          folders={folders}
+          activeId="a"
+          onSelect={onSelect}
+          onCreate={onCreate}
+          onRename={onRename}
+          onOpenLauncher={onOpenLauncher}
+          panelCollapsed={false}
+          onTogglePanel={onTogglePanel}
+          onOpenSettings={onOpenSettings}
+        />
+      </I18nProvider>,
+    ));
+
+    const tabSettings = host.querySelector<HTMLButtonElement>('.workspace-tabs__settings')!;
+    expect(tabSettings).not.toBeNull();
+    await act(async () => tabSettings.click());
+    expect(onOpenSettings).toHaveBeenCalledWith('a');
+
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Open a workspace"]')!.click());
+    const folderHeaders = [...document.querySelectorAll('.workspace-picker__folder')].map((el) => el.textContent);
+    expect(folderHeaders).toEqual(['Product', 'Research']);
+
+    const pickerSettings = document.querySelectorAll<HTMLButtonElement>('.workspace-picker__settings');
+    expect(pickerSettings.length).toBe(3);
+    await act(async () => pickerSettings[1].click());
+    expect(onOpenSettings).toHaveBeenCalledWith('b');
+  });
 });

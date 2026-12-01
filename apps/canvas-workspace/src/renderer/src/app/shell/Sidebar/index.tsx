@@ -199,6 +199,7 @@ export const Sidebar = ({
           activeId,
           onSelect,
           onCreate: () => onSelect(onCreate('')),
+          onOpenSettings,
         }}
       />
       <div className="sidebar-panel" hidden={collapsed}>

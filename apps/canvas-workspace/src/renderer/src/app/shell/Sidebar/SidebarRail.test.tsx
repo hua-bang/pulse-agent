@@ -170,4 +170,32 @@ describe('SidebarRail', () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
     expect(document.querySelector('.sidebar-flyout')).toBeNull();
   });
+
+  it('opens workspace settings from the narrow rail flyout without selecting the workspace', async () => {
+    const onSelect = vi.fn();
+    const onOpenSettings = vi.fn();
+    const workspaceFlyout = {
+      workspaces: [{ id: 'a', name: 'Alpha' }, { id: 'b', name: 'Beta' }],
+      folders: [],
+      activeId: 'b',
+      onSelect,
+      onCreate: vi.fn(),
+      onOpenSettings,
+    };
+    render({ ...baseProps(), workspaceFlyout });
+    act(() => {
+      button('Workspaces').parentElement!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    });
+    const flyout = await vi.waitFor(() => {
+      const panel = document.querySelector('.sidebar-flyout');
+      expect(panel).not.toBeNull();
+      return panel!;
+    });
+    const settingsBtn = flyout.querySelector<HTMLButtonElement>('.sidebar-flyout-settings')!;
+    expect(settingsBtn).not.toBeNull();
+    act(() => settingsBtn.click());
+    expect(onOpenSettings).toHaveBeenCalledWith('a');
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(document.querySelector('.sidebar-flyout')).toBeNull();
+  });
 });

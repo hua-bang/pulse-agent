@@ -350,6 +350,7 @@ const AppContent = () => {
               <Suspense fallback={<div className="canvas-route__tabs-placeholder" />}>
                 <WorkspaceTabs
                   workspaces={workspaces}
+                  folders={folders}
                   activeId={activeId}
                   onSelect={workspaceActions.select}
                   onCreate={() => workspaceActions.select(workspaceActions.create(''))}

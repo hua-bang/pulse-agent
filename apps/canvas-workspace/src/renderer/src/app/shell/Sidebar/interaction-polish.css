@@ -212,6 +212,36 @@
   color: var(--text-secondary);
 }
 
+.sidebar-flyout-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.sidebar-flyout-row > .sidebar-flyout-item.ui-btn {
+  flex: 1;
+  min-width: 0;
+}
+
+.sidebar-flyout-settings.ui-btn {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  color: var(--text-muted);
+  opacity: 0;
+}
+
+.sidebar-flyout-row:hover .sidebar-flyout-settings.ui-btn,
+.sidebar-flyout-row:focus-within .sidebar-flyout-settings.ui-btn,
+.sidebar-flyout-row--active .sidebar-flyout-settings.ui-btn {
+  opacity: 1;
+}
+
+.sidebar-flyout-settings.ui-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
 .sidebar-flyout-name {
   min-width: 0;
   overflow: hidden;

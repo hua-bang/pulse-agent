@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { SidebarSimple } from '@phosphor-icons/react';
-import type { WorkspaceEntry } from '../../../shared/workspaces';
-import { CloseIcon, PlusIcon } from '../../../components/icons';
+import type { FolderEntry, WorkspaceEntry } from '../../../shared/workspaces';
+import { CloseIcon, PlusIcon, SettingsIcon } from '../../../components/icons';
 import { WorkspaceGlyph } from '../Sidebar/IconPicker/WorkspaceGlyph';
 import { Button, TextField } from '../../../components/ui';
 import { useI18n } from '../../../i18n';
@@ -21,6 +21,7 @@ const CanvasShareModal = lazy(() =>
 
 interface Props {
   workspaces: WorkspaceEntry[];
+  folders?: FolderEntry[];
   activeId: string;
   onSelect: (id: string) => void;
   onCreate: () => void;
@@ -39,6 +40,7 @@ interface Props {
 /** Open workspaces as tabs above the canvas, like browser tabs. */
 export const WorkspaceTabs = ({
   workspaces,
+  folders,
   activeId,
   onSelect,
   onCreate,
@@ -299,6 +301,21 @@ export const WorkspaceTabs = ({
                   <span className="workspace-tabs__name">{workspace.name}</span>
                 </Button>
               )}
+              {onOpenSettings && (
+                <Button
+                  variant="icon"
+                  size="xs"
+                  className="workspace-tabs__settings"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onOpenSettings(workspace.id);
+                  }}
+                  title={t('sidebar.workspaceSettings')}
+                  aria-label={`${workspace.name} — ${t('sidebar.workspaceSettings')}`}
+                >
+                  <SettingsIcon size={12} />
+                </Button>
+              )}
               <Button
                 variant="icon"
                 size="xs"
@@ -383,9 +400,11 @@ export const WorkspaceTabs = ({
         <WorkspacePicker
           anchorRef={newButtonRef}
           workspaces={workspaces}
+          folders={folders}
           activeId={activeId}
           onSelect={onSelect}
           onCreate={onCreate}
+          onOpenSettings={onOpenSettings}
           onJoinShared={onRequestJoinShared}
           onOpenLauncher={onOpenLauncher}
           onClose={() => setPickerOpen(false)}

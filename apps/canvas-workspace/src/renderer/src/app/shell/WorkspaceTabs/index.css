@@ -149,15 +149,26 @@
   font-size: 12.5px;
 }
 
+.workspace-tabs .workspace-tabs__settings,
 .workspace-tabs .workspace-tabs__close {
   flex: none;
   width: 20px;
   height: 20px;
-  margin: 0 5px 0 2px;
   color: var(--text-muted);
   opacity: 0;
 }
 
+.workspace-tabs .workspace-tabs__settings {
+  margin: 0 1px 0 2px;
+}
+
+.workspace-tabs .workspace-tabs__close {
+  margin: 0 5px 0 1px;
+}
+
+.workspace-tabs__tab:hover .workspace-tabs__settings,
+.workspace-tabs__tab--active .workspace-tabs__settings,
+.workspace-tabs__settings:focus-visible,
 .workspace-tabs__tab:hover .workspace-tabs__close,
 .workspace-tabs__tab--active .workspace-tabs__close,
 .workspace-tabs__close:focus-visible {
@@ -168,12 +179,14 @@
   background: transparent;
 }
 
+.workspace-tabs .workspace-tabs__settings:hover,
 .workspace-tabs .workspace-tabs__close:hover {
   background: var(--surface-alt);
   color: var(--text);
 }
 
 .workspace-tabs__select:focus-visible,
+.workspace-tabs__settings:focus-visible,
 .workspace-tabs__close:focus-visible {
   outline: none;
   box-shadow: var(--shadow-focus);
@@ -209,6 +222,49 @@
 .workspace-picker__list {
   max-height: 280px;
   overflow-y: auto;
+}
+
+.workspace-picker__group + .workspace-picker__group {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.workspace-picker__folder {
+  padding: 4px 8px 3px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.workspace-picker__row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.workspace-picker__row > .workspace-picker__item.ui-btn {
+  flex: 1;
+  min-width: 0;
+}
+
+.workspace-picker__settings.ui-btn {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  color: var(--text-muted);
+  opacity: 0;
+}
+
+.workspace-picker__row:hover .workspace-picker__settings.ui-btn,
+.workspace-picker__row:focus-within .workspace-picker__settings.ui-btn,
+.workspace-picker__row--active .workspace-picker__settings.ui-btn {
+  opacity: 1;
+}
+
+.workspace-picker__settings.ui-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text);
 }
 
 .workspace-picker__item.ui-btn {

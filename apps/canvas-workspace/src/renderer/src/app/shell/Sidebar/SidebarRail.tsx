@@ -28,6 +28,7 @@ interface WorkspaceFlyoutData {
   onSelect: (id: string) => void;
   /** Creates an untitled workspace and opens it. */
   onCreate: () => void;
+  onOpenSettings?: (id: string) => void;
 }
 
 interface SidebarRailProps {
