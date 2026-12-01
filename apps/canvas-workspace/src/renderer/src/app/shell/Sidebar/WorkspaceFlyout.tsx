@@ -1,9 +1,10 @@
 import { useEffect, useState, type RefObject } from 'react';
 import type { FolderEntry, WorkspaceEntry } from '../../../shared/workspaces';
-import { PlusIcon } from '../../../components/icons';
+import { PlusIcon, SettingsIcon } from '../../../components/icons';
 import { WorkspaceGlyph } from './IconPicker/WorkspaceGlyph';
 import { Button, Popover } from '../../../components/ui';
 import { useI18n } from '../../../i18n';
+import './WorkspaceFlyout.css';
 
 /** Short pause before opening, so the pointer can cross the rail without a flash. */
 const HOVER_OPEN_DELAY_MS = 120;
@@ -19,6 +20,7 @@ interface WorkspaceFlyoutProps {
   activeId: string;
   onSelect: (id: string) => void;
   onCreate: () => void;
+  onOpenSettings?: (id: string) => void;
 }
 
 /**
@@ -35,6 +37,7 @@ const WorkspaceFlyout = ({
   activeId,
   onSelect,
   onCreate,
+  onOpenSettings,
 }: WorkspaceFlyoutProps) => {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -63,22 +66,45 @@ const WorkspaceFlyout = ({
     { id: '__root__', name: '', items: workspaces.filter((ws) => !ws.folderId) },
   ].filter((group) => group.items.length > 0);
 
-  const renderItem = (ws: WorkspaceEntry) => (
-    <Button
-      key={ws.id}
-      size="sm"
-      role="menuitem"
-      className={`sidebar-item-menu-item sidebar-flyout-item${ws.id === activeId ? ' sidebar-flyout-item--active' : ''}`}
-      aria-current={ws.id === activeId ? 'true' : undefined}
-      onClick={() => {
-        onSelect(ws.id);
-        close();
-      }}
-    >
-      <WorkspaceGlyph icon={ws.icon} size={13} />
-      <span className="sidebar-flyout-name">{ws.name}</span>
-    </Button>
-  );
+  const renderItem = (ws: WorkspaceEntry) => {
+    const active = ws.id === activeId;
+    return (
+      <div
+        key={ws.id}
+        className={`sidebar-flyout-row${active ? ' sidebar-flyout-row--active' : ''}`}
+      >
+        <Button
+          size="sm"
+          role="menuitem"
+          className={`sidebar-item-menu-item sidebar-flyout-item${active ? ' sidebar-flyout-item--active' : ''}`}
+          aria-current={active ? 'true' : undefined}
+          onClick={() => {
+            onSelect(ws.id);
+            close();
+          }}
+        >
+          <WorkspaceGlyph icon={ws.icon} size={13} />
+          <span className="sidebar-flyout-name">{ws.name}</span>
+        </Button>
+        {onOpenSettings && (
+          <Button
+            variant="icon"
+            size="xs"
+            className="sidebar-flyout-settings"
+            aria-label={`${ws.name} — ${t('sidebar.workspaceSettings')}`}
+            title={t('sidebar.workspaceSettings')}
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpenSettings(ws.id);
+              close();
+            }}
+          >
+            <SettingsIcon size={12} />
+          </Button>
+        )}
+      </div>
+    );
+  };
 
   return (
     <Popover
