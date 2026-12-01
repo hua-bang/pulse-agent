@@ -1,9 +1,14 @@
 import { useCallback, useMemo } from 'react';
 import type { AgentContextTabRef, CanvasNode } from '../../../../types';
-import { buildNodeMentionInsertion, buildTabMentionInsertion } from '../../../../utils/nodeMention';
-import { NodeMentionPicker } from '../../../node-mentions';
+import {
+  buildNodeMentionInsertion,
+  buildSessionMentionInsertion,
+  buildTabMentionInsertion,
+} from '../../../../utils/nodeMention';
+import { NodeMentionPicker, useWorkspaceMentionSessions } from '../../../node-mentions';
 
 interface TerminalMentionPickerProps {
+  workspaceId: string;
   sessionId: string;
   terminalId: string;
   nodes: CanvasNode[];
@@ -12,8 +17,9 @@ interface TerminalMentionPickerProps {
   onClose: () => void;
 }
 
-/** The ⌘2 picker for a dock terminal: writes a node or dock-tab mention into its PTY. */
+/** The ⌘2 picker for a dock terminal: writes a node, dock-tab, or session mention into its PTY. */
 export const TerminalMentionPicker = ({
+  workspaceId,
   sessionId,
   terminalId,
   nodes,
@@ -30,13 +36,16 @@ export const TerminalMentionPicker = ({
     () => (dockTabs ?? []).filter((tab) => tab.id !== terminalId),
     [dockTabs, terminalId],
   );
+  const sessions = useWorkspaceMentionSessions(workspaceId, true);
 
   return (
     <NodeMentionPicker
       nodes={nodes}
       tabs={tabs}
+      sessions={sessions}
       onSelect={(node) => write(buildNodeMentionInsertion(node))}
       onSelectTab={(tab) => write(buildTabMentionInsertion(tab))}
+      onSelectSession={(session) => write(buildSessionMentionInsertion(session))}
       onClose={onClose}
     />
   );

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './index.css';
 import type { AgentContextTabRef, CanvasNode, FileNodeData } from '../../../../types';
+import type { MentionSessionRef } from '../../../../utils/nodeMention';
 import { isImeComposing } from '../../../../utils/ime';
 import { useI18n, type I18nKey } from '../../../../i18n';
 import { CANVAS_NODE_TYPE_LABEL_KEY } from '../../../../utils/nodeTypeI18n';
@@ -16,9 +17,13 @@ interface Props {
   /** Dock tabs to offer above the nodes; shown only with `onSelectTab`. */
   tabs?: AgentContextTabRef[];
   onSelectTab?: (tab: AgentContextTabRef) => void;
+  /** Chat sessions to offer above the nodes; shown only with `onSelectSession`. */
+  sessions?: MentionSessionRef[];
+  onSelectSession?: (session: MentionSessionRef) => void;
 }
 
 const EMPTY_TABS: AgentContextTabRef[] = [];
+const EMPTY_SESSIONS: MentionSessionRef[] = [];
 
 const TAB_KIND_LABEL_KEY: Record<AgentContextTabRef['kind'], I18nKey> = {
   link: 'chat.tabKind.link',
@@ -28,7 +33,15 @@ const TAB_KIND_LABEL_KEY: Record<AgentContextTabRef['kind'], I18nKey> = {
   terminal: 'chat.tabKind.terminal',
 };
 
-export const NodeMentionPicker = ({ nodes, onSelect, onClose, tabs = EMPTY_TABS, onSelectTab }: Props) => {
+export const NodeMentionPicker = ({
+  nodes,
+  onSelect,
+  onClose,
+  tabs = EMPTY_TABS,
+  onSelectTab,
+  sessions = EMPTY_SESSIONS,
+  onSelectSession,
+}: Props) => {
   const { t } = useI18n();
   const [query, setQuery] = useState('');
   const { index: selectedIndex, setIndex: setSelectedIndex, move, reset } = useIndexNav();
@@ -42,22 +55,28 @@ export const NodeMentionPicker = ({ nodes, onSelect, onClose, tabs = EMPTY_TABS,
     inputRef.current?.focus();
   }, []);
 
-  const entryTypeLabel = useCallback((entry: MentionEntry) => (
-    entry.kind === 'tab'
-      ? t(TAB_KIND_LABEL_KEY[entry.tab.kind])
-      : t(CANVAS_NODE_TYPE_LABEL_KEY[entry.node.type])
-  ), [t]);
+  const entryTypeLabel = useCallback((entry: MentionEntry) => {
+    if (entry.kind === 'tab') return t(TAB_KIND_LABEL_KEY[entry.tab.kind]);
+    if (entry.kind === 'session') {
+      return entry.session.scope === 'global'
+        ? t('nodeMention.globalSessionBadge')
+        : t('nodeMention.sessionBadge');
+    }
+    return t(CANVAS_NODE_TYPE_LABEL_KEY[entry.node.type]);
+  }, [t]);
   const groups = useMemo(() => groupMentionEntries({
     nodes,
     tabs: onSelectTab ? tabs : EMPTY_TABS,
+    sessions: onSelectSession ? sessions : EMPTY_SESSIONS,
     query,
     typeLabel: entryTypeLabel,
-  }), [entryTypeLabel, nodes, onSelectTab, query, tabs]);
+  }), [entryTypeLabel, nodes, onSelectSession, onSelectTab, query, sessions, tabs]);
   const filtered = useMemo(() => groups.flatMap(group => group.entries), [groups]);
   const selectEntry = useCallback((entry: MentionEntry) => {
     if (entry.kind === 'tab') onSelectTab?.(entry.tab);
+    else if (entry.kind === 'session') onSelectSession?.(entry.session);
     else onSelect(entry.node);
-  }, [onSelect, onSelectTab]);
+  }, [onSelect, onSelectSession, onSelectTab]);
   const activeOptionId = selectedIndex >= 0 && selectedIndex < filtered.length
     ? `node-mention-option-${selectedIndex}`
     : undefined;
@@ -99,9 +118,11 @@ export const NodeMentionPicker = ({ nodes, onSelect, onClose, tabs = EMPTY_TABS,
     [filtered, selectedIndex, selectEntry, onClose, move],
   );
 
-  const placeholder = onSelectTab && tabs.length > 0
-    ? t('nodeMention.searchPlaceholderWithTabs')
-    : t('nodeMention.searchPlaceholder');
+  const placeholder = onSelectSession && sessions.length > 0
+    ? t('nodeMention.searchPlaceholderWithSessions')
+    : onSelectTab && tabs.length > 0
+      ? t('nodeMention.searchPlaceholderWithTabs')
+      : t('nodeMention.searchPlaceholder');
   let optionIndex = 0;
 
   return (
@@ -135,18 +156,28 @@ export const NodeMentionPicker = ({ nodes, onSelect, onClose, tabs = EMPTY_TABS,
             groups.map(group => (
               <div key={group.key} role="group" aria-labelledby={`node-mention-group-${group.key}`}>
                 <div id={`node-mention-group-${group.key}`} className="node-mention-group-header">
-                  {group.key === 'tab' ? t('chat.mention.tab') : t(CANVAS_NODE_TYPE_LABEL_KEY[group.key])}
+                  {group.key === 'tab'
+                    ? t('chat.mention.tab')
+                    : group.key === 'session'
+                      ? t('nodeMention.group.session')
+                      : t(CANVAS_NODE_TYPE_LABEL_KEY[group.key])}
                 </div>
                 {group.entries.map((entry) => {
                   const idx = optionIndex++;
                   const typeLabel = entryTypeLabel(entry);
                   const title = entry.kind === 'tab'
                     ? entry.tab.title || t('nodeMention.untitled')
-                    : entry.node.title || t('nodeMention.untitled');
+                    : entry.kind === 'session'
+                      ? entry.session.title || t('nodeMention.untitled')
+                      : entry.node.title || t('nodeMention.untitled');
                   const filePath = entry.kind === 'node' && entry.node.type === 'file'
                     ? (entry.node.data as FileNodeData).filePath
                     : undefined;
-                  const fileName = filePath ? filePath.split('/').pop() : undefined;
+                  const meta = filePath
+                    ? filePath.split('/').pop()
+                    : entry.kind === 'session' && entry.session.messageCount
+                      ? `${entry.session.messageCount}`
+                      : undefined;
                   return (
                     <button
                       key={entry.key}
@@ -167,8 +198,13 @@ export const NodeMentionPicker = ({ nodes, onSelect, onClose, tabs = EMPTY_TABS,
                           {typeLabel}
                         </span>
                       )}
+                      {entry.kind === 'session' && (
+                        <span className="node-mention-badge node-mention-badge--session">
+                          {typeLabel}
+                        </span>
+                      )}
                       <span className="node-mention-title">{title}</span>
-                      {fileName && <span className="node-mention-path">{fileName}</span>}
+                      {meta && <span className="node-mention-path">{meta}</span>}
                     </button>
                   );
                 })}

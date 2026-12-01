@@ -93,6 +93,14 @@ pulse-canvas node update <nodeId> --x 100 --y 200 --title "New title" --format j
 pulse-canvas node delete <nodeId> --format json
 ```
 
+### Read chat sessions (`@[Title](session:<id>)`)
+```bash
+pulse-canvas session list --format json
+pulse-canvas session read <sessionId> --format json
+pulse-canvas session read session:global:<sessionId> --format json
+```
+Use this when the user references a Pulse Agent chat session (`@[Title](session:<id>)` or `@[Title](session:global:<id>)`) in the terminal. Pass `--limit <n>` to read only the last N messages, or `--global` to list Global Agent sessions.
+
 ### Check the setup
 ```bash
 pulse-canvas status --format json     # store, resolved workspace, app reachability

@@ -1,7 +1,8 @@
 import './index.css';
 import '@xterm/xterm/css/xterm.css';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
-import { NodeMentionPicker } from '../../../node-mentions';
+import { NodeMentionPicker, useWorkspaceMentionSessions } from '../../../node-mentions';
+import { buildNodeMentionInsertion, buildSessionMentionInsertion } from '../../../../utils/nodeMention';
 import { AgentPicker } from './AgentPicker';
 import { AgentRestart } from './AgentRestart';
 import { AgentTeamManaged } from './AgentTeamManaged';
@@ -197,12 +198,15 @@ export const AgentNodeBody = ({
     };
   }, [controller.data.agentTeamId, isTeamLead, workspaceId, workspaceActive]);
 
+  const mentionSessions = useWorkspaceMentionSessions(workspaceId, !readOnly && controller.pickerOpen);
   const terminalView = (
     <>
       {!readOnly && controller.pickerOpen && (
         <NodeMentionPicker
           nodes={controller.visibleNodes}
-          onSelect={controller.handleMentionSelect}
+          sessions={mentionSessions}
+          onSelect={(selected) => controller.handleMentionInsert(buildNodeMentionInsertion(selected))}
+          onSelectSession={(selected) => controller.handleMentionInsert(buildSessionMentionInsertion(selected))}
           onClose={controller.handleMentionClose}
         />
       )}
