@@ -323,5 +323,23 @@ export function setupRemoteVpsIpc(deps: RemoteVpsIpcDeps): void {
     },
   );
 
+  ipcMain.handle('remote-vps:localHostStatus', async () => {
+    const { getLocalHostStatus } = await import('./local-host');
+    return getLocalHostStatus();
+  });
+
+  ipcMain.handle(
+    'remote-vps:startLocalHost',
+    async (_event, payload?: { port?: number }) => {
+      const { startLocalHostDaemon } = await import('./local-host');
+      return startLocalHostDaemon(payload);
+    },
+  );
+
+  ipcMain.handle('remote-vps:stopLocalHost', async () => {
+    const { stopLocalHostDaemon } = await import('./local-host');
+    return stopLocalHostDaemon();
+  });
+
   void import('./share-ipc').then(({ setupRemoteVpsShareIpc }) => setupRemoteVpsShareIpc());
 }

@@ -6,6 +6,7 @@ import type {
 import { Button, FieldRow, SegmentedControl, TextField } from '../../../../components/ui';
 import { useI18n } from '../../../../i18n';
 import { remoteShareCopy, remoteVpsCopy } from '../../components/RemoteFolderPickerModal/copy';
+import { LocalLanHostBanner } from './LocalLanHostBanner';
 import './RemoteVpsCard.css';
 
 interface Props {
@@ -296,6 +297,19 @@ export const RemoteVpsCard = ({ workspaceId, currentConfig, onConfigChange }: Pr
             {busy === 'connect' ? shareCopy.upgrading : shareCopy.upgradeNow}
           </Button>
         </div>
+      )}
+
+      {!isSharedGuest && (
+        <LocalLanHostBanner
+          workspaceId={workspaceId}
+          currentConfig={currentConfig}
+          allowRelay={allowRelay}
+          expanded={expanded}
+          disabled={busy !== null}
+          copy={copy}
+          onConfigChange={onConfigChange}
+          onStatusMsg={setStatusMsg}
+        />
       )}
 
       {expanded && !isSharedGuest && (

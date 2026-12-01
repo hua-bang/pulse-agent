@@ -1,0 +1,327 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { homedir, networkInterfaces, type NetworkInterfaceInfo } from 'node:os';
+import { delimiter, dirname, join, resolve } from 'node:path';
+import type { LocalHostStatusResult } from '../../../shared/api/remote-vps';
+import { resolveBundledVpsDaemonPath } from '../ssh-bootstrap';
+
+const DEFAULT_LOCAL_HOST_PORT = 4770;
+const LOCAL_HOST_CONFIG_PATH = join(homedir(), '.pulse-coder', 'local-host.json');
+const LOCAL_HOST_DATA_DIR = join(homedir(), '.pulse-coder', 'local-host-data');
+
+interface StoredLocalHostConfig {
+  token: string;
+  port: number;
+}
+
+interface ManagedLocalHost {
+  child: ChildProcess;
+  port: number;
+  token: string;
+  webServed: boolean;
+}
+
+let managed: ManagedLocalHost | null = null;
+let quitHookRegistered = false;
+
+function isPrivateLanIpv4(address: string): boolean {
+  if (address.startsWith('10.') || address.startsWith('192.168.')) return true;
+  const match = /^172\.(\d+)\./.exec(address);
+  if (!match) return false;
+  const second = Number.parseInt(match[1], 10);
+  return second >= 16 && second <= 31;
+}
+
+function interfaceRank(name: string, address: string): number {
+  let score = isPrivateLanIpv4(address) ? 0 : 10;
+  if (/^(en0|eth0|wlan0|wi-fi)$/i.test(name)) score -= 4;
+  else if (/^(en\d+|eth\d+|wlan\d+)/i.test(name)) score -= 2;
+  else if (/^(utun|tun|tap|docker|br-|veth|vmnet|bridge)/i.test(name)) score += 20;
+  return score;
+}
+
+/**
+ * Pick the best non-internal IPv4 address for LAN peers (preferring RFC1918
+ * addresses on primary Wi-Fi/Ethernet interfaces), falling back to 127.0.0.1.
+ */
+export function detectLanIpv4(
+  ifaces: NodeJS.Dict<NetworkInterfaceInfo[]> = networkInterfaces(),
+): string {
+  const candidates: Array<{ name: string; address: string; rank: number }> = [];
+  for (const [name, entries] of Object.entries(ifaces)) {
+    if (!entries) continue;
+    for (const info of entries) {
+      const family = String(info.family);
+      if (family !== 'IPv4' && family !== '4') continue;
+      if (info.internal || !info.address) continue;
+      candidates.push({ name, address: info.address, rank: interfaceRank(name, info.address) });
+    }
+  }
+  candidates.sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
+  return candidates[0]?.address ?? '127.0.0.1';
+}
+
+export function loadOrCreateLocalHostConfig(
+  configPath = LOCAL_HOST_CONFIG_PATH,
+  requestedPort?: number,
+): StoredLocalHostConfig {
+  let existing: Partial<StoredLocalHostConfig> | null = null;
+  try {
+    const parsed = JSON.parse(readFileSync(configPath, 'utf8')) as Partial<StoredLocalHostConfig>;
+    if (parsed && typeof parsed === 'object') existing = parsed;
+  } catch {
+    existing = null;
+  }
+  const token =
+    typeof existing?.token === 'string' && existing.token.trim().length >= 16
+      ? existing.token.trim()
+      : randomBytes(24).toString('hex');
+  const port =
+    requestedPort && Number.isFinite(requestedPort) && requestedPort > 0 && requestedPort < 65536
+      ? Math.round(requestedPort)
+      : typeof existing?.port === 'number' && existing.port > 0 && existing.port < 65536
+        ? existing.port
+        : DEFAULT_LOCAL_HOST_PORT;
+
+  if (!existing || existing.token !== token || existing.port !== port) {
+    mkdirSync(dirname(configPath), { recursive: true });
+    const tmp = `${configPath}.${process.pid}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify({ token, port }, null, 2)}\n`, {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+    renameSync(tmp, configPath);
+  }
+  return { token, port };
+}
+
+function resolveLocalWebDir(): string | undefined {
+  const candidates: string[] = [];
+  if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
+    candidates.push(join(process.resourcesPath, 'web'));
+  }
+  candidates.push(
+    resolve(__dirname, '..', '..', '..', '..', 'dist', 'web'),
+    resolve(process.cwd(), 'apps', 'canvas-workspace', 'dist', 'web'),
+    resolve(process.cwd(), 'dist', 'web'),
+  );
+  return candidates.find((dir) => existsSync(join(dir, 'index.html')));
+}
+
+function buildDaemonNodePath(): string {
+  const dirs = new Set<string>();
+  const addIfExists = (dir: string) => {
+    if (dir && existsSync(dir)) dirs.add(dir);
+  };
+  if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
+    addIfExists(join(process.resourcesPath, 'app.asar.unpacked', 'node_modules'));
+    addIfExists(join(process.resourcesPath, 'app', 'node_modules'));
+  }
+  addIfExists(resolve(__dirname, '..', '..', '..', '..', 'node_modules'));
+  addIfExists(resolve(process.cwd(), 'apps', 'canvas-workspace', 'node_modules'));
+  addIfExists(resolve(process.cwd(), 'node_modules'));
+  if (process.env.NODE_PATH) {
+    for (const part of process.env.NODE_PATH.split(delimiter)) {
+      if (part) dirs.add(part);
+    }
+  }
+  return [...dirs].join(delimiter);
+}
+
+async function probeLocalHealth(port: number, token: string): Promise<boolean> {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/v1/meta`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(1_500),
+    });
+    if (!res.ok) return false;
+    const body = (await res.json().catch(() => null)) as { ok?: boolean } | null;
+    return Boolean(body?.ok);
+  } catch {
+    return false;
+  }
+}
+
+async function registerQuitCleanup(): Promise<void> {
+  if (quitHookRegistered) return;
+  quitHookRegistered = true;
+  try {
+    const { app } = await import('electron');
+    app?.once?.('before-quit', () => {
+      stopLocalHostDaemonSync();
+    });
+  } catch {
+    // Non-Electron test environment.
+  }
+}
+
+function stopLocalHostDaemonSync(): void {
+  const current = managed;
+  managed = null;
+  if (!current) return;
+  try {
+    current.child.kill('SIGTERM');
+  } catch {
+    // Process may already have exited.
+  }
+}
+
+export async function getLocalHostStatus(): Promise<LocalHostStatusResult> {
+  const cfg = loadOrCreateLocalHostConfig();
+  const lanIp = detectLanIpv4();
+  const port = managed?.port ?? cfg.port;
+  const token = managed?.token ?? cfg.token;
+  const endpoint = `http://${lanIp}:${port}`;
+  const localUrl = `http://127.0.0.1:${port}`;
+  const alive = Boolean(managed && managed.child.exitCode === null) || (await probeLocalHealth(port, token));
+  return {
+    ok: true,
+    running: alive,
+    port,
+    lanIp,
+    endpoint,
+    localUrl,
+    ...(alive ? { token, webServed: managed?.webServed ?? Boolean(resolveLocalWebDir()) } : {}),
+  };
+}
+
+export async function startLocalHostDaemon(options?: {
+  port?: number;
+}): Promise<LocalHostStatusResult> {
+  const cfg = loadOrCreateLocalHostConfig(LOCAL_HOST_CONFIG_PATH, options?.port);
+  const lanIp = detectLanIpv4();
+  const endpoint = `http://${lanIp}:${cfg.port}`;
+  const localUrl = `http://127.0.0.1:${cfg.port}`;
+
+  if (managed && managed.child.exitCode === null && managed.port === cfg.port) {
+    if (await probeLocalHealth(cfg.port, managed.token)) {
+      return {
+        ok: true,
+        running: true,
+        port: managed.port,
+        lanIp,
+        endpoint,
+        localUrl,
+        token: managed.token,
+        webServed: managed.webServed,
+      };
+    }
+    stopLocalHostDaemonSync();
+  }
+
+  // If a compatible daemon is already listening on this port with our token, adopt it.
+  if (await probeLocalHealth(cfg.port, cfg.token)) {
+    return {
+      ok: true,
+      running: true,
+      port: cfg.port,
+      lanIp,
+      endpoint,
+      localUrl,
+      token: cfg.token,
+      webServed: Boolean(resolveLocalWebDir()),
+    };
+  }
+
+  let bundlePath: string;
+  try {
+    bundlePath = resolveBundledVpsDaemonPath();
+  } catch (error) {
+    return {
+      ok: false,
+      running: false,
+      port: cfg.port,
+      lanIp,
+      endpoint,
+      localUrl,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+
+  const webDir = resolveLocalWebDir();
+  mkdirSync(LOCAL_HOST_DATA_DIR, { recursive: true });
+  await registerQuitCleanup();
+
+  const stderrLines: string[] = [];
+  const nodePath = buildDaemonNodePath();
+  const child = spawn(process.execPath, [bundlePath], {
+    env: {
+      ...process.env,
+      ELECTRON_RUN_AS_NODE: '1',
+      ...(nodePath ? { NODE_PATH: nodePath } : {}),
+      PULSE_VPS_HOST: '0.0.0.0',
+      PULSE_VPS_PORT: String(cfg.port),
+      PULSE_VPS_TOKEN: cfg.token,
+      PULSE_VPS_DATA_DIR: LOCAL_HOST_DATA_DIR,
+      PULSE_VPS_WORKDIR: homedir(),
+      ...(webDir ? { PULSE_VPS_WEB_DIR: webDir } : {}),
+    },
+    stdio: ['ignore', 'ignore', 'pipe'],
+    windowsHide: true,
+  });
+
+  child.stderr?.on('data', (chunk: Buffer) => {
+    const text = chunk.toString('utf8').trim();
+    if (text) stderrLines.push(text);
+    if (stderrLines.length > 20) stderrLines.shift();
+  });
+
+  let exitedError: string | null = null;
+  child.once('exit', (code, signal) => {
+    if (managed?.child === child) managed = null;
+    if (code !== 0) {
+      exitedError = stderrLines.join('\n') || `Local host exited (code=${code ?? 'null'}, signal=${signal ?? 'none'})`;
+    }
+  });
+  child.once('error', (err) => {
+    if (managed?.child === child) managed = null;
+    exitedError = err.message;
+  });
+
+  managed = { child, port: cfg.port, token: cfg.token, webServed: Boolean(webDir) };
+
+  const deadline = Date.now() + 8_000;
+  while (Date.now() < deadline) {
+    if (exitedError) {
+      return {
+        ok: false,
+        running: false,
+        port: cfg.port,
+        lanIp,
+        endpoint,
+        localUrl,
+        error: exitedError,
+      };
+    }
+    if (await probeLocalHealth(cfg.port, cfg.token)) {
+      return {
+        ok: true,
+        running: true,
+        port: cfg.port,
+        lanIp,
+        endpoint,
+        localUrl,
+        token: cfg.token,
+        webServed: Boolean(webDir),
+      };
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+
+  stopLocalHostDaemonSync();
+  return {
+    ok: false,
+    running: false,
+    port: cfg.port,
+    lanIp,
+    endpoint,
+    localUrl,
+    error: stderrLines.join('\n') || `Local host timed out waiting for port ${cfg.port}.`,
+  };
+}
+
+export async function stopLocalHostDaemon(): Promise<{ ok: boolean; error?: string }> {
+  stopLocalHostDaemonSync();
+  return { ok: true };
+}

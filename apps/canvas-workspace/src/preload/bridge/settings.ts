@@ -197,6 +197,9 @@ export const createTelemetryApi = (ipcRenderer: IpcRenderer): TelemetryApi => ({
 
 export const createRemoteVpsApi = (ipcRenderer: IpcRenderer): RemoteVpsApi => ({
   listSshHosts: () => ipcRenderer.invoke("remote-vps:listSshHosts"),
+  getLocalHostStatus: () => ipcRenderer.invoke("remote-vps:localHostStatus"),
+  startLocalHost: (options) => ipcRenderer.invoke("remote-vps:startLocalHost", options),
+  stopLocalHost: () => ipcRenderer.invoke("remote-vps:stopLocalHost"),
   getConfig: (workspaceId) => ipcRenderer.invoke("remote-vps:getConfig", { workspaceId }),
   getStatus: (workspaceId) => ipcRenderer.invoke("remote-vps:getStatus", { workspaceId }),
   saveConfig: (workspaceId, config) =>
