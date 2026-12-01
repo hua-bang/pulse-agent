@@ -117,7 +117,7 @@ export const focusActiveDockTarget = (store: DockStore): void => {
   requestAnimationFrame(() => {
     const current = store.getSnapshot();
     if (!current.expanded || current.activeTabId !== targetId) return;
-    document.getElementById(dockTabElementId(targetId))?.focus();
+    document.getElementById(dockTabElementId(targetId))?.focus({ preventScroll: true });
   });
 };
 

@@ -132,4 +132,21 @@ describe('dock page focus routing', () => {
     window.removeEventListener(FOCUS_DOCK_ADDRESS_EVENT, onAddress);
     window.removeEventListener(FOCUS_DOCK_PAGE_EVENT, onPage);
   });
+
+  it('focuses non-link dock tabs with preventScroll so sticky chat tab never yanks the tab strip', async () => {
+    const store = new DockStore();
+    store.openChat();
+    const tabId = store.getSnapshot().activeTabId;
+    const button = document.createElement('button');
+    button.id = `right-dock-tab-${tabId}`;
+    const focusSpy = vi.spyOn(button, 'focus');
+    document.body.appendChild(button);
+    try {
+      focusActiveDockTarget(store);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
+    } finally {
+      button.remove();
+    }
+  });
 });
