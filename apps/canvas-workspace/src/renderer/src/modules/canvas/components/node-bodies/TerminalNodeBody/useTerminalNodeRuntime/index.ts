@@ -9,7 +9,11 @@ import {
   hasLikelyReturnedToShellPrompt,
   isCodingAgentCommand,
 } from '../../../../../../utils/codingAgentCommand';
-import { buildNodeMentionInsertion } from '../../../../../../utils/nodeMention';
+import {
+  buildNodeMentionInsertion,
+  buildSessionMentionInsertion,
+  type MentionSessionRef,
+} from '../../../../../../utils/nodeMention';
 import { flushWorkspace, registerBeforeQuit } from '../../../../document/beforeQuit';
 import {
   SCROLLBACK_SAVE_INTERVAL,
@@ -421,6 +425,14 @@ export function useTerminalNodeRuntime({
     termRef.current?.focus();
   }, [readOnly, sessionId]);
 
+  const handleSessionMentionSelect = useCallback((selected: MentionSessionRef) => {
+    if (readOnly) return;
+    setPickerOpen(false);
+    const api = window.canvasWorkspace?.pty;
+    if (api) void api.write(sessionId, buildSessionMentionInsertion(selected));
+    termRef.current?.focus();
+  }, [readOnly, sessionId]);
+
   const handleMentionClose = useCallback(() => {
     setPickerOpen(false);
     termRef.current?.focus();
@@ -433,6 +445,7 @@ export function useTerminalNodeRuntime({
     mentionHintVisible,
     dismissMentionHint,
     handleMentionSelect,
+    handleSessionMentionSelect,
     handleMentionClose,
   };
 }

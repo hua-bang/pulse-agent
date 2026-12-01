@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FitAddon } from '@xterm/addon-fit';
 import type { Terminal } from '@xterm/xterm';
 import type { AgentNodeData, CanvasNode } from '../../../../types';
-import { buildNodeMentionInsertion } from '../../../../utils/nodeMention';
 import { handleTerminalShortcut } from '../../../../shortcuts/terminalShortcuts';
 import {
   buildCodingAgentLaunchData,
@@ -383,13 +382,13 @@ export const useAgentNodeController = ({
     setViewMode('running');
   }, [selectedAgent, cwdInput, promptInput, dangerousMode, rootFolder, isMirrorTerminal, readOnly, ensureAgentCommandAvailable]);
 
-  const handleMentionSelect = useCallback((selected: CanvasNode) => {
+  const handleMentionInsert = useCallback((text: string) => {
     if (readOnly) return;
     setPickerOpen(false);
     const api = window.canvasWorkspace?.pty;
     if (api) {
       const activeSessionId = dataRef.current.sessionId || nodeIdRef.current;
-      void api.write(activeSessionId, buildNodeMentionInsertion(selected));
+      void api.write(activeSessionId, text);
     }
     termRef.current?.focus();
   }, [readOnly]);
@@ -477,7 +476,7 @@ export const useAgentNodeController = ({
     handleEditInit,
     handleLaunch,
     handleMentionClose,
-    handleMentionSelect,
+    handleMentionInsert,
     handlePickFolder,
     handleRestartSession,
     launchErrorCommand,

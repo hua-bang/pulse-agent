@@ -460,6 +460,7 @@ export const WorkspaceTerminalDock = ({
       >
         {pickerOpen && (
           <TerminalMentionPicker
+            workspaceId={workspaceId}
             sessionId={sessionId}
             terminalId={terminalId}
             nodes={nodes}

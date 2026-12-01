@@ -33,6 +33,23 @@ function padMention(mention: string, context?: { before?: string; after?: string
   return `${leading}${mention}${trailing}`;
 }
 
+export interface MentionSessionRef {
+  id: string;
+  title: string;
+  scope?: 'workspace' | 'global';
+  messageCount?: number;
+}
+
+/**
+ * Plain-text mention for a chat session, for terminals that cannot carry chat
+ * mention chips. Resolves via `pulse-canvas session read <id>`.
+ */
+export function buildSessionMention(session: MentionSessionRef): string {
+  const title = session.title.trim() || session.id;
+  const target = session.scope === 'global' ? `session:global:${session.id}` : `session:${session.id}`;
+  return `@[${title}](${target})`;
+}
+
 export function buildNodeMentionInsertion(
   node: CanvasNode,
   context?: { before?: string; after?: string },
@@ -42,4 +59,11 @@ export function buildNodeMentionInsertion(
 
 export function buildTabMentionInsertion(tab: AgentContextTabRef): string {
   return padMention(buildTabMention(tab));
+}
+
+export function buildSessionMentionInsertion(
+  session: MentionSessionRef,
+  context?: { before?: string; after?: string },
+): string {
+  return padMention(buildSessionMention(session), context);
 }

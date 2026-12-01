@@ -4,7 +4,7 @@ import { Button } from '../../../../../components/ui';
 import { useI18n } from '../../../../../i18n';
 import { formatShortcutId } from '../../../../../shortcuts/registry';
 import type { CanvasNode } from '../../../../../types';
-import { NodeMentionPicker } from '../../../../node-mentions';
+import { NodeMentionPicker, useWorkspaceMentionSessions } from '../../../../node-mentions';
 import { useTerminalNodeRuntime } from './useTerminalNodeRuntime';
 import './index.css';
 
@@ -56,13 +56,16 @@ const TerminalSession = ({
     onRestart: readOnly ? undefined : onRestart,
   });
   const exited = !readOnly && runtime.exitCode !== null;
+  const mentionSessions = useWorkspaceMentionSessions(workspaceId, !readOnly && runtime.pickerOpen);
 
   return (
     <div className="terminal-body-wrap">
       {!readOnly && runtime.pickerOpen && (
         <NodeMentionPicker
           nodes={getAllNodes?.() ?? []}
+          sessions={mentionSessions}
           onSelect={runtime.handleMentionSelect}
+          onSelectSession={runtime.handleSessionMentionSelect}
           onClose={runtime.handleMentionClose}
         />
       )}

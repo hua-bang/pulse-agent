@@ -132,6 +132,11 @@
   color: var(--text-secondary);
 }
 
+.node-mention-badge--session {
+  background: var(--accent-light);
+  color: var(--accent);
+}
+
 .node-mention-title {
   font-size: 13px;
   color: var(--text);

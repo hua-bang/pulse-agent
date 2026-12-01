@@ -14,6 +14,7 @@ import { registerStatusCommand } from './commands/status';
 import { registerDescribeCommand } from './commands/describe';
 import { registerRuntimeCommands } from './commands/runtime';
 import { registerPluginCommands } from './commands/plugin';
+import { registerSessionCommands } from './commands/session';
 import { ENV_WORKSPACE_ID } from './core/workspace-resolution';
 import { setActiveFormat } from './output';
 
@@ -52,6 +53,7 @@ export function createCli(): Command {
   registerPluginCommands(program);
   registerNodeCommands(program);
   registerEdgeCommands(program);
+  registerSessionCommands(program);
   registerAgentCommands(program);
   registerTeamCommands(program);
   registerRestoreCommand(program);
