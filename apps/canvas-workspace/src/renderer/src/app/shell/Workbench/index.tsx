@@ -88,6 +88,9 @@ export const Workbench: React.FC<WorkbenchProps> = ({
   // On mobile H5 (<= 768px), only mount the heavy Canvas tree while on the Canvas tab so iOS Safari
   // does not OOM/Jetsam-crash from mounting dozens of editors behind the Cards/Chat overlay.
   const isWebHost = typeof __PULSE_WEB_HOST__ !== 'undefined' && __PULSE_WEB_HOST__;
+  const [isMobileViewport, setIsMobileViewport] = useState(
+    () => isWebHost && typeof window !== 'undefined' && window.innerWidth <= 768,
+  );
   const [mobileCanvasAllowed, setMobileCanvasAllowed] = useState(() => {
     if (!isWebHost || typeof window === 'undefined' || window.innerWidth > 768) return true;
     return document.documentElement.dataset.pulseH5Tab === 'canvas';
@@ -97,9 +100,11 @@ export const Workbench: React.FC<WorkbenchProps> = ({
     const sync = () => {
       const mobile = window.innerWidth <= 768;
       const tab = document.documentElement.dataset.pulseH5Tab;
+      const usesGlobalChat = document.documentElement.dataset.pulseH5Global === 'true';
+      setIsMobileViewport(mobile);
       setMobileCanvasAllowed(!mobile || tab === 'canvas');
       if (mobile) {
-        if (tab === 'chat') dock.openChat();
+        if (tab === 'chat' && !usesGlobalChat) dock.openChat();
         else dock.collapse();
       }
     };
@@ -110,7 +115,7 @@ export const Workbench: React.FC<WorkbenchProps> = ({
       window.removeEventListener('pulse-h5-tab-change', sync);
       window.removeEventListener('resize', sync);
     };
-  }, [dock, isWebHost]);
+  }, [activeWorkspaceId, dock, isWebHost]);
   // Publish the live-mounted set so the dock never previews an already-live canvas.
   useEffect(() => { dock.setMountedWorkspaces(mountedWorkspaceIds); }, [dock, mountedWorkspaceIds]);
   useEvictAndPreview({ mountedWorkspaceIds, evictWorkspace, terminalTabsByWorkspace: dockState.terminalTabsByWorkspace, openCanvasPreview: dock.openCanvasPreview });
@@ -235,6 +240,7 @@ export const Workbench: React.FC<WorkbenchProps> = ({
                       canvasName={ws.name}
                       rootFolder={ws.rootFolder}
                       isActive={canvasHostActive && isActive}
+                      persistViewport={!isWebHost || !isMobileViewport}
                       onNodesChange={handleNodesChange}
                       onSelectionChange={handleSelectionChange}
                       focusNodeId={ws.id === focusRequest?.workspaceId ? focusRequest.nodeId : undefined}
