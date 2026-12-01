@@ -123,8 +123,23 @@ export interface RemoteVpsChatRoomEvent {
   endedBySelf?: boolean;
 }
 
+export interface LocalHostStatusResult {
+  ok: boolean;
+  running: boolean;
+  port: number;
+  lanIp: string;
+  endpoint: string;
+  localUrl: string;
+  token?: string;
+  webServed?: boolean;
+  error?: string;
+}
+
 export interface RemoteVpsApi {
   listSshHosts: () => Promise<{ ok: boolean; hosts: string[] }>;
+  getLocalHostStatus?: () => Promise<LocalHostStatusResult>;
+  startLocalHost?: (options?: { port?: number }) => Promise<LocalHostStatusResult>;
+  stopLocalHost?: () => Promise<{ ok: boolean; error?: string }>;
   getConfig: (
     workspaceId: string,
   ) => Promise<{ ok: boolean; config: RemoteVpsWorkspaceConfigDto | null }>;
