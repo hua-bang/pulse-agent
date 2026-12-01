@@ -8,7 +8,7 @@ import {
 
 const MIN_SCALE = 0.1;
 const MAX_SCALE = 4;
-const MOBILE_WEB_MIN_SCALE = 0.15;
+const MOBILE_WEB_MIN_SCALE = 0.05;
 const MOBILE_WEB_MAX_SCALE = 1.5;
 const ZOOM_SENSITIVITY = 0.005;
 /** Idle delay after the last wheel/pan event before gesture-only rendering

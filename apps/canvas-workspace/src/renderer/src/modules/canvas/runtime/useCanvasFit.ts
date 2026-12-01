@@ -77,7 +77,11 @@ export const useCanvasFit = (
     (nodeList: CanvasNode[]) => {
       if (nodeList.length === 0) return;
       whenSized((rect) => {
-        const padding = 80;
+        const isNarrow = rect.width <= 768;
+        const padX = isNarrow ? 20 : 80;
+        const padTop = isNarrow ? 64 : 80;
+        const padBottom = isNarrow ? 96 : 80;
+        const minScale = isNarrow ? 0.05 : 0.1;
         const minX = Math.min(...nodeList.map((n) => n.x));
         const minY = Math.min(...nodeList.map((n) => n.y));
         const maxX = Math.max(...nodeList.map((n) => n.x + n.width));
@@ -85,13 +89,12 @@ export const useCanvasFit = (
         const boundsW = maxX - minX;
         const boundsH = maxY - minY;
         if (boundsW === 0 || boundsH === 0) return;
-        const fitScale = Math.min(
-          (rect.width - padding * 2) / boundsW,
-          (rect.height - padding * 2) / boundsH
-        );
-        const targetScale = Math.min(Math.max(0.1, fitScale), 1.5);
+        const availW = Math.max(1, rect.width - padX * 2);
+        const availH = Math.max(1, rect.height - padTop - padBottom);
+        const fitScale = Math.min(availW / boundsW, availH / boundsH);
+        const targetScale = Math.min(Math.max(minScale, fitScale), 1.5);
         const tx = rect.width / 2 - (minX + boundsW / 2) * targetScale;
-        const ty = rect.height / 2 - (minY + boundsH / 2) * targetScale;
+        const ty = padTop + availH / 2 - (minY + boundsH / 2) * targetScale;
         setTransform({ x: tx, y: ty, scale: targetScale });
         triggerAnimation();
       });

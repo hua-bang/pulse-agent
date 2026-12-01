@@ -159,7 +159,13 @@ html[data-pulse-web='true'] .canvas-container {
     display: block;
   }
 
-  /* Give the mobile canvas 100% full width by hiding desktop sidebar & layers */
+  /* Give the mobile canvas 100% full width by hiding desktop sidebar & layers
+   * and ignoring RightDock's desktop --right-dock-inset reservation. */
+  html[data-pulse-web='true'] .app-body {
+    margin-right: 0 !important;
+    transition: none !important;
+  }
+
   html[data-pulse-web='true'] .sidebar,
   html[data-pulse-web='true'] .sidebar-panel,
   html[data-pulse-web='true'] .sidebar-rail-tree,
