@@ -19,7 +19,7 @@ describe('ChatPage narrow-window layout', () => {
 
     expect(breakpoint).toBeGreaterThanOrEqual(0);
     expect(narrowRules).toMatch(
-      /\.chat-page-rail-wrapper\s*\{[^}]*position:\s*absolute;[^}]*z-index:\s*\d+;/s,
+      /\.chat-page-rail-wrapper\s*\{[^}]*position:\s*absolute;[^}]*z-index:\s*(?:\d+|var\(--layer-[^)]+\));/s,
     );
     expect(narrowRules).toMatch(
       /\.chat-page-main\s*\{[^}]*width:\s*100%;/s,

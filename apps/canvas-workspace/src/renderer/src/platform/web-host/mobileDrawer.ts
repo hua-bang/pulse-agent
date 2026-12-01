@@ -231,30 +231,88 @@ export function renderMobileShellHtml(opts: { canCreateWorkspace: boolean; canEd
   `;
 }
 
+const NON_TEXT_INPUT_TYPES = new Set([
+  'button',
+  'checkbox',
+  'color',
+  'file',
+  'hidden',
+  'image',
+  'radio',
+  'range',
+  'reset',
+  'submit',
+]);
+
+function isTextEditableElement(el: Element | null): boolean {
+  if (!el) return false;
+  if (el instanceof HTMLTextAreaElement) return !el.disabled && !el.readOnly;
+  if (el instanceof HTMLInputElement) {
+    return !el.disabled && !el.readOnly && !NON_TEXT_INPUT_TYPES.has((el.type || 'text').toLowerCase());
+  }
+  return Boolean(el.closest('[contenteditable="true"], [contenteditable=""]'));
+}
+
 /** Sync CSS visualViewport variables and keyboard-open dataset on mobile. */
 export function bindMobileViewport(): () => void {
   const vv = window.visualViewport;
+  let blurTimer: number | null = null;
+
+  const isViewportShrunk = () => {
+    if (!vv) return false;
+    return window.innerHeight - vv.height > 120 || document.documentElement.clientHeight - vv.height > 120;
+  };
+
   const sync = () => {
-    if (!vv || window.innerWidth > 768) {
+    if (window.innerWidth > 768) {
       delete document.documentElement.dataset.pulseH5Keyboard;
       document.documentElement.style.removeProperty('--h5-vv-height');
       document.documentElement.style.removeProperty('--h5-vv-offset-top');
       return;
     }
-    document.documentElement.style.setProperty('--h5-vv-height', `${Math.round(vv.height)}px`);
-    document.documentElement.style.setProperty('--h5-vv-offset-top', `${Math.round(vv.offsetTop)}px`);
-    if (window.innerHeight - vv.height > 120) {
+    if (vv) {
+      document.documentElement.style.setProperty('--h5-vv-height', `${Math.round(vv.height)}px`);
+      document.documentElement.style.setProperty('--h5-vv-offset-top', `${Math.round(vv.offsetTop)}px`);
+    }
+    const keyboardOpen = isViewportShrunk() || isTextEditableElement(document.activeElement);
+    if (keyboardOpen) {
       document.documentElement.dataset.pulseH5Keyboard = 'true';
     } else {
       delete document.documentElement.dataset.pulseH5Keyboard;
     }
   };
+
+  const onFocusIn = (event: FocusEvent) => {
+    if (window.innerWidth > 768) return;
+    if (blurTimer !== null) {
+      window.clearTimeout(blurTimer);
+      blurTimer = null;
+    }
+    const target = event.target instanceof Element ? event.target : document.activeElement;
+    if (isTextEditableElement(target)) {
+      document.documentElement.dataset.pulseH5Keyboard = 'true';
+    }
+  };
+
+  const onFocusOut = () => {
+    if (blurTimer !== null) window.clearTimeout(blurTimer);
+    blurTimer = window.setTimeout(() => {
+      blurTimer = null;
+      sync();
+    }, 120);
+  };
+
   vv?.addEventListener('resize', sync);
   vv?.addEventListener('scroll', sync);
+  document.addEventListener('focusin', onFocusIn, true);
+  document.addEventListener('focusout', onFocusOut, true);
   sync();
   return () => {
+    if (blurTimer !== null) window.clearTimeout(blurTimer);
     vv?.removeEventListener('resize', sync);
     vv?.removeEventListener('scroll', sync);
+    document.removeEventListener('focusin', onFocusIn, true);
+    document.removeEventListener('focusout', onFocusOut, true);
     delete document.documentElement.dataset.pulseH5Keyboard;
   };
 }

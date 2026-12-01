@@ -245,4 +245,29 @@ describe('mountMobileWebShell', () => {
       window.removeEventListener(H5_EXIT_GLOBAL_CHAT_EVENT, onExit);
     }
   });
+
+  it('sets data-pulse-h5-keyboard when focusing a text input or contenteditable composer on mobile', async () => {
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+    const composer = document.createElement('div');
+    composer.setAttribute('contenteditable', 'true');
+    composer.tabIndex = 0;
+    document.body.appendChild(composer);
+    try {
+      unmount = mountMobileWebShell(createMockApi(), session);
+      await new Promise((r) => setTimeout(r, 10));
+      expect(document.documentElement.dataset.pulseH5Keyboard).toBeUndefined();
+
+      composer.focus();
+      composer.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+      expect(document.documentElement.dataset.pulseH5Keyboard).toBe('true');
+
+      composer.blur();
+      composer.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 150));
+      expect(document.documentElement.dataset.pulseH5Keyboard).toBeUndefined();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
+    }
+  });
 });
