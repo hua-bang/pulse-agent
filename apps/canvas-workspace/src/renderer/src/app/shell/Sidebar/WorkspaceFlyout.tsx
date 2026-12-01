@@ -4,6 +4,7 @@ import { PlusIcon, SettingsIcon } from '../../../components/icons';
 import { WorkspaceGlyph } from './IconPicker/WorkspaceGlyph';
 import { Button, Popover } from '../../../components/ui';
 import { useI18n } from '../../../i18n';
+import './WorkspaceFlyout.css';
 
 /** Short pause before opening, so the pointer can cross the rail without a flash. */
 const HOVER_OPEN_DELAY_MS = 120;
