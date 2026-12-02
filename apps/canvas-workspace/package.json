@@ -66,6 +66,7 @@
     "files": [
       "dist/**/*",
       "!dist/web/**/*",
+      "!dist/renderer/*.{png,ico,webmanifest}",
       "resources/**/*",
       "download-site/**/*",
       "!resources/pulse.png",
