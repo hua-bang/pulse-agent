@@ -46,6 +46,7 @@ export async function startAndBindLan(
     cwd: base?.cwd?.trim() || undefined,
     storage: 'vps',
     runtime: 'vps',
+    chatRuntime: 'local',
     autoBootstrap: false,
     allowCapabilityRelay: base?.allowCapabilityRelay !== false,
   };

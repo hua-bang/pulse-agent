@@ -8,7 +8,11 @@ import type {
   RemoteVpsWorkspaceConfigDto,
 } from '../../../shared/api/remote-vps';
 import { resolveCanvasModel } from '../../models/config';
-import { getRemoteWorkspaceConfig, listConfiguredRemoteWorkspaceIds } from '../config';
+import {
+  getRemoteWorkspaceConfig,
+  listConfiguredRemoteWorkspaceIds,
+  saveRemoteWorkspaceConfig,
+} from '../config';
 import { resolveBundledVpsDaemonPath } from '../ssh-bootstrap';
 
 const DEFAULT_LOCAL_HOST_PORT = 4770;
@@ -228,6 +232,19 @@ export async function startLocalHostDaemon(options?: {
   const lanIp = detectLanIpv4();
   const endpoint = `http://${lanIp}:${cfg.port}`;
   const localUrl = `http://127.0.0.1:${cfg.port}`;
+
+  // Upgrade existing LAN-hosted workspace configs (created before chatRuntime defaulted to local).
+  for (const id of listConfiguredRemoteWorkspaceIds()) {
+    const wsCfg = getRemoteWorkspaceConfig(id);
+    if (
+      wsCfg &&
+      !wsCfg.shareRole &&
+      !wsCfg.chatRuntime &&
+      (wsCfg.endpoint === endpoint || wsCfg.endpoint === localUrl)
+    ) {
+      saveRemoteWorkspaceConfig(id, { ...wsCfg, chatRuntime: 'local' });
+    }
+  }
 
   if (managed && managed.child.exitCode === null && managed.port === cfg.port) {
     if (await probeLocalHealth(cfg.port, managed.token)) {
