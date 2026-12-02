@@ -349,7 +349,7 @@ export const WorkspaceTabs = ({
       {onOpenSettings && activeId && remoteBadge.hosted && (
         <PresenceAvatars workspaceId={activeId} />
       )}
-      {onOpenSettings && activeId && remoteBadge.hosted && (
+      {onOpenSettings && activeId && (
         <Button
           ref={shareButtonRef}
           variant="secondary"
@@ -359,22 +359,29 @@ export const WorkspaceTabs = ({
           aria-expanded={shareOpen}
           onClick={() => setShareOpen((prev) => !prev)}
         >
-          <span
-            className={`workspace-tabs__share-dot${!remoteBadge.connected ? ' workspace-tabs__share-dot--offline' : ''}`}
-            aria-hidden="true"
-          />
+          {remoteBadge.hosted && (
+            <span
+              className={`workspace-tabs__share-dot${!remoteBadge.connected ? ' workspace-tabs__share-dot--offline' : ''}`}
+              aria-hidden="true"
+            />
+          )}
           <span>
-            {!remoteBadge.connected
-              ? t('workspaceTabs.sharedOffline')
-              : remoteBadge.shareRole
-                ? remoteBadge.shareRole === 'viewer'
-                  ? t('workspaceTabs.sharedReadOnly')
-                  : liveOnlineCount > 1
-                    ? t('workspaceTabs.sharedOnline', { count: liveOnlineCount })
-                    : t('workspaceTabs.shared')
-                : liveOnlineCount > 1
-                  ? t('workspaceTabs.shareOnline', { count: liveOnlineCount })
-                  : t('workspaceTabs.share')}
+            {t(
+              !remoteBadge.hosted
+                ? 'workspaceTabs.share'
+                : !remoteBadge.connected
+                  ? 'workspaceTabs.sharedOffline'
+                  : remoteBadge.shareRole === 'viewer'
+                    ? 'workspaceTabs.sharedReadOnly'
+                    : remoteBadge.shareRole
+                      ? liveOnlineCount > 1
+                        ? 'workspaceTabs.sharedOnline'
+                        : 'workspaceTabs.shared'
+                      : liveOnlineCount > 1
+                        ? 'workspaceTabs.shareOnline'
+                        : 'workspaceTabs.share',
+              { count: liveOnlineCount },
+            )}
           </span>
         </Button>
       )}
