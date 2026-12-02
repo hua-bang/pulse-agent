@@ -88,8 +88,7 @@ export function isRemoteRuntimeEnabled(config: RemoteVpsWorkspaceConfig): boolea
 }
 
 export function isVpsChatRuntimeEnabled(config: RemoteVpsWorkspaceConfig): boolean {
-  if (config.chatRuntime) return config.chatRuntime === 'vps';
-  return isRemoteStorageEnabled(config) && isRemoteRuntimeEnabled(config);
+  return config.chatRuntime === 'vps';
 }
 
 /** Identifies this desktop process to the daemon (presence, chat room, agent runs). */
