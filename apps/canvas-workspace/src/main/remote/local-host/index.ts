@@ -7,6 +7,7 @@ import type {
   LocalHostStatusResult,
   RemoteVpsWorkspaceConfigDto,
 } from '../../../shared/api/remote-vps';
+import { resolveStorageNativeBinding } from '../../canvas/persistence/backend';
 import { getRemoteWorkspaceConfig, listConfiguredRemoteWorkspaceIds } from '../config';
 import { resolveBundledVpsDaemonPath } from '../ssh-bootstrap';
 
@@ -120,6 +121,7 @@ function buildDaemonNodePath(): string {
   };
   if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
     addIfExists(join(process.resourcesPath, 'app.asar.unpacked', 'node_modules'));
+    addIfExists(join(process.resourcesPath, 'app.asar', 'node_modules'));
     addIfExists(join(process.resourcesPath, 'app', 'node_modules'));
   }
   addIfExists(resolve(__dirname, '..', '..', '..', '..', 'node_modules'));
@@ -273,6 +275,7 @@ export async function startLocalHostDaemon(options?: {
   }
 
   const webDir = resolveLocalWebDir();
+  const nativeBinding = await resolveStorageNativeBinding().catch(() => undefined);
   mkdirSync(LOCAL_HOST_DATA_DIR, { recursive: true });
   await registerQuitCleanup();
 
@@ -283,6 +286,7 @@ export async function startLocalHostDaemon(options?: {
       ...process.env,
       ELECTRON_RUN_AS_NODE: '1',
       ...(nodePath ? { NODE_PATH: nodePath } : {}),
+      ...(nativeBinding ? { PULSE_SQLITE_NATIVE_BINDING: nativeBinding } : {}),
       PULSE_VPS_HOST: '0.0.0.0',
       PULSE_VPS_PORT: String(cfg.port),
       PULSE_VPS_TOKEN: cfg.token,
