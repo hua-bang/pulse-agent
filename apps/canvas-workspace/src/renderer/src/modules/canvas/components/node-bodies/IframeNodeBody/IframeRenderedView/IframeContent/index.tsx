@@ -77,8 +77,8 @@ export const IframeContent = ({
   const { language, t } = useI18n();
   const leaveCopy = leavePageCopy(language);
   const [forceEmbed, setForceEmbed] = useState(false);
-  const isWebHost = typeof document !== 'undefined' && document.documentElement.dataset.pulseWeb === 'true';
-  const showWebExternalCard = isWebHost && view.renderMode === 'url' && isExternalWebUrl(view.url) && !forceEmbed;
+  const isMobileWeb = typeof document !== 'undefined' && Boolean(document.documentElement.dataset.pulseH5Tab);
+  const showWebExternalCard = isMobileWeb && view.renderMode === 'url' && isExternalWebUrl(view.url) && !forceEmbed;
 
   useEffect(() => {
     setForceEmbed(false);
