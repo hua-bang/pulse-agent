@@ -7,6 +7,7 @@ import type {
   LocalHostStatusResult,
   RemoteVpsWorkspaceConfigDto,
 } from '../../../shared/api/remote-vps';
+import { resolveCanvasModel } from '../../models/config';
 import { getRemoteWorkspaceConfig, listConfiguredRemoteWorkspaceIds } from '../config';
 import { resolveBundledVpsDaemonPath } from '../ssh-bootstrap';
 
@@ -283,11 +284,21 @@ export async function startLocalHostDaemon(options?: {
   mkdirSync(LOCAL_HOST_DATA_DIR, { recursive: true });
   await registerQuitCleanup();
 
+  const activeModel = await resolveCanvasModel().catch(() => null);
+  const llmEnv: Record<string, string> = {};
+  if (activeModel?.connection?.apiKey) {
+    llmEnv.PULSE_AGENT_PROVIDER = activeModel.modelType === 'claude' ? 'anthropic' : 'openai';
+    llmEnv.PULSE_AGENT_API_KEY = activeModel.connection.apiKey;
+    if (activeModel.connection.baseURL) llmEnv.PULSE_AGENT_BASE_URL = activeModel.connection.baseURL;
+    if (activeModel.model) llmEnv.PULSE_AGENT_MODEL = activeModel.model;
+  }
+
   const stderrLines: string[] = [];
   const nodePath = buildDaemonNodePath();
   const child = spawn(process.execPath, [bundlePath], {
     env: {
       ...process.env,
+      ...llmEnv,
       ELECTRON_RUN_AS_NODE: '1',
       ...(nodePath ? { NODE_PATH: nodePath } : {}),
       ...(nativeBinding ? { PULSE_SQLITE_NATIVE_BINDING: nativeBinding } : {}),
