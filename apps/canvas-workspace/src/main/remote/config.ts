@@ -95,18 +95,41 @@ export function isVpsChatRuntimeEnabled(config: RemoteVpsWorkspaceConfig): boole
 /** Identifies this desktop process to the daemon (presence, chat room, agent runs). */
 export const REMOTE_PROCESS_CLIENT_ID = `c_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
 
+function readLocalWorkspaceRootFolder(workspaceId: string, storeDir: string): string | undefined {
+  try {
+    const raw = JSON.parse(readFileSync(join(storeDir, '__workspaces__.json'), 'utf8')) as {
+      workspaces?: Array<{ id?: string; rootFolder?: string }>;
+    };
+    const found = raw.workspaces?.find((ws) => ws?.id === workspaceId);
+    return typeof found?.rootFolder === 'string' && found.rootFolder.trim()
+      ? found.rootFolder.trim()
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function saveRemoteWorkspaceConfig(
   workspaceId: string,
   config: RemoteVpsWorkspaceConfig,
   storeDir = DEFAULT_STORE_DIR,
 ): void {
+  const effectiveConfig: RemoteVpsWorkspaceConfig =
+    config.chatRuntime === 'local' && !config.cwd?.trim()
+      ? {
+          ...config,
+          ...(readLocalWorkspaceRootFolder(workspaceId, storeDir)
+            ? { cwd: readLocalWorkspaceRootFolder(workspaceId, storeDir) }
+            : {}),
+        }
+      : config;
   const filePath = configFilePath(storeDir);
   const current = readConfigFile(storeDir);
   const next: RemoteConfigFile = {
     ...current,
     workspaces: {
       ...(current.workspaces ?? {}),
-      [workspaceId]: config,
+      [workspaceId]: effectiveConfig,
     },
   };
   mkdirSync(dirname(filePath), { recursive: true });

@@ -1,7 +1,7 @@
 const VPS_EN = {
   envMode: 'Hosting',
   envLocal: 'Local',
-  envVps: 'Remote VPS',
+  envVps: 'Share / VPS',
   boundFull: 'Storage & Runtime',
   boundRuntime: 'Runtime only',
   manageConnection: 'Connection',
@@ -33,7 +33,7 @@ const VPS_EN = {
   unbinding: 'Disconnecting…',
   switchBackLocalNotice: (host: string) => `Hosted on remote VPS (${host}).`,
   switchBackLocalAction: 'Disconnect & switch to local',
-  rootFolderHint: 'Remote project root for terminal, Coding Agent, and pulse-workspace.md.',
+  rootFolderHint: 'Project root for terminal, Coding Agent, and pulse-workspace.md.',
   connectedOk: (version: string) => `Connected (daemon v${version}).`,
   connectedUploaded: (version: string) => `Deployed and connected (v${version}).`,
   migratedOk: (conversations: number, files: number) =>
@@ -42,7 +42,7 @@ const VPS_EN = {
   connectFailed: 'Failed to connect to remote VPS.',
   migrateFailed: 'Failed to migrate local data.',
   unbindFailed: 'Failed to disconnect remote VPS.',
-  lanHostLabel: (url: string) => `LAN Host (no VPS/Tailscale): ${url}`,
+  lanHostLabel: (url: string) => `LAN Share (local data, no VPS): ${url}`,
   lanHostStart: 'Host on LAN',
   lanHostStarting: 'Starting…',
   lanHostStop: 'Stop',
@@ -53,7 +53,7 @@ const VPS_EN = {
 const VPS_ZH: typeof VPS_EN = {
   envMode: '运行位置',
   envLocal: '本机',
-  envVps: '远端 VPS',
+  envVps: '共享 / VPS',
   boundFull: '存算上云',
   boundRuntime: '仅远端终端',
   manageConnection: '管理连接',
