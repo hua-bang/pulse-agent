@@ -65,6 +65,7 @@
     },
     "files": [
       "dist/**/*",
+      "!dist/web/**/*",
       "resources/**/*",
       "download-site/**/*",
       "!resources/pulse.png",
