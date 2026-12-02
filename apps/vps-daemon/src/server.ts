@@ -115,7 +115,11 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
   await mkdir(dataDir, { recursive: true });
   await mkdir(workDir, { recursive: true });
 
-  const storage = await openSqliteStorage({ path: join(dataDir, DATABASE_FILE) });
+  const nativeBinding = process.env.PULSE_SQLITE_NATIVE_BINDING?.trim() || undefined;
+  const storage = await openSqliteStorage({
+    path: join(dataDir, DATABASE_FILE),
+    ...(nativeBinding ? { nativeBinding } : {}),
+  });
   // Ensure canvas and conversations domains are marked active so local canvas-cli
   // running on the same VPS can interoperate with this database directly.
   const states = await storage.localActivation.read();

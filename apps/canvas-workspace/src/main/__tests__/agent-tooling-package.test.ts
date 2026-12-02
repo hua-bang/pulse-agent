@@ -27,7 +27,7 @@ describe('packaged agent tooling', () => {
       'node scripts/setup/prepare-sqlite-native.mjs',
     );
     expect(packageJson.scripts?.['prepare:package']).toBe(
-      'pnpm run prepare:workspace-runtime && pnpm run prepare:agent-tooling',
+      'pnpm run prepare:workspace-runtime && pnpm run prepare:agent-tooling && pnpm run build:web',
     );
     for (const script of ['package', 'package:mac', 'package:mac:arm64', 'package:win', 'package:linux']) {
       expect(packageJson.scripts?.[script]).toMatch(/^pnpm run prepare:package && /);
