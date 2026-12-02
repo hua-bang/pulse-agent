@@ -124,8 +124,11 @@ function buildDaemonNodePath(): string {
     if (dir && existsSync(dir)) dirs.add(dir);
   };
   if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
-    addIfExists(join(process.resourcesPath, 'app.asar.unpacked', 'node_modules'));
+    // Must list app.asar before app.asar.unpacked: node-pty's unixTerminal.js
+    // blindly runs `helperPath.replace('app.asar', 'app.asar.unpacked')`, which
+    // corrupts an already-unpacked path into `app.asar.unpacked.unpacked`.
     addIfExists(join(process.resourcesPath, 'app.asar', 'node_modules'));
+    addIfExists(join(process.resourcesPath, 'app.asar.unpacked', 'node_modules'));
     addIfExists(join(process.resourcesPath, 'app', 'node_modules'));
   }
   addIfExists(resolve(__dirname, '..', '..', '..', '..', 'node_modules'));

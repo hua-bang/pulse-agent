@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process';
-import { accessSync, constants, existsSync, readdirSync } from 'node:fs';
+import { accessSync, chmodSync, constants, existsSync, readdirSync } from 'node:fs';
 import { readlink } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { homedir, platform } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { readJsonBody, sendJson, writeSseFrame } from './auth.js';
 import type { WorkspaceDirRegistry } from './agent-workdir.js';
@@ -167,6 +167,34 @@ async function loadNodePty(): Promise<typeof import('node-pty')> {
   return import('node-pty');
 }
 
+let spawnHelperChecked = false;
+
+function ensureNodePtySpawnHelperExecutable(): void {
+  if (spawnHelperChecked || platform() === 'win32' || typeof require !== 'function') return;
+  spawnHelperChecked = true;
+  try {
+    const unixTerminalPath = require.resolve('node-pty/lib/unixTerminal');
+    const rawRoot = resolve(dirname(unixTerminalPath), '..');
+    const unpackedRoot = rawRoot.replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked');
+    for (const root of new Set([unpackedRoot, rawRoot])) {
+      for (const helperPath of [
+        join(root, 'prebuilds', `${process.platform}-${process.arch}`, 'spawn-helper'),
+        join(root, 'build', 'Release', 'spawn-helper'),
+        join(root, 'build', 'Debug', 'spawn-helper'),
+      ]) {
+        if (!existsSync(helperPath)) continue;
+        try {
+          chmodSync(helperPath, 0o755);
+        } catch {
+          // Best effort.
+        }
+      }
+    }
+  } catch {
+    // Ignore resolution failures; node-pty will report them if fatal.
+  }
+}
+
 async function defaultPtySpawner(options: {
   shell: string;
   cols: number;
@@ -174,14 +202,17 @@ async function defaultPtySpawner(options: {
   cwd: string;
   env: Record<string, string>;
 }): Promise<ManagedPtyProcess> {
+  ensureNodePtySpawnHelperExecutable();
   const pty = await loadNodePty();
   const shellArgs = /(?:^|\/)(?:bash|zsh|sh)$/.test(options.shell) ? ['-l'] : [];
+  const env = { ...options.env };
+  delete env.ELECTRON_RUN_AS_NODE;
   const proc = pty.spawn(options.shell, shellArgs, {
     name: 'xterm-256color',
     cols: options.cols,
     rows: options.rows,
     cwd: options.cwd,
-    env: options.env,
+    env,
   });
   return {
     pid: proc.pid,
