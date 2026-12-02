@@ -2,7 +2,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { detectLanIpv4, loadOrCreateLocalHostConfig } from './index';
+import { saveRemoteWorkspaceConfig } from '../config';
+import { detectLanIpv4, findDefaultRemoteVpsConfig, loadOrCreateLocalHostConfig } from './index';
 
 describe('local-host helpers', () => {
   const tempDirs: string[] = [];
@@ -46,5 +47,38 @@ describe('local-host helpers', () => {
     const customPort = loadOrCreateLocalHostConfig(configPath, 4880);
     expect(customPort.token).toBe(first.token);
     expect(customPort.port).toBe(4880);
+  });
+
+  it('finds an owned remote VPS template while ignoring guest shares and local LAN host', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pulse-local-host-cfg-'));
+    tempDirs.push(dir);
+
+    saveRemoteWorkspaceConfig('ws-guest', {
+      kind: 'vps',
+      endpoint: 'https://guest.example.com',
+      token: 'guest-tok',
+      shareRole: 'editor',
+    }, dir);
+    saveRemoteWorkspaceConfig('ws-lan', {
+      kind: 'vps',
+      endpoint: 'http://10.20.30.40:4770',
+      token: 'lan-tok',
+    }, dir);
+    expect(findDefaultRemoteVpsConfig('http://10.20.30.40:4770', dir)).toBeUndefined();
+
+    saveRemoteWorkspaceConfig('ws-vps', {
+      kind: 'vps',
+      sshHost: 'my-vps',
+      token: 'vps-tok',
+      remoteWorkspaceId: 'ws-vps',
+      cwd: '/srv/project',
+    }, dir);
+    expect(findDefaultRemoteVpsConfig('http://10.20.30.40:4770', dir)).toEqual({
+      kind: 'vps',
+      sshHost: 'my-vps',
+      token: 'vps-tok',
+      autoBootstrap: true,
+      allowCapabilityRelay: true,
+    });
   });
 });

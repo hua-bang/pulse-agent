@@ -132,6 +132,7 @@ export interface LocalHostStatusResult {
   localUrl: string;
   token?: string;
   webServed?: boolean;
+  defaultRemoteVps?: RemoteVpsWorkspaceConfigDto;
   error?: string;
 }
 

@@ -5,6 +5,7 @@ import type {
 } from '../../../../../../shared/api/remote-vps';
 import { Button, FieldRow, SegmentedControl, TextField } from '../../../../components/ui';
 import { useI18n } from '../../../../i18n';
+import { bindRemoteWorkspace } from '../../components/CanvasShareModal/QuickShareEnableCard';
 import { remoteShareCopy, remoteVpsCopy } from '../../components/RemoteFolderPickerModal/copy';
 import { LocalLanHostBanner } from './LocalLanHostBanner';
 import './RemoteVpsCard.css';
@@ -132,23 +133,14 @@ export const RemoteVpsCard = ({ workspaceId, currentConfig, onConfigChange }: Pr
       };
       if (testRes.token) setToken(testRes.token);
 
-      if (!bound && resolvedConfig.storage === 'vps') {
-        const autoMig = await api.migrateLocal(workspaceId, resolvedConfig, {
-          onlyIfRemoteEmpty: true,
-        });
-        if (!autoMig.ok) {
-          const saveRes = await api.saveConfig(workspaceId, resolvedConfig);
-          if (!saveRes.ok) {
-            setStatusMsg({ kind: 'err', text: saveRes.error || copy.connectFailed });
-            return;
-          }
-        }
-      } else {
-        const saveRes = await api.saveConfig(workspaceId, resolvedConfig);
-        if (!saveRes.ok) {
-          setStatusMsg({ kind: 'err', text: saveRes.error || copy.connectFailed });
-          return;
-        }
+      const saved = await bindRemoteWorkspace(
+        workspaceId,
+        resolvedConfig,
+        !bound && resolvedConfig.storage === 'vps',
+      );
+      if (!saved.ok) {
+        setStatusMsg({ kind: 'err', text: saved.error || copy.connectFailed });
+        return;
       }
       onConfigChange(resolvedConfig);
       setStatusMsg({
