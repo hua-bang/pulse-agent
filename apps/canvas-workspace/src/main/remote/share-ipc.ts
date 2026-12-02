@@ -158,9 +158,9 @@ export function setupRemoteVpsShareIpc(): void {
     'remote-vps:joinShare',
     async (_event, payload: { workspaceId: string; inviteCode: string }) => {
       try {
-        const match = /pulse-share:\/\/v1\/([A-Za-z0-9_-]+)/.exec(payload.inviteCode);
+        const match = /(?:pulse-share:\/\/v1\/|[?&](?:invite|code)=)([A-Za-z0-9_-]+)/.exec(payload.inviteCode);
         if (!match) {
-          return { ok: false, error: 'Invalid invite code format (expected pulse-share://v1/...).' };
+          return { ok: false, error: 'Invalid invite link or code.' };
         }
         const decoded = JSON.parse(
           Buffer.from(match[1], 'base64url').toString('utf8'),

@@ -101,10 +101,13 @@ export const RemoteVpsSharePanel = ({
         setStatusMsg({ kind: 'err', text: friendly });
         return;
       }
+      const base = (publicEndpoint || detectedTailscaleUrl || defaultEndpoint || '').trim().replace(/\/+$/, '');
+      const b64 = res.inviteCode.replace(/^pulse-share:\/\/v1\//, '');
+      const shareLink = /^https?:\/\//i.test(base) ? `${base}/?invite=${b64}` : res.inviteCode;
       setLabel('');
-      setLatestInvite(res.inviteCode);
+      setLatestInvite(shareLink);
       try {
-        await navigator.clipboard.writeText(res.inviteCode);
+        await navigator.clipboard.writeText(shareLink);
       } catch {
         // Clipboard may be unavailable in headless contexts; invite box still renders below.
       }
@@ -141,11 +144,24 @@ export const RemoteVpsSharePanel = ({
 
   const moreOptionsLabel = showOptions
     ? language === 'zh'
-      ? '收起选项'
-      : 'Hide options'
+      ? '收起'
+      : 'Hide'
     : language === 'zh'
-      ? '有效期与地址'
-      : 'Expiry & URL';
+      ? '更多选项'
+      : 'Options';
+
+  const endpointField = (
+    <FieldRow
+      label={copy.endpointLabel}
+      hint={detectedTailscaleUrl ? copy.tailscaleDetectedHint(detectedTailscaleUrl) : copy.endpointHint}
+    >
+      <TextField
+        value={publicEndpoint}
+        onChange={(e) => setPublicEndpoint(e.target.value)}
+        placeholder={copy.endpointPlaceholder}
+      />
+    </FieldRow>
+  );
 
   return (
     <div className="remote-vps-body">
@@ -161,26 +177,7 @@ export const RemoteVpsSharePanel = ({
         />
       </FieldRow>
 
-      <FieldRow label={copy.labelInputLabel}>
-        <TextField
-          value={label}
-          onChange={(e) => setLabel(e.target.value)}
-          placeholder={copy.labelInputPlaceholder}
-        />
-      </FieldRow>
-
-      {!hasAutoEndpoint && (
-        <FieldRow
-          label={copy.endpointLabel}
-          hint={detectedTailscaleUrl ? copy.tailscaleDetectedHint(detectedTailscaleUrl) : copy.endpointHint}
-        >
-          <TextField
-            value={publicEndpoint}
-            onChange={(e) => setPublicEndpoint(e.target.value)}
-            placeholder={copy.endpointPlaceholder}
-          />
-        </FieldRow>
-      )}
+      {!hasAutoEndpoint && endpointField}
 
       <div className="remote-vps-actions">
         <Button variant="primary" disabled={busy !== null} onClick={() => void handleCreate()}>
@@ -193,22 +190,14 @@ export const RemoteVpsSharePanel = ({
 
       {showOptions && (
         <div className="remote-vps-advanced">
-          {hasAutoEndpoint && (
-            <FieldRow
-              label={copy.endpointLabel}
-              hint={
-                detectedTailscaleUrl
-                  ? copy.tailscaleDetectedHint(detectedTailscaleUrl)
-                  : copy.endpointHint
-              }
-            >
-              <TextField
-                value={publicEndpoint}
-                onChange={(e) => setPublicEndpoint(e.target.value)}
-                placeholder={copy.endpointPlaceholder}
-              />
-            </FieldRow>
-          )}
+          <FieldRow label={copy.labelInputLabel}>
+            <TextField
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+              placeholder={copy.labelInputPlaceholder}
+            />
+          </FieldRow>
+          {hasAutoEndpoint && endpointField}
           <FieldRow label={copy.expiryLabel}>
             <SegmentedControl
               value={expiry}
@@ -245,12 +234,10 @@ export const RemoteVpsSharePanel = ({
         </div>
       )}
 
-      <div className="remote-vps-share-list">
-        <div className="remote-vps-share-list-title">{copy.activeShares}</div>
-        {shares.length === 0 ? (
-          <div className="remote-vps-share-empty">{copy.noShares}</div>
-        ) : (
-          shares.map((item) => (
+      {shares.length > 0 && (
+        <div className="remote-vps-share-list">
+          <div className="remote-vps-share-list-title">{copy.activeShares}</div>
+          {shares.map((item) => (
             <div key={item.id} className="remote-vps-share-row">
               <div className="remote-vps-share-meta">
                 <span className="remote-vps-badge">{shareModalCopy.roleShort(item.role)}</span>
@@ -269,9 +256,9 @@ export const RemoteVpsSharePanel = ({
                 {busy === item.id ? copy.revoking : copy.revoke}
               </Button>
             </div>
-          ))
-        )}
-      </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 };

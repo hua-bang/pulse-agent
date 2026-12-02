@@ -13,6 +13,8 @@ import { canvasShareCopy, remoteShareCopy } from '../RemoteFolderPickerModal/cop
 import { QuickShareEnableCard } from './QuickShareEnableCard';
 import './index.css';
 
+const INVITE_RE = /(?:pulse-share:\/\/v1\/|[?&](?:invite|code)=)([A-Za-z0-9_-]+)/;
+
 interface JoinSharedCanvasModalProps {
   open: boolean;
   onClose: () => void;
@@ -51,7 +53,7 @@ export const JoinSharedCanvasModal = ({
     void navigator.clipboard
       ?.readText?.()
       .then((text) => {
-        if (!cancelled && /pulse-share:\/\/v1\/[A-Za-z0-9_-]+/.test(text)) {
+        if (!cancelled && INVITE_RE.test(text)) {
           setInviteCode(text.trim());
         }
       })
@@ -83,7 +85,7 @@ export const JoinSharedCanvasModal = ({
   };
 
   const invitePreview = (() => {
-    const match = /pulse-share:\/\/v1\/([A-Za-z0-9_-]+)/.exec(inviteCode);
+    const match = INVITE_RE.exec(inviteCode);
     if (!match) return null;
     try {
       const base64 = match[1].replace(/-/g, '+').replace(/_/g, '/');
@@ -227,17 +229,23 @@ export const CanvasShareModal = ({
     };
   }, [open, workspaceId]);
 
-  const handleLeaveShared = async () => {
+  const unbindWorkspace = async (stopLan: boolean) => {
     const api = window.canvasWorkspace?.remoteVps;
     if (!api) return;
     setLeaving(true);
     try {
       const res = await api.removeConfig(workspaceId);
-      if (res.ok) {
+      if (stopLan) {
+        await api.stopLocalHost?.();
+        setHostInfo((prev) => (prev ? { ...prev, running: false } : prev));
+      }
+      if (res.ok || stopLan) {
         setConfig(null);
         setLiveStatus(null);
-        onLeftSharedWorkspace?.(workspaceId);
-        onClose();
+        if (!stopLan) {
+          onLeftSharedWorkspace?.(workspaceId);
+          onClose();
+        }
       }
     } finally {
       setLeaving(false);
@@ -247,6 +255,7 @@ export const CanvasShareModal = ({
   if (!open) return null;
 
   const hostSummary = config?.sshHost || config?.endpoint || '';
+  const isLocalLanHost = Boolean(config && !config.sshHost && config.chatRuntime === 'local');
 
   const content = (
     <>
@@ -295,7 +304,7 @@ export const CanvasShareModal = ({
                 variant="secondary"
                 size="sm"
                 disabled={leaving}
-                onClick={() => void handleLeaveShared()}
+                onClick={() => void unbindWorkspace(false)}
               >
                 {leaving ? copy.leaving : copy.leaveShared}
               </Button>
@@ -315,16 +324,27 @@ export const CanvasShareModal = ({
                     ` · ${copy.onlineCount(remotePeers.length + 1)}`}
                 </span>
               </div>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  onClose();
-                  onOpenWorkspaceSettings?.(workspaceId);
-                }}
-              >
-                {copy.connectionSettings}
-              </Button>
+              {isLocalLanHost ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={leaving}
+                  onClick={() => void unbindWorkspace(true)}
+                >
+                  {copy.stopSharing}
+                </Button>
+              ) : (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    onClose();
+                    onOpenWorkspaceSettings?.(workspaceId);
+                  }}
+                >
+                  {copy.connectionSettings}
+                </Button>
+              )}
             </div>
             {liveStatus?.outdatedDaemon && (
               <div className="canvas-share-modal__outdated">{shareCopy.outdatedBanner}</div>
