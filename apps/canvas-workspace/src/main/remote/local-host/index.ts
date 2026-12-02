@@ -3,7 +3,11 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir, networkInterfaces, type NetworkInterfaceInfo } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
-import type { LocalHostStatusResult } from '../../../shared/api/remote-vps';
+import type {
+  LocalHostStatusResult,
+  RemoteVpsWorkspaceConfigDto,
+} from '../../../shared/api/remote-vps';
+import { getRemoteWorkspaceConfig, listConfiguredRemoteWorkspaceIds } from '../config';
 import { resolveBundledVpsDaemonPath } from '../ssh-bootstrap';
 
 const DEFAULT_LOCAL_HOST_PORT = 4770;
@@ -167,6 +171,33 @@ function stopLocalHostDaemonSync(): void {
   }
 }
 
+export function findDefaultRemoteVpsConfig(
+  localEndpoint: string,
+  storeDir?: string,
+): RemoteVpsWorkspaceConfigDto | undefined {
+  const normalizedLocal = localEndpoint.replace(/\/+$/, '');
+  for (const id of listConfiguredRemoteWorkspaceIds(storeDir)) {
+    const cfg = getRemoteWorkspaceConfig(id, storeDir);
+    if (!cfg || cfg.shareRole) continue;
+    const ep = cfg.endpoint?.replace(/\/+$/, '');
+    if (!cfg.sshHost && (!ep || ep === normalizedLocal || ep.startsWith('http://127.0.0.1:'))) {
+      continue;
+    }
+    return {
+      kind: 'vps',
+      ...(cfg.sshHost ? { sshHost: cfg.sshHost } : {}),
+      ...(cfg.sshPort ? { sshPort: cfg.sshPort } : {}),
+      ...(cfg.remotePort ? { remotePort: cfg.remotePort } : {}),
+      ...(ep ? { endpoint: ep } : {}),
+      ...(cfg.token ? { token: cfg.token } : {}),
+      ...(cfg.tokenEnv ? { tokenEnv: cfg.tokenEnv } : {}),
+      autoBootstrap: cfg.autoBootstrap ?? Boolean(cfg.sshHost),
+      allowCapabilityRelay: cfg.allowCapabilityRelay !== false,
+    };
+  }
+  return undefined;
+}
+
 export async function getLocalHostStatus(): Promise<LocalHostStatusResult> {
   const cfg = loadOrCreateLocalHostConfig();
   const lanIp = detectLanIpv4();
@@ -175,6 +206,7 @@ export async function getLocalHostStatus(): Promise<LocalHostStatusResult> {
   const endpoint = `http://${lanIp}:${port}`;
   const localUrl = `http://127.0.0.1:${port}`;
   const alive = Boolean(managed && managed.child.exitCode === null) || (await probeLocalHealth(port, token));
+  const defaultRemoteVps = findDefaultRemoteVpsConfig(endpoint);
   return {
     ok: true,
     running: alive,
@@ -182,6 +214,7 @@ export async function getLocalHostStatus(): Promise<LocalHostStatusResult> {
     lanIp,
     endpoint,
     localUrl,
+    ...(defaultRemoteVps ? { defaultRemoteVps } : {}),
     ...(alive ? { token, webServed: managed?.webServed ?? Boolean(resolveLocalWebDir()) } : {}),
   };
 }

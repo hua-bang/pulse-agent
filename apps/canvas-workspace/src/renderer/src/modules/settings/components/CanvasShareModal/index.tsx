@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, type RefObject } from 'react';
 import type {
+  LocalHostStatusResult,
   RemoteVpsStatusResult,
   RemoteVpsWorkspaceConfigDto,
 } from '../../../../../../shared/api/remote-vps';
@@ -9,6 +10,7 @@ import { useI18n } from '../../../../i18n';
 import { useRemotePeers } from '../../../../shared/remotePresence';
 import { RemoteVpsSharePanel } from '../../internal/WorkspaceSettings/RemoteVpsSharePanel';
 import { canvasShareCopy, remoteShareCopy } from '../RemoteFolderPickerModal/copy';
+import { QuickShareEnableCard } from './QuickShareEnableCard';
 import './index.css';
 
 interface JoinSharedCanvasModalProps {
@@ -190,6 +192,7 @@ export const CanvasShareModal = ({
   const [loading, setLoading] = useState(false);
   const [config, setConfig] = useState<RemoteVpsWorkspaceConfigDto | null>(null);
   const [liveStatus, setLiveStatus] = useState<RemoteVpsStatusResult | null>(null);
+  const [hostInfo, setHostInfo] = useState<LocalHostStatusResult | null>(null);
   const [leaving, setLeaving] = useState(false);
   const remotePeers = useRemotePeers(workspaceId);
 
@@ -199,10 +202,14 @@ export const CanvasShareModal = ({
     if (!api || !workspaceId) {
       setConfig(null);
       setLiveStatus(null);
+      setHostInfo(null);
       return;
     }
     let cancelled = false;
     setLoading(true);
+    void api.getLocalHostStatus?.().then((info) => {
+      if (!cancelled && info.ok) setHostInfo(info);
+    });
     void api.getConfig(workspaceId).then(async (res) => {
       if (cancelled) return;
       const cfg = res.ok ? res.config : null;
@@ -258,22 +265,20 @@ export const CanvasShareModal = ({
         {loading ? (
           <div className="canvas-share-modal__loading">{copy.loadingStatus}</div>
         ) : !config ? (
-          <div className="canvas-share-modal__local-card">
-            <div className="canvas-share-modal__local-title">{copy.localOnlyTitle}</div>
-            <p className="canvas-share-modal__local-body">{copy.localOnlyBody}</p>
-            <div className="remote-vps-actions">
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => {
-                  onClose();
-                  onOpenWorkspaceSettings?.(workspaceId);
-                }}
-              >
-                {copy.setupRemoteHosting}
-              </Button>
-            </div>
-          </div>
+          <QuickShareEnableCard
+            workspaceId={workspaceId}
+            hostInfo={hostInfo}
+            copy={copy}
+            onHostInfoChange={setHostInfo}
+            onEnabled={(cfg, status) => {
+              setConfig(cfg);
+              setLiveStatus(status);
+            }}
+            onOpenSettings={() => {
+              onClose();
+              onOpenWorkspaceSettings?.(workspaceId);
+            }}
+          />
         ) : config.shareRole ? (
           <div className="canvas-share-modal__local-card">
             <div className="canvas-share-modal__local-title">

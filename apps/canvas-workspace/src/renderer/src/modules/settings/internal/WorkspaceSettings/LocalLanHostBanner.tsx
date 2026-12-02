@@ -4,6 +4,7 @@ import type {
   RemoteVpsWorkspaceConfigDto,
 } from '../../../../../../shared/api/remote-vps';
 import { Button } from '../../../../components/ui';
+import { startAndBindLan } from '../../components/CanvasShareModal/QuickShareEnableCard';
 import type { remoteVpsCopy } from '../../components/RemoteFolderPickerModal/copy';
 
 interface Props {
@@ -48,40 +49,20 @@ export const LocalLanHostBanner = ({
   const isBoundToLocalHost = bound && currentConfig?.endpoint === localHost.endpoint;
 
   const handleStart = async () => {
-    const api = window.canvasWorkspace?.remoteVps;
-    if (!api?.startLocalHost) return;
     setBusy(true);
     onStatusMsg(null);
     try {
-      const res = await api.startLocalHost();
-      setLocalHost(res);
-      if (!res.ok || !res.token) {
+      const res = await startAndBindLan(workspaceId, {
+        ...currentConfig,
+        allowCapabilityRelay: allowRelay,
+      });
+      if (res.host) setLocalHost(res.host);
+      if (!res.ok || !res.config || !res.host) {
         onStatusMsg({ kind: 'err', text: res.error || copy.connectFailed });
         return;
       }
-      const resolvedConfig: RemoteVpsWorkspaceConfigDto = {
-        kind: 'vps',
-        endpoint: res.endpoint,
-        token: res.token,
-        remoteWorkspaceId: currentConfig?.remoteWorkspaceId || workspaceId,
-        cwd: currentConfig?.cwd?.trim() || undefined,
-        storage: 'vps',
-        runtime: 'vps',
-        autoBootstrap: false,
-        allowCapabilityRelay: allowRelay,
-      };
-      const migRes = !bound
-        ? await api.migrateLocal(workspaceId, resolvedConfig, { onlyIfRemoteEmpty: true })
-        : null;
-      if (!migRes?.ok) {
-        const saveRes = await api.saveConfig(workspaceId, resolvedConfig);
-        if (!saveRes.ok) {
-          onStatusMsg({ kind: 'err', text: saveRes.error || copy.connectFailed });
-          return;
-        }
-      }
-      onConfigChange(resolvedConfig);
-      onStatusMsg({ kind: 'ok', text: copy.lanHostStarted(res.endpoint) });
+      onConfigChange(res.config);
+      onStatusMsg({ kind: 'ok', text: copy.lanHostStarted(res.host.endpoint) });
     } finally {
       setBusy(false);
     }
