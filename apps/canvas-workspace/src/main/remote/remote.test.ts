@@ -1018,4 +1018,11 @@ describe('remote VPS workspace client', () => {
       { stream: 'stderr', text: 'warn 1\n' },
     ]);
   });
+
+  it('defaults desktop chatRuntime to local even when storage and runtime are on VPS', async () => {
+    const { isVpsChatRuntimeEnabled } = await import('./config');
+    expect(isVpsChatRuntimeEnabled({ kind: 'vps', endpoint: 'https://vps.ts.net', storage: 'vps', runtime: 'vps' })).toBe(false);
+    expect(isVpsChatRuntimeEnabled({ kind: 'vps', endpoint: 'https://vps.ts.net', chatRuntime: 'local' })).toBe(false);
+    expect(isVpsChatRuntimeEnabled({ kind: 'vps', endpoint: 'https://vps.ts.net', chatRuntime: 'vps' })).toBe(true);
+  });
 });
