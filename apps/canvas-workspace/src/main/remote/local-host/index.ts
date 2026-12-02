@@ -17,7 +17,9 @@ import { resolveBundledVpsDaemonPath } from '../ssh-bootstrap';
 
 const DEFAULT_LOCAL_HOST_PORT = 4770;
 const LOCAL_HOST_CONFIG_PATH = join(homedir(), '.pulse-coder', 'local-host.json');
-const LOCAL_HOST_DATA_DIR = join(homedir(), '.pulse-coder', 'local-host-data');
+// Serve the user's real local canvas store directly (SQLite WAL supports concurrent
+// multi-process access) so turning LAN Share on/off never copies or splits workspace data.
+const LOCAL_HOST_DATA_DIR = join(homedir(), '.pulse-coder', 'canvas');
 
 interface StoredLocalHostConfig {
   token: string;
@@ -228,6 +230,20 @@ export async function getLocalHostStatus(): Promise<LocalHostStatusResult> {
   };
 }
 
+function readLocalWorkspaceRootFolder(workspaceId: string): string | undefined {
+  try {
+    const raw = JSON.parse(readFileSync(join(LOCAL_HOST_DATA_DIR, '__workspaces__.json'), 'utf8')) as {
+      workspaces?: Array<{ id?: string; rootFolder?: string }>;
+    };
+    const found = raw.workspaces?.find((ws) => ws?.id === workspaceId);
+    return typeof found?.rootFolder === 'string' && found.rootFolder.trim()
+      ? found.rootFolder.trim()
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function startLocalHostDaemon(options?: {
   port?: number;
 }): Promise<LocalHostStatusResult> {
@@ -236,16 +252,23 @@ export async function startLocalHostDaemon(options?: {
   const endpoint = `http://${lanIp}:${cfg.port}`;
   const localUrl = `http://127.0.0.1:${cfg.port}`;
 
-  // Upgrade existing LAN-hosted workspace configs (created before chatRuntime defaulted to local).
+  // Ensure LAN-hosted workspace configs keep desktop local Agent and project rootFolder.
   for (const id of listConfiguredRemoteWorkspaceIds()) {
     const wsCfg = getRemoteWorkspaceConfig(id);
     if (
       wsCfg &&
       !wsCfg.shareRole &&
-      !wsCfg.chatRuntime &&
       (wsCfg.endpoint === endpoint || wsCfg.endpoint === localUrl)
     ) {
-      saveRemoteWorkspaceConfig(id, { ...wsCfg, chatRuntime: 'local' });
+      const nextCwd = wsCfg.cwd?.trim() || readLocalWorkspaceRootFolder(id);
+      const needsUpdate = !wsCfg.chatRuntime || (nextCwd && nextCwd !== wsCfg.cwd);
+      if (needsUpdate) {
+        saveRemoteWorkspaceConfig(id, {
+          ...wsCfg,
+          chatRuntime: wsCfg.chatRuntime ?? 'local',
+          ...(nextCwd ? { cwd: nextCwd } : {}),
+        });
+      }
     }
   }
 
