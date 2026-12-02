@@ -117,11 +117,11 @@ const FOLDER_EN = {
   hideHidden: 'Hide dotfiles',
   cancel: 'Cancel',
   selectCurrent: 'Select folder',
-  unavailable: 'Remote directory browsing is unavailable in this environment.',
-  loadFailed: 'Failed to read remote directory.',
-  oldDaemonError: 'The remote VPS daemon is outdated and does not support folder browsing yet.',
-  upgradeDaemon: 'Upgrade daemon now',
-  upgradingDaemon: 'Upgrading daemon…',
+  unavailable: 'Remote folder browsing is unavailable.',
+  loadFailed: 'Failed to read remote folder.',
+  oldDaemonError: 'Remote VPS daemon is outdated; upgrade to browse folders.',
+  upgradeDaemon: 'Upgrade daemon',
+  upgradingDaemon: 'Upgrading…',
 };
 
 const FOLDER_ZH: typeof FOLDER_EN = {
@@ -141,9 +141,9 @@ const FOLDER_ZH: typeof FOLDER_EN = {
   selectCurrent: '选择此文件夹',
   unavailable: '当前环境不支持远端目录浏览。',
   loadFailed: '无法读取远端目录。',
-  oldDaemonError: '远端 VPS daemon 版本较旧，暂不支持目录浏览。',
-  upgradeDaemon: '一键升级远端 daemon',
-  upgradingDaemon: '正在升级 daemon…',
+  oldDaemonError: '远端 daemon 版本较旧，升级后可浏览目录。',
+  upgradeDaemon: '一键升级',
+  upgradingDaemon: '升级中…',
 };
 
 const SHARE_EN = {

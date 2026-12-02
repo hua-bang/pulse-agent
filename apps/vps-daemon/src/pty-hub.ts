@@ -155,6 +155,18 @@ function pickShell(): string {
   return '/bin/sh';
 }
 
+async function loadNodePty(): Promise<typeof import('node-pty')> {
+  // Prefer CJS require so NODE_PATH (e.g. Electron app.asar.unpacked/node_modules) is honored.
+  if (typeof require === 'function') {
+    try {
+      return require('node-pty') as typeof import('node-pty');
+    } catch {
+      // Fall through to ESM import in dev/vitest ESM contexts.
+    }
+  }
+  return import('node-pty');
+}
+
 async function defaultPtySpawner(options: {
   shell: string;
   cols: number;
@@ -162,7 +174,7 @@ async function defaultPtySpawner(options: {
   cwd: string;
   env: Record<string, string>;
 }): Promise<ManagedPtyProcess> {
-  const pty = await import('node-pty');
+  const pty = await loadNodePty();
   const shellArgs = /(?:^|\/)(?:bash|zsh|sh)$/.test(options.shell) ? ['-l'] : [];
   const proc = pty.spawn(options.shell, shellArgs, {
     name: 'xterm-256color',

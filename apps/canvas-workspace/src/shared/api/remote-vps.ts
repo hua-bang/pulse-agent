@@ -12,6 +12,7 @@ export interface RemoteVpsWorkspaceConfigDto {
   cwd?: string;
   storage?: 'vps' | 'local';
   runtime?: 'vps' | 'local';
+  chatRuntime?: 'vps' | 'local';
   autoBootstrap?: boolean;
   shareRole?: RemoteVpsShareRole;
   shareLabel?: string;
