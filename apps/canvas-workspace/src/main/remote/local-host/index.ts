@@ -7,7 +7,6 @@ import type {
   LocalHostStatusResult,
   RemoteVpsWorkspaceConfigDto,
 } from '../../../shared/api/remote-vps';
-import { resolveStorageNativeBinding } from '../../canvas/persistence/backend';
 import { getRemoteWorkspaceConfig, listConfiguredRemoteWorkspaceIds } from '../config';
 import { resolveBundledVpsDaemonPath } from '../ssh-bootstrap';
 
@@ -275,7 +274,12 @@ export async function startLocalHostDaemon(options?: {
   }
 
   const webDir = resolveLocalWebDir();
-  const nativeBinding = await resolveStorageNativeBinding().catch(() => undefined);
+  const nativeBinding = (() => {
+    if (!process.versions.electron || typeof process.resourcesPath !== 'string') return undefined;
+    const filename = `${process.platform}-${process.arch}-${process.versions.modules}.node`;
+    const candidate = join(process.resourcesPath, 'agent-tooling', 'canvas-cli', 'native', filename);
+    return existsSync(candidate) ? candidate : undefined;
+  })();
   mkdirSync(LOCAL_HOST_DATA_DIR, { recursive: true });
   await registerQuitCleanup();
 
