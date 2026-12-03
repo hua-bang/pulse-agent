@@ -211,7 +211,8 @@ export const CanvasSurface = ({
     nodes,
     fullscreenNodeId,
   );
-  const mobileWeb = isMobileWebViewport();
+  const isWebHost = typeof __PULSE_WEB_HOST__ === 'undefined' || __PULSE_WEB_HOST__;
+  const mobileWeb = isWebHost && isMobileWebViewport();
   const mobileOverview = mobileWeb && !fullscreenPinned && settledScale < OVERVIEW_SCALE_THRESHOLD;
   const mobileViewportBounds = mobileWeb && !fullscreenPinned && !mobileOverview
     ? getPaddedCanvasViewport(effectiveTransform)

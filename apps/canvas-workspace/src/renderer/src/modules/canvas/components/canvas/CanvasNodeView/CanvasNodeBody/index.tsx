@@ -75,7 +75,7 @@ export const CanvasNodeBody = ({
   renderFullFileBody,
   readOnly,
 }: Props) => {
-  const mobileWeb = isMobileWebViewport();
+  const mobileWeb = (typeof __PULSE_WEB_HOST__ === 'undefined' || __PULSE_WEB_HOST__) && isMobileWebViewport();
   return (
     // The header stays usable when the body throws or its chunk fails to load,
     // so the node can still be moved, retried, or removed.
