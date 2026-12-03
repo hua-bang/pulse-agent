@@ -121,13 +121,15 @@ export const getPaddedCanvasViewport = (
   const vw = viewport?.width ?? (typeof window !== 'undefined' ? window.innerWidth : 0) ?? 390;
   const vh = viewport?.height ?? (typeof window !== 'undefined' ? window.innerHeight : 0) ?? 844;
   if (vw <= 0 || vh <= 0) return null;
-  // Pad by one viewport in each direction so panning stays smooth until settle.
+  // Tight 0.25x viewport padding on mobile keeps offscreen images/iframes unmounted to avoid iOS Jetsam OOM.
+  const padX = vw * 0.25;
+  const padY = vh * 0.25;
   const invScale = 1 / transform.scale;
   return {
-    minX: (-transform.x - vw) * invScale,
-    minY: (-transform.y - vh) * invScale,
-    maxX: (-transform.x + vw * 2) * invScale,
-    maxY: (-transform.y + vh * 2) * invScale,
+    minX: (-transform.x - padX) * invScale,
+    minY: (-transform.y - padY) * invScale,
+    maxX: (-transform.x + vw + padX) * invScale,
+    maxY: (-transform.y + vh + padY) * invScale,
   };
 };
 
@@ -140,8 +142,7 @@ const intersectsBounds = (
   node.y + node.height >= bounds.minY &&
   node.y <= bounds.maxY;
 
-const MOBILE_OVERVIEW_NODE_THRESHOLD = 40;
-const MOBILE_OVERVIEW_SCALE_THRESHOLD = 0.15;
+const MOBILE_MAX_LIVE_IFRAMES = 2;
 
 const mobileNodeTypeLabel = (type: CanvasNode['type']): string => {
   switch (type) {
@@ -158,6 +159,17 @@ const mobileNodeTypeLabel = (type: CanvasNode['type']): string => {
 
 const mobileNodeSnippet = (node: CanvasNode): string => {
   const data = (node.data ?? {}) as Record<string, unknown>;
+  if (node.type === 'mindmap') {
+    const root = data.root as { text?: string; children?: Array<{ text?: string }> } | undefined;
+    const parts: string[] = [];
+    if (typeof root?.text === 'string' && root.text.trim()) parts.push(root.text.trim());
+    if (Array.isArray(root?.children)) {
+      for (const child of root.children.slice(0, 4)) {
+        if (typeof child?.text === 'string' && child.text.trim()) parts.push(`· ${child.text.trim()}`);
+      }
+    }
+    return parts.join(' ').slice(0, 140);
+  }
   const raw = typeof data.content === 'string'
     ? data.content
     : typeof data.text === 'string'
@@ -165,7 +177,14 @@ const mobileNodeSnippet = (node: CanvasNode): string => {
       : typeof data.url === 'string'
         ? data.url
         : '';
-  return raw.replace(/^#+\s*/gm, '').replace(/[*`]/g, '').trim().slice(0, 80);
+  return raw.replace(/^#+\s*/gm, '').replace(/[*`]/g, '').trim().slice(0, 160);
+};
+
+const mobileNodeBackground = (node: CanvasNode): string | undefined => {
+  const data = (node.data ?? {}) as Record<string, unknown>;
+  if (typeof data.backgroundColor === 'string' && data.backgroundColor) return data.backgroundColor;
+  if (typeof data.fillColor === 'string' && data.fillColor && data.fillColor !== 'transparent') return data.fillColor;
+  return undefined;
 };
 
 export const CanvasSurface = ({
@@ -241,14 +260,12 @@ export const CanvasSurface = ({
   );
   const isWebHost = typeof __PULSE_WEB_HOST__ === 'undefined' || __PULSE_WEB_HOST__;
   const mobileWeb = isWebHost && isMobileWebViewport();
-  const mobileOverview =
-    mobileWeb &&
-    !fullscreenPinned &&
-    nodes.length > MOBILE_OVERVIEW_NODE_THRESHOLD &&
-    settledScale < MOBILE_OVERVIEW_SCALE_THRESHOLD;
+  const mobileOverview = mobileWeb && !fullscreenPinned && settledScale < OVERVIEW_SCALE_THRESHOLD;
   const mobileViewportBounds = mobileWeb && !fullscreenPinned && !mobileOverview
     ? getPaddedCanvasViewport(effectiveTransform)
     : null;
+  // Cap simultaneously mounted live iframes on mobile H5 to prevent iOS WebKit Jetsam OOM kills.
+  let mobileLiveIframeCount = 0;
 
   const edgeNodes = useMemo(() => {
     const resized = applyResizePreviewToNodes(nodes, resizePreview);
@@ -271,21 +288,30 @@ export const CanvasSurface = ({
     const nodeIsFullscreen = fullscreenNodeId === node.id;
     const renderedNode = applyNodeResizePreview(node, resizePreview);
 
-    // On mobile H5, degrade regular nodes to lightweight shells for ultra-large panoramic canvases
-    // or when outside the padded viewport so large canvases do not freeze/OOM mobile browsers.
-    if (
-      shouldRenderMobileLiteNode(renderedNode, {
-        mobileWeb,
-        renderMode,
-        isFullscreen: nodeIsFullscreen,
-        isSelected: nodeIsSelected,
-        isDragging: nodeIsDragging,
-        isResizing: nodeIsResizing,
-        mobileOverview,
-        mobileViewportBounds,
-      })
-    ) {
+    const isIframeLike = node.type === 'iframe' || node.type === 'dynamic-app';
+    let forceLite = shouldRenderMobileLiteNode(renderedNode, {
+      mobileWeb,
+      renderMode,
+      isFullscreen: nodeIsFullscreen,
+      isSelected: nodeIsSelected,
+      isDragging: nodeIsDragging,
+      isResizing: nodeIsResizing,
+      mobileOverview,
+      mobileViewportBounds,
+    });
+    if (mobileWeb && !forceLite && isIframeLike && !nodeIsFullscreen && !nodeIsSelected) {
+      if (mobileLiveIframeCount >= MOBILE_MAX_LIVE_IFRAMES) {
+        forceLite = true;
+      } else {
+        mobileLiveIframeCount += 1;
+      }
+    }
+
+    // On mobile H5, degrade regular nodes to rich lightweight shells during overview zoom,
+    // outside the tight viewport, or beyond the live-iframe cap so iOS Safari never OOM-crashes.
+    if (forceLite) {
       const snippet = mobileNodeSnippet(renderedNode);
+      const bg = mobileNodeBackground(renderedNode);
       return (
         <div
           key={`${node.id}:${renderMode}`}
@@ -295,6 +321,7 @@ export const CanvasSurface = ({
             transform: `translate(${renderedNode.x}px, ${renderedNode.y}px)`,
             width: renderedNode.width,
             height: renderedNode.height,
+            ...(bg ? { backgroundColor: bg } : {}),
           }}
         >
           <div className="node-header canvas-node-mobile-lite__header">
