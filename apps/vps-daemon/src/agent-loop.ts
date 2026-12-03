@@ -26,6 +26,7 @@ import {
   saveAgentLlmConfigToEnvFile,
   type AgentLlmOverride,
 } from './agent-llm.js';
+import { buildVpsMemoryPromptSection, buildVpsPromptProfileSection } from './agent-memory.js';
 import { listVpsSkills } from './agent-skills.js';
 import type { ChatRoomHub } from './chat-room.js';
 import {
@@ -167,12 +168,16 @@ export function createVpsAgentController(options: {
 
     const isGlobalScope = turnInput.isGlobalScope ?? (workspaceId === GLOBAL_CHAT_SCOPE_ID);
     const logicalWorkspaceId = isGlobalScope ? GLOBAL_CHAT_SCOPE_ID : workspaceId;
+    const isAdmin = !turnInput.principal || turnInput.principal.kind === 'admin';
+    const canEditMemory = isAdmin || turnInput.principal?.share.role !== 'viewer';
     const allowedWorkspaceId = turnInput.principal?.kind === 'share' ? turnInput.principal.share.workspaceId : undefined;
     const federatedWorkspaces = isGlobalScope ? (turnInput.federatedWorkspaces ?? []) : [];
-    const [skills, canvasSummary, remoteNodes] = await Promise.all([
-      listVpsSkills(runDir),
+    const [skills, canvasSummary, remoteNodes, memorySection, promptProfileSection] = await Promise.all([
+      listVpsSkills(runDir, isAdmin),
       summarizeCanvasForPrompt(storage, logicalWorkspaceId, allowedWorkspaceId, federatedWorkspaces),
       isGlobalScope && !allowedWorkspaceId ? probeNodesTopology(dataDir) : Promise.resolve([]),
+      buildVpsMemoryPromptSection(dataDir, logicalWorkspaceId, isAdmin),
+      buildVpsPromptProfileSection(dataDir, isAdmin),
     ]);
     const nodesSection = formatNodesTopologyForPrompt(remoteNodes);
     const skillsSection =
@@ -182,17 +187,19 @@ export function createVpsAgentController(options: {
             .join('\n')}`
         : 'No custom skills installed in .pulse-coder/skills.';
     const systemPrompt = [
-      'You are Pulse Canvas Agent running directly on the remote VPS workspace.',
+      'You are Pulse Canvas Agent running on the host workspace node.',
       `Workspace ID: ${logicalWorkspaceId}`,
       `Working directory: ${runDir}`,
       canvasSummary,
+      ...(memorySection ? [memorySection] : []),
       ...(nodesSection ? [nodesSection] : []),
       skillsSection,
       isGlobalScope
-        ? 'You are the Global Router Agent. Use fast-path canvas_* tools directly for simple lookups or quick notes. For multi-step workspace work (running tests, editing code, deep investigations), call delegate_to_workspace to dispatch a Worker Agent session (which reuses the same session on follow-ups). By default (wait=false), delegation dispatches asynchronously in the background without blocking so you can reply immediately and the user can open the worker session anytime; pass wait=true only when the user explicitly needs the worker result synthesized right here. If the target workspace or VPS node is ambiguous, call clarify first.'
+        ? 'You are the Global Personal Assistant & Router Agent. Use fast-path canvas_* tools directly for simple lookups or quick notes. For multi-step workspace work (running tests, editing code, deep investigations), call delegate_to_workspace to dispatch a Worker Agent session (which reuses the same session on follow-ups). By default (wait=false), delegation dispatches asynchronously in the background without blocking so you can reply immediately and the user can open the worker session anytime; pass wait=true only when the user explicitly needs the worker result synthesized right here. If the target workspace or VPS node is ambiguous, call clarify first.'
         : 'Use environment tools (bash, read, write, edit, ls, grep) to inspect or run code in the workspace, canvas_* tools to read or organize the Pulse Canvas, and clarify when you need user input or confirmation.',
       'Per-message selection, mentions, or quick actions may appear inside a `<turn_context>` block at the start of the latest user message.',
       'Be concise, direct, and reply in the user’s language.',
+      ...(promptProfileSection ? [promptProfileSection] : []),
     ].join('\n\n');
     const resolvedAttachments = resolveAttachmentsForModel(allowedWorkspaceId ?? workspaceId, storedAttachments);
     const modelUserContent = buildVpsTurnUserMessage(
@@ -398,9 +405,12 @@ export function createVpsAgentController(options: {
         builtInTools: {},
         tools: createVpsEngineTools({
           storage,
+          dataDir,
           workspaceId: logicalWorkspaceId,
           workDir: runDir,
           signal: ctx.signal,
+          isAdmin,
+          canEditMemory,
           onMutation,
           requestClarification: ctx.requestClarification,
           delegateTask,
