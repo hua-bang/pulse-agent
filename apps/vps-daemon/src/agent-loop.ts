@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { PulseStorage } from '@pulse-coder/storage';
 import { Engine, type Context } from 'pulse-coder-engine';
+import { builtInToolSearchPlugin, createMcpPlugin } from 'pulse-coder-engine/built-in';
 import { readJsonBody, resolveRemoteFilePath, sendJson } from './auth.js';
 import {
   appendConversationMessages,
@@ -28,6 +29,7 @@ import {
 } from './agent-llm.js';
 import { buildVpsMemoryPromptSection, buildVpsPromptProfileSection } from './agent-memory.js';
 import { listVpsSkills } from './agent-skills.js';
+import { resolveVpsMcpConfigPaths } from './agent-web-tools.js';
 import type { ChatRoomHub } from './chat-room.js';
 import {
   DelegationSessionMap,
@@ -169,7 +171,8 @@ export function createVpsAgentController(options: {
     const isGlobalScope = turnInput.isGlobalScope ?? (workspaceId === GLOBAL_CHAT_SCOPE_ID);
     const logicalWorkspaceId = isGlobalScope ? GLOBAL_CHAT_SCOPE_ID : workspaceId;
     const isAdmin = !turnInput.principal || turnInput.principal.kind === 'admin';
-    const canEditMemory = isAdmin || turnInput.principal?.share.role !== 'viewer';
+    const canEditMemory =
+      isAdmin || (turnInput.principal?.kind === 'share' && turnInput.principal.share.role !== 'viewer');
     const allowedWorkspaceId = turnInput.principal?.kind === 'share' ? turnInput.principal.share.workspaceId : undefined;
     const federatedWorkspaces = isGlobalScope ? (turnInput.federatedWorkspaces ?? []) : [];
     const [skills, canvasSummary, remoteNodes, memorySection, promptProfileSection] = await Promise.all([
@@ -399,10 +402,27 @@ export function createVpsAgentController(options: {
         }
       : undefined;
 
+    const shareRole = turnInput.principal?.kind === 'share' ? turnInput.principal.share.role : undefined;
+    const mcpConfigPaths = resolveVpsMcpConfigPaths({
+      dataDir,
+      workDir: runDir,
+      workspaceId: logicalWorkspaceId,
+      isAdmin,
+      shareRole,
+    });
+    let engine: Engine | null = null;
     try {
-      const engine = new Engine({
+      engine = new Engine({
         disableBuiltInPlugins: true,
         builtInTools: {},
+        ...(mcpConfigPaths.length > 0
+          ? {
+              plugins: [
+                builtInToolSearchPlugin,
+                createMcpPlugin({ configPaths: mcpConfigPaths }),
+              ],
+            }
+          : {}),
         tools: createVpsEngineTools({
           storage,
           dataDir,
@@ -503,6 +523,8 @@ export function createVpsAgentController(options: {
       // Keep the partial reply; losing it is worse than a failed marker.
       await persistReply(stopped ? 'stopped' : 'failed').catch(() => undefined);
       return { ok: false, stopped, response: fullAssistantText, error: stopped ? 'Aborted' : message };
+    } finally {
+      await engine?.dispose().catch(() => undefined);
     }
   }
 
