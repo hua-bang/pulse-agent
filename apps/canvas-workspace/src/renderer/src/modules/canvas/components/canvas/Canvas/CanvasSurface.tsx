@@ -4,6 +4,7 @@ import type { CanvasNode } from '../../../../../types';
 import { collectNestedFrameDepths } from '../../../../../utils/frameHierarchy';
 import { markOnce } from '../../../../../perf/monitor';
 import { OVERVIEW_SCALE_THRESHOLD } from '../../../runtime/useCanvas';
+import { isMobileWebViewport } from '../../../../../shared/canvasMotion';
 import {
   applyNodeResizePreview,
   applyResizePreviewToNodes,
@@ -81,6 +82,63 @@ export const resolveSurfaceTransform = (
   return { transform: { x: -node.x, y: -node.y, scale: 1 }, pinned: true };
 };
 
+interface CanvasViewportBounds {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+export const shouldRenderMobileLiteNode = (
+  node: Pick<CanvasNode, 'type' | 'x' | 'y' | 'width' | 'height'>,
+  opts: {
+    mobileWeb: boolean;
+    renderMode: CanvasNodeRenderMode;
+    isFullscreen: boolean;
+    isSelected: boolean;
+    isDragging: boolean;
+    isResizing: boolean;
+    mobileOverview: boolean;
+    mobileViewportBounds: CanvasViewportBounds | null;
+  },
+): boolean =>
+  opts.mobileWeb &&
+  opts.renderMode === 'full' &&
+  node.type !== 'frame' &&
+  node.type !== 'group' &&
+  !opts.isFullscreen &&
+  !opts.isSelected &&
+  !opts.isDragging &&
+  !opts.isResizing &&
+  (opts.mobileOverview ||
+    (opts.mobileViewportBounds !== null && !intersectsBounds(node, opts.mobileViewportBounds)));
+
+export const getPaddedCanvasViewport = (
+  transform: { x: number; y: number; scale: number },
+  viewport?: { width: number; height: number },
+): CanvasViewportBounds | null => {
+  if (transform.scale <= 0) return null;
+  const vw = viewport?.width ?? (typeof window !== 'undefined' ? window.innerWidth : 0) ?? 390;
+  const vh = viewport?.height ?? (typeof window !== 'undefined' ? window.innerHeight : 0) ?? 844;
+  if (vw <= 0 || vh <= 0) return null;
+  // Pad by one viewport in each direction so panning stays smooth until settle.
+  const invScale = 1 / transform.scale;
+  return {
+    minX: (-transform.x - vw) * invScale,
+    minY: (-transform.y - vh) * invScale,
+    maxX: (-transform.x + vw * 2) * invScale,
+    maxY: (-transform.y + vh * 2) * invScale,
+  };
+};
+
+const intersectsBounds = (
+  node: Pick<CanvasNode, 'x' | 'y' | 'width' | 'height'>,
+  bounds: CanvasViewportBounds,
+): boolean =>
+  node.x + node.width >= bounds.minX &&
+  node.x <= bounds.maxX &&
+  node.y + node.height >= bounds.minY &&
+  node.y <= bounds.maxY;
 
 export const CanvasSurface = ({
   transform,
@@ -148,6 +206,17 @@ export const CanvasSurface = ({
 }: CanvasSurfaceProps) => {
   // Startup metric: first canvas render (idempotent, Map lookup after that).
   markOnce('canvas:first-render');
+  const { transform: effectiveTransform, pinned: fullscreenPinned } = resolveSurfaceTransform(
+    transform,
+    nodes,
+    fullscreenNodeId,
+  );
+  const mobileWeb = isMobileWebViewport();
+  const mobileOverview = mobileWeb && !fullscreenPinned && settledScale < OVERVIEW_SCALE_THRESHOLD;
+  const mobileViewportBounds = mobileWeb && !fullscreenPinned && !mobileOverview
+    ? getPaddedCanvasViewport(effectiveTransform)
+    : null;
+
   const edgeNodes = useMemo(() => {
     const resized = applyResizePreviewToNodes(nodes, resizePreview);
     if (!dragOffset || (dragOffset.dx === 0 && dragOffset.dy === 0)) return resized;
@@ -164,7 +233,44 @@ export const CanvasSurface = ({
   const nestedFrameDepths = useMemo(() => collectNestedFrameDepths(edgeNodes), [edgeNodes]);
   const renderNode = (node: CanvasNode, renderMode: CanvasNodeRenderMode = 'full') => {
     const nodeIsDragging = draggingIds.has(node.id) || draggingId === node.id;
+    const nodeIsSelected = selectedNodeIdSet.has(node.id);
+    const nodeIsResizing = resizingId === node.id;
+    const nodeIsFullscreen = fullscreenNodeId === node.id;
     const renderedNode = applyNodeResizePreview(node, resizePreview);
+
+    // On mobile H5, degrade regular nodes to lightweight shells during panoramic overview
+    // or when outside the padded viewport so large canvases do not freeze/OOM mobile browsers.
+    if (
+      shouldRenderMobileLiteNode(renderedNode, {
+        mobileWeb,
+        renderMode,
+        isFullscreen: nodeIsFullscreen,
+        isSelected: nodeIsSelected,
+        isDragging: nodeIsDragging,
+        isResizing: nodeIsResizing,
+        mobileOverview,
+        mobileViewportBounds,
+      })
+    ) {
+      return (
+        <div
+          key={`${node.id}:${renderMode}`}
+          className={`canvas-node canvas-node--${node.type} canvas-node--mobile-lite`}
+          data-node-id={node.id}
+          style={{
+            transform: `translate(${renderedNode.x}px, ${renderedNode.y}px)`,
+            width: renderedNode.width,
+            height: renderedNode.height,
+          }}
+        >
+          <div className="node-header canvas-node-mobile-lite__header">
+            <span className="canvas-node-mobile-lite__badge">{node.type}</span>
+            <span className="canvas-node-mobile-lite__title">{node.title || node.type}</span>
+          </div>
+        </div>
+      );
+    }
+
     return (
       // One node that throws must not unmount every other node on the canvas.
       <CanvasErrorBoundary
@@ -194,9 +300,9 @@ export const CanvasSurface = ({
           workspaceName={canvasName}
           isDragging={nodeIsDragging}
           dragOffset={nodeIsDragging ? dragOffset : null}
-          isResizing={resizingId === node.id}
-          isSelected={selectedNodeIdSet.has(node.id)}
-          inMultiSelection={selectedNodeIdSet.size > 1 && selectedNodeIdSet.has(node.id)}
+          isResizing={nodeIsResizing}
+          isSelected={nodeIsSelected}
+          inMultiSelection={selectedNodeIdSet.size > 1 && nodeIsSelected}
           isHighlighted={highlightedId === node.id}
           renameToken={renameSignal?.nodeId === node.id ? renameSignal.token : 0}
           isAgentEdited={externallyEditedIds.has(node.id) && !remotelyEditedIds?.has(node.id)}
@@ -221,7 +327,7 @@ export const CanvasSurface = ({
           onOpenReferenceSource={onOpenReferenceSource}
           onUpdateReferenceSource={onUpdateReferenceSource}
           onUngroupSelectedGroups={onUngroupSelectedGroups}
-          isFullscreen={fullscreenNodeId === node.id}
+          isFullscreen={nodeIsFullscreen}
           onToggleFullscreen={onToggleFullscreen}
           readOnly={readOnly}
           renderMode={renderMode}
@@ -229,12 +335,6 @@ export const CanvasSurface = ({
       </CanvasErrorBoundary>
     );
   };
-
-  const { transform: effectiveTransform, pinned: fullscreenPinned } = resolveSurfaceTransform(
-    transform,
-    nodes,
-    fullscreenNodeId,
-  );
 
   return (
     <div

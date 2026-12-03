@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { isMobileWebViewport } from '../../shared/canvasMotion';
 import { useRailExpanded } from './useShellNavigation';
 
 /** Match `--sidebar-collapsed` (rail) and `--sidebar-width` (rail + panel) in styles.css and `.sidebar--rail-expanded`. */
@@ -19,7 +20,7 @@ const readDockInset = (): number => (
 const useViewportMetrics = (): { windowWidth: number; dockInset: number } => {
   const read = () => ({
     windowWidth: typeof window !== 'undefined' ? window.innerWidth : 0,
-    dockInset: typeof document !== 'undefined' ? readDockInset() : 0,
+    dockInset: typeof document !== 'undefined' && !isMobileWebViewport() ? readDockInset() : 0,
   });
   const [metrics, setMetrics] = useState(read);
 
@@ -31,11 +32,14 @@ const useViewportMetrics = (): { windowWidth: number; dockInset: number } => {
       ));
     };
     update();
-    const observer = new MutationObserver(update);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+    let observer: MutationObserver | null = null;
+    if (!isMobileWebViewport()) {
+      observer = new MutationObserver(update);
+      observer.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+    }
     window.addEventListener('resize', update);
     return () => {
-      observer.disconnect();
+      observer?.disconnect();
       window.removeEventListener('resize', update);
     };
   }, []);

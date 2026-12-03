@@ -1,4 +1,5 @@
 import { flushSync } from 'react-dom';
+import { isMobileWebViewport } from './canvasMotion';
 
 /**
  * Page-level view transitions. Route, workspace-tab, and settings-section
@@ -18,7 +19,7 @@ let updating = false;
 let running = 0;
 
 export const runViewTransition = (update: () => void): void => {
-  if (updating || !document.startViewTransition) {
+  if (updating || !document.startViewTransition || isMobileWebViewport()) {
     update();
     return;
   }

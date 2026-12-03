@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   getCanvasTransformClassName,
   getCanvasTransformTransition,
+  getPaddedCanvasViewport,
   resolveSurfaceTransform,
+  shouldRenderMobileLiteNode,
 } from './CanvasSurface';
 import { OVERVIEW_SCALE_THRESHOLD } from '../../../runtime/useCanvas';
 
@@ -91,5 +93,102 @@ describe('resolveSurfaceTransform', () => {
       transform: { x: -640, y: 50, scale: 1 },
       pinned: true,
     });
+  });
+});
+
+describe('mobile H5 overview and viewport culling', () => {
+  const baseNode = { type: 'file' as const, x: 100, y: 100, width: 300, height: 240 };
+
+  it('degrades regular nodes to lightweight shells during mobile overview zoom', () => {
+    expect(
+      shouldRenderMobileLiteNode(baseNode, {
+        mobileWeb: true,
+        renderMode: 'full',
+        isFullscreen: false,
+        isSelected: false,
+        isDragging: false,
+        isResizing: false,
+        mobileOverview: true,
+        mobileViewportBounds: null,
+      }),
+    ).toBe(true);
+  });
+
+  it('keeps frames, selected nodes, and desktop nodes on the full renderer', () => {
+    expect(
+      shouldRenderMobileLiteNode(
+        { ...baseNode, type: 'frame' },
+        {
+          mobileWeb: true,
+          renderMode: 'full',
+          isFullscreen: false,
+          isSelected: false,
+          isDragging: false,
+          isResizing: false,
+          mobileOverview: true,
+          mobileViewportBounds: null,
+        },
+      ),
+    ).toBe(false);
+
+    expect(
+      shouldRenderMobileLiteNode(baseNode, {
+        mobileWeb: true,
+        renderMode: 'full',
+        isFullscreen: false,
+        isSelected: true,
+        isDragging: false,
+        isResizing: false,
+        mobileOverview: true,
+        mobileViewportBounds: null,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldRenderMobileLiteNode(baseNode, {
+        mobileWeb: false,
+        renderMode: 'full',
+        isFullscreen: false,
+        isSelected: false,
+        isDragging: false,
+        isResizing: false,
+        mobileOverview: true,
+        mobileViewportBounds: null,
+      }),
+    ).toBe(false);
+  });
+
+  it('culls far-offscreen regular nodes on mobile when zoomed in', () => {
+    const bounds = getPaddedCanvasViewport({ x: 0, y: 0, scale: 1 }, { width: 390, height: 844 });
+    expect(bounds).not.toBeNull();
+    // Inside viewport -> full node
+    expect(
+      shouldRenderMobileLiteNode(baseNode, {
+        mobileWeb: true,
+        renderMode: 'full',
+        isFullscreen: false,
+        isSelected: false,
+        isDragging: false,
+        isResizing: false,
+        mobileOverview: false,
+        mobileViewportBounds: bounds,
+      }),
+    ).toBe(false);
+    // Far offscreen -> lightweight shell
+    expect(
+      shouldRenderMobileLiteNode(
+        { ...baseNode, x: 4000, y: 4000 },
+        {
+          mobileWeb: true,
+          renderMode: 'full',
+          isFullscreen: false,
+          isSelected: false,
+          isDragging: false,
+          isResizing: false,
+          mobileOverview: false,
+          mobileViewportBounds: bounds,
+        },
+      ),
+    ).toBe(true);
   });
 });
