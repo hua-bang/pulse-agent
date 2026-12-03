@@ -17,8 +17,10 @@ import { tracedAssertWorkspaceAvailable } from '../workspace/traced-workspace-av
 import { trackTelemetry } from '../../telemetry/ipc';
 import { startAgentTurnTelemetry, type AgentTurnTrigger } from '../../telemetry/agent-turn';
 import { resolveVpsRunnerDeps } from './vps-conversation-runner';
+import { setWorkspaceDelegationRunner } from '../tools/agents';
 
 let service: ConversationRuntimeService | null = null;
+const delegatedWorkerSessions = new Map<string, string>();
 
 export function getConversationRuntimeService(
   loadService: () => Promise<unknown>,
@@ -52,6 +54,39 @@ export function getConversationRuntimeService(
       tracedAssertWorkspaceAvailable,
       async (scope) => (scope.kind === 'workspace' ? resolveVpsRunnerDeps(scope.workspaceId) : null),
     );
+    const activeService = service;
+    setWorkspaceDelegationRunner(async (req) => {
+      const existing = req.sessionId || delegatedWorkerSessions.get(req.workspaceId);
+      const workerSessionId = existing || `conv-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const reused = Boolean(existing);
+      delegatedWorkerSessions.set(req.workspaceId, workerSessionId);
+      const scope: AgentScope = { kind: 'workspace', workspaceId: req.workspaceId };
+      if (!req.wait) {
+        void activeService.chat(scope, workerSessionId, req.task).catch(() => undefined);
+        return {
+          ok: true,
+          dispatched: true,
+          nodeId: 'local',
+          workspaceId: req.workspaceId,
+          sessionId: workerSessionId,
+          reused,
+          summary: `Dispatched asynchronously to worker session ${workerSessionId}.`,
+        };
+      }
+      const res = await activeService.chat(scope, workerSessionId, req.task);
+      const summary = typeof res.response === 'string' && res.response.trim()
+        ? res.response.trim().slice(0, 3000)
+        : undefined;
+      return {
+        ok: res.ok,
+        nodeId: 'local',
+        workspaceId: req.workspaceId,
+        sessionId: workerSessionId,
+        reused,
+        ...(summary ? { summary } : {}),
+        ...(res.error ? { error: res.error } : {}),
+      };
+    });
   }
   return service;
 }

@@ -8,7 +8,7 @@ import { createGroupTools } from './canvas/groups';
 import { createWorkspaceNodeTools } from './canvas/workspace-nodes';
 import { createKnowledgeTools } from './knowledge';
 import { createTaggingTools } from './canvas/tagging';
-import { createAgentTools } from './agents';
+import { createAgentTools, createDelegationTools } from './agents';
 import { createTerminalTools } from './terminals';
 import { createShapeTools } from './canvas/shapes';
 import { createEdgeTools } from './canvas/edges-tools';
@@ -237,9 +237,9 @@ export function createGlobalCanvasTools(
   };
 
   if (options.allowWorkspaceTargetedTools) {
-    // Plugin installs are app-level, so interactive Global chat gets the
-    // tool without a workspace target. Scheduled runs never install.
-    Object.assign(tools, createPluginInstallTools());
+    // Plugin installs and Super Agent workspace delegation are interactive
+    // Global chat capabilities; scheduled/headless runs omit them.
+    Object.assign(tools, createPluginInstallTools(), createDelegationTools());
     const directGlobalToolNames = new Set(Object.keys(tools));
     const workspaceToolPrototypes = createCanvasTools('');
 
