@@ -13,6 +13,7 @@ import {
 } from './agent-memory.js';
 import type { AgentRunClarificationRequest } from './agent-runs.js';
 import { loadVpsSkill } from './agent-skills.js';
+import { fetchWebPage, searchWeb } from './agent-web-tools.js';
 import { GLOBAL_CHAT_SCOPE_ID } from './shares.js';
 import { executeRemoteBuiltinTool, type RemoteBuiltinToolName } from './tools-rpc.js';
 
@@ -341,6 +342,28 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
           };
         })()
       : {}),
+    web_search: {
+      name: 'web_search',
+      description:
+        'Search the live web for up-to-date information, documentation, news, or answers. Returns titles, URLs, and snippets.',
+      inputSchema: z.object({
+        query: z.string().min(1).describe('Search query keywords.'),
+        limit: z.number().int().min(1).max(8).optional().describe('Max number of results (default 5).'),
+      }),
+      execute: async (input: { query: string; limit?: number }) =>
+        searchWeb(input.query, { limit: input.limit, signal }),
+    },
+    web_fetch: {
+      name: 'web_fetch',
+      description:
+        'Fetch and extract readable text from an http:// or https:// web page URL (for summarizing articles, reading docs, or checking links shared by the user).',
+      inputSchema: z.object({
+        url: z.string().min(1).describe('Target http:// or https:// URL to read.'),
+        maxChars: z.number().int().min(500).max(32000).optional().describe('Max characters to return (default 12000).'),
+      }),
+      execute: async (input: { url: string; maxChars?: number }) =>
+        fetchWebPage(input.url, { isAdmin, maxChars: input.maxChars, signal }),
+    },
     load_skill: {
       name: 'load_skill',
       description: 'Load full instructions of a skill installed in .pulse-coder/skills/ by name.',
