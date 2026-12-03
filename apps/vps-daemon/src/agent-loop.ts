@@ -28,6 +28,7 @@ import {
   type AgentLlmOverride,
 } from './agent-llm.js';
 import { buildVpsMemoryPromptSection, buildVpsPromptProfileSection } from './agent-memory.js';
+import { createVpsScheduledController } from './agent-scheduled.js';
 import { listVpsSkills } from './agent-skills.js';
 import { resolveVpsMcpConfigPaths } from './agent-web-tools.js';
 import type { ChatRoomHub } from './chat-room.js';
@@ -87,6 +88,47 @@ export function createVpsAgentController(options: {
     },
   });
   const delegations = new DelegationSessionMap();
+  const scheduled = createVpsScheduledController({
+    dataDir,
+    executeTask: async (task) => {
+      const llmConfig = resolveAgentLlmConfig();
+      if (!llmConfig) return { ok: false, error: 'No LLM model configured for scheduled run.' };
+      const sessionId = `sched-${task.id}`;
+      const runId = `run-${randomUUID().slice(0, 12)}`;
+      return new Promise<{ ok: boolean; sessionId?: string; error?: string }>((resolve) => {
+        const submitted = runs.submit(
+          {
+            runId,
+            workspaceId: GLOBAL_CHAT_SCOPE_ID,
+            sessionId,
+            clientId: 'admin:scheduler',
+            senderName: '定时任务',
+            prompt: task.prompt,
+          },
+          async (runCtx) => {
+            try {
+              const res = await executeRun(runCtx, llmConfig, workDir, {
+                titlePrefix: `[定时] ${task.title}: `,
+                principal: { kind: 'admin' },
+                isGlobalScope: true,
+              });
+              const ok = res.ok === true;
+              const error = typeof res.error === 'string' ? res.error : undefined;
+              resolve({ ok, sessionId, ...(error ? { error } : {}) });
+              return res;
+            } catch (err) {
+              const message = err instanceof Error ? err.message : String(err);
+              resolve({ ok: false, sessionId, error: message });
+              return { ok: false, stopped: false, response: '', error: message };
+            }
+          },
+        );
+        if ('error' in submitted) {
+          resolve({ ok: false, sessionId, error: submitted.error });
+        }
+      });
+    },
+  });
   chatRoomHub.cancelRun = (workspaceId, runId) => (
     runs.get(runId)?.workspaceId === workspaceId && runs.abort(runId)
   );
@@ -431,6 +473,7 @@ export function createVpsAgentController(options: {
           signal: ctx.signal,
           isAdmin,
           canEditMemory,
+          scheduled,
           onMutation,
           requestClarification: ctx.requestClarification,
           delegateTask,
@@ -867,6 +910,10 @@ export function createVpsAgentController(options: {
         return true;
       }
 
+      if (await scheduled.handleRequest(req, res, url, principal)) {
+        return true;
+      }
+
       if (req.method === 'POST' && url.pathname === '/v1/agent/chat') {
         await handleChat(req, res, principal);
         return true;
@@ -875,6 +922,7 @@ export function createVpsAgentController(options: {
       return false;
     },
     close: () => {
+      scheduled.close();
       runs.close();
     },
   };
