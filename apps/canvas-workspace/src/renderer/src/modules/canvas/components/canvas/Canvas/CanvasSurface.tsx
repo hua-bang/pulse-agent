@@ -140,6 +140,34 @@ const intersectsBounds = (
   node.y + node.height >= bounds.minY &&
   node.y <= bounds.maxY;
 
+const MOBILE_OVERVIEW_NODE_THRESHOLD = 40;
+const MOBILE_OVERVIEW_SCALE_THRESHOLD = 0.15;
+
+const mobileNodeTypeLabel = (type: CanvasNode['type']): string => {
+  switch (type) {
+    case 'text': return '笔记';
+    case 'file': return '文件';
+    case 'image': return '图片';
+    case 'mindmap': return '导图';
+    case 'iframe': return '网页';
+    case 'terminal': return '终端';
+    case 'agent': return 'Agent';
+    default: return type;
+  }
+};
+
+const mobileNodeSnippet = (node: CanvasNode): string => {
+  const data = (node.data ?? {}) as Record<string, unknown>;
+  const raw = typeof data.content === 'string'
+    ? data.content
+    : typeof data.text === 'string'
+      ? data.text
+      : typeof data.url === 'string'
+        ? data.url
+        : '';
+  return raw.replace(/^#+\s*/gm, '').replace(/[*`]/g, '').trim().slice(0, 80);
+};
+
 export const CanvasSurface = ({
   transform,
   transformLayerRef,
@@ -213,7 +241,11 @@ export const CanvasSurface = ({
   );
   const isWebHost = typeof __PULSE_WEB_HOST__ === 'undefined' || __PULSE_WEB_HOST__;
   const mobileWeb = isWebHost && isMobileWebViewport();
-  const mobileOverview = mobileWeb && !fullscreenPinned && settledScale < OVERVIEW_SCALE_THRESHOLD;
+  const mobileOverview =
+    mobileWeb &&
+    !fullscreenPinned &&
+    nodes.length > MOBILE_OVERVIEW_NODE_THRESHOLD &&
+    settledScale < MOBILE_OVERVIEW_SCALE_THRESHOLD;
   const mobileViewportBounds = mobileWeb && !fullscreenPinned && !mobileOverview
     ? getPaddedCanvasViewport(effectiveTransform)
     : null;
@@ -239,7 +271,7 @@ export const CanvasSurface = ({
     const nodeIsFullscreen = fullscreenNodeId === node.id;
     const renderedNode = applyNodeResizePreview(node, resizePreview);
 
-    // On mobile H5, degrade regular nodes to lightweight shells during panoramic overview
+    // On mobile H5, degrade regular nodes to lightweight shells for ultra-large panoramic canvases
     // or when outside the padded viewport so large canvases do not freeze/OOM mobile browsers.
     if (
       shouldRenderMobileLiteNode(renderedNode, {
@@ -253,6 +285,7 @@ export const CanvasSurface = ({
         mobileViewportBounds,
       })
     ) {
+      const snippet = mobileNodeSnippet(renderedNode);
       return (
         <div
           key={`${node.id}:${renderMode}`}
@@ -265,8 +298,9 @@ export const CanvasSurface = ({
           }}
         >
           <div className="node-header canvas-node-mobile-lite__header">
-            <span className="canvas-node-mobile-lite__badge">{node.type}</span>
-            <span className="canvas-node-mobile-lite__title">{node.title || node.type}</span>
+            <span className="canvas-node-mobile-lite__badge">{mobileNodeTypeLabel(node.type)}</span>
+            <span className="canvas-node-mobile-lite__title">{node.title || mobileNodeTypeLabel(node.type)}</span>
+            {snippet && <span className="canvas-node-mobile-lite__snippet">{snippet}</span>}
           </div>
         </div>
       );

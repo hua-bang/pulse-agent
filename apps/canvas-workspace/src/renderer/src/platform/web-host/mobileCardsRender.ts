@@ -178,6 +178,7 @@ export function renderReaderHtml(
         <div class="pulse-h5-reader-link-host">${escapeHtml(extractHostname(urlStr))}</div>
         <a class="pulse-h5-reader-link-btn" href="${escapeHtml(urlStr)}" target="_blank" rel="noopener noreferrer">在新标签页打开 ↗</a>
       </div>
+      <iframe class="pulse-h5-reader-iframe" src="${escapeHtml(urlStr)}" title="${escapeHtml(node.title || extractHostname(urlStr))}" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="no-referrer" loading="lazy"></iframe>
     `;
   } else if (body) {
     contentHtml = renderSimpleMarkdown(body);
