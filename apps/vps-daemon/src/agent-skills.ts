@@ -72,14 +72,18 @@ async function scanSkillsDir(
  * Discover skills in workspace and user directories (.pulse-coder/skills first,
  * preserving .coder/skills compatibility).
  */
-export async function listVpsSkills(workDir: string): Promise<VpsSkillSummary[]> {
+export async function listVpsSkills(workDir: string, includeUserSkills = true): Promise<VpsSkillSummary[]> {
   const skills = new Map<string, VpsSkillSummary>();
   const home = homedir();
   const searchDirs: Array<{ dir: string; source: 'workspace' | 'user' }> = [
     { dir: join(workDir, '.pulse-coder', 'skills'), source: 'workspace' },
     { dir: join(workDir, '.coder', 'skills'), source: 'workspace' },
-    { dir: join(home, '.pulse-coder', 'skills'), source: 'user' },
-    { dir: join(home, '.coder', 'skills'), source: 'user' },
+    ...(includeUserSkills
+      ? [
+          { dir: join(home, '.pulse-coder', 'skills'), source: 'user' as const },
+          { dir: join(home, '.coder', 'skills'), source: 'user' as const },
+        ]
+      : []),
   ];
   for (const item of searchDirs) {
     await scanSkillsDir(item.dir, item.source, skills);
@@ -87,10 +91,14 @@ export async function listVpsSkills(workDir: string): Promise<VpsSkillSummary[]>
   return Array.from(skills.values()).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export async function loadVpsSkill(workDir: string, name: string): Promise<VpsSkillDetail | null> {
+export async function loadVpsSkill(
+  workDir: string,
+  name: string,
+  includeUserSkills = true,
+): Promise<VpsSkillDetail | null> {
   const normalized = name.trim();
   if (!normalized) return null;
-  const all = await listVpsSkills(workDir);
+  const all = await listVpsSkills(workDir, includeUserSkills);
   const found = all.find((s) => s.name === normalized || s.name.toLowerCase() === normalized.toLowerCase());
   if (!found) return null;
   try {

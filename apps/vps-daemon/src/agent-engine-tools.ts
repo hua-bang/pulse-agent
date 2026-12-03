@@ -4,15 +4,26 @@ import type { Tool } from 'pulse-coder-engine';
 import { z } from 'zod';
 import { executeCanvasAgentTool, type CanvasAgentToolName } from './agent-canvas-tools.js';
 import type { DelegationRequest, DelegationResult, FederatedWorkspaceRef } from './agent-delegate.js';
+import {
+  forgetVpsMemory,
+  listVpsMemory,
+  saveVpsMemory,
+  type VpsMemoryKind,
+  type VpsMemoryScope,
+} from './agent-memory.js';
 import type { AgentRunClarificationRequest } from './agent-runs.js';
 import { loadVpsSkill } from './agent-skills.js';
+import { GLOBAL_CHAT_SCOPE_ID } from './shares.js';
 import { executeRemoteBuiltinTool, type RemoteBuiltinToolName } from './tools-rpc.js';
 
 export interface VpsEngineToolsContext {
   storage: PulseStorage;
+  dataDir?: string;
   workspaceId: string;
   workDir: string;
   signal: AbortSignal;
+  isAdmin?: boolean;
+  canEditMemory?: boolean;
   onMutation?: () => void;
   requestClarification?: (request: AgentRunClarificationRequest) => Promise<string>;
   delegateTask?: (request: DelegationRequest) => Promise<DelegationResult>;
@@ -21,7 +32,10 @@ export interface VpsEngineToolsContext {
 }
 
 export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string, Tool> {
-  const { storage, workspaceId, workDir, signal, onMutation, allowedWorkspaceId, federatedWorkspaces } = ctx;
+  const { storage, dataDir, workspaceId, workDir, signal, onMutation, allowedWorkspaceId, federatedWorkspaces } = ctx;
+  const isAdmin = ctx.isAdmin ?? !allowedWorkspaceId;
+  const canEditMemory = ctx.canEditMemory ?? isAdmin;
+  const isGlobalScope = !workspaceId || workspaceId === GLOBAL_CHAT_SCOPE_ID;
 
   const runBuiltin = (name: RemoteBuiltinToolName) => async (input: Record<string, unknown>) =>
     executeRemoteBuiltinTool(name, input, workDir, signal);
@@ -244,6 +258,89 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
           },
         }
       : {}),
+    ...(dataDir
+      ? (() => {
+          const resolveScope = (requested?: 'global' | 'workspace'): VpsMemoryScope => {
+            if (!isAdmin) return { kind: 'workspace', workspaceId };
+            if (isGlobalScope) return { kind: 'global' };
+            return requested === 'global' ? { kind: 'global' } : { kind: 'workspace', workspaceId };
+          };
+          const kindSchema = z
+            .enum(['preference', 'fact', 'decision', 'rule', 'note'])
+            .optional()
+            .describe('preference | fact | decision | rule | note (default).');
+          return {
+            memory_list: {
+              name: 'memory_list',
+              description: isAdmin
+                ? 'List or search saved long-term memories (global personal + current workspace).'
+                : 'List or search saved workspace shared memories.',
+              inputSchema: z.object({
+                query: z.string().optional().describe('Optional case-insensitive substring filter.'),
+                ...(isAdmin && !isGlobalScope
+                  ? { scope: z.enum(['all', 'workspace', 'global']).optional() }
+                  : {}),
+              }),
+              execute: async (input: { query?: string; scope?: 'all' | 'workspace' | 'global' }) => {
+                const q = input?.query?.trim().toLowerCase();
+                const filter = <T extends { content: string }>(items: T[]) =>
+                  q ? items.filter((e) => e.content.toLowerCase().includes(q)) : items;
+                const wanted = !isAdmin ? 'workspace' : isGlobalScope ? 'global' : (input?.scope ?? 'all');
+                const global =
+                  isAdmin && (wanted === 'all' || wanted === 'global')
+                    ? filter(await listVpsMemory(dataDir, { kind: 'global' }))
+                    : undefined;
+                const workspace =
+                  !isGlobalScope && (wanted === 'all' || wanted === 'workspace')
+                    ? filter(await listVpsMemory(dataDir, { kind: 'workspace', workspaceId }))
+                    : undefined;
+                return { ok: true, ...(global ? { global } : {}), ...(workspace ? { workspace } : {}) };
+              },
+            },
+            ...(canEditMemory
+              ? {
+                  memory_save: {
+                    name: 'memory_save',
+                    description: isAdmin
+                      ? 'Save a durable memory entry across sessions (defaults to workspace; set scope="global" for personal cross-workspace preferences/facts).'
+                      : 'Save a durable shared project memory entry for this workspace.',
+                    inputSchema: z.object({
+                      content: z.string().min(1).describe('One distilled statement, max 500 chars.'),
+                      ...(isAdmin && !isGlobalScope
+                        ? { scope: z.enum(['workspace', 'global']).optional() }
+                        : {}),
+                      kind: kindSchema,
+                    }),
+                    execute: async (input: {
+                      content: string;
+                      scope?: 'workspace' | 'global';
+                      kind?: VpsMemoryKind;
+                    }) => {
+                      const scope = resolveScope(input.scope);
+                      const result = await saveVpsMemory(dataDir, scope, input.content, input.kind ?? 'note');
+                      return { ok: true, scope: scope.kind, updatedExisting: result.updated, entry: result.entry };
+                    },
+                  },
+                  memory_forget: {
+                    name: 'memory_forget',
+                    description: 'Remove a saved memory entry by id or matching substring.',
+                    inputSchema: z.object({
+                      idOrQuery: z.string().min(1).describe('Memory entry id or substring to remove.'),
+                      ...(isAdmin && !isGlobalScope
+                        ? { scope: z.enum(['workspace', 'global']).optional() }
+                        : {}),
+                    }),
+                    execute: async (input: { idOrQuery: string; scope?: 'workspace' | 'global' }) => {
+                      const scope = resolveScope(input.scope);
+                      const result = await forgetVpsMemory(dataDir, scope, input.idOrQuery);
+                      return { ok: true, scope: scope.kind, removed: result.removed };
+                    },
+                  },
+                }
+              : {}),
+          };
+        })()
+      : {}),
     load_skill: {
       name: 'load_skill',
       description: 'Load full instructions of a skill installed in .pulse-coder/skills/ by name.',
@@ -251,7 +348,7 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
         name: z.string().describe('Skill name from the available skills list.'),
       }),
       execute: async (input: { name: string }) => {
-        const detail = await loadVpsSkill(workDir, input.name);
+        const detail = await loadVpsSkill(workDir, input.name, isAdmin);
         return detail
           ? { ok: true, name: detail.name, description: detail.description, content: detail.content }
           : { ok: false, error: `Skill not found: ${input.name}` };
