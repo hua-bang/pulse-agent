@@ -283,20 +283,32 @@ export class ConversationRuntime {
       this.error = error;
       return { response: '', code: CHAT_RECOVERY_REJECTED, error };
     };
+    const senderName = this.deps.resolveSenderName?.()?.trim() || undefined;
+    if (senderName) {
+      try {
+        const latest = await this.deps.loadMessages();
+        if (latest.length > 0) this.messages = latest;
+      } catch (err) {
+        if (input.truncateAt !== undefined) {
+          return rejectRecovery(err instanceof Error ? err.message : String(err));
+        }
+        throw err;
+      }
+    }
     let beforeRecovery: AgentChatMessage[] | null = null;
     if (input.truncateAt !== undefined) {
       // Edit/regenerate replace a user turn in place; refuse a stale index
-      // rather than cutting unrelated history.
-      if (!Number.isInteger(input.truncateAt) || this.messages[input.truncateAt]?.role !== 'user') {
+      // rather than cutting unrelated history. Also allow `truncateAt === this.messages.length`
+      // when retrying a turn whose earlier send failed before its user message was appended.
+      const isAppendedRetry = input.truncateAt === this.messages.length;
+      if (
+        !Number.isInteger(input.truncateAt) ||
+        (!isAppendedRetry && this.messages[input.truncateAt]?.role !== 'user')
+      ) {
         return rejectRecovery('The message to resend is no longer in this conversation.');
       }
       beforeRecovery = [...this.messages];
       this.messages.length = input.truncateAt;
-    }
-    const senderName = this.deps.resolveSenderName?.()?.trim() || undefined;
-    if (senderName && input.truncateAt === undefined) {
-      const latest = await this.deps.loadMessages();
-      if (latest.length > 0) this.messages = latest;
     }
     this.messages.push({
       role: 'user',
