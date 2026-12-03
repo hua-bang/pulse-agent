@@ -12,6 +12,7 @@ import {
   type VpsMemoryScope,
 } from './agent-memory.js';
 import type { AgentRunClarificationRequest } from './agent-runs.js';
+import type { VpsScheduledController, VpsScheduledSchedule } from './agent-scheduled.js';
 import { loadVpsSkill } from './agent-skills.js';
 import { fetchWebPage, searchWeb } from './agent-web-tools.js';
 import { GLOBAL_CHAT_SCOPE_ID } from './shares.js';
@@ -25,6 +26,7 @@ export interface VpsEngineToolsContext {
   signal: AbortSignal;
   isAdmin?: boolean;
   canEditMemory?: boolean;
+  scheduled?: VpsScheduledController;
   onMutation?: () => void;
   requestClarification?: (request: AgentRunClarificationRequest) => Promise<string>;
   delegateTask?: (request: DelegationRequest) => Promise<DelegationResult>;
@@ -33,7 +35,7 @@ export interface VpsEngineToolsContext {
 }
 
 export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string, Tool> {
-  const { storage, dataDir, workspaceId, workDir, signal, onMutation, allowedWorkspaceId, federatedWorkspaces } = ctx;
+  const { storage, dataDir, workspaceId, workDir, signal, scheduled, onMutation, allowedWorkspaceId, federatedWorkspaces } = ctx;
   const isAdmin = ctx.isAdmin ?? !allowedWorkspaceId;
   const canEditMemory = ctx.canEditMemory ?? isAdmin;
   const isGlobalScope = !workspaceId || workspaceId === GLOBAL_CHAT_SCOPE_ID;
@@ -339,6 +341,72 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
                   },
                 }
               : {}),
+          };
+        })()
+      : {}),
+    ...(isAdmin && scheduled
+      ? (() => {
+          const scheduleSchema = z.discriminatedUnion('kind', [
+            z.object({ kind: z.literal('interval'), intervalMinutes: z.number().int().min(30) }),
+            z.object({ kind: z.literal('daily'), timeOfDay: z.string().describe('HH:mm in 24-hour local time') }),
+            z.object({
+              kind: z.literal('weekly'),
+              weekday: z.number().int().min(0).max(6).describe('0=Sun..6=Sat'),
+              timeOfDay: z.string().describe('HH:mm in 24-hour local time'),
+            }),
+          ]);
+          return {
+            scheduled_list_tasks: {
+              name: 'scheduled_list_tasks',
+              description: 'List all 24/7 recurring scheduled tasks (briefings, reminders, checks) on this node.',
+              inputSchema: z.object({}),
+              execute: async () => ({ ok: true, tasks: await scheduled.listTasks() }),
+            },
+            scheduled_create_task: {
+              name: 'scheduled_create_task',
+              description: 'Create a 24/7 recurring scheduled task (daily, weekly, or interval >= 30m).',
+              inputSchema: z.object({
+                title: z.string().min(1).describe('Short task title.'),
+                prompt: z.string().min(1).describe('Self-contained prompt the Super Agent will run on schedule.'),
+                schedule: scheduleSchema,
+                enabled: z.boolean().optional(),
+              }),
+              execute: async (input: {
+                title: string;
+                prompt: string;
+                schedule: VpsScheduledSchedule;
+                enabled?: boolean;
+              }) => ({ ok: true, task: await scheduled.createTask(input) }),
+            },
+            scheduled_update_task: {
+              name: 'scheduled_update_task',
+              description: 'Update an existing scheduled task (title, prompt, schedule, or enabled).',
+              inputSchema: z.object({
+                taskId: z.string().min(1),
+                title: z.string().optional(),
+                prompt: z.string().optional(),
+                schedule: scheduleSchema.optional(),
+                enabled: z.boolean().optional(),
+              }),
+              execute: async (input: {
+                taskId: string;
+                title?: string;
+                prompt?: string;
+                schedule?: VpsScheduledSchedule;
+                enabled?: boolean;
+              }) => {
+                const task = await scheduled.updateTask(input.taskId, input);
+                return task ? { ok: true, task } : { ok: false, error: `Task not found: ${input.taskId}` };
+              },
+            },
+            scheduled_delete_task: {
+              name: 'scheduled_delete_task',
+              description: 'Delete a scheduled task by taskId.',
+              inputSchema: z.object({ taskId: z.string().min(1) }),
+              execute: async (input: { taskId: string }) => ({
+                ok: await scheduled.deleteTask(input.taskId),
+              }),
+            },
           };
         })()
       : {}),
