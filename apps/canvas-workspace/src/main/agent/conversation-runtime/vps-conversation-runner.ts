@@ -189,10 +189,9 @@ export async function abortRemoteRun(deps: VpsRunnerDeps, sessionId: string, run
 }
 
 /**
- * Runner deps when a workspace's chat runs on its VPS daemon, else null.
- * With the default `chatRuntime`, the daemon must have a model configured;
- * otherwise the desktop agent keeps running turns. An explicit
- * `chatRuntime: 'vps'` always uses the daemon.
+ * Runner deps when a workspace explicitly opts into `chatRuntime: 'vps'`, else null.
+ * By default, Desktop runs its own full local Agent (models, MCP, plugins, skills)
+ * and transparently proxies builtin file/bash tools and PTYs to the remote VPS.
  */
 export async function resolveVpsRunnerDeps(
   workspaceId: string,
@@ -203,16 +202,6 @@ export async function resolveVpsRunnerDeps(
     import('../../remote/config'),
   ]);
   const target = await resolveVpsChatTarget(workspaceId).catch(() => null);
-  if (target && config.getRemoteWorkspaceConfig(workspaceId)?.chatRuntime !== 'vps') {
-    const status = await fetchImpl(`${target.endpoint}/v1/agent/status`, {
-      headers: { Authorization: `Bearer ${target.token}` },
-      signal: AbortSignal.timeout(5_000),
-    }).then(res => res.json() as Promise<{ configured?: boolean }>).catch(() => null);
-    if (!status?.configured) {
-      setVpsChatActive(workspaceId, false);
-      return null;
-    }
-  }
   setVpsChatActive(workspaceId, Boolean(target));
   if (!target) return null;
   return {
