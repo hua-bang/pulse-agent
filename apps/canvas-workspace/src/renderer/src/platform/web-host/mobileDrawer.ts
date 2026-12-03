@@ -263,21 +263,40 @@ export function bindMobileViewport(): () => void {
     return window.innerHeight - vv.height > 120 || document.documentElement.clientHeight - vv.height > 120;
   };
 
+  let lastVvHeight = '';
+  let lastVvOffsetTop = '';
+
   const sync = () => {
     if (window.innerWidth > 768) {
       delete document.documentElement.dataset.pulseH5Keyboard;
-      document.documentElement.style.removeProperty('--h5-vv-height');
-      document.documentElement.style.removeProperty('--h5-vv-offset-top');
+      if (lastVvHeight) {
+        lastVvHeight = '';
+        document.documentElement.style.removeProperty('--h5-vv-height');
+      }
+      if (lastVvOffsetTop) {
+        lastVvOffsetTop = '';
+        document.documentElement.style.removeProperty('--h5-vv-offset-top');
+      }
       return;
     }
     if (vv) {
-      document.documentElement.style.setProperty('--h5-vv-height', `${Math.round(vv.height)}px`);
-      document.documentElement.style.setProperty('--h5-vv-offset-top', `${Math.round(vv.offsetTop)}px`);
+      const nextH = `${Math.round(vv.height)}px`;
+      const nextTop = `${Math.round(vv.offsetTop)}px`;
+      if (nextH !== lastVvHeight) {
+        lastVvHeight = nextH;
+        document.documentElement.style.setProperty('--h5-vv-height', nextH);
+      }
+      if (nextTop !== lastVvOffsetTop) {
+        lastVvOffsetTop = nextTop;
+        document.documentElement.style.setProperty('--h5-vv-offset-top', nextTop);
+      }
     }
     const keyboardOpen = isViewportShrunk() || isTextEditableElement(document.activeElement);
     if (keyboardOpen) {
-      document.documentElement.dataset.pulseH5Keyboard = 'true';
-    } else {
+      if (document.documentElement.dataset.pulseH5Keyboard !== 'true') {
+        document.documentElement.dataset.pulseH5Keyboard = 'true';
+      }
+    } else if ('pulseH5Keyboard' in document.documentElement.dataset) {
       delete document.documentElement.dataset.pulseH5Keyboard;
     }
   };

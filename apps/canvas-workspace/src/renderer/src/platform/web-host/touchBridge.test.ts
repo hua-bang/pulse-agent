@@ -21,6 +21,7 @@ describe('installMobileTouchBridge', () => {
     cleanup?.();
     cleanup = null;
     document.body.innerHTML = '';
+    delete document.documentElement.dataset.pulseH5Tab;
   });
 
   it('does not preventDefault on small tap jitter (<8px) so Note/Text taps still fire click', () => {
@@ -58,7 +59,7 @@ describe('installMobileTouchBridge', () => {
     expect(events).toEqual(['mousedown', 'mousemove', 'mouseup']);
   });
 
-  it('pans the canvas via wheel events when dragging empty canvas past deadzone', () => {
+  it('coalesces same-frame single-finger pan deltas into one wheel event', () => {
     document.body.innerHTML = '<div class="canvas-container"></div>';
     cleanup = installMobileTouchBridge();
     const surface = document.querySelector('.canvas-container')!;
@@ -68,8 +69,29 @@ describe('installMobileTouchBridge', () => {
     surface.dispatchEvent(makeTouchEvent('touchstart', [{ clientX: 100, clientY: 100 }]));
     surface.dispatchEvent(makeTouchEvent('touchmove', [{ clientX: 120, clientY: 110 }]));
     surface.dispatchEvent(makeTouchEvent('touchmove', [{ clientX: 135, clientY: 125 }]));
-    surface.dispatchEvent(makeTouchEvent('touchend', [], [{ clientX: 135, clientY: 125 }]));
+    surface.dispatchEvent(makeTouchEvent('touchmove', [{ clientX: 145, clientY: 135 }]));
+    surface.dispatchEvent(makeTouchEvent('touchend', [], [{ clientX: 145, clientY: 135 }]));
 
     expect(onWheel).toHaveBeenCalledTimes(1);
+    const wheelEv = onWheel.mock.calls[0][0] as WheelEvent;
+    expect(wheelEv.deltaX).toBe(-25);
+    expect(wheelEv.deltaY).toBe(-25);
+  });
+
+  it('ignores touch events when H5 is on a non-canvas tab', () => {
+    document.documentElement.dataset.pulseH5Tab = 'chat';
+    document.body.innerHTML = '<div class="canvas-container"></div>';
+    cleanup = installMobileTouchBridge();
+    const surface = document.querySelector('.canvas-container')!;
+    const onWheel = vi.fn();
+    surface.addEventListener('wheel', onWheel);
+
+    surface.dispatchEvent(makeTouchEvent('touchstart', [{ clientX: 100, clientY: 100 }]));
+    const move = makeTouchEvent('touchmove', [{ clientX: 140, clientY: 140 }]);
+    surface.dispatchEvent(move);
+    surface.dispatchEvent(makeTouchEvent('touchend', [], [{ clientX: 140, clientY: 140 }]));
+
+    expect(move.defaultPrevented).toBe(false);
+    expect(onWheel).not.toHaveBeenCalled();
   });
 });

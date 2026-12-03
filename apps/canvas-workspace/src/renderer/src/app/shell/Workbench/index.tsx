@@ -234,7 +234,7 @@ export const Workbench: React.FC<WorkbenchProps> = ({
                 style={isActive ? undefined : { display: 'none' }}
               >
                 <div className="canvas-host__main">
-                  {mobileCanvasAllowed && (
+                  {(!isMobileViewport || (mobileCanvasAllowed && isActive)) && (
                     <Canvas
                       canvasId={ws.id}
                       canvasName={ws.name}

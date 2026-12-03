@@ -95,11 +95,53 @@ export function installMobileTouchBridge(): () => void {
     return Math.hypot(dx, dy);
   };
 
+  let pendingPanX = 0;
+  let pendingPanY = 0;
+  let pendingPanClient = { x: 0, y: 0 };
+  let pendingPanTarget: Element | null = null;
+  let panRafId: number | null = null;
+
   let pendingPinchDelta = 0;
   let pendingPinchTarget: Element | null = null;
   let pendingPinchMid = { x: 0, y: 0 };
   let pinchRafId: number | null = null;
   let pinchClearTimer: number | null = null;
+
+  const isCanvasTabInactive = (): boolean => {
+    const tab = document.documentElement.dataset.pulseH5Tab;
+    return Boolean(tab && tab !== 'canvas');
+  };
+
+  const clearPendingPan = () => {
+    if (panRafId !== null) {
+      window.cancelAnimationFrame(panRafId);
+      panRafId = null;
+    }
+    pendingPanX = 0;
+    pendingPanY = 0;
+    pendingPanTarget = null;
+  };
+
+  const flushPan = () => {
+    panRafId = null;
+    const target = pendingPanTarget;
+    const dx = pendingPanX;
+    const dy = pendingPanY;
+    const { x, y } = pendingPanClient;
+    pendingPanX = 0;
+    pendingPanY = 0;
+    if (!target || (Math.abs(dx) <= 0.5 && Math.abs(dy) <= 0.5)) return;
+    target.dispatchEvent(
+      new WheelEvent('wheel', {
+        deltaX: dx,
+        deltaY: dy,
+        clientX: x,
+        clientY: y,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  };
 
   const setPinching = (active: boolean) => {
     if (pinchClearTimer !== null) {
@@ -117,8 +159,9 @@ export function installMobileTouchBridge(): () => void {
   };
 
   const onTouchStart = (event: TouchEvent) => {
-    if (isInteractiveTarget(event.target) || !findCanvasSurface(event.target)) {
+    if (isCanvasTabInactive() || isInteractiveTarget(event.target) || !findCanvasSurface(event.target)) {
       resetSingleTouch();
+      clearPendingPan();
       lastPinchDist = null;
       return;
     }
@@ -126,6 +169,7 @@ export function installMobileTouchBridge(): () => void {
       const handle = findNodeDragHandle(event.target);
       if (!handle && isScrollableNodeBody(event.target)) {
         resetSingleTouch();
+        clearPendingPan();
         lastPinchDist = null;
         return;
       }
@@ -139,6 +183,7 @@ export function installMobileTouchBridge(): () => void {
     } else if (event.touches.length === 2) {
       event.preventDefault();
       resetSingleTouch();
+      clearPendingPan();
       lastPinchDist = pinchDistance(event.touches);
       setPinching(true);
     }
@@ -167,6 +212,7 @@ export function installMobileTouchBridge(): () => void {
   };
 
   const onTouchMove = (event: TouchEvent) => {
+    if (isCanvasTabInactive()) return;
     const surface = findCanvasSurface(event.target);
     if (!surface || isInteractiveTarget(event.target)) return;
 
@@ -202,16 +248,13 @@ export function installMobileTouchBridge(): () => void {
       lastSingle = { x: curX, y: curY };
       if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
         event.preventDefault();
-        surface.dispatchEvent(
-          new WheelEvent('wheel', {
-            deltaX: dx,
-            deltaY: dy,
-            clientX: curX,
-            clientY: curY,
-            bubbles: true,
-            cancelable: true,
-          }),
-        );
+        pendingPanX += dx;
+        pendingPanY += dy;
+        pendingPanClient = { x: curX, y: curY };
+        pendingPanTarget = surface;
+        if (panRafId === null) {
+          panRafId = window.requestAnimationFrame(flushPan);
+        }
       }
       return;
     }
@@ -254,6 +297,8 @@ export function installMobileTouchBridge(): () => void {
     }
     if (event.touches.length === 1) {
       resetSingleTouch();
+      flushPan();
+      clearPendingPan();
       const pt = { x: event.touches[0].clientX, y: event.touches[0].clientY };
       lastSingle = pt;
       startSingle = pt;
@@ -264,13 +309,15 @@ export function installMobileTouchBridge(): () => void {
         endNodeDrag(changed?.clientX ?? lastSingle?.x ?? 0, changed?.clientY ?? lastSingle?.y ?? 0);
       }
       resetSingleTouch();
+      flushPan();
+      clearPendingPan();
       lastPinchDist = null;
     }
   };
 
   // Prevent iOS Safari native pinch-zoom gesture from racing with our CSS canvas scale().
   const preventSafariGesture = (event: Event) => {
-    if (findCanvasSurface(event.target)) {
+    if (!isCanvasTabInactive() && findCanvasSurface(event.target)) {
       event.preventDefault();
     }
   };
@@ -285,6 +332,7 @@ export function installMobileTouchBridge(): () => void {
 
   return () => {
     resetSingleTouch();
+    clearPendingPan();
     clearPendingPinch();
     if (pinchClearTimer !== null) window.clearTimeout(pinchClearTimer);
     delete document.documentElement.dataset.pulsePinching;

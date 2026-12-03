@@ -35,6 +35,7 @@ import { useWorkspaceActions } from './useWorkspaceActions';
 import { useSidebarLayout } from './useSidebarLayout';
 import { useH5WorkspaceEvents } from './useH5WorkspaceEvents';
 import { setApprovalNodePreviewLoader } from '../../shared/approvalNodePreview';
+import { isMobileWebViewport } from '../../shared/canvasMotion';
 // The app host pulls in McpAppFrame; keep it out of the startup chunk.
 setApprovalNodePreviewLoader(() => import('../../modules/canvas/preview').then((module) => ({
   default: module.CanvasApprovalNodePreview,
@@ -235,7 +236,7 @@ const AppContent = () => {
     ensureWorkspaceNodesLoaded(activeId);
   }, [activeId, ensureWorkspaceNodesLoaded]);
 
-  useEffect(() => preloadRoutePages(), []);
+  useEffect(() => (isMobileWebViewport() ? undefined : preloadRoutePages()), []);
 
   const handlePanelsToggle = usePanelsToggle({
     sidebarCollapsed,

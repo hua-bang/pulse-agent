@@ -8,6 +8,7 @@ import { matchShortcut } from '../../../../../shortcuts/registry';
 import { isImeComposing } from '../../../../../utils/ime';
 import { PassiveFilePreview } from './PassiveFilePreview';
 import { DeferredEditorBoundary, useDeferredEditorInput } from '../useDeferredEditorInput';
+import { isMobileWebViewport } from '../../../../../shared/canvasMotion';
 import '../FileNodeBody/index.css';
 import './index.css';
 
@@ -48,7 +49,7 @@ export const FileNodeBodyLazy = (props: Props) => {
   const registry = useFileNodeEditorRegistry();
   const data = props.node.data as FileNodeData;
   const readOnly = props.readOnly ?? false;
-  const required = !!props.renderFullEditor || requiresFileEditor(data, readOnly);
+  const required = !!props.renderFullEditor || (!isMobileWebViewport() && requiresFileEditor(data, readOnly));
   const [editorLoaded, setEditorLoaded] = useState(required);
   const pendingInput = useDeferredEditorInput({ identity: `${props.node.id}\0${data.filePath}`, label: t('noteEditor.label') });
   const [fresh, setFresh] = useState<FreshContent | null>(null);

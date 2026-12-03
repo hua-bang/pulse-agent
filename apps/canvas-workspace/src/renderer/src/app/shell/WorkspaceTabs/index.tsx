@@ -11,6 +11,7 @@ import { useOpenWorkspaceTabs } from './useOpenWorkspaceTabs';
 import { WorkspacePicker } from './WorkspacePicker';
 import { PresenceAvatars } from './PresenceAvatars';
 import { setRemotePeers, setWorkspaceViewerReadOnly, useRemotePeers } from '../../../shared/remotePresence';
+import { isMobileWebViewport } from '../../../shared/canvasMotion';
 import './index.css';
 
 // Loads on the first right-click, outside the startup bundle.
@@ -121,6 +122,7 @@ export const WorkspaceTabs = ({
   }, [activeId, shareOpen]);
 
   useEffect(() => {
+    if (isMobileWebViewport()) return;
     const api = window.canvasWorkspace?.remoteVps;
     if (!api?.getPresence || !activeId || !remoteBadge.hosted) return;
     let cancelled = false;

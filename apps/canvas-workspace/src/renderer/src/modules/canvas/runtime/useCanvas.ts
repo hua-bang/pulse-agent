@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import type { CanvasTransform } from "../../../types";
 import {
   HEAVY_EMBED_THRESHOLD,
+  isMobileWebViewport,
   setCanvasMotion,
   type CanvasMotionMode,
 } from '../../../shared/canvasMotion';
@@ -15,12 +16,6 @@ const ZOOM_SENSITIVITY = 0.005;
  *  settles. Short enough to feel instant, long enough to cover the gap
  *  between two wheel events from a trackpad. */
 const MOVING_IDLE_MS = 180;
-
-const isMobileWebViewport = () =>
-  typeof document !== 'undefined' &&
-  typeof window !== 'undefined' &&
-  document.documentElement.dataset.pulseWeb === 'true' &&
-  window.innerWidth <= 768;
 
 const clampScale = (s: number) => {
   const minScale = isMobileWebViewport() ? MOBILE_WEB_MIN_SCALE : MIN_SCALE;

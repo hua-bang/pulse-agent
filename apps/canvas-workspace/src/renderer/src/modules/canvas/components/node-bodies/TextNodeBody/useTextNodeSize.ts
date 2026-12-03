@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
 import type { CanvasNode, TextNodeData } from '../../../../../types';
+import { isMobileWebViewport } from '../../../../../shared/canvasMotion';
 import { useWorkspaceActive } from '../../../../../shared/workspaceActivity';
 
 interface TextNodeSizeOptions {
@@ -29,7 +30,7 @@ export function useTextNodeSize({ node, onUpdate, isResizing, readOnly, wrapperR
     }
     const shownUnchanged = hiddenRef.current && measuredNodeRef.current === node;
     hiddenRef.current = false;
-    if (shownUnchanged || isResizing || readOnly) return;
+    if (shownUnchanged || isResizing || readOnly || isMobileWebViewport()) return;
     const element = wrapperRef.current;
     if (!element) return;
     measuredNodeRef.current = node;

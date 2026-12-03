@@ -36,6 +36,16 @@ export const getCanvasMotion = (): CanvasMotionState => state;
  * frame-rate lease and inline static-ization both switch on. */
 export const isHeavyZoomOut = (): boolean => state.mode === 'zoom-out' && state.heavy;
 
+declare const __PULSE_WEB_HOST__: boolean | undefined;
+
+/** True when running inside the browser Web/H5 host on a narrow mobile viewport. */
+export const isMobileWebViewport = (): boolean =>
+  (typeof __PULSE_WEB_HOST__ === 'undefined' || __PULSE_WEB_HOST__) &&
+  typeof document !== 'undefined' &&
+  typeof window !== 'undefined' &&
+  document.documentElement.dataset.pulseWeb === 'true' &&
+  window.innerWidth <= 768;
+
 export const subscribeCanvasMotion = (
   listener: (s: CanvasMotionState) => void,
 ): (() => void) => {

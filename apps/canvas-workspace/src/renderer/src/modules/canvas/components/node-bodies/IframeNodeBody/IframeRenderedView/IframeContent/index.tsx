@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, type RefObject } from 'react';
 import './index.css';
 import type { Artifact } from '../../../../../../../types';
 import { Button } from '../../../../../../../components/ui';
@@ -8,24 +8,6 @@ import { useI18n } from '../../../../../../../i18n';
 import { leavePageCopy } from '../../../../../../../platform/browser/useUnloadPrompt';
 import { IframeOverviewBadge } from '../../IframeOverviewBadge';
 import type { LoadState } from '../../types';
-
-const isExternalWebUrl = (raw: string): boolean => {
-  try {
-    const parsed = new URL(raw);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-    return typeof window === 'undefined' || parsed.origin !== window.location.origin;
-  } catch {
-    return false;
-  }
-};
-
-const extractHost = (raw: string): string => {
-  try {
-    return new URL(raw).host;
-  } catch {
-    return raw;
-  }
-};
 
 interface IframeContentView {
   renderMode: 'url' | 'html';
@@ -76,13 +58,6 @@ export const IframeContent = ({
 }) => {
   const { language, t } = useI18n();
   const leaveCopy = leavePageCopy(language);
-  const [forceEmbed, setForceEmbed] = useState(false);
-  const isMobileWeb = typeof document !== 'undefined' && Boolean(document.documentElement.dataset.pulseH5Tab);
-  const showWebExternalCard = isMobileWeb && view.renderMode === 'url' && isExternalWebUrl(view.url) && !forceEmbed;
-
-  useEffect(() => {
-    setForceEmbed(false);
-  }, [view.url]);
 
   useEffect(() => {
     if (view.nodeId !== 'node-welcome-download' || !view.localUrl) return undefined;
@@ -104,28 +79,7 @@ export const IframeContent = ({
       {view.renderMode === 'url' ? (
         <>
           <div ref={refs.webviewHostRef} key={view.webviewKey} className="iframe-frame-host" />
-          {showWebExternalCard && (
-            <div className="iframe-load-error">
-              <div className="iframe-load-error-card">
-                <div className="iframe-load-error-title">{view.title || extractHost(view.url)}</div>
-                <div className="iframe-load-error-message">{view.url}</div>
-                <div className="iframe-load-error-note">
-                  {language === 'zh'
-                    ? '浏览器出于安全策略会拦截大部分外部网页（如 GitHub、Notion）直接内嵌。可在新标签页打开，或尝试内嵌预览。'
-                    : 'Browsers block embedding most external sites (such as GitHub or Notion) in iframes. Open in a new tab or try embedding.'}
-                </div>
-                <div className="iframe-load-error-actions">
-                  <Button type="button" variant="primary" size="sm" onClick={actions.openExternal}>
-                    {language === 'zh' ? '在新标签页打开' : t('iframe.loadError.openExternal')}
-                  </Button>
-                  <Button type="button" variant="secondary" size="sm" onClick={() => setForceEmbed(true)}>
-                    {language === 'zh' ? '尝试内嵌' : 'Try embed'}
-                  </Button>
-                </div>
-              </div>
-            </div>
-          )}
-          {!showWebExternalCard && view.loadState === 'queued' && !view.webviewDiscarded && (
+          {view.loadState === 'queued' && !view.webviewDiscarded && (
             <div className="iframe-load-queued" role="status">
               {view.faviconUrl ? <img src={view.faviconUrl} alt="" /> : null}
               <strong>{view.title || t('node.type.webPage')}</strong>

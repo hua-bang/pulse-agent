@@ -61,7 +61,7 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
 
   const externalListeners = new Set<(event: ExternalUpdateEvent) => void>();
   const fileChangeListeners = new Set<(filePath: string, content: string) => void>();
-  const watchedStops = new Map<string, () => void>();
+  let activeStream: { workspaceId: string; stop: () => void } | null = null;
 
   const emitExternalUpdate = (event: ExternalUpdateEvent) => {
     for (const listener of externalListeners) {
@@ -74,7 +74,9 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
   };
 
   function ensureCanvasStream(workspaceId: string): void {
-    if (!workspaceId || workspaceId === MANIFEST_ID || watchedStops.has(workspaceId)) return;
+    if (!workspaceId || workspaceId === MANIFEST_ID || activeStream?.workspaceId === workspaceId) return;
+    // Keep at most one active canvas SSE stream to avoid exhausting HTTP/1.1's 6-connection browser cap.
+    activeStream?.stop();
     const stop = subscribeRemoteChanges(
       { ...remoteOptions, scopeId: workspaceId },
       (change) => {
@@ -96,7 +98,7 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
         });
       },
     );
-    watchedStops.set(workspaceId, stop);
+    activeStream = { workspaceId, stop };
   }
 
   const workspaceList = createWebWorkspaceList(session, async () => {
