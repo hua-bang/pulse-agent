@@ -176,3 +176,90 @@ export function createAgentTools(workspaceId: string): Record<string, CanvasTool
     },
   };
 }
+
+export interface WorkspaceDelegationRequest {
+  workspaceId: string;
+  task: string;
+  sessionId?: string;
+  wait?: boolean;
+}
+
+export interface WorkspaceDelegationResult {
+  ok: boolean;
+  dispatched?: boolean;
+  nodeId: string;
+  workspaceId: string;
+  sessionId: string;
+  reused: boolean;
+  summary?: string;
+  error?: string;
+}
+
+type WorkspaceDelegationRunner = (req: WorkspaceDelegationRequest) => Promise<WorkspaceDelegationResult>;
+
+let delegationRunner: WorkspaceDelegationRunner | null = null;
+
+export function setWorkspaceDelegationRunner(runner: WorkspaceDelegationRunner | null): void {
+  delegationRunner = runner;
+}
+
+/**
+ * Super Agent delegation tool for Desktop Global Chat.
+ * Matches the `delegate_to_workspace` schema rendered by DelegationCards.tsx
+ * so Desktop Global Chat and Web/H5 Global Chat share the same delegation UX.
+ */
+export function createDelegationTools(): Record<string, CanvasTool> {
+  return {
+    delegate_to_workspace: {
+      name: 'delegate_to_workspace',
+      description:
+        'Delegate a multi-step workspace task (running tests, editing code, investigating files, organizing a canvas) ' +
+        'to a dedicated Worker Agent session on a local or remote-VPS-bound workspace. ' +
+        'Reuses the same worker session for follow-ups. By default (wait=false), dispatches asynchronously in the ' +
+        'background so you can reply immediately and the user can jump into the worker session from the card; ' +
+        'pass wait=true only when you must block and synthesize the worker reply here.',
+      inputSchema: z.object({
+        workspaceId: z.string().min(1).describe('Target workspace ID (resolve with workspace_list if unsure).'),
+        task: z.string().min(1).describe('Clear, self-contained task instruction for the Worker Agent.'),
+        sessionId: z.string().optional().describe('Optional explicit worker session ID to continue.'),
+        wait: z
+          .boolean()
+          .optional()
+          .describe('Wait for worker completion and return its reply (default false: background dispatch).'),
+      }),
+      execute: async (input) => {
+        if (!delegationRunner) {
+          return JSON.stringify({
+            ok: false,
+            nodeId: 'local',
+            workspaceId: String(input.workspaceId ?? ''),
+            sessionId: '',
+            reused: false,
+            error: 'Workspace delegation runner is not initialized.',
+          });
+        }
+        const workspaceId = typeof input.workspaceId === 'string' ? input.workspaceId.trim() : '';
+        const task = typeof input.task === 'string' ? input.task.trim() : '';
+        if (!workspaceId || !task) {
+          return JSON.stringify({
+            ok: false,
+            nodeId: 'local',
+            workspaceId,
+            sessionId: '',
+            reused: false,
+            error: 'workspaceId and task are required.',
+          });
+        }
+        const result = await delegationRunner({
+          workspaceId,
+          task,
+          ...(typeof input.sessionId === 'string' && input.sessionId.trim()
+            ? { sessionId: input.sessionId.trim() }
+            : {}),
+          wait: input.wait === true,
+        });
+        return JSON.stringify(result);
+      },
+    },
+  };
+}
