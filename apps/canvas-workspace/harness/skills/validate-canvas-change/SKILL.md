@@ -28,6 +28,39 @@ performance evidence.
 
 Report the commands actually run and any release-only or manual checks skipped.
 
+## Real-App H5 / Mobile Verification
+
+Changes under `src/renderer/src/platform/web-host/` (mobile shell, touch gestures,
+or `mobile.css`) require real-app mobile viewport verification before presenting
+visual proof or claiming completion:
+
+1. Run `node apps/canvas-workspace/harness/tools/verify-h5-real.mjs` from the
+   repository root. It starts the real Vite web build (`vite.web.config.ts`)
+   against a mock daemon, drives Playwright at `390x844` (`isMobile: true`,
+   `hasTouch: true`, `deviceScaleFactor: 2`), verifies zero `pageerror`s, and
+   captures real screenshots of the Chat, Cards, and Canvas tabs.
+2. Inspect the actual captured PNG pixels across all three tabs before reporting
+   success. Check topbar alignment, icon sizing, clipping, overlap, and canvas
+   framing.
+3. Never substitute hand-written mock HTML pages or schematics for real product
+   screenshots. Mock prototypes are allowed only for upfront design exploration
+   when explicitly labeled as prototypes, never as post-implementation evidence.
+
+## Pre-Push Governance and Bundle Budget
+
+Before pushing renderer or main changes, check these fast-fail gates locally:
+
+- **UI reuse governance** (`ui-reuse-governance.test.ts`): do not add raw
+  `<button>` tags, raw `border-radius` literals (use `var(--radius-pill)` /
+  `var(--radius-lg)`), or raw color/shadow literals in renderer components. Use
+  `ui/Button` (`variant: 'primary' | 'secondary' | 'danger' | 'icon'`).
+- **File size governance** (`file-size-governance.test.ts`): keep new production
+  `.ts`/`.tsx` files at or below 500 lines and never grow baselined files.
+- **Desktop bundle budget**: `totalJsKB` runs with near-zero headroom. Files
+  under `src/renderer/src/platform/web-host/` are Web/H5-only (0 KB desktop
+  impact), but shared renderer changes should deduplicate inline SVGs and keep
+  optional UI lazy so the CI `bundle` gate stays green.
+
 ## Follow Through After a PR/MR Push
 
 Creating or updating a PR/MR is not the end of validation.
