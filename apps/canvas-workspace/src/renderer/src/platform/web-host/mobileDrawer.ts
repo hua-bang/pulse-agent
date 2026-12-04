@@ -33,6 +33,7 @@ export interface MobileDrawerOptions {
   peerCount: number;
   onSelectGlobal: () => void;
   onSelectWorkspace: (id: string) => void;
+  onRemoveWorkspace?: (id: string) => void;
   onCreateWorkspace: () => void;
   onJoinShared: () => void;
   onOpenMenu: () => void;
@@ -49,9 +50,16 @@ export function openMobileDrawer(opts: MobileDrawerOptions): void {
   const wsRows = opts.workspaces
     .map(
       (w) => `
-      <button type="button" class="pulse-h5-drawer-item${w.id === opts.activeWorkspaceId ? ' is-active' : ''}" data-drawer-ws="${escapeHtml(w.id)}">
-        <span>❖ ${escapeHtml(w.name)}</span>
-      </button>`,
+      <div class="pulse-h5-drawer-row" style="display:flex;align-items:center;gap:4px">
+        <button type="button" class="pulse-h5-drawer-item${w.id === opts.activeWorkspaceId ? ' is-active' : ''}" style="flex:1;min-width:0" data-drawer-ws="${escapeHtml(w.id)}">
+          <span>❖ ${escapeHtml(w.name)}</span>
+        </button>
+        ${
+          opts.onRemoveWorkspace
+            ? `<button type="button" class="pulse-h5-sheet-close" style="flex-shrink:0;width:28px;height:28px;font-size:12px" data-drawer-remove-ws="${escapeHtml(w.id)}" title="移除工作区" aria-label="移除工作区">✕</button>`
+            : ''
+        }
+      </div>`,
     )
     .join('');
 
@@ -97,6 +105,14 @@ export function openMobileDrawer(opts: MobileDrawerOptions): void {
       const id = btn.dataset.drawerWs;
       close();
       if (id) opts.onSelectWorkspace(id);
+    });
+  });
+  backdrop.querySelectorAll<HTMLButtonElement>('[data-drawer-remove-ws]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const id = btn.dataset.drawerRemoveWs;
+      close();
+      if (id) opts.onRemoveWorkspace?.(id);
     });
   });
   backdrop.querySelector('[data-drawer-action="new-ws"]')?.addEventListener('click', () => {

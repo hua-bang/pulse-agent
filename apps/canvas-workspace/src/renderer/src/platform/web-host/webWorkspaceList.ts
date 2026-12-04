@@ -1,15 +1,114 @@
-import {
-  readSavedWebWorkspaces,
-  saveWebHostCredentials,
-  syncSavedWorkspacesForCredential,
-  upsertSavedWebWorkspace,
-} from './authGate';
+import { saveWebHostCredentials } from './authGate';
 import {
   WEB_HOST_ACTIVE_WS_KEY,
+  WEB_HOST_WORKSPACES_KEY,
   normalizeEndpoint,
   type WebHostAuthSession,
   type WebHostSavedWorkspace,
+  type WebHostStoredCredentials,
 } from './types';
+
+export function readSavedWebWorkspaces(): WebHostSavedWorkspace[] {
+  try {
+    const raw = window.localStorage.getItem(WEB_HOST_WORKSPACES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const list: WebHostSavedWorkspace[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const entry = item as Partial<WebHostSavedWorkspace>;
+      const workspaceId = typeof entry.workspaceId === 'string' ? entry.workspaceId.trim() : '';
+      const token = typeof entry.token === 'string' ? entry.token.trim() : '';
+      const endpoint = typeof entry.endpoint === 'string' ? entry.endpoint.trim() : '';
+      if (!workspaceId || !token || !endpoint) continue;
+      list.push({
+        workspaceId,
+        endpoint: normalizeEndpoint(endpoint),
+        token,
+        ...(typeof entry.workspaceName === 'string' && entry.workspaceName.trim()
+          ? { workspaceName: entry.workspaceName.trim() }
+          : {}),
+        ...(typeof entry.shareLabel === 'string' && entry.shareLabel.trim()
+          ? { shareLabel: entry.shareLabel.trim() }
+          : {}),
+        ...(typeof entry.senderName === 'string' && entry.senderName.trim()
+          ? { senderName: entry.senderName.trim() }
+          : {}),
+      });
+    }
+    return list;
+  } catch {
+    return [];
+  }
+}
+
+function writeSavedWebWorkspaces(list: WebHostSavedWorkspace[]): void {
+  try {
+    window.localStorage.setItem(WEB_HOST_WORKSPACES_KEY, JSON.stringify(list));
+  } catch {
+    // Ignore storage quota / private mode errors.
+  }
+}
+
+export function upsertSavedWebWorkspace(entry: WebHostSavedWorkspace): WebHostSavedWorkspace[] {
+  const workspaceId = entry.workspaceId.trim();
+  const token = entry.token.trim();
+  const endpoint = normalizeEndpoint(entry.endpoint);
+  if (!workspaceId || !token) return readSavedWebWorkspaces();
+  const existing = readSavedWebWorkspaces();
+  const prev = existing.find((item) => item.workspaceId === workspaceId);
+  const merged: WebHostSavedWorkspace = {
+    workspaceId,
+    endpoint,
+    token,
+    ...(entry.workspaceName || prev?.workspaceName
+      ? { workspaceName: entry.workspaceName || prev?.workspaceName }
+      : {}),
+    ...(entry.shareLabel || prev?.shareLabel
+      ? { shareLabel: entry.shareLabel || prev?.shareLabel }
+      : {}),
+    ...(entry.senderName || prev?.senderName
+      ? { senderName: entry.senderName || prev?.senderName }
+      : {}),
+  };
+  const next = existing.some((item) => item.workspaceId === workspaceId)
+    ? existing.map((item) => (item.workspaceId === workspaceId ? merged : item))
+    : [...existing, merged];
+  writeSavedWebWorkspaces(next);
+  return next;
+}
+
+/**
+ * Makes the saved entries of one credential match what it can read now. An
+ * admin sign-in uses this, so its workspaces stay listed after a share join.
+ */
+export function syncSavedWorkspacesForCredential(
+  creds: Pick<WebHostStoredCredentials, 'endpoint' | 'token' | 'senderName'>,
+  workspaceIds: string[],
+): void {
+  const endpoint = normalizeEndpoint(creds.endpoint);
+  const existing = readSavedWebWorkspaces();
+  const byId = new Map(existing.map((item) => [item.workspaceId, item]));
+  const others = existing.filter(
+    (item) =>
+      !(item.endpoint === endpoint && item.token === creds.token) && !workspaceIds.includes(item.workspaceId),
+  );
+  const own = workspaceIds.map((workspaceId) => ({
+    ...byId.get(workspaceId),
+    workspaceId,
+    endpoint,
+    token: creds.token,
+    ...(creds.senderName ? { senderName: creds.senderName } : {}),
+  }));
+  writeSavedWebWorkspaces([...own, ...others]);
+}
+
+export function removeSavedWebWorkspace(workspaceId: string): WebHostSavedWorkspace[] {
+  const next = readSavedWebWorkspaces().filter((item) => item.workspaceId !== workspaceId);
+  writeSavedWebWorkspaces(next);
+  return next;
+}
 
 interface ManifestEntry {
   id?: string;

@@ -1,13 +1,24 @@
 import type { RemoteVpsShareRole } from '../../../../shared/api/remote-vps';
 import {
   WEB_HOST_STORAGE_KEY,
-  WEB_HOST_WORKSPACES_KEY,
   getOrCreateWebClientId,
   normalizeEndpoint,
   type WebHostAuthSession,
-  type WebHostSavedWorkspace,
   type WebHostStoredCredentials,
 } from './types';
+import {
+  readSavedWebWorkspaces,
+  removeSavedWebWorkspace,
+  syncSavedWorkspacesForCredential,
+  upsertSavedWebWorkspace,
+} from './webWorkspaceList';
+
+export {
+  readSavedWebWorkspaces,
+  removeSavedWebWorkspace,
+  syncSavedWorkspacesForCredential,
+  upsertSavedWebWorkspace,
+};
 
 interface VpsMetaResponse {
   ok: boolean;
@@ -194,108 +205,6 @@ export function clearWebHostCredentials(): void {
   }
 }
 
-export function readSavedWebWorkspaces(): WebHostSavedWorkspace[] {
-  try {
-    const raw = window.localStorage.getItem(WEB_HOST_WORKSPACES_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    const list: WebHostSavedWorkspace[] = [];
-    for (const item of parsed) {
-      if (!item || typeof item !== 'object') continue;
-      const entry = item as Partial<WebHostSavedWorkspace>;
-      const workspaceId = typeof entry.workspaceId === 'string' ? entry.workspaceId.trim() : '';
-      const token = typeof entry.token === 'string' ? entry.token.trim() : '';
-      const endpoint = typeof entry.endpoint === 'string' ? entry.endpoint.trim() : '';
-      if (!workspaceId || !token || !endpoint) continue;
-      list.push({
-        workspaceId,
-        endpoint: normalizeEndpoint(endpoint),
-        token,
-        ...(typeof entry.workspaceName === 'string' && entry.workspaceName.trim()
-          ? { workspaceName: entry.workspaceName.trim() }
-          : {}),
-        ...(typeof entry.shareLabel === 'string' && entry.shareLabel.trim()
-          ? { shareLabel: entry.shareLabel.trim() }
-          : {}),
-        ...(typeof entry.senderName === 'string' && entry.senderName.trim()
-          ? { senderName: entry.senderName.trim() }
-          : {}),
-      });
-    }
-    return list;
-  } catch {
-    return [];
-  }
-}
-
-function writeSavedWebWorkspaces(list: WebHostSavedWorkspace[]): void {
-  try {
-    window.localStorage.setItem(WEB_HOST_WORKSPACES_KEY, JSON.stringify(list));
-  } catch {
-    // Ignore storage quota / private mode errors.
-  }
-}
-
-export function upsertSavedWebWorkspace(entry: WebHostSavedWorkspace): WebHostSavedWorkspace[] {
-  const workspaceId = entry.workspaceId.trim();
-  const token = entry.token.trim();
-  const endpoint = normalizeEndpoint(entry.endpoint);
-  if (!workspaceId || !token) return readSavedWebWorkspaces();
-  const existing = readSavedWebWorkspaces();
-  const prev = existing.find((item) => item.workspaceId === workspaceId);
-  const merged: WebHostSavedWorkspace = {
-    workspaceId,
-    endpoint,
-    token,
-    ...(entry.workspaceName || prev?.workspaceName
-      ? { workspaceName: entry.workspaceName || prev?.workspaceName }
-      : {}),
-    ...(entry.shareLabel || prev?.shareLabel
-      ? { shareLabel: entry.shareLabel || prev?.shareLabel }
-      : {}),
-    ...(entry.senderName || prev?.senderName
-      ? { senderName: entry.senderName || prev?.senderName }
-      : {}),
-  };
-  const next = existing.some((item) => item.workspaceId === workspaceId)
-    ? existing.map((item) => (item.workspaceId === workspaceId ? merged : item))
-    : [...existing, merged];
-  writeSavedWebWorkspaces(next);
-  return next;
-}
-
-/**
- * Makes the saved entries of one credential match what it can read now. An
- * admin sign-in uses this, so its workspaces stay listed after a share join.
- */
-export function syncSavedWorkspacesForCredential(
-  creds: Pick<WebHostStoredCredentials, 'endpoint' | 'token' | 'senderName'>,
-  workspaceIds: string[],
-): void {
-  const endpoint = normalizeEndpoint(creds.endpoint);
-  const existing = readSavedWebWorkspaces();
-  const byId = new Map(existing.map((item) => [item.workspaceId, item]));
-  const others = existing.filter(
-    (item) =>
-      !(item.endpoint === endpoint && item.token === creds.token) && !workspaceIds.includes(item.workspaceId),
-  );
-  const own = workspaceIds.map((workspaceId) => ({
-    ...byId.get(workspaceId),
-    workspaceId,
-    endpoint,
-    token: creds.token,
-    ...(creds.senderName ? { senderName: creds.senderName } : {}),
-  }));
-  writeSavedWebWorkspaces([...own, ...others]);
-}
-
-export function removeSavedWebWorkspace(workspaceId: string): WebHostSavedWorkspace[] {
-  const next = readSavedWebWorkspaces().filter((item) => item.workspaceId !== workspaceId);
-  writeSavedWebWorkspaces(next);
-  return next;
-}
-
 export async function verifyWebHostCredentials(
   creds: WebHostStoredCredentials,
 ): Promise<{ ok: true; session: WebHostAuthSession } | { ok: false; error: string }> {
@@ -469,19 +378,50 @@ function rememberSessionWorkspace(session: WebHostAuthSession): void {
 
 export async function resolveWebHostSession(root: HTMLElement): Promise<WebHostAuthSession> {
   const fromUrl = readCredentialsFromUrl();
-  const candidate = fromUrl ?? readStoredCredentials();
-  if (candidate) {
+  const stored = readStoredCredentials();
+  const candidates: WebHostStoredCredentials[] = [];
+  const seen = new Set<string>();
+  const pushCandidate = (c: WebHostStoredCredentials | null | undefined) => {
+    if (!c?.token?.trim()) return;
+    const key = `${normalizeEndpoint(c.endpoint)}::${c.token.trim()}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    candidates.push(c);
+  };
+
+  pushCandidate(fromUrl);
+  pushCandidate(stored);
+  for (const saved of readSavedWebWorkspaces()) {
+    pushCandidate({
+      endpoint: saved.endpoint,
+      token: saved.token,
+      ...(saved.senderName ? { senderName: saved.senderName } : {}),
+      ...(saved.workspaceName ? { workspaceName: saved.workspaceName } : {}),
+    });
+  }
+
+  let firstError: string | undefined;
+  let firstCandidate: WebHostStoredCredentials | undefined;
+  for (const candidate of candidates) {
+    if (!firstCandidate) firstCandidate = candidate;
     const verified = await verifyWebHostCredentials(candidate);
     if (verified.ok) {
-      if (fromUrl) saveWebHostCredentials(candidate);
+      saveWebHostCredentials(candidate);
       rememberSessionWorkspace(verified.session);
       return verified.session;
     }
-    const session = await mountAuthGate(root, candidate, verified.error);
-    rememberSessionWorkspace(session);
-    return session;
+    if (!firstError) firstError = verified.error;
+    // Prune stale saved workspace entries that return 401/403 so they stop failing on reload.
+    if (verified.error.includes('401')) {
+      const failedEndpoint = normalizeEndpoint(candidate.endpoint);
+      const stale = readSavedWebWorkspaces().filter(
+        (w) => w.endpoint === failedEndpoint && w.token === candidate.token.trim(),
+      );
+      for (const s of stale) removeSavedWebWorkspace(s.workspaceId);
+    }
   }
-  const session = await mountAuthGate(root, {});
+
+  const session = await mountAuthGate(root, firstCandidate ?? {}, firstError);
   rememberSessionWorkspace(session);
   return session;
 }
