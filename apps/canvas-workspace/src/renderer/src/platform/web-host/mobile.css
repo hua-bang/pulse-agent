@@ -1174,7 +1174,7 @@ html[data-pulse-web='true'] .canvas-container {
   /* Unified floating topbar on Canvas tab */
   .pulse-h5-float-topbar {
     position: fixed;
-    top: calc(10px + env(safe-area-inset-top));
+    top: calc(var(--h5-vv-offset-top, 0px) + 10px + env(safe-area-inset-top));
     left: 14px;
     right: 14px;
     display: flex;
@@ -1515,6 +1515,77 @@ html[data-pulse-web='true'] .canvas-container {
     max-height: 44dvh !important;
     border-radius: var(--radius-lg) !important;
     box-shadow: var(--shadow-float) !important;
+  }
+
+  /* Keep composer footer buttons (Send + Stop) 100% inside the box even with long model names */
+  html[data-pulse-web='true'] .chat-input-footer {
+    gap: 6px !important;
+    min-width: 0 !important;
+    overflow: hidden !important;
+  }
+
+  html[data-pulse-web='true'] .chat-input-footer-left {
+    flex-shrink: 0 !important;
+    gap: 2px !important;
+  }
+
+  html[data-pulse-web='true'] .chat-input-footer-right {
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    justify-content: flex-end !important;
+    gap: 6px !important;
+  }
+
+  html[data-pulse-web='true'] .chat-input-footer-right .chat-model-switcher {
+    flex: 0 1 auto !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+  }
+
+  html[data-pulse-web='true'] .chat-input-footer-right .chat-model-switcher-btn {
+    max-width: 100% !important;
+    min-width: 0 !important;
+    overflow: hidden !important;
+  }
+
+  html[data-pulse-web='true'] .chat-input-footer-right .chat-model-switcher-label,
+  html[data-pulse-web='true'] .chat-input-footer-right .chat-model-switcher-model {
+    min-width: 0 !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    white-space: nowrap !important;
+  }
+
+  html[data-pulse-web='true'] .chat-input-footer-right .chat-send-btn,
+  html[data-pulse-web='true'] .chat-input-footer-right .chat-stop-btn {
+    flex-shrink: 0 !important;
+  }
+
+  /* Keep composer 100% visible above iOS keyboard even on a brand-new empty chat */
+  html[data-pulse-web='true'][data-pulse-h5-keyboard='true'] .chat-page-body:has(> .chat-empty-state) {
+    justify-content: flex-end !important;
+    padding-bottom: 6px !important;
+  }
+
+  html[data-pulse-web='true'][data-pulse-h5-keyboard='true'] .chat-empty-state {
+    flex: 1 1 0 !important;
+    min-height: 0 !important;
+    overflow-y: auto !important;
+    justify-content: flex-start !important;
+    padding: 8px 16px !important;
+    gap: 8px !important;
+  }
+
+  html[data-pulse-web='true'][data-pulse-h5-keyboard='true'] .chat-empty-state img,
+  html[data-pulse-web='true'][data-pulse-h5-keyboard='true'] .chat-empty-state .chat-empty-logo,
+  html[data-pulse-web='true'][data-pulse-h5-keyboard='true'] .chat-empty-state .chat-empty-icon,
+  html[data-pulse-web='true'][data-pulse-h5-keyboard='true'] .chat-empty-state .chat-quick-actions {
+    display: none !important;
+  }
+
+  html[data-pulse-web='true'][data-pulse-h5-keyboard='true'] .chat-input-container,
+  html[data-pulse-web='true'][data-pulse-h5-keyboard='true'] .chat-input {
+    flex-shrink: 0 !important;
   }
 }
 
