@@ -14,6 +14,7 @@ import {
   resolveRemoteToken,
   type RemoteVpsWorkspaceConfig,
 } from './config';
+import { getOwnLocalHostLoopbackEndpoint, isLocalHostDaemonRunning, isOwnLocalHostWorkspaceConfig } from './local-host';
 import { closeAllSshTunnels, ensureSshTunnel, onSshTunnelExit } from './ssh-tunnel';
 import { startRemoteCapabilityRelay } from './relay/capability-relay';
 
@@ -137,7 +138,9 @@ export async function resolveRemoteTargetFromConfig(
   config: RemoteVpsWorkspaceConfig,
 ): Promise<ResolvedRemoteTarget> {
   let token = config.tokenEnv ? process.env[config.tokenEnv]?.trim() : config.token?.trim();
-  let endpoint = config.endpoint?.trim();
+  let endpoint =
+    (isOwnLocalHostWorkspaceConfig(config) ? getOwnLocalHostLoopbackEndpoint() : null) ??
+    config.endpoint?.trim();
 
   if (!endpoint && config.sshHost) {
     const openTunnel = () =>
@@ -194,6 +197,7 @@ export async function resolveRemoteWorkspaceTarget(
   if (!config) return null;
   if (capability === 'storage' && !isRemoteStorageEnabled(config)) return null;
   if (capability === 'runtime' && !isRemoteRuntimeEnabled(config)) return null;
+  if (capability !== 'any' && isOwnLocalHostWorkspaceConfig(config) && !isLocalHostDaemonRunning()) return null;
   return await resolveRemoteTargetFromConfig(workspaceId, config);
 }
 
@@ -238,8 +242,12 @@ export async function getRemotePulseStorage(workspaceId: string): Promise<{
     );
     storagePool.set(poolKey, pending);
   }
-  const storage = await pending;
-  return { storage, target };
+  try {
+    return { storage: await pending, target };
+  } catch (error) {
+    if (isOwnLocalHostWorkspaceConfig(getRemoteWorkspaceConfig(workspaceId))) return null;
+    throw error;
+  }
 }
 
 export async function getRemoteCanvasBackend(workspaceId: string) {
@@ -256,7 +264,7 @@ export async function getRemoteWorkspaceFiles(workspaceId: string): Promise<{
   files: WorkspaceFiles;
   target: ResolvedRemoteTarget;
 } | null> {
-  const target = await resolveRemoteWorkspaceTarget(workspaceId);
+  const target = await resolveRemoteWorkspaceTarget(workspaceId, 'storage');
   if (!target) return null;
   return {
     files: createRemoteWorkspaceFiles({ endpoint: target.endpoint, token: target.token }),

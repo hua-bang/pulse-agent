@@ -59,7 +59,19 @@ export function setupRemoteVpsShareIpc(): void {
       try {
         const { getRemoteWorkspaceConfig } = await import('./config');
         const { resolveRemoteWorkspaceTarget } = await import('./client');
-        const cfg = getRemoteWorkspaceConfig(payload.workspaceId);
+        const { isLocalHostDaemonRunning, isOwnLocalHostWorkspaceConfig, startLocalHostDaemon } = await import('./local-host');
+        let cfg = getRemoteWorkspaceConfig(payload.workspaceId);
+        let freshLanEndpoint = '';
+        if (cfg && isOwnLocalHostWorkspaceConfig(cfg)) {
+          if (!isLocalHostDaemonRunning()) {
+            const started = await startLocalHostDaemon();
+            if (!started.ok) return { ok: false, error: started.error || 'Failed to start local LAN host.' };
+            freshLanEndpoint = started.endpoint.replace(/\/+$/, '');
+            cfg = getRemoteWorkspaceConfig(payload.workspaceId);
+          } else {
+            freshLanEndpoint = (cfg.endpoint ?? '').replace(/\/+$/, '');
+          }
+        }
         const target = await resolveRemoteWorkspaceTarget(payload.workspaceId, 'any');
         if (!target) return { ok: false, error: 'Workspace is not bound to a VPS.' };
 
@@ -77,7 +89,7 @@ export function setupRemoteVpsShareIpc(): void {
               shareEndpoint = metaBody.tailscaleUrl.replace(/\/+$/, '');
             }
           } else {
-            shareEndpoint = target.endpoint;
+            shareEndpoint = freshLanEndpoint || target.endpoint;
           }
         }
 

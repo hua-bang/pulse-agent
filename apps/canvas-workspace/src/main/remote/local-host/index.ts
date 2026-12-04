@@ -11,6 +11,7 @@ import { resolveCanvasModel } from '../../models/config';
 import {
   getRemoteWorkspaceConfig,
   listConfiguredRemoteWorkspaceIds,
+  type RemoteVpsWorkspaceConfig,
   saveRemoteWorkspaceConfig,
 } from '../config';
 import { resolveBundledVpsDaemonPath } from '../ssh-bootstrap';
@@ -244,6 +245,48 @@ function readLocalWorkspaceRootFolder(workspaceId: string): string | undefined {
   }
 }
 
+function resolveLocalHostConfigPath(configPath?: string): string {
+  return configPath || process.env.PULSE_LOCAL_HOST_CONFIG?.trim() || LOCAL_HOST_CONFIG_PATH;
+}
+
+function readExistingLocalHostConfig(configPath?: string): StoredLocalHostConfig | null {
+  try {
+    const parsed = JSON.parse(readFileSync(resolveLocalHostConfigPath(configPath), 'utf8')) as Partial<StoredLocalHostConfig>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const token = typeof parsed.token === 'string' ? parsed.token.trim() : '';
+    const port =
+      typeof parsed.port === 'number' && parsed.port > 0 && parsed.port < 65536
+        ? Math.round(parsed.port)
+        : DEFAULT_LOCAL_HOST_PORT;
+    return token.length >= 16 ? { token, port } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** True when a workspace remote config points to this desktop's own Local LAN Share daemon. */
+export function isOwnLocalHostWorkspaceConfig(
+  config: RemoteVpsWorkspaceConfig | null | undefined,
+  configPath?: string,
+): boolean {
+  if (!config || config.sshHost || config.shareRole) return false;
+  const token = config.token?.trim();
+  if (!token) return false;
+  const activeToken = managed?.token ?? readExistingLocalHostConfig(configPath)?.token;
+  return Boolean(activeToken && token === activeToken);
+}
+
+/** Fast synchronous check for whether this process's Local LAN Share daemon is alive. */
+export function isLocalHostDaemonRunning(): boolean {
+  return Boolean(managed && managed.child.exitCode === null);
+}
+
+/** Loopback URL for this desktop's own Local LAN Share daemon (immune to Wi-Fi IP changes). */
+export function getOwnLocalHostLoopbackEndpoint(configPath?: string): string | null {
+  const port = managed?.port ?? readExistingLocalHostConfig(configPath)?.port;
+  return port ? `http://127.0.0.1:${port}` : null;
+}
+
 export async function startLocalHostDaemon(options?: {
   port?: number;
 }): Promise<LocalHostStatusResult> {
@@ -252,19 +295,21 @@ export async function startLocalHostDaemon(options?: {
   const endpoint = `http://${lanIp}:${cfg.port}`;
   const localUrl = `http://127.0.0.1:${cfg.port}`;
 
-  // Ensure LAN-hosted workspace configs keep desktop local Agent and project rootFolder.
+  // Ensure LAN-hosted workspace configs keep desktop local Agent, project rootFolder,
+  // and refresh stale Wi-Fi LAN IPs whenever the local host restarts.
   for (const id of listConfiguredRemoteWorkspaceIds()) {
     const wsCfg = getRemoteWorkspaceConfig(id);
     if (
       wsCfg &&
       !wsCfg.shareRole &&
-      (wsCfg.endpoint === endpoint || wsCfg.endpoint === localUrl)
+      (isOwnLocalHostWorkspaceConfig(wsCfg) || wsCfg.endpoint === endpoint || wsCfg.endpoint === localUrl)
     ) {
       const nextCwd = wsCfg.cwd?.trim() || readLocalWorkspaceRootFolder(id);
-      const needsUpdate = !wsCfg.chatRuntime || (nextCwd && nextCwd !== wsCfg.cwd);
+      const needsUpdate = !wsCfg.chatRuntime || wsCfg.endpoint !== endpoint || (nextCwd && nextCwd !== wsCfg.cwd);
       if (needsUpdate) {
         saveRemoteWorkspaceConfig(id, {
           ...wsCfg,
+          endpoint,
           chatRuntime: wsCfg.chatRuntime ?? 'local',
           ...(nextCwd ? { cwd: nextCwd } : {}),
         });
