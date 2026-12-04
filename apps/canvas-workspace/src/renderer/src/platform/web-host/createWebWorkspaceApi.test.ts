@@ -98,9 +98,13 @@ describe('createWebWorkspaceApi', () => {
     expect(presence?.peers.find((p) => p.clientId === 'web-client-1')?.self).toBe(true);
     expect(presence?.peers.find((p) => p.clientId === 'mac-2')?.self).toBe(false);
 
-    // The daemon queues web turns itself, so the web host sends directly.
+    // Web host routes enqueue through /v1/chat-room/enqueue so it serializes with Desktop-local turns too.
     const enqueued = await api.remoteVps.enqueueChatRoom?.('ws-1', 'conv-1', 'hi');
-    expect(enqueued).toEqual({ ok: true, fallback: true });
+    expect(enqueued).toMatchObject({
+      ok: true,
+      claimed: false,
+      queuedItem: { id: 'q1', clientId: 'web-client-1', message: 'hi', self: true },
+    });
   });
 
   it('guards shell.openExternal to http/https URLs only', async () => {

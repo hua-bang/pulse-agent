@@ -1,0 +1,116 @@
+import type {
+  RemoteVpsChatRoomActiveTurn,
+  RemoteVpsChatRoomQueuedItem,
+  RemoteVpsChatRoomToolPreview,
+} from '../../../../../../../shared/api/remote-vps';
+import type { AgentChatMessage, ToolCallStatus } from '../../../../../types';
+
+export function findRunningToolName(tools?: readonly ToolCallStatus[]): string | undefined {
+  if (!tools || tools.length === 0) return undefined;
+  for (let i = tools.length - 1; i >= 0; i -= 1) {
+    if (tools[i].status === 'running' && tools[i].name) return tools[i].name;
+  }
+  return undefined;
+}
+
+export function toToolPreviews(tools?: readonly ToolCallStatus[]): RemoteVpsChatRoomToolPreview[] | undefined {
+  if (!tools || tools.length === 0) return undefined;
+  return tools.slice(-40).map((tc) => {
+    let args: Record<string, unknown> | undefined;
+    if (tc.args && typeof tc.args === 'object') {
+      const compact: Record<string, unknown> = {};
+      let n = 0;
+      for (const [k, v] of Object.entries(tc.args)) {
+        if (n >= 6) break;
+        if (typeof v === 'string') {
+          compact[k] = v.length > 180 ? `${v.slice(0, 180)}…` : v;
+          n += 1;
+        } else if (typeof v === 'number' || typeof v === 'boolean') {
+          compact[k] = v;
+          n += 1;
+        }
+      }
+      if (n > 0) args = compact;
+    }
+    return {
+      id: tc.id,
+      name: tc.name,
+      status: tc.status === 'running' ? 'running' : tc.status === 'succeeded' ? 'succeeded' : 'failed',
+      ...(args ? { args } : {}),
+      ...(tc.startedAt !== undefined ? { startedAt: tc.startedAt } : {}),
+      ...(tc.finishedAt !== undefined ? { finishedAt: tc.finishedAt } : {}),
+    };
+  });
+}
+
+export function buildSharedDisplayMessages(
+  messages: readonly AgentChatMessage[],
+  activeTurn: RemoteVpsChatRoomActiveTurn | null,
+  hasPeerTurn: boolean,
+  queue: readonly RemoteVpsChatRoomQueuedItem[],
+): AgentChatMessage[] {
+  if (!hasPeerTurn && queue.length === 0) {
+    return messages as AgentChatMessage[];
+  }
+  const next = [...messages];
+  if (hasPeerTurn && activeTurn) {
+    const last = next[next.length - 1];
+    const prev = next.length >= 2 ? next[next.length - 2] : undefined;
+    const streamedTools = activeTurn.tools && activeTurn.tools.length > 0 ? activeTurn.tools : null;
+    const liveTool = !streamedTools && activeTurn.toolName
+      ? { id: (last?.toolCalls?.length ?? 0) + 1, name: activeTurn.toolName, status: 'running' as const, startedAt: activeTurn.updatedAt }
+      : null;
+    const peerTools = streamedTools ?? (liveTool ? [liveTool] : undefined);
+    const peerAssistant: AgentChatMessage = {
+      role: 'assistant',
+      content: activeTurn.text || '',
+      ...(peerTools ? { toolCalls: peerTools } : {}),
+      timestamp: activeTurn.updatedAt,
+    };
+    const lastPrefix = (last?.content ?? '').trim().slice(0, 40);
+    const livePrefix = (activeTurn.text ?? '').trim().slice(0, 40);
+    const isSameAssistantTurn = last?.role === 'assistant' && (
+      last.failureKind === 'interrupted'
+      || Boolean(activeTurn.prompt && prev?.role === 'user' && prev.content.trim() === activeTurn.prompt.trim())
+      || Boolean(lastPrefix && livePrefix && (activeTurn.text!.trim().startsWith(lastPrefix) || last.content.trim().startsWith(livePrefix)))
+    );
+    if (isSameAssistantTurn && last) {
+      const existingTools = last.toolCalls ?? [];
+      const mergedTools = streamedTools ?? (
+        liveTool && !existingTools.some((tc) => tc.status === 'running' && tc.name === liveTool.name)
+          ? [...existingTools, liveTool]
+          : existingTools
+      );
+      const { failureKind: _droppedFailureKind, ...restLast } = last;
+      next[next.length - 1] = {
+        ...restLast,
+        content: (activeTurn.text?.length ?? 0) >= last.content.length ? (activeTurn.text || '') : last.content,
+        ...(mergedTools.length > 0 ? { toolCalls: mergedTools } : {}),
+        timestamp: activeTurn.updatedAt,
+      };
+    } else {
+      if (activeTurn.prompt && !(last?.role === 'user' && last.content.trim() === activeTurn.prompt.trim())) {
+        next.push({
+          role: 'user',
+          senderName: activeTurn.senderName,
+          content: activeTurn.prompt,
+          timestamp: activeTurn.startedAt,
+        });
+      }
+      if (activeTurn.text || activeTurn.toolName || streamedTools || queue.length === 0) {
+        next.push(peerAssistant);
+      }
+    }
+  }
+  for (const item of queue) {
+    const alreadyLast = next[next.length - 1];
+    if (alreadyLast?.role === 'user' && alreadyLast.content === item.message) continue;
+    next.push({
+      role: 'user',
+      senderName: item.senderName,
+      content: item.message,
+      timestamp: item.createdAt,
+    });
+  }
+  return next;
+}

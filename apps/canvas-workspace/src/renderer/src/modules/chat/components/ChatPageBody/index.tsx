@@ -53,6 +53,8 @@ export const ChatPageBody = (props: ChatPageBodyProps) => {
               <SharedChatRoomBar
                 active={sharedRoom.chatRoomActive}
                 typingPeers={sharedRoom.typingPeers}
+                queue={sharedRoom.queue}
+                onCancelQueued={sharedRoom.cancelQueued}
                 noteOnly={sharedRoom.noteOnly}
                 onToggleNoteOnly={sharedRoom.toggleNoteOnly}
               />

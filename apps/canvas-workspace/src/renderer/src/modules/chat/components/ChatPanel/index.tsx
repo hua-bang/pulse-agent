@@ -43,6 +43,8 @@ export const ChatPanel = (props: ChatPanelProps) => {
           <SharedChatRoomBar
             active={sharedRoom.chatRoomActive}
             typingPeers={sharedRoom.typingPeers}
+            queue={sharedRoom.queue}
+            onCancelQueued={sharedRoom.cancelQueued}
             noteOnly={sharedRoom.noteOnly}
             onToggleNoteOnly={sharedRoom.toggleNoteOnly}
           />

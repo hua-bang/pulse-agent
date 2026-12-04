@@ -254,8 +254,8 @@ export const createRemoteVpsApi = (ipcRenderer: IpcRenderer): RemoteVpsApi => ({
     ipcRenderer.invoke("remote-vps:chatRoomEnqueue", { workspaceId, conversationId, message }),
   claimChatRoom: (workspaceId, conversationId, options) =>
     ipcRenderer.invoke("remote-vps:chatRoomClaim", { workspaceId, conversationId, ...options }),
-  streamChatRoom: (workspaceId, conversationId, text, toolName) =>
-    ipcRenderer.invoke("remote-vps:chatRoomStream", { workspaceId, conversationId, text, toolName }),
+  streamChatRoom: (workspaceId, conversationId, text, toolName, tools) =>
+    ipcRenderer.invoke("remote-vps:chatRoomStream", { workspaceId, conversationId, text, toolName, tools }),
   releaseChatRoom: (workspaceId, conversationId) =>
     ipcRenderer.invoke("remote-vps:chatRoomRelease", { workspaceId, conversationId }),
   cancelChatRoomQueued: (workspaceId, conversationId, itemId) =>

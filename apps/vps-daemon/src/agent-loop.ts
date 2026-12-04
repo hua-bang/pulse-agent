@@ -31,7 +31,7 @@ import { buildVpsMemoryPromptSection, buildVpsPromptProfileSection } from './age
 import { createVpsScheduledController } from './agent-scheduled.js';
 import { listVpsSkills } from './agent-skills.js';
 import { resolveVpsMcpConfigPaths } from './agent-web-tools.js';
-import type { ChatRoomHub } from './chat-room.js';
+import { sanitizeToolPreviews, type ChatRoomHub } from './chat-room.js';
 import {
   DelegationSessionMap,
   runRemoteDelegation,
@@ -264,19 +264,40 @@ export function createVpsAgentController(options: {
     const recordedTools: NonNullable<StoredChatMessage['toolCalls']> = [];
     const toolArgsById = new Map<string, Record<string, unknown>>();
     const toolNameById = new Map<string, string>();
+    const toolStartedById = new Map<string, number>();
+    const toolFinishedById = new Map<string, number>();
     let toolSeq = 0;
     let lastRoomPushAt = 0;
-    // Peers on older clients only read the room preview; keep it fed.
+    // Peers not attached to the run stream still read the room preview; keep it complete.
     const mirrorRoom = (toolName?: string, force = false) => {
       const now = Date.now();
       if (!force && now - lastRoomPushAt < 180) return;
       lastRoomPushAt = now;
+      const runningPreviews = [...toolNameById.entries()]
+        .filter(([callId]) => !recordedTools.some((tool) => tool.toolCallId === callId))
+        .map(([callId, name], idx) => ({
+          id: recordedTools.length + idx + 1,
+          name,
+          status: 'running' as const,
+          args: toolArgsById.get(callId),
+          startedAt: toolStartedById.get(callId),
+        }));
+      const completedPreviews = recordedTools.map((tool) => ({
+        id: tool.id,
+        name: tool.name,
+        status: tool.status === 'failed' ? ('failed' as const) : ('succeeded' as const),
+        args: tool.args,
+        startedAt: tool.toolCallId ? toolStartedById.get(tool.toolCallId) : undefined,
+        finishedAt: tool.toolCallId ? toolFinishedById.get(tool.toolCallId) : undefined,
+      }));
+      const tools = sanitizeToolPreviews([...completedPreviews, ...runningPreviews]);
       chatRoomHub.updateStream(workspaceId, sessionId, {
         clientId,
         senderName,
         prompt: userText,
         text: fullAssistantText,
         toolName,
+        ...(tools ? { tools } : {}),
       });
     };
 
@@ -522,6 +543,7 @@ export function createVpsAgentController(options: {
               : {};
           toolArgsById.set(callId, args);
           toolNameById.set(callId, name);
+          toolStartedById.set(callId, Date.now());
           ctx.emit('tool_call', { toolCallId: callId, name, args });
           mirrorRoom(name, true);
         },
@@ -548,6 +570,7 @@ export function createVpsAgentController(options: {
           const serialized = serializeToolOutput(safeOut);
           const status = isError ? 'failed' : 'succeeded';
           const outcome = isError ? { error: serialized } : { result: serialized.slice(0, 4000) };
+          if (callId) toolFinishedById.set(callId, Date.now());
           recordedTools.push({
             id: ++toolSeq,
             name,
@@ -557,6 +580,7 @@ export function createVpsAgentController(options: {
             ...outcome,
           });
           ctx.emit('tool_result', { toolCallId: callId, name, status, ...outcome });
+          mirrorRoom(undefined, true);
         },
       });
 
@@ -660,13 +684,22 @@ export function createVpsAgentController(options: {
       typeof body.clientId === 'string' && body.clientId.trim()
         ? body.clientId.trim().slice(0, 64)
         : `vps-agent-${principal.kind}`;
+    const scopedClientId = scopeClientId(principal, rawClientId);
+    if (chatRoomHub.hasExternalLease(storageScopeId, sessionId, scopedClientId)) {
+      sendJson(res, 409, {
+        ok: false,
+        code: 'external_turn_active',
+        error: 'Another client is currently running a turn in this conversation. Please queue via /v1/chat-room/enqueue.',
+      });
+      return;
+    }
 
     const runDir = await workspaceDirs.resolve(wantsGlobal && tokenWs ? tokenWs : workspaceId, body.cwd, principal);
     const submitted = runs.submit({
       runId,
       workspaceId: storageScopeId,
       sessionId,
-      clientId: scopeClientId(principal, rawClientId),
+      clientId: scopedClientId,
       senderName: resolvePrincipalName(principal, body.senderName),
       prompt: userText,
     }, (ctx) => executeRun(ctx, llmConfig, runDir, {

@@ -8,6 +8,15 @@ import {
   type AuthPrincipal,
 } from './shares.js';
 
+export interface ChatRoomToolPreview {
+  id: number;
+  name: string;
+  status: 'running' | 'succeeded' | 'failed';
+  args?: Record<string, unknown>;
+  startedAt?: number;
+  finishedAt?: number;
+}
+
 export interface ChatRoomActiveTurn {
   clientId: string;
   senderName: string;
@@ -19,6 +28,7 @@ export interface ChatRoomActiveTurn {
   prompt?: string;
   text: string;
   toolName?: string;
+  tools?: ChatRoomToolPreview[];
   startedAt: number;
   updatedAt: number;
 }
@@ -65,6 +75,52 @@ const TYPING_TTL_MS = 3_500;
 const MAX_QUEUE_PER_CONVERSATION = 50;
 const MAX_MESSAGE_CHARS = 16_000;
 const MAX_STREAM_PREVIEW_CHARS = 8_000;
+const MAX_TOOL_PREVIEWS = 40;
+const MAX_TOOL_ARG_CHARS = 180;
+
+export function sanitizeToolPreviews(raw: unknown): ChatRoomToolPreview[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: ChatRoomToolPreview[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const name = typeof rec.name === 'string' ? rec.name.trim().slice(0, 128) : '';
+    const status = rec.status === 'running' || rec.status === 'succeeded' || rec.status === 'failed'
+      ? rec.status
+      : null;
+    if (!name || !status) continue;
+    const id = typeof rec.id === 'number' && Number.isFinite(rec.id) ? rec.id : out.length + 1;
+    let args: Record<string, unknown> | undefined;
+    if (rec.args && typeof rec.args === 'object' && !Array.isArray(rec.args)) {
+      const compact: Record<string, unknown> = {};
+      let count = 0;
+      for (const [k, v] of Object.entries(rec.args as Record<string, unknown>)) {
+        if (count >= 6) break;
+        if (typeof v === 'string') {
+          compact[k] = v.length > MAX_TOOL_ARG_CHARS ? `${v.slice(0, MAX_TOOL_ARG_CHARS)}…` : v;
+          count += 1;
+        } else if (typeof v === 'number' || typeof v === 'boolean') {
+          compact[k] = v;
+          count += 1;
+        }
+      }
+      if (count > 0) args = compact;
+    }
+    const preview: ChatRoomToolPreview = {
+      id,
+      name,
+      status,
+      ...(args ? { args } : {}),
+      ...(typeof rec.startedAt === 'number' && Number.isFinite(rec.startedAt) ? { startedAt: rec.startedAt } : {}),
+      ...(typeof rec.finishedAt === 'number' && Number.isFinite(rec.finishedAt)
+        ? { finishedAt: rec.finishedAt }
+        : {}),
+    };
+    out.push(preview);
+    if (out.length >= MAX_TOOL_PREVIEWS) break;
+  }
+  return out.length > 0 ? out : undefined;
+}
 
 /**
  * In-memory coordinator for multi-human x single-agent shared conversations.
@@ -211,10 +267,27 @@ export class ChatRoomHub {
     return { claimed: true, leaseEpoch, ...(nextItem ? { nextItem } : {}), snapshot: snap };
   }
 
+  hasExternalLease(workspaceId: string, conversationId: string, excludeClientId?: string, now = Date.now()): boolean {
+    const room = this.getOrCreate(workspaceId, conversationId, now);
+    return Boolean(
+      room.activeTurn
+      && !room.activeTurn.runId
+      && (!excludeClientId || room.activeTurn.clientId !== excludeClientId),
+    );
+  }
+
   updateStream(
     workspaceId: string,
     conversationId: string,
-    input: { clientId: string; senderName: string; text: string; prompt?: string; toolName?: string; leaseEpoch?: number },
+    input: {
+      clientId: string;
+      senderName: string;
+      text: string;
+      prompt?: string;
+      toolName?: string;
+      tools?: ChatRoomToolPreview[];
+      leaseEpoch?: number;
+    },
     now = Date.now(),
   ): { stale?: boolean; snapshot: ChatRoomSnapshot } {
     const room = this.getOrCreate(workspaceId, conversationId, now);
@@ -229,6 +302,7 @@ export class ChatRoomHub {
     }
     const leaseEpoch = room.activeTurn?.leaseEpoch ?? ++room.epochSeq;
     const prompt = room.activeTurn?.prompt ?? (input.prompt ? input.prompt.slice(0, MAX_MESSAGE_CHARS) : undefined);
+    const tools = input.tools && input.tools.length > 0 ? input.tools : undefined;
     room.activeTurn = {
       clientId: input.clientId,
       senderName: input.senderName,
@@ -238,6 +312,7 @@ export class ChatRoomHub {
       ...(prompt ? { prompt } : {}),
       text: input.text.slice(-MAX_STREAM_PREVIEW_CHARS),
       ...(input.toolName ? { toolName: input.toolName.slice(0, 128) } : {}),
+      ...(tools ? { tools } : {}),
       startedAt: room.activeTurn?.startedAt ?? now,
       updatedAt: now,
     };
@@ -480,6 +555,7 @@ export async function handleChatRoomRequest(
       message?: string;
       text?: string;
       toolName?: string;
+      tools?: unknown;
       leaseEpoch?: number;
       popNext?: boolean;
       itemId?: string;
@@ -523,7 +599,8 @@ export async function handleChatRoomRequest(
     if (url.pathname === '/v1/chat-room/stream') {
       const text = typeof body.text === 'string' ? body.text : '';
       const toolName = typeof body.toolName === 'string' ? body.toolName : undefined;
-      const result = hub.updateStream(wsId, convId, { clientId, senderName, text, toolName, leaseEpoch });
+      const tools = sanitizeToolPreviews(body.tools);
+      const result = hub.updateStream(wsId, convId, { clientId, senderName, text, toolName, tools, leaseEpoch });
       if (result.stale) {
         sendJson(res, 409, { ok: false, code: 'stale_lease', snapshot: result.snapshot });
         return true;

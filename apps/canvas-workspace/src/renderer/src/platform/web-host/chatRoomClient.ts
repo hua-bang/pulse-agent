@@ -339,23 +339,42 @@ export function createWebRemoteVpsApi(session: WebHostAuthSession): RemoteVpsApi
         if (!res.ok) return { ok: false, fallback: true, activeTurn: null, queue: [] };
         const body = (await res.json()) as {
           ok?: boolean;
+          activeTurn?: RemoteVpsChatRoomActiveTurn | null;
+          queue?: RemoteVpsChatRoomQueuedItem[];
           snapshot?: { activeTurn?: RemoteVpsChatRoomActiveTurn | null; queue?: RemoteVpsChatRoomQueuedItem[] };
         };
         return {
           ok: Boolean(body.ok),
           selfName: senderName,
-          activeTurn: markSelfTurn(body.snapshot?.activeTurn, clientId),
-          queue: markSelfQueue(body.snapshot?.queue, clientId),
+          activeTurn: markSelfTurn(body.activeTurn ?? body.snapshot?.activeTurn, clientId),
+          queue: markSelfQueue(body.queue ?? body.snapshot?.queue, clientId),
         };
       } catch {
         return { ok: false, fallback: true, activeTurn: null, queue: [] };
       }
     },
-    // The daemon runs this host's turns and queues them per conversation, so
-    // a send goes straight to the agent; no client-side lease or claim.
-    enqueueChatRoom: async () => (
-      role === 'viewer' ? { ok: false, forbidden: true } : { ok: true, fallback: true }
-    ),
+    enqueueChatRoom: async (workspaceId, conversationId, message) => {
+      if (role === 'viewer') return { ok: false, forbidden: true };
+      try {
+        const { status, body } = await postChatRoom(workspaceId, 'enqueue', { conversationId, message });
+        if (status === 404) return { ok: true, fallback: true };
+        if (status === 403) return { ok: false, forbidden: true };
+        if (status >= 400) return { ok: false, fallback: true };
+        const snap = body.snapshot as
+          | { activeTurn?: RemoteVpsChatRoomActiveTurn | null; queue?: RemoteVpsChatRoomQueuedItem[] }
+          | undefined;
+        const queuedItem = body.queuedItem as RemoteVpsChatRoomQueuedItem | undefined;
+        return {
+          ok: true,
+          claimed: Boolean(body.claimed),
+          ...(queuedItem ? { queuedItem: { ...queuedItem, self: isSelfClientId(queuedItem.clientId, clientId) } } : {}),
+          activeTurn: markSelfTurn(snap?.activeTurn, clientId),
+          queue: markSelfQueue(snap?.queue, clientId),
+        };
+      } catch {
+        return { ok: true, fallback: true };
+      }
+    },
     claimChatRoom: async (workspaceId, conversationId, options) => {
       const { body } = await postChatRoom(workspaceId, 'claim', {
         conversationId,

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEventHa
 import type {
   RemoteVpsChatRoomActiveTurn,
   RemoteVpsChatRoomQueuedItem,
+  RemoteVpsChatRoomToolPreview,
 } from '../../../../../../../shared/api/remote-vps';
 import type { AgentChatMessage, ToolCallStatus } from '../../../../../types';
 import { useAppShell } from '../../../../../shared/appShell';
@@ -9,6 +10,7 @@ import { setSelfSenderName } from '../../../../../shared/remotePresence';
 import { useI18n } from '../../../../../i18n';
 import { isImeComposing } from '../../../../../utils/ime';
 import { requestConversationAttach } from '../../../runtime/conversationAttachRequest';
+import { buildSharedDisplayMessages, findRunningToolName, toToolPreviews } from './sharedChatRoomHelpers';
 
 interface UseSharedChatRoomOptions {
   workspaceId: string;
@@ -22,7 +24,7 @@ interface UseSharedChatRoomOptions {
   onKeyDown: KeyboardEventHandler<HTMLDivElement>;
   sendMessage: (message: string) => Promise<boolean> | boolean | void;
   clearInput: () => void;
-  reloadSession: (sessionId?: string) => void;
+  reloadSession: (sessionId?: string) => Promise<unknown> | void;
 }
 
 export interface SharedChatRoomState {
@@ -38,14 +40,6 @@ export interface SharedChatRoomState {
   cancelQueued: (itemId: string) => void;
   onSubmit: () => Promise<boolean>;
   onKeyDown: KeyboardEventHandler<HTMLDivElement>;
-}
-
-function findRunningToolName(tools?: readonly ToolCallStatus[]): string | undefined {
-  if (!tools || tools.length === 0) return undefined;
-  for (let i = tools.length - 1; i >= 0; i -= 1) {
-    if (tools[i].status === 'running' && tools[i].name) return tools[i].name;
-  }
-  return undefined;
 }
 
 /**
@@ -78,8 +72,6 @@ export function useSharedChatRoom({
 
   const loadingRef = useRef(loading);
   loadingRef.current = loading;
-  const messagesRef = useRef(messages);
-  messagesRef.current = messages;
   const reloadSessionRef = useRef(reloadSession);
   reloadSessionRef.current = reloadSession;
   const sendMessageRef = useRef(sendMessage);
@@ -96,6 +88,8 @@ export function useSharedChatRoom({
   latestTextRef.current = lastAssistant;
   const latestToolRef = useRef<string | undefined>(undefined);
   latestToolRef.current = findRunningToolName(streamingTools);
+  const latestToolsRef = useRef<RemoteVpsChatRoomToolPreview[] | undefined>(undefined);
+  latestToolsRef.current = toToolPreviews(streamingTools);
 
   // Detect whether this workspace is backed by a remote VPS. Local canvases stay false (no-op).
   useEffect(() => {
@@ -116,25 +110,27 @@ export function useSharedChatRoom({
   }, [workspaceId]);
 
   const tryClaimNext = useCallback(
-    (nextQueue: RemoteVpsChatRoomQueuedItem[]) => {
+    (nextQueue: RemoteVpsChatRoomQueuedItem[], waitReload?: Promise<unknown>) => {
       const api = window.canvasWorkspace?.remoteVps;
       if (!api?.claimChatRoom || !workspaceId || !conversationId) return;
       if (claimingRef.current || loadingRef.current) return;
       if (!nextQueue[0]?.self) return;
       claimingRef.current = true;
-      window.setTimeout(() => {
-        void api.claimChatRoom?.(workspaceId, conversationId, { popNext: true }).then((res) => {
-          claimingRef.current = false;
-          if (!res?.ok || !res.claimed || !res.nextItem) return;
-          heldTurnRef.current = true;
-          claimedConvIdRef.current = conversationId;
-          if (res.activeTurn !== undefined) setActiveTurn(res.activeTurn);
-          if (res.queue) setQueue(res.queue);
-          void sendMessageRef.current(res.nextItem.message);
-        }).catch(() => {
-          claimingRef.current = false;
-        });
-      }, 250);
+      void Promise.resolve(waitReload).catch(() => undefined).then(() => {
+        window.setTimeout(() => {
+          void api.claimChatRoom?.(workspaceId, conversationId, { popNext: true }).then((res) => {
+            claimingRef.current = false;
+            if (!res?.ok || !res.claimed || !res.nextItem) return;
+            heldTurnRef.current = true;
+            claimedConvIdRef.current = conversationId;
+            if (res.activeTurn !== undefined) setActiveTurn(res.activeTurn);
+            if (res.queue) setQueue(res.queue);
+            void sendMessageRef.current(res.nextItem.message);
+          }).catch(() => {
+            claimingRef.current = false;
+          });
+        }, 120);
+      });
     },
     [conversationId, workspaceId],
   );
@@ -183,11 +179,15 @@ export function useSharedChatRoom({
         requestConversationAttach(conversationId);
       }
       if (event.turnEnded) {
-        if (!event.endedBySelf && !loadingRef.current) reloadSessionRef.current(event.conversationId);
-        // Busy with our own turn: reload once it ends, or the peer's reply stays hidden.
-        else if (!event.endedBySelf) peerEndedWhileBusyRef.current = true;
+        let reloadPromise: Promise<unknown> | undefined;
+        if (!event.endedBySelf && !loadingRef.current) {
+          const r = reloadSessionRef.current(event.conversationId);
+          if (r && typeof (r as Promise<unknown>).then === 'function') reloadPromise = r as Promise<unknown>;
+        } else if (!event.endedBySelf) {
+          peerEndedWhileBusyRef.current = true;
+        }
         if (!event.activeTurn && event.queue[0]?.self) {
-          tryClaimNext(event.queue);
+          tryClaimNext(event.queue, reloadPromise);
         }
       }
     });
@@ -236,7 +236,7 @@ export function useSharedChatRoom({
     if (!loading) {
       if (peerEndedWhileBusyRef.current) {
         peerEndedWhileBusyRef.current = false;
-        reloadSessionRef.current(conversationId);
+        void reloadSessionRef.current(conversationId);
       }
       if (heldTurnRef.current && (!claimedConvIdRef.current || claimedConvIdRef.current === conversationId)) {
         const releaseConvId = claimedConvIdRef.current ?? conversationId;
@@ -256,17 +256,21 @@ export function useSharedChatRoom({
     claimedConvIdRef.current = conversationId;
     let lastSent = '';
     let lastTool: string | undefined;
+    let lastToolsSig = '';
     let lastPushAt = 0;
 
     const push = (force = false) => {
       const preview = latestTextRef.current.slice(-4000);
       const toolName = latestToolRef.current;
+      const tools = latestToolsRef.current;
+      const toolsSig = tools ? JSON.stringify(tools) : '';
       const now = Date.now();
-      if (!force && preview === lastSent && toolName === lastTool && now - lastPushAt < 8_000) return;
+      if (!force && preview === lastSent && toolName === lastTool && toolsSig === lastToolsSig && now - lastPushAt < 8_000) return;
       lastSent = preview;
       lastTool = toolName;
+      lastToolsSig = toolsSig;
       lastPushAt = now;
-      void api.streamChatRoom?.(workspaceId, conversationId, preview, toolName).catch(() => undefined);
+      void api.streamChatRoom?.(workspaceId, conversationId, preview, toolName, tools).catch(() => undefined);
     };
 
     push(true);
@@ -298,12 +302,12 @@ export function useSharedChatRoom({
       }
       if (res.ok) {
         clearInput();
-        reloadSessionRef.current();
+        void reloadSessionRef.current();
         return true;
       }
       return false;
     }
-    if (!api?.enqueueChatRoom || loading) {
+    if (!api?.enqueueChatRoom) {
       return await onSubmit();
     }
     const res = await api.enqueueChatRoom(workspaceId, conversationId, trimmed);
@@ -338,7 +342,7 @@ export function useSharedChatRoom({
     }
     clearInput();
     return true;
-  }, [clearInput, conversationId, input, isRemote, loading, noteOnly, notify, onSubmit, supported, t, workspaceId]);
+  }, [clearInput, conversationId, input, isRemote, noteOnly, notify, onSubmit, supported, t, workspaceId]);
 
   const wrappedOnKeyDown = useCallback<KeyboardEventHandler<HTMLDivElement>>(
     (event) => {
@@ -347,7 +351,6 @@ export function useSharedChatRoom({
         && supported
         && workspaceId
         && conversationId
-        && (noteOnly || !loading)
         && !mentionOpen
         && input.trim()
         && event.key === 'Enter'
@@ -360,7 +363,7 @@ export function useSharedChatRoom({
       }
       onKeyDown(event);
     },
-    [conversationId, input, isRemote, loading, mentionOpen, noteOnly, onKeyDown, supported, workspaceId, wrappedOnSubmit],
+    [conversationId, input, isRemote, mentionOpen, onKeyDown, supported, workspaceId, wrappedOnSubmit],
   );
 
   const cancelQueued = useCallback(
@@ -376,74 +379,10 @@ export function useSharedChatRoom({
   const hasPeerTurn = Boolean(isRemote && !loading && turnMatchesView && activeTurn && !activeTurn.self);
   const peerStreaming = Boolean(isRemote && !loading && (hasPeerTurn || queue.length > 0));
 
-  const displayMessages = useMemo<AgentChatMessage[]>(() => {
-    if (!isRemote) return messages as AgentChatMessage[];
-    // Never overlay a peer streaming bubble while this client is already streaming locally,
-    // or if a stale activeTurn belongs to a different conversation.
-    if (!hasPeerTurn && queue.length === 0) {
-      return messages as AgentChatMessage[];
-    }
-    const next = [...messages];
-    if (hasPeerTurn && activeTurn) {
-      const last = next[next.length - 1];
-      const prev = next.length >= 2 ? next[next.length - 2] : undefined;
-      const liveTool = activeTurn.toolName
-        ? { id: (last?.toolCalls?.length ?? 0) + 1, name: activeTurn.toolName, status: 'running' as const, startedAt: activeTurn.updatedAt }
-        : null;
-      const peerAssistant: AgentChatMessage = {
-        role: 'assistant',
-        content: activeTurn.text || '',
-        ...(liveTool ? { toolCalls: [liveTool] } : {}),
-        timestamp: activeTurn.updatedAt,
-      };
-      const lastPrefix = (last?.content ?? '').trim().slice(0, 40);
-      const livePrefix = (activeTurn.text ?? '').trim().slice(0, 40);
-      const isSameAssistantTurn = last?.role === 'assistant' && (
-        last.failureKind === 'interrupted'
-        || Boolean(activeTurn.prompt && prev?.role === 'user' && prev.content.trim() === activeTurn.prompt.trim())
-        || Boolean(lastPrefix && livePrefix && (activeTurn.text!.trim().startsWith(lastPrefix) || last.content.trim().startsWith(livePrefix)))
-      );
-      if (isSameAssistantTurn && last) {
-        const existingTools = last.toolCalls ?? [];
-        const hasSameRunningTool = Boolean(
-          liveTool && existingTools.some((tc) => tc.status === 'running' && tc.name === liveTool.name),
-        );
-        const mergedTools = liveTool && !hasSameRunningTool
-          ? [...existingTools, liveTool]
-          : existingTools;
-        const { failureKind: _droppedFailureKind, ...restLast } = last;
-        next[next.length - 1] = {
-          ...restLast,
-          content: (activeTurn.text?.length ?? 0) >= last.content.length ? (activeTurn.text || '') : last.content,
-          ...(mergedTools.length > 0 ? { toolCalls: mergedTools } : {}),
-          timestamp: activeTurn.updatedAt,
-        };
-      } else {
-        if (activeTurn.prompt && !(last?.role === 'user' && last.content.trim() === activeTurn.prompt.trim())) {
-          next.push({
-            role: 'user',
-            senderName: activeTurn.senderName,
-            content: activeTurn.prompt,
-            timestamp: activeTurn.startedAt,
-          });
-        }
-        if (activeTurn.text || activeTurn.toolName || queue.length === 0) {
-          next.push(peerAssistant);
-        }
-      }
-    }
-    for (const item of queue) {
-      const alreadyLast = next[next.length - 1];
-      if (alreadyLast?.role === 'user' && alreadyLast.content === item.message) continue;
-      next.push({
-        role: 'user',
-        senderName: item.senderName,
-        content: item.message,
-        timestamp: item.createdAt,
-      });
-    }
-    return next;
-  }, [activeTurn, hasPeerTurn, isRemote, messages, queue]);
+  const displayMessages = useMemo<AgentChatMessage[]>(
+    () => (isRemote ? buildSharedDisplayMessages(messages, activeTurn, hasPeerTurn, queue) : (messages as AgentChatMessage[])),
+    [activeTurn, hasPeerTurn, isRemote, messages, queue],
+  );
 
   if (!isRemote) {
     return {
