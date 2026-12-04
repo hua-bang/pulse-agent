@@ -38,25 +38,38 @@ describe('installMobileTouchBridge', () => {
     expect(move.defaultPrevented).toBe(false);
   });
 
-  it('bridges single-finger drags on .node-header to mousedown/mousemove/mouseup', () => {
-    document.body.innerHTML =
-      '<div class="canvas-container"><div class="canvas-node"><div class="node-header"><span class="node-title">Note</span></div></div></div>';
-    cleanup = installMobileTouchBridge();
-    const header = document.querySelector('.node-header')!;
-    const title = document.querySelector('.node-title')!;
-    const events: string[] = [];
+  it('bridges single-finger drags on .node-header after long-press hold, while quick swipes pan the canvas', () => {
+    vi.useFakeTimers();
+    try {
+      document.body.innerHTML =
+        '<div class="canvas-container"><div class="canvas-node"><div class="node-header"><span class="node-title">Note</span></div></div></div>';
+      cleanup = installMobileTouchBridge();
+      const header = document.querySelector('.node-header')!;
+      const title = document.querySelector('.node-title')!;
+      const events: string[] = [];
 
-    header.addEventListener('mousedown', () => events.push('mousedown'));
-    window.addEventListener('mousemove', () => events.push('mousemove'));
-    window.addEventListener('mouseup', () => events.push('mouseup'));
+      header.addEventListener('mousedown', () => events.push('mousedown'));
+      window.addEventListener('mousemove', () => events.push('mousemove'));
+      window.addEventListener('mouseup', () => events.push('mouseup'));
 
-    title.dispatchEvent(makeTouchEvent('touchstart', [{ clientX: 50, clientY: 50 }]));
-    const move = makeTouchEvent('touchmove', [{ clientX: 70, clientY: 65 }]);
-    title.dispatchEvent(move);
-    title.dispatchEvent(makeTouchEvent('touchend', [], [{ clientX: 70, clientY: 65 }]));
+      // Quick swipe before 320ms hold cancels node drag (prevents accidental card moves while panning).
+      title.dispatchEvent(makeTouchEvent('touchstart', [{ clientX: 50, clientY: 50 }]));
+      title.dispatchEvent(makeTouchEvent('touchmove', [{ clientX: 70, clientY: 65 }]));
+      title.dispatchEvent(makeTouchEvent('touchend', [], [{ clientX: 70, clientY: 65 }]));
+      expect(events).toEqual([]);
 
-    expect(move.defaultPrevented).toBe(true);
-    expect(events).toEqual(['mousedown', 'mousemove', 'mouseup']);
+      // Holding >= 320ms unlocks node drag and bridges mouse events.
+      title.dispatchEvent(makeTouchEvent('touchstart', [{ clientX: 50, clientY: 50 }]));
+      vi.advanceTimersByTime(340);
+      const move = makeTouchEvent('touchmove', [{ clientX: 70, clientY: 65 }]);
+      title.dispatchEvent(move);
+      title.dispatchEvent(makeTouchEvent('touchend', [], [{ clientX: 70, clientY: 65 }]));
+
+      expect(move.defaultPrevented).toBe(true);
+      expect(events).toEqual(['mousedown', 'mousemove', 'mouseup']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('coalesces same-frame single-finger pan deltas into one wheel event', () => {

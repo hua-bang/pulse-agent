@@ -14,6 +14,7 @@ import {
   resolveCardFilterClick,
   resolveMindmapZoomAction,
 } from './mobileCardsRender';
+import { bindMobileChatUx, syncMobileModeDataset, type MobileTab } from './mobileChatUx';
 import {
   bindMobileViewport,
   countRunningMobileTasks,
@@ -43,8 +44,6 @@ import {
   H5_WORKSPACE_CREATED_EVENT,
   type WebHostAuthSession,
 } from './types';
-
-type MobileTab = 'chat' | 'cards' | 'canvas';
 
 /**
  * Mounts a compact, native-feeling H5 mobile shell (`<= 768px` only) over the
@@ -93,15 +92,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
 
   const getActiveWorkspaceName = () => workspaces.find((w) => w.id === activeWorkspaceId)?.name || '工作区';
 
-  const syncModeDataset = () => {
-    document.documentElement.dataset.pulseH5Tab = activeTab;
-    if (chatScope === 'global') {
-      document.documentElement.dataset.pulseH5Global = 'true';
-    } else {
-      delete document.documentElement.dataset.pulseH5Global;
-    }
-    window.dispatchEvent(new CustomEvent('pulse-h5-tab-change', { detail: activeTab }));
-  };
+  const syncModeDataset = () => syncMobileModeDataset(activeTab, chatScope);
 
   function renderWorkspaceOptions(): void {
     const activeName = getActiveWorkspaceName();
@@ -467,6 +458,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   });
 
   const unbindViewport = bindMobileViewport();
+  const unbindChatUx = bindMobileChatUx(host, () => activeTab);
 
   const onWorkspaceCreated = (event: Event) => {
     const id = (event as CustomEvent<{ id?: string }>).detail?.id;
@@ -493,6 +485,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     unbindRunning();
     document.removeEventListener('click', onCanvasNodeClick);
     unbindViewport();
+    unbindChatUx();
     window.removeEventListener(H5_WORKSPACE_CREATED_EVENT, onWorkspaceCreated);
     unsubscribe();
     cleanupMobileShellDom(host);
