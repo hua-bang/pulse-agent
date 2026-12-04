@@ -418,9 +418,56 @@ async function main() {
       let cardCount = 0;
       if (tab === 'chat') {
         await page
-          .waitForSelector('.chat-composer, [contenteditable="true"], textarea', { timeout: 8000 })
+          .waitForSelector('.chat-input-box, [contenteditable="true"], textarea', { timeout: 8000 })
           .catch(() => {});
-        await page.waitForTimeout(300);
+        await page.waitForTimeout(400);
+
+        const composerCheck = await page.evaluate(() => {
+          const box = document.querySelector('.chat-input-box');
+          if (!box) return { found: false };
+          const boxRect = box.getBoundingClientRect();
+          const buttons = Array.from(box.querySelectorAll('.chat-input-footer button'));
+          const clipped = buttons
+            .map((btn) => {
+              const r = btn.getBoundingClientRect();
+              return { label: btn.getAttribute('aria-label') || btn.textContent?.trim() || '', right: r.right, boxRight: boxRect.right };
+            })
+            .filter((item) => item.right > item.boxRight + 1);
+          return { found: true, clipped };
+        });
+        if (composerCheck.found && composerCheck.clipped.length > 0) {
+          throw new Error(`Composer footer button clipped past right edge: ${JSON.stringify(composerCheck.clipped)}`);
+        }
+
+        // Simulate iOS soft keyboard open (shrunk visualViewport + offsetTop shift)
+        await page.evaluate(() => {
+          document.documentElement.dataset.pulseH5Keyboard = 'true';
+          document.documentElement.style.setProperty('--h5-vv-height', '390px');
+          document.documentElement.style.setProperty('--h5-vv-offset-top', '40px');
+        });
+        await page.waitForTimeout(250);
+        const kbShotPath = path.join(outDir, 'h5-chat-keyboard.png');
+        await page.screenshot({ path: kbShotPath });
+        const kbCheck = await page.evaluate(() => {
+          const topbar = document.querySelector('[data-h5-chat-topbar]');
+          const box = document.querySelector('.chat-input-box');
+          return {
+            topbarTop: topbar ? topbar.getBoundingClientRect().top : null,
+            boxBottom: box ? box.getBoundingClientRect().bottom : null,
+          };
+        });
+        if (kbCheck.topbarTop !== null && kbCheck.topbarTop < 40) {
+          throw new Error(`Floating topbar drifted above visualViewport offsetTop (top=${kbCheck.topbarTop} < 40)`);
+        }
+        if (kbCheck.boxBottom !== null && kbCheck.boxBottom > 434) {
+          throw new Error(`Composer pushed behind iOS keyboard (bottom=${kbCheck.boxBottom} > 434)`);
+        }
+        await page.evaluate(() => {
+          delete document.documentElement.dataset.pulseH5Keyboard;
+          document.documentElement.style.removeProperty('--h5-vv-height');
+          document.documentElement.style.removeProperty('--h5-vv-offset-top');
+        });
+        await page.waitForTimeout(200);
       } else if (tab === 'cards') {
         await page.waitForSelector('.pulse-h5-card', { timeout: 5000 });
         cardCount = await page.locator('.pulse-h5-card').count();
