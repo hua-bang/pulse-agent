@@ -375,3 +375,19 @@ pathRules:
       - pnpm --filter canvas-workspace exec tsc --noEmit -p harness/tools/feishu-replay/tsconfig.json
       - pnpm --filter canvas-workspace exec vitest run harness/tools/feishu-replay/replay.test.ts
       - node apps/canvas-workspace/harness/tools/feishu-replay/preview.mjs
+
+  # Mobile H5 web-host shell and touch gestures. Unit tests run automatically;
+  # visual and interaction changes also require real-app mobile viewport
+  # verification via verify-h5-real.mjs (never synthetic HTML mock screenshots).
+  - name: web-h5-mobile
+    paths:
+      - src/renderer/src/platform/web-host/**
+      - harness/tools/verify-h5-real.mjs
+    quick:
+      - pnpm --filter canvas-workspace typecheck
+      - pnpm --filter canvas-workspace exec vitest run src/renderer/src/platform/web-host
+    required:
+      - pnpm --filter canvas-workspace typecheck
+      - pnpm --filter canvas-workspace exec vitest run src/renderer/src/platform/web-host
+    manual:
+      - node apps/canvas-workspace/harness/tools/verify-h5-real.mjs

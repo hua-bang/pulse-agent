@@ -32,7 +32,7 @@ Read `harness/README.md`, the affected workspace AGENTS, and local validation. F
 | Canvas capability shared by Tool + CLI | `harness/skills/add-canvas-capability/SKILL.md` |
 | Add/remove workspace | `pnpm-workspace.yaml`; its AGENTS and local validation; root overlay if impact changes |
 | Harness governance / documentation structure | `harness/DESIGN.md`, `harness/README.md`, `harness/ROADMAP.md` |
-| Harness visualization / entry slimming | `harness/skills/visualize-harness/SKILL.md` or `harness/skills/slim-agents-md/SKILL.md` |
+| Harness visualization / entry slimming / session distillation | `harness/skills/visualize-harness/SKILL.md`, `harness/skills/slim-agents-md/SKILL.md`, or `harness/skills/distill-session-harness/SKILL.md` |
 
 ## 2. Hard boundaries (real values)
 

@@ -210,7 +210,13 @@ The workbench has exactly two side regions plus a modal tier:
     an already-open artifact re-activates its tab;
   - all preview tabs belong to the Dock scope where they were opened;
     switching scope restores its own tab order, focus and comparison layout.
-    Global Chat has its own scope, independent of the active Canvas;
+    Global Chat has its own scope, independent of the active Canvas.
+    `resolveDockWorkspaceId` (`RightDock/state/dock-workspace.ts`) binds
+    RightDock to `activeWorkspaceId` only on workspace-scoped routes (`canvas`,
+    `nodes`, `graph`); plugin and global routes (`plugin`, `chat`, `skills`,
+    `settings`) resolve to `GLOBAL_CHAT_STORE_ID` so the sidebar terminal
+    defaults to the local host instead of inheriting a VPS workspace
+    (guard: `RightDock/state/dock-workspace.test.ts`);
   - link tabs are deduped by exact URL within their owning scope.
     They persist their URL, title, favicon, and last active tab in renderer
     local storage, so reopening the app restores that workspace's browser

@@ -439,6 +439,13 @@ move has passed typecheck and tests.
   `pulse-canvas` commands.
 - `src/plugins/main/`, `src/plugins/renderer/`, `src/plugins/types.ts`: Canvas
   plugin registries and shared plugin contracts.
+- `src/main/remote/client.ts`, `src/main/local-host/index.ts`, `src/main/remote/share-ipc.ts`:
+  when a workspace targets this machine's own Local LAN Share daemon (matching
+  `hostId` or loopback) and the daemon is stopped, reads and writes fall back to
+  local SQLite (`~/.pulse-coder/canvas`) instead of failing with `ECONNREFUSED`.
+  Local LAN Share uses loopback for same-machine traffic and refreshes stale
+  Wi-Fi LAN IPs. Guard: `src/main/local-host/local-host.test.ts`.
 - `harness/`: workspace harness container — `knowledge/` (conventions + maps),
   `tools/driver/` (Electron launch, CDP, screenshot, input, logs, cleanup),
-  `skills/` (agent procedures), `validate/` (check bindings).
+  `tools/verify-h5-real.mjs` (real Vite web build + Playwright 390x844 mobile
+  verifier), `skills/` (agent procedures), `validate/` (check bindings).

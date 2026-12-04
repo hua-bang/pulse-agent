@@ -442,6 +442,15 @@ running status occupies the title row's fixed status slot as a quiet spinner,
 never a second `Running` line. Do not add an in-thread progress banner that
 shifts the transcript.
 
+Live reasoning tokens (`reasoning-delta`) stream from `packages/engine` through
+Electron main and `apps/vps-daemon` (`run-stream.ts` / `webAgentClient.ts`) into
+one chronological `thinking ↔ tool` process timeline (`chat-content-blocks.ts`,
+`OrderedChatContent.tsx`, `ChatToolCalls/index.tsx`). Deep paths compact to
+`…/<parent>/<file>` with semantic tool labels (`toolFormatting.ts`). A settled
+assistant turn that ran tools without final prose—or produced no text—renders a
+compact settled note (`ChatMessage/index.tsx`) rather than leaving a blank ghost
+avatar.
+
 Guards: `modules/chat/components/ChatMessages/__tests__/ChatMessages.accessibility.test.tsx`,
 `modules/chat/components/ChatMessage/ChatToolCalls/__tests__/ChatToolCalls.test.tsx`, and
 `modules/chat/components/ChatSessionsRail/__tests__/ChatSessionsRail.test.tsx`.
