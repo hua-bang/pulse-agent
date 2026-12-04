@@ -19,7 +19,11 @@ import { createWebAgentRuntime } from './webAgentClient';
 import { createWebPtyClient } from './webPtyClient';
 import { createWebSessionClient } from './webSessionClient';
 import { createWebVpsFsHandlers } from './webVpsFsClient';
-import { createWebWorkspaceList } from './webWorkspaceList';
+import {
+  createWebWorkspaceList,
+  listDaemonWorkspaces,
+  persistDaemonWorkspaceNames,
+} from './webWorkspaceList';
 import { setWebFileUrlResolver } from '../../utils/fileUrl';
 
 const MANIFEST_ID = '__workspaces__';
@@ -101,21 +105,11 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
     activeStream = { workspaceId, stop };
   }
 
-  const workspaceList = createWebWorkspaceList(session, async () => {
-    const ids: string[] = [];
-    const storage = await getStorage();
-    let cursor: string | undefined;
-    do {
-      const page = await storage.canvas.list({ cursor, limit: 200 });
-      for (const item of page.items) {
-        if (!item.workspaceId.startsWith('__') && !ids.includes(item.workspaceId)) {
-          ids.push(item.workspaceId);
-        }
-      }
-      cursor = page.nextCursor;
-    } while (cursor);
-    return ids;
-  });
+  const workspaceList = createWebWorkspaceList(
+    session,
+    () => listDaemonWorkspaces(getStorage, session),
+    (entries) => persistDaemonWorkspaceNames(getStorage, entries),
+  );
 
   let currentWorkspaceId: string | undefined = session.workspaceId || workspaceList.initialActiveId();
 
