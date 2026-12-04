@@ -1,6 +1,5 @@
 import './index.css';
 import { ChatView } from '../ChatView';
-import { PeerStreamBridge } from '../ChatPanel/PeerStreamBridge';
 import { SharedChatRoomBar } from '../ChatPanel/SharedChatRoomBar';
 import { useSharedChatRoom } from '../ChatPanel/hooks/useSharedChatRoom';
 import { ChatPageRail, ChatPageTopbar } from './ChatPageNavigationChrome';
@@ -55,24 +54,7 @@ export const ChatPageBody = (props: ChatPageBodyProps) => {
                 typingPeers={sharedRoom.typingPeers}
                 queue={sharedRoom.queue}
                 onCancelQueued={sharedRoom.cancelQueued}
-                noteOnly={sharedRoom.noteOnly}
-                onToggleNoteOnly={sharedRoom.toggleNoteOnly}
               />
-            ),
-            banner: (
-              <>
-                {viewProps.chrome.banner}
-                <PeerStreamBridge
-                  workspaceId={workspaceId}
-                  conversationId={conversationKey ?? ''}
-                  messages={messages}
-                  loading={loading}
-                  chatRoomActive={sharedRoom.chatRoomActive}
-                  roomActiveTurn={sharedRoom.activeTurn}
-                  onNewBranch={viewProps.chrome.onNewSession}
-                  onPeerStreamFinished={chatRoom.reloadSession}
-                />
-              </>
             ),
           }}
         />

@@ -11,7 +11,7 @@ import {
 /** Poll each rail store, retaining the full conversation identity across scopes. */
 export function useRunningConversationKeys(
   storeIds: readonly string[],
-  pollMs = 800,
+  pollMs = 4_000,
 ): Set<string> {
   const storesKey = JSON.stringify([...new Set(storeIds)].sort());
   const stores = useMemo(() => JSON.parse(storesKey) as string[], [storesKey]);
@@ -26,10 +26,19 @@ export function useRunningConversationKeys(
 
   useEffect(() => {
     let cancelled = false;
-    const timers = new Set<number>();
+    const timers = new Map<string, number>();
     setRunning(new Set());
-    // Independent per-store polls: a slow scope must not stall the other rows.
+    const clearTimer = (storeId: string) => {
+      const id = timers.get(storeId);
+      if (id !== undefined) {
+        window.clearTimeout(id);
+        timers.delete(storeId);
+      }
+    };
+    const isHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
     const poll = async (storeId: string) => {
+      clearTimer(storeId);
+      if (cancelled || isHidden()) return;
       const agent = window.canvasWorkspace?.agent;
       if (!agent) return;
       const startedSnapshots = new Map(
@@ -56,16 +65,24 @@ export function useRunningConversationKeys(
           ? previous
           : next;
       });
-      const timer = window.setTimeout(() => {
-        timers.delete(timer);
-        void poll(storeId);
-      }, pollMs);
-      timers.add(timer);
+      if (isHidden()) return;
+      const delay = activeKeys.length > 0 || pollMs < 1_000 ? pollMs : Math.max(pollMs, 10_000);
+      timers.set(storeId, window.setTimeout(() => void poll(storeId), delay));
     };
+    const onVisibility = () => {
+      if (!isHidden()) stores.forEach(storeId => void poll(storeId));
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
     stores.forEach(storeId => void poll(storeId));
     return () => {
       cancelled = true;
-      timers.forEach(timer => window.clearTimeout(timer));
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+      timers.forEach(id => window.clearTimeout(id));
+      timers.clear();
     };
   }, [pollMs, stores]);
 
@@ -76,7 +93,7 @@ export function useRunningConversationKeys(
 export function useScopeRunningSessions(
   scope: AgentScope,
   _scopeKey: string,
-  pollMs = 800,
+  pollMs = 4_000,
 ): Set<string> {
   const storeId = scopeSessionStoreId(scope);
   const running = useRunningConversationKeys([storeId], pollMs);

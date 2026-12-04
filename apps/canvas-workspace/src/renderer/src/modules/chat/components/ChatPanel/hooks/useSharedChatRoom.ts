@@ -32,8 +32,6 @@ export interface SharedChatRoomState {
   activeTurn: RemoteVpsChatRoomActiveTurn | null;
   queue: RemoteVpsChatRoomQueuedItem[];
   typingPeers: string[];
-  noteOnly: boolean;
-  toggleNoteOnly: () => void;
   displayMessages: AgentChatMessage[];
   /** True when a peer's turn or queued turn is active in this conversation while local loading is false. */
   peerStreaming: boolean;
@@ -42,11 +40,6 @@ export interface SharedChatRoomState {
   onKeyDown: KeyboardEventHandler<HTMLDivElement>;
 }
 
-/**
- * Coordinates multi-human x single-agent turns on shared remote VPS workspaces.
- * For local (non-remote) canvases this hook is a complete no-op and returns
- * the original `onSubmit` and `onKeyDown` handlers untouched.
- */
 export function useSharedChatRoom({
   workspaceId,
   conversationId,
@@ -68,7 +61,6 @@ export function useSharedChatRoom({
   const [activeTurn, setActiveTurn] = useState<RemoteVpsChatRoomActiveTurn | null>(null);
   const [queue, setQueue] = useState<RemoteVpsChatRoomQueuedItem[]>([]);
   const [typingPeers, setTypingPeers] = useState<string[]>([]);
-  const [noteOnly, setNoteOnly] = useState(false);
 
   const loadingRef = useRef(loading);
   loadingRef.current = loading;
@@ -91,7 +83,6 @@ export function useSharedChatRoom({
   const latestToolsRef = useRef<RemoteVpsChatRoomToolPreview[] | undefined>(undefined);
   latestToolsRef.current = toToolPreviews(streamingTools);
 
-  // Detect whether this workspace is backed by a remote VPS. Local canvases stay false (no-op).
   useEffect(() => {
     const api = window.canvasWorkspace?.remoteVps;
     if (!api?.getConfig || !workspaceId) {
@@ -135,7 +126,6 @@ export function useSharedChatRoom({
     [conversationId, workspaceId],
   );
 
-  // Subscribe to VPS chat-room SSE stream and load initial room state.
   useEffect(() => {
     const api = window.canvasWorkspace?.remoteVps;
     if (!isRemote || !workspaceId || !conversationId || !api?.subscribeChatRoom || !api?.onChatRoomEvent) {
@@ -169,12 +159,10 @@ export function useSharedChatRoom({
 
     const unsubscribe = api.onChatRoomEvent((event) => {
       if (cancelled) return;
-      // Only this exact conversation: another session's turn must never stream into this view.
       if (event.workspaceId !== workspaceId || event.conversationId !== conversationId) return;
       setActiveTurn(event.activeTurn);
       setQueue(event.queue);
       if (event.typingPeers !== undefined) setTypingPeers(event.typingPeers);
-      // A daemon-run peer turn can be followed live instead of through the preview.
       if (event.activeTurn?.runId && !event.activeTurn.self && !loadingRef.current) {
         requestConversationAttach(conversationId);
       }
@@ -199,7 +187,6 @@ export function useSharedChatRoom({
     };
   }, [conversationId, isRemote, tryClaimNext, workspaceId]);
 
-  // Throttled typing indicator while drafting a message on a shared workspace.
   const lastTypingPingRef = useRef(0);
   const wasTypingRef = useRef(false);
   useEffect(() => {
@@ -228,7 +215,6 @@ export function useSharedChatRoom({
     return () => window.clearTimeout(idleTimer);
   }, [conversationId, input, isRemote, supported, workspaceId]);
 
-  // Outbound ~150ms streaming frames while this client is running + release on completion/unmount.
   useEffect(() => {
     const api = window.canvasWorkspace?.remoteVps;
     if (!isRemote || !supported || !workspaceId || !conversationId || !api?.streamChatRoom) return;
@@ -247,10 +233,8 @@ export function useSharedChatRoom({
       return;
     }
 
-    // If a new sessionId was created mid-turn (workspaceId -> sessionId), release the placeholder lease.
     if (claimedConvIdRef.current && claimedConvIdRef.current !== conversationId) {
-      const prevConvId = claimedConvIdRef.current;
-      void api.releaseChatRoom?.(workspaceId, prevConvId).catch(() => undefined);
+      void api.releaseChatRoom?.(workspaceId, claimedConvIdRef.current).catch(() => undefined);
     }
     heldTurnRef.current = true;
     claimedConvIdRef.current = conversationId;
@@ -275,45 +259,21 @@ export function useSharedChatRoom({
 
     push(true);
     const timer = window.setInterval(() => push(false), 150);
-    return () => {
-      window.clearInterval(timer);
-    };
+    return () => window.clearInterval(timer);
   }, [conversationId, isRemote, loading, supported, workspaceId]);
-
-  const toggleNoteOnly = useCallback(() => {
-    setNoteOnly((prev) => !prev);
-  }, []);
 
   const wrappedOnSubmit = useCallback(async () => {
     const api = window.canvasWorkspace?.remoteVps;
     const trimmed = input.trim();
-    if (!isRemote || !supported || !workspaceId || !conversationId || !trimmed) {
+    if (!isRemote || !supported || !workspaceId || !conversationId || !trimmed || !api?.enqueueChatRoom) {
       return await onSubmit();
     }
     if (wasTypingRef.current) {
       wasTypingRef.current = false;
-      void api?.setChatRoomTyping?.(workspaceId, conversationId, false).catch(() => undefined);
-    }
-    if (noteOnly && api?.sendChatRoomNote) {
-      const res = await api.sendChatRoomNote(workspaceId, conversationId, trimmed);
-      if (res.forbidden) {
-        notify({ tone: 'info', title: t('chatRoom.viewerReadOnly'), autoCloseMs: 2600 });
-        return false;
-      }
-      if (res.ok) {
-        clearInput();
-        void reloadSessionRef.current();
-        return true;
-      }
-      return false;
-    }
-    if (!api?.enqueueChatRoom) {
-      return await onSubmit();
+      void api.setChatRoomTyping?.(workspaceId, conversationId, false).catch(() => undefined);
     }
     const res = await api.enqueueChatRoom(workspaceId, conversationId, trimmed);
-    if (res.fallback) {
-      return await onSubmit();
-    }
+    if (res.fallback) return await onSubmit();
     if (res.forbidden) {
       notify({ tone: 'info', title: t('chatRoom.viewerReadOnly'), autoCloseMs: 2600 });
       return false;
@@ -342,20 +302,13 @@ export function useSharedChatRoom({
     }
     clearInput();
     return true;
-  }, [clearInput, conversationId, input, isRemote, noteOnly, notify, onSubmit, supported, t, workspaceId]);
+  }, [clearInput, conversationId, input, isRemote, notify, onSubmit, supported, t, workspaceId]);
 
   const wrappedOnKeyDown = useCallback<KeyboardEventHandler<HTMLDivElement>>(
     (event) => {
       if (
-        isRemote
-        && supported
-        && workspaceId
-        && conversationId
-        && !mentionOpen
-        && input.trim()
-        && event.key === 'Enter'
-        && !event.shiftKey
-        && !isImeComposing(event)
+        isRemote && supported && workspaceId && conversationId
+        && !mentionOpen && input.trim() && event.key === 'Enter' && !event.shiftKey && !isImeComposing(event)
       ) {
         event.preventDefault();
         void wrappedOnSubmit();
@@ -390,8 +343,6 @@ export function useSharedChatRoom({
       activeTurn: null,
       queue: [],
       typingPeers: [],
-      noteOnly: false,
-      toggleNoteOnly,
       displayMessages: messages as AgentChatMessage[],
       peerStreaming: false,
       cancelQueued,
@@ -405,8 +356,6 @@ export function useSharedChatRoom({
     activeTurn,
     queue,
     typingPeers,
-    noteOnly,
-    toggleNoteOnly,
     displayMessages,
     peerStreaming,
     cancelQueued,
