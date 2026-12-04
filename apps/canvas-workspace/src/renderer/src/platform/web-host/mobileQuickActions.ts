@@ -476,3 +476,14 @@ export async function submitMobileEditForm(
     errorEl.hidden = false;
   }
 }
+
+/** Wires single-bar mobile Chat header actions to the hidden React ChatPageTopbar controls. */
+export function bindChatTopbarActions(host: HTMLElement): void {
+  host.querySelector<HTMLButtonElement>('[data-h5-action="chat-history"]')?.addEventListener('click', () => {
+    document.querySelector<HTMLButtonElement>('.chat-page-topbar [aria-controls="chat-page-session-rail"]')?.click();
+  });
+  host.querySelector<HTMLButtonElement>('[data-h5-action="chat-new"]')?.addEventListener('click', () => {
+    const btns = document.querySelectorAll<HTMLButtonElement>('.chat-page-topbar .chat-panel-action-btn');
+    btns[btns.length - 1]?.click();
+  });
+}

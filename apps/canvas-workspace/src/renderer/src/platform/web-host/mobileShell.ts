@@ -20,6 +20,7 @@ import {
   showH5Toast,
 } from './mobileDrawer';
 import {
+  bindChatTopbarActions,
   bindReaderEdgeSwipe,
   deleteMobileNode,
   openConnectionMenuSheet,
@@ -104,7 +105,10 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     const nodes = canvasData?.nodes ?? [];
     const frames = nodes.filter((n) => n.type === 'frame');
     const contentNodes = nodes.filter((n) => n.type !== 'frame');
-    if (rebuildFilters) {
+    const hasNoCards = contentNodes.length === 0;
+    cardsOverlay.classList.toggle('is-empty-workspace', hasNoCards);
+    filtersEl.hidden = hasNoCards;
+    if (rebuildFilters && !hasNoCards) {
       const prevScrollLeft = filtersEl.scrollLeft;
       filtersEl.innerHTML = renderFilterChipsHtml(contentNodes, frames, activeFilter);
       filtersEl.scrollLeft = prevScrollLeft;
@@ -395,6 +399,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   host.querySelectorAll<HTMLButtonElement>('[data-h5-action="more"]').forEach((btn) => {
     btn.addEventListener('click', openMenu);
   });
+  bindChatTopbarActions(host);
   runningPillEl.addEventListener('click', () => switchTab('chat'));
 
   const onCanvasNodeClick = (event: MouseEvent) => {
@@ -472,12 +477,6 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   syncModeDataset();
   if (usesGlobalChat) {
     window.dispatchEvent(new CustomEvent(H5_OPEN_GLOBAL_CHAT_EVENT));
-    // Prevent desktop auto-focus from showing a phantom blue focus ring on first H5 load.
-    window.setTimeout(() => {
-      if (window.innerWidth <= 768 && document.activeElement instanceof HTMLElement) {
-        document.activeElement.blur();
-      }
-    }, 120);
   }
   void refreshWorkspaces().then(() => refreshRunningTasks());
 

@@ -183,14 +183,31 @@ html[data-pulse-web='true'] .canvas-container {
   html[data-pulse-web='true'] .sidebar-panel,
   html[data-pulse-web='true'] .sidebar-rail-tree,
   html[data-pulse-web='true'] .sidebar-layers,
-  html[data-pulse-web='true'] .chat-page-dock-toggle {
+  html[data-pulse-web='true'] .chat-page-dock-toggle,
+  html[data-pulse-web='true'][data-pulse-h5-tab='chat'] .chat-page-topbar {
     display: none !important;
   }
 
-  /* Roomier touch targets for chat empty-state prompt chips on mobile */
+  /* Refined, airy mobile chat first screen */
+  html[data-pulse-web='true'] .chat-page-body > .chat-empty-state .chat-empty-greeting {
+    font-size: 22px !important;
+    font-weight: 500 !important;
+    letter-spacing: -0.02em !important;
+    line-height: 1.35 !important;
+  }
+
+  html[data-pulse-web='true'] .chat-page-body .chat-input-box,
+  html[data-pulse-web='true'] .chat-page-body .chat-input-box:focus-within {
+    border-color: color-mix(in srgb, var(--border) 90%, var(--text) 10%) !important;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.04) !important;
+    outline: none !important;
+  }
+
   html[data-pulse-web='true'] .chat-page-body > .chat-empty-state .chat-quick-action {
     min-height: 36px !important;
     padding: 8px 14px !important;
+    border: none !important;
+    background: var(--surface-alt) !important;
   }
 
   /* Keep .chat-floating-button mounted for programmatic toggle, but invisible under bottom tab bar */
@@ -205,7 +222,7 @@ html[data-pulse-web='true'] .canvas-container {
     display: none !important;
   }
 
-  /* Unified 48px topbar on Chat tab */
+  /* Single minimal 48px topbar on Chat tab (zero double header, zero harsh divider) */
   .pulse-h5-chat-topbar {
     position: fixed;
     top: var(--h5-vv-offset-top, 0px);
@@ -213,18 +230,24 @@ html[data-pulse-web='true'] .canvas-container {
     right: 0;
     height: calc(48px + env(safe-area-inset-top));
     padding: env(safe-area-inset-top) 10px 0;
-    background: var(--surface);
-    border-bottom: 1px solid var(--border);
+    background: var(--bg);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 6px;
     box-sizing: border-box;
     z-index: calc(var(--layer-dock) + 2);
   }
 
   .pulse-h5-chat-topbar[hidden] {
     display: none !important;
+  }
+
+  .pulse-h5-topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
   }
 
   /* Full-screen Global Agent chat page on mobile (sits cleanly below unified 48px topbar) */
@@ -349,8 +372,7 @@ html[data-pulse-web='true'] .canvas-container {
   .pulse-h5-topbar {
     min-height: 48px;
     padding: env(safe-area-inset-top) 10px 0;
-    background: var(--surface);
-    border-bottom: 1px solid var(--border);
+    background: transparent;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -379,19 +401,20 @@ html[data-pulse-web='true'] .canvas-container {
     transform: scale(0.93);
   }
 
-  .pulse-h5-scope-pill {
+  .pulse-h5-scope-title {
     height: 36px;
-    max-width: 220px;
-    padding: 0 12px;
+    max-width: 210px;
+    padding: 0 10px;
     border-radius: var(--radius-pill);
-    border: 1px solid var(--border);
-    background: var(--bg);
+    border: none;
+    background: transparent;
     color: var(--text);
-    font-size: 13px;
+    font-size: 15px;
     font-weight: 500;
+    letter-spacing: -0.01em;
     display: inline-flex;
     align-items: center;
-    gap: 7px;
+    gap: 6px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -399,7 +422,7 @@ html[data-pulse-web='true'] .canvas-container {
     transition: transform 120ms ease, background-color 120ms ease;
   }
 
-  .pulse-h5-scope-pill:active {
+  .pulse-h5-scope-title:active {
     background: var(--surface-alt);
     transform: scale(0.97);
   }
@@ -407,12 +430,13 @@ html[data-pulse-web='true'] .canvas-container {
   .pulse-h5-chevron {
     font-size: 12px;
     color: var(--text-secondary);
-    margin-left: -2px;
+    opacity: 0.7;
+    margin-left: -1px;
   }
 
   .pulse-h5-dot {
-    width: 7px;
-    height: 7px;
+    width: 6px;
+    height: 6px;
     border-radius: var(--radius-pill);
     background: var(--success);
     flex-shrink: 0;
@@ -422,8 +446,8 @@ html[data-pulse-web='true'] .canvas-container {
     min-height: 34px;
     font-size: 12px;
     color: var(--text-primary);
-    background: var(--surface);
-    border: 1px solid var(--border);
+    background: var(--surface-alt);
+    border: none;
     padding: 4px 12px;
     border-radius: var(--radius-pill);
     display: inline-flex;
@@ -439,31 +463,40 @@ html[data-pulse-web='true'] .canvas-container {
   }
 
   .pulse-h5-search-bar {
-    padding: 8px 12px 4px;
+    padding: 4px 14px 6px;
     flex-shrink: 0;
   }
 
   .pulse-h5-search-bar input {
     width: 100%;
-    padding: 8px 12px;
-    border-radius: var(--radius-lg);
-    border: 1px solid var(--border);
-    background: var(--surface);
+    padding: 9px 14px;
+    border-radius: 12px;
+    border: none;
+    background: var(--surface-alt);
     color: var(--text);
-    font-size: 16px;
+    font-size: 15px;
     outline: none;
     box-sizing: border-box;
+  }
+
+  .pulse-h5-overlay.is-empty-workspace .pulse-h5-search-bar,
+  .pulse-h5-overlay.is-empty-workspace .pulse-h5-fab {
+    display: none !important;
   }
 
   .pulse-h5-filter-bar {
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 6px 12px 8px;
+    padding: 4px 14px 8px;
     overflow-x: auto;
     flex-shrink: 0;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
+  }
+
+  .pulse-h5-filter-bar[hidden] {
+    display: none !important;
   }
 
   .pulse-h5-filter-bar::-webkit-scrollbar {
@@ -858,17 +891,17 @@ html[data-pulse-web='true'] .canvas-container {
   /* Floating frosted-glass pill bottom bar */
   .pulse-h5-tabbar {
     position: fixed;
-    left: 16px;
-    right: 16px;
+    left: 20px;
+    right: 20px;
     bottom: calc(10px + env(safe-area-inset-bottom));
-    height: 52px;
-    padding: 4px;
-    background: color-mix(in srgb, var(--surface) 84%, transparent);
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
-    border: 1px solid var(--border);
+    height: 50px;
+    padding: 3px;
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
     border-radius: var(--radius-pill);
-    box-shadow: var(--shadow-float);
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.07);
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     gap: 2px;
@@ -1087,10 +1120,10 @@ html[data-pulse-web='true'] .canvas-container {
   .pulse-h5-conn-meta {
     font-size: 12px;
     color: var(--text-secondary);
-    background: var(--bg-canvas);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    padding: 10px 12px;
+    background: var(--surface-alt);
+    border: none;
+    border-radius: 12px;
+    padding: 11px 14px;
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -1099,26 +1132,27 @@ html[data-pulse-web='true'] .canvas-container {
 
   .pulse-h5-menu-btn {
     width: 100%;
-    min-height: 42px;
-    padding: 10px 12px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border);
-    background: var(--surface);
+    min-height: 44px;
+    padding: 10px 14px;
+    border-radius: 12px;
+    border: none;
+    background: var(--surface-alt);
     color: var(--text);
     font-size: 14px;
+    font-weight: 500;
     text-align: center;
     cursor: pointer;
-    transition: transform 120ms ease, background-color 120ms ease;
+    transition: transform 120ms ease, opacity 120ms ease;
   }
 
   .pulse-h5-menu-btn:active {
-    background: var(--surface-alt);
+    opacity: 0.78;
     transform: scale(0.98);
   }
 
   .pulse-h5-menu-btn--danger {
     color: var(--error);
-    border-color: var(--tint-danger-border);
+    background: color-mix(in srgb, var(--error) 8%, transparent);
   }
 
   .pulse-h5-edit-actions {

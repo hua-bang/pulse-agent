@@ -282,21 +282,26 @@ export function openCanvasNodeSheet(opts: CanvasNodeSheetOptions): void {
 }
 
 const DRAWER_ICON_SVG =
-  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="8" x2="20" y2="8"/><line x1="4" y1="15" x2="14" y2="15"/></svg>';
+  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="4" y1="8" x2="20" y2="8"/><line x1="4" y1="15" x2="14" y2="15"/></svg>';
 const PLUS_ICON_SVG =
-  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
+  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
+const HISTORY_ICON_SVG =
+  '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>';
 
 /** Build the static outer DOM skeleton for the H5 mobile shell. */
 export function renderMobileShellHtml(opts: { canCreateWorkspace: boolean; canEdit: boolean }): string {
   return `
     <div class="pulse-h5-chat-topbar" data-h5-chat-topbar hidden>
       <button type="button" class="pulse-h5-icon-btn" data-h5-action="open-drawer" aria-label="打开工作区抽屉">${DRAWER_ICON_SVG}</button>
-      <button type="button" class="pulse-h5-scope-pill" data-h5-action="open-drawer">
+      <button type="button" class="pulse-h5-scope-title" data-h5-action="open-drawer">
         <span class="pulse-h5-dot" data-h5-chat-dot></span>
         <span data-h5-chat-scope-label>全局 Agent</span>
         <span class="pulse-h5-chevron" aria-hidden="true">⌄</span>
       </button>
-      <button type="button" class="pulse-h5-icon-btn" data-h5-action="more" aria-label="连接与更多">⋯</button>
+      <div class="pulse-h5-topbar-right">
+        <button type="button" class="pulse-h5-icon-btn" data-h5-action="chat-history" aria-label="会话列表">${HISTORY_ICON_SVG}</button>
+        <button type="button" class="pulse-h5-icon-btn" data-h5-action="chat-new" aria-label="新建对话">${PLUS_ICON_SVG}</button>
+      </div>
     </div>
     <div class="pulse-h5-float-topbar" data-h5-canvas-topbar hidden>
       <button type="button" class="pulse-h5-circle-btn" data-h5-action="open-drawer" aria-label="打开工作区抽屉">${DRAWER_ICON_SVG}</button>
@@ -314,7 +319,7 @@ export function renderMobileShellHtml(opts: { canCreateWorkspace: boolean; canEd
     <div class="pulse-h5-overlay" data-h5-view="cards">
       <div class="pulse-h5-topbar">
         <button type="button" class="pulse-h5-icon-btn" data-h5-action="open-drawer" aria-label="打开工作区抽屉">${DRAWER_ICON_SVG}</button>
-        <button type="button" class="pulse-h5-scope-pill" data-h5-action="open-drawer">
+        <button type="button" class="pulse-h5-scope-title" data-h5-action="open-drawer">
           <span class="pulse-h5-dot"></span>
           <span data-h5-cards-ws-label>工作区</span>
           <span class="pulse-h5-chevron" aria-hidden="true">⌄</span>
