@@ -62,7 +62,12 @@ async function ensureObserver() {
 export async function loadSqliteCanvas(id: string, prepare?: () => Promise<void>) {
   if (id !== MANIFEST_ID && hasRemoteConfig()) {
     const remote = await (await loadRemoteClient()).loadRemoteCanvas(id, broadcastCanvasChange);
-    if (remote) return remote;
+    if (remote) {
+      void import('../remote/sync/workspace-names')
+        .then((m) => m.syncRemoteWorkspaceNamesFromDisk(STORE_DIR))
+        .catch(() => undefined);
+      return remote;
+    }
   }
   const backend = await getCanvasBackend(STORE_DIR);
   if (!backend) return null;
