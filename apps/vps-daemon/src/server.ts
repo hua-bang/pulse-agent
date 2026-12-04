@@ -28,6 +28,7 @@ import { createVpsAgentController } from './agent-loop.js';
 import { WorkspaceDirRegistry } from './agent-workdir.js';
 import { handleStaticWebRequest } from './static-web.js';
 import { ChangeBroadcaster, handleFileRequest, handleStorageRpc } from './storage-rpc.js';
+import { WebMountStore } from './web-mounts.js';
 import { handleToolExecRequest } from './tools-rpc.js';
 import { rejectUpgrade } from './ws-frame.js';
 
@@ -132,6 +133,8 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
 
   const shareStore = new ShareTokenStore(dataDir);
   await shareStore.load();
+  const webMountStore = new WebMountStore(dataDir);
+  await webMountStore.load();
 
   const files = createLocalWorkspaceFiles();
   const broadcaster = new ChangeBroadcaster(storage, options.pollIntervalMs ?? 1_500);
@@ -370,6 +373,43 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
         const shareId = decodeURIComponent(url.pathname.slice('/v1/shares/'.length));
         const revoked = await shareStore.revoke(shareId);
         sendJson(res, 200, { ok: true, revoked });
+        return;
+      }
+    }
+
+    if (url.pathname === '/v1/web-mounts' || url.pathname.startsWith('/v1/web-mounts/')) {
+      if (principal.kind !== 'admin') {
+        sendJson(res, 403, { ok: false, code: 'forbidden', message: 'Admin token required for web mounts' });
+        return;
+      }
+      if (req.method === 'GET' && url.pathname === '/v1/web-mounts') {
+        sendJson(res, 200, { ok: true, mounts: await webMountStore.load() });
+        return;
+      }
+      if (req.method === 'PUT' && url.pathname === '/v1/web-mounts') {
+        const body = await readJsonBody<{ mounts?: unknown[] }>(req);
+        if (!Array.isArray(body.mounts)) {
+          sendJson(res, 400, { ok: false, code: 'invalid_argument', message: 'mounts array is required' });
+          return;
+        }
+        const mounts = await webMountStore.replaceAll(body.mounts);
+        sendJson(res, 200, { ok: true, mounts });
+        return;
+      }
+      if (req.method === 'POST' && url.pathname === '/v1/web-mounts') {
+        const body = await readJsonBody<{ mount?: unknown }>(req);
+        const mounts = await webMountStore.upsert(body.mount ?? body);
+        if (!mounts) {
+          sendJson(res, 400, { ok: false, code: 'invalid_argument', message: 'valid workspaceId, endpoint, and token are required' });
+          return;
+        }
+        sendJson(res, 200, { ok: true, mounts });
+        return;
+      }
+      if (req.method === 'DELETE' && url.pathname.startsWith('/v1/web-mounts/')) {
+        const wsId = decodeURIComponent(url.pathname.slice('/v1/web-mounts/'.length));
+        const mounts = await webMountStore.remove(wsId);
+        sendJson(res, 200, { ok: true, mounts });
         return;
       }
     }

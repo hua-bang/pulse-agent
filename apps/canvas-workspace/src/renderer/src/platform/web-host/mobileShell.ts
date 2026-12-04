@@ -33,6 +33,7 @@ import {
   prefillChatComposer,
   submitMobileEditForm,
 } from './mobileQuickActions';
+import { handlePrimaryHostDrawerAction, renderPrimaryHostDrawerHtml } from './primaryHost';
 import { wasRecentCanvasGesture } from './touchBridge';
 import {
   H5_CREATE_WORKSPACE_EVENT,
@@ -371,6 +372,8 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
         isGlobalActive: chatScope === 'global',
         canCreateWorkspace,
         peerCount,
+        primaryHostHtml: renderPrimaryHostDrawerHtml(session),
+        onPrimaryHostAction: (action) => handlePrimaryHostDrawerAction(action, showH5Toast),
         onSelectGlobal: () => {
           chatScope = 'global';
           switchTab('chat');
