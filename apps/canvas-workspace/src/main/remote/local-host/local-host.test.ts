@@ -2,13 +2,23 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { resolveRemoteTargetFromConfig, resolveRemoteWorkspaceTarget } from '../client';
 import { saveRemoteWorkspaceConfig } from '../config';
-import { detectLanIpv4, findDefaultRemoteVpsConfig, loadOrCreateLocalHostConfig } from './index';
+import {
+  detectLanIpv4,
+  findDefaultRemoteVpsConfig,
+  getOwnLocalHostLoopbackEndpoint,
+  isLocalHostDaemonRunning,
+  isOwnLocalHostWorkspaceConfig,
+  loadOrCreateLocalHostConfig,
+} from './index';
 
 describe('local-host helpers', () => {
   const tempDirs: string[] = [];
 
   afterEach(() => {
+    delete process.env.PULSE_CANVAS_REMOTE_CONFIG;
+    delete process.env.PULSE_LOCAL_HOST_CONFIG;
     while (tempDirs.length > 0) {
       const dir = tempDirs.pop()!;
       rmSync(dir, { recursive: true, force: true });
@@ -80,5 +90,46 @@ describe('local-host helpers', () => {
       autoBootstrap: true,
       allowCapabilityRelay: true,
     });
+  });
+
+  it('identifies own local-host configs even with a stale Wi-Fi LAN IP and falls back to local SQLite when offline', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pulse-local-host-fallback-'));
+    tempDirs.push(dir);
+    const localHostPath = join(dir, 'local-host.json');
+    const remoteConfigPath = join(dir, 'remote-workspaces.json');
+    process.env.PULSE_LOCAL_HOST_CONFIG = localHostPath;
+    process.env.PULSE_CANVAS_REMOTE_CONFIG = remoteConfigPath;
+
+    const hostCfg = loadOrCreateLocalHostConfig(localHostPath, 4799);
+    const staleLanConfig = {
+      kind: 'vps' as const,
+      endpoint: 'http://10.86.216.175:4799',
+      token: hostCfg.token,
+      storage: 'vps' as const,
+      chatRuntime: 'local' as const,
+    };
+    saveRemoteWorkspaceConfig('ws-dashboard', staleLanConfig, remoteConfigPath);
+
+    expect(isLocalHostDaemonRunning()).toBe(false);
+    expect(isOwnLocalHostWorkspaceConfig(staleLanConfig, localHostPath)).toBe(true);
+    expect(
+      isOwnLocalHostWorkspaceConfig({ ...staleLanConfig, sshHost: 'remote-vps' }, localHostPath),
+    ).toBe(false);
+    expect(
+      isOwnLocalHostWorkspaceConfig({ ...staleLanConfig, shareRole: 'editor' }, localHostPath),
+    ).toBe(false);
+    expect(
+      isOwnLocalHostWorkspaceConfig({ ...staleLanConfig, token: 'different-token-value-1234' }, localHostPath),
+    ).toBe(false);
+    expect(getOwnLocalHostLoopbackEndpoint(localHostPath)).toBe('http://127.0.0.1:4799');
+
+    // When the local-host daemon is stopped, storage/runtime resolution returns null so Desktop
+    // reads ~/.pulse-coder/canvas directly instead of timing out against the stale LAN IP.
+    await expect(resolveRemoteWorkspaceTarget('ws-dashboard', 'storage')).resolves.toBeNull();
+    await expect(resolveRemoteWorkspaceTarget('ws-dashboard', 'runtime')).resolves.toBeNull();
+
+    // Direct target resolution (used for share IPC) routes over loopback, immune to Wi-Fi IP drift.
+    const direct = await resolveRemoteTargetFromConfig('ws-dashboard', staleLanConfig);
+    expect(direct.endpoint).toBe('http://127.0.0.1:4799');
   });
 });
