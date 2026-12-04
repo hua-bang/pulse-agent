@@ -53,6 +53,7 @@ export function createConversationRunner(agent: CanvasAgent): ConversationRuntim
         ctx.performanceTiming,
         // The runtime owns persistence: do not let agent.chat double-append.
         (_sessionId, messages) => assistantMessages.push(...messages.filter(message => message.role === 'assistant')),
+        ctx.onReasoning,
       );
       if (result.sessionChanged) {
         return {

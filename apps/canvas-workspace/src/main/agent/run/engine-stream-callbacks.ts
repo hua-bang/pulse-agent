@@ -173,6 +173,7 @@ export function modelMessagesToToolCalls(
 
 export interface EngineStreamCallbacks {
   onText?: (delta: string) => void;
+  onReasoning?: (delta: string) => void;
   onToolCall?: (data: { name: string; args: any; toolCallId?: string }) => void;
   onToolResult?: (data: CanvasToolResultEvent) => void;
   onToolInputStart?: (data: { id: string; toolName: string }) => void;
@@ -190,9 +191,10 @@ export function buildEngineStreamCallbacks(
   debugTrace: CanvasAgentDebugTrace | undefined,
   resolveMcpApp?: McpAppResolver,
 ) {
-  const { onText, onToolCall, onToolResult, onToolInputStart, onToolInputDelta, onToolInputEnd } = callbacks;
+  const { onText, onReasoning, onToolCall, onToolResult, onToolInputStart, onToolInputDelta, onToolInputEnd } = callbacks;
   return {
     onText,
+    onReasoning,
     onToolCall: (onToolCall || debugTrace)
       ? (chunk: any) => {
           recordTraceStreamEvent(debugTrace, 'tool-call');

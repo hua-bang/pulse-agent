@@ -143,6 +143,7 @@ export const RemoteVpsCard = ({ workspaceId, currentConfig, onConfigChange }: Pr
         return;
       }
       onConfigChange(resolvedConfig);
+      void api.getStatus(workspaceId).then(setLiveStatus);
       setStatusMsg({
         kind: 'ok',
         text: testRes.uploaded

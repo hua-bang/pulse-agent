@@ -56,6 +56,7 @@ function bindAbort(
 
 const handlersOf = (ctx: TurnRunnerContext): VpsRunHandlers => ({
   onText: (delta) => ctx.onText?.(delta),
+  onReasoning: (delta) => ctx.onReasoning?.(delta),
   onToolCall: (call) => ctx.onToolCall?.({ name: call.name, args: call.args, toolCallId: call.toolCallId }),
   onToolResult: (result) => ctx.onToolResult?.({
     name: result.name,

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { AgentChatContentBlock } from '../../../../../../shared/agent-chat';
-import { groupContentBlocks } from '../../../../../../shared/chat-content-blocks';
+import { groupContentBlocks, type ChatProcessStep } from '../../../../../../shared/chat-content-blocks';
 import type { CanvasNode, ToolCallStatus } from '../../../../types';
 import { useRoleColors, useRoleNameColors } from '../../mentions/roleMentionItems';
 import { renderMdWithMentions } from '../../mentions/mentions';
@@ -15,7 +15,12 @@ interface Props {
   streaming: boolean;
   nodes?: CanvasNode[];
   rootFolder?: string;
-  renderTools: (tools: ToolCallStatus[], collapsed: boolean, toggle: () => void) => ReactNode;
+  renderTools: (
+    tools: ToolCallStatus[],
+    collapsed: boolean,
+    toggle: () => void,
+    steps?: ChatProcessStep[],
+  ) => ReactNode;
 }
 
 function TextBlock({ text, streaming, nodes, rootFolder }: {
@@ -42,9 +47,15 @@ function TextBlock({ text, streaming, nodes, rootFolder }: {
   return <MarkdownContent imagePreview bodyRef={bodyRef} html={html} />;
 }
 
-function ToolGroup({ tools, renderTools }: Pick<Props, 'tools' | 'renderTools'>) {
-  const [collapsed, setCollapsed] = useState(true);
-  return <>{renderTools(tools, collapsed, () => setCollapsed(value => !value))}</>;
+function ToolGroup({
+  tools,
+  steps,
+  isLiveTail,
+  renderTools,
+}: Pick<Props, 'tools' | 'renderTools'> & { steps?: ChatProcessStep[]; isLiveTail: boolean }) {
+  const [userCollapsed, setUserCollapsed] = useState<boolean | null>(null);
+  const collapsed = userCollapsed ?? !isLiveTail;
+  return <>{renderTools(tools, collapsed, () => setUserCollapsed(prev => !(prev ?? !isLiveTail)), steps)}</>;
 }
 
 export function OrderedChatContent({ blocks, tools, streaming, nodes, rootFolder, renderTools }: Props) {
@@ -59,7 +70,13 @@ export function OrderedChatContent({ blocks, tools, streaming, nodes, rootFolder
         rootFolder={rootFolder}
       />
     ) : (
-      <ToolGroup key={`tools-${index}`} tools={group.tools} renderTools={renderTools} />
+      <ToolGroup
+        key={`tools-${index}`}
+        tools={group.tools}
+        steps={group.steps}
+        isLiveTail={streaming && index === groups.length - 1}
+        renderTools={renderTools}
+      />
     ))}
   </div>;
 }

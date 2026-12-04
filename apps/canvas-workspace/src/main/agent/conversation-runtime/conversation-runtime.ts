@@ -1,4 +1,4 @@
-import { appendContentText, appendContentTool, contentText, finishContentBlocks } from '../../../shared/chat-content-blocks';
+import { appendContentText, appendContentThinking, appendContentTool, contentText, finishContentBlocks } from '../../../shared/chat-content-blocks';
 import type {
   AgentChatMessage,
   AgentChatToolCall,
@@ -57,6 +57,7 @@ export interface TurnRunnerContext {
   requestContext?: AgentRequestContext;
   attachments?: ChatImageAttachment[];
   onText?: (delta: string) => void;
+  onReasoning?: (delta: string) => void;
   onToolCall?: (data: TurnToolCall) => void;
   onToolResult?: (data: TurnToolResult) => void;
   onToolInputStart?: (data: { id: string; toolName: string }) => void;
@@ -108,6 +109,7 @@ export interface ConversationRuntimeDeps {
 export interface ConversationTurnExternal {
   performanceTiming?: CanvasAgentPerformanceTiming;
   onText?: (delta: string) => void;
+  onReasoning?: (delta: string) => void;
   onToolCall?: (data: TurnToolCall) => void;
   onToolResult?: (data: TurnToolResult) => void;
   onToolInputStart?: (data: { id: string; toolName: string }) => void;
@@ -347,6 +349,11 @@ export class ConversationRuntime {
           assistant.content += delta;
           assistant.contentBlocks = appendContentText(assistant.contentBlocks!, delta);
           external?.onText?.(delta);
+          this.publish();
+        },
+        onReasoning: (delta) => {
+          assistant.contentBlocks = appendContentThinking(assistant.contentBlocks!, delta);
+          external?.onReasoning?.(delta);
           this.publish();
         },
         onToolCall: (data) => {

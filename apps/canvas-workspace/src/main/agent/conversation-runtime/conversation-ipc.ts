@@ -157,6 +157,7 @@ export async function chatToSubscribers(
   try {
     result = await runtime.chat(scope, sessionId, message, {
       onText: (delta) => send(subscribers, 'text-delta', sessionId, delta),
+      onReasoning: (delta) => send(subscribers, 'reasoning-delta', sessionId, delta),
       onToolCall: (data) => {
         turnTelemetry.toolCall(data.name);
         send(subscribers, 'tool-call', sessionId, data);
@@ -208,6 +209,7 @@ async function attachRemoteRunToWindow(
   try {
     const attached = await runtime.attachRemoteRun(scope, sessionId, {
       onText: (delta) => send(subscribers, 'text-delta', sessionId, delta),
+      onReasoning: (delta) => send(subscribers, 'reasoning-delta', sessionId, delta),
       onToolCall: (call) => send(subscribers, 'tool-call', sessionId, call),
       onToolResult: (result) => send(subscribers, 'tool-result', sessionId, result),
     }, detach.signal);

@@ -16,6 +16,7 @@ interface ReservedChatRun {
 
 export type ChatRunStreamChannel =
   | 'text-delta'
+  | 'reasoning-delta'
   | 'chat-complete'
   | 'tool-call'
   | 'tool-result'

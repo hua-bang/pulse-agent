@@ -264,6 +264,10 @@ export interface AgentApi {
     sessionId: string,
     callback: (delta: string) => void,
   ) => () => void;
+  onReasoningDelta?: (
+    sessionId: string,
+    callback: (delta: string) => void,
+  ) => () => void;
   onChatComplete: (
     sessionId: string,
     callback: (result: {

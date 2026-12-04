@@ -42,6 +42,16 @@ const pickStringArg = (args: Record<string, unknown>, keys: string[]): string | 
 
 const quoteInline = (value: string, max = 64): string => JSON.stringify(truncate(value, max));
 
+/** Shorten deep absolute paths to `…/parent/file` while tooltips keep the full path. */
+function compactPath(value: string, max = 64): string {
+  const normalized = value.replace(/\\/g, '/').replace(/\/+$/, '');
+  const parts = normalized.split('/').filter(Boolean);
+  if (normalized.startsWith('/') && parts.length >= 4) {
+    return truncate(`…/${parts.slice(-2).join('/')}`, max);
+  }
+  return truncate(value, max);
+}
+
 const describeSearchTarget = (args: Record<string, unknown>): string | null => (
   pickStringArg(args, ['path'])
   ?? pickStringArg(args, ['glob'])
@@ -49,30 +59,48 @@ const describeSearchTarget = (args: Record<string, unknown>): string | null => (
 );
 
 export function formatToolDescription(tool: Pick<ToolCallStatus, 'name' | 'args'>): string | null {
-  if (!tool.args || typeof tool.args !== 'object') return null;
-  const args = tool.args as Record<string, unknown>;
+  const args = (tool.args && typeof tool.args === 'object' ? tool.args : {}) as Record<string, unknown>;
   const explicitDescription = pickStringArg(args, ['description']);
   if (explicitDescription) return explicitDescription;
+
+  if (tool.name.startsWith('tool_search')) {
+    const query = pickStringArg(args, ['query', 'q']);
+    return query ? `Discover tools for ${quoteInline(query, 44)}` : 'Discover tools';
+  }
+  if (tool.name === 'workspace_list') return 'List workspaces';
+  if (tool.name === 'workspace_read') {
+    const id = pickStringArg(args, ['workspaceId', 'id']);
+    return id ? `Read workspace ${truncate(id, 48)}` : 'Read workspace';
+  }
+  if (tool.name === 'web_fetch') {
+    const url = pickStringArg(args, ['url']);
+    if (url) {
+      try { return `Fetch ${new URL(url).hostname}`; } catch { return `Fetch ${truncate(url, 48)}`; }
+    }
+    return 'Fetch web page';
+  }
+
+  if (!tool.args || typeof tool.args !== 'object') return null;
 
   const filePath = pickStringArg(args, ['filePath', 'file_path', 'path']);
   switch (tool.name) {
     case 'read':
-      return filePath ? `Read ${truncate(filePath, 96)}` : null;
+      return filePath ? `Read ${compactPath(filePath)}` : null;
     case 'write':
-      return filePath ? `Write ${truncate(filePath, 96)}` : null;
+      return filePath ? `Write ${compactPath(filePath)}` : null;
     case 'edit':
-      return filePath ? `Edit ${truncate(filePath, 96)}` : null;
+      return filePath ? `Edit ${compactPath(filePath)}` : null;
     case 'grep': {
       const pattern = pickStringArg(args, ['pattern', 'query']);
       if (!pattern) return null;
       const target = describeSearchTarget(args);
       return target
-        ? `Search ${quoteInline(pattern)} in ${truncate(target, 72)}`
-        : `Search ${quoteInline(pattern)}`;
+        ? `Search ${quoteInline(pattern, 44)} in ${compactPath(target, 48)}`
+        : `Search ${quoteInline(pattern, 56)}`;
     }
     case 'ls': {
       const path = pickStringArg(args, ['path']);
-      return path ? `List ${truncate(path, 96)}` : null;
+      return path ? `List ${compactPath(path)}` : null;
     }
     case 'delegate_to_workspace': {
       const workspaceId = pickStringArg(args, ['workspaceId']);

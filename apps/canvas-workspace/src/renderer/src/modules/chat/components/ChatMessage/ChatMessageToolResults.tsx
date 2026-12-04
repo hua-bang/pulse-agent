@@ -1,4 +1,5 @@
 import type { Dispatch, SetStateAction } from 'react';
+import type { ChatProcessStep } from '../../../../../../shared/chat-content-blocks';
 import type { ToolCallStatus } from '../../../../types';
 import { ChatToolCalls } from './ChatToolCalls';
 import { McpAppFramesLazy } from './McpAppFramesLazy';
@@ -14,6 +15,7 @@ import type { GeneratedChatImage } from './useChatMessageController';
 
 interface Props {
   tools: ToolCallStatus[];
+  steps?: ChatProcessStep[];
   collapsed: boolean;
   expandedTools: Set<number>;
   loading: boolean;
@@ -34,6 +36,7 @@ interface Props {
 
 export const ChatMessageToolResults = ({
   tools,
+  steps,
   collapsed,
   expandedTools,
   loading,
@@ -54,6 +57,7 @@ export const ChatMessageToolResults = ({
   <>
     <ChatToolCalls
       tools={tools}
+      steps={steps}
       collapsed={collapsed}
       expandedTools={expandedTools}
       showSectionHeader={!loading}

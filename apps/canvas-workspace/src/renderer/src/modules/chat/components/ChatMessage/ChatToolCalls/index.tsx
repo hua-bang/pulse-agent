@@ -1,6 +1,8 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ChatProcessStep } from '../../../../../../../shared/chat-content-blocks';
 import { useI18n } from '../../../../../i18n';
 import { SpinnerIcon } from '../../../../../components/icons';
+import { Button } from '../../../../../components/ui';
 import type { ToolCallStatus } from '../../../../../types';
 import { ChatToolCallDetails } from './ChatToolCallDetails';
 import { DelegationCards } from './DelegationCards';
@@ -8,6 +10,7 @@ import './index.css';
 
 interface ChatToolCallsProps {
   tools: ToolCallStatus[];
+  steps?: ChatProcessStep[];
   collapsed: boolean;
   expandedTools: Set<number>;
   showSectionHeader: boolean;
@@ -39,8 +42,86 @@ const formatCodemodeSummary = (tool: ToolCallStatus, t: Translate): string | nul
     : t('chat.codemode.summary', { count: view.calls.length });
 };
 
+const CHECK_SVG = (
+  <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+    <path d="M3 6l2 2 4-4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+const CHEVRON_SVG = (
+  <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+    <path d="M3 4l2 2 2-2" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+function formatThinkingDuration(startedAt?: number, finishedAt?: number): string {
+  if (!startedAt || !finishedAt || finishedAt <= startedAt) return '';
+  return `${Math.max(1, Math.round((finishedAt - startedAt) / 1000))}s`;
+}
+
+function summarizeThinking(text: string): string {
+  const firstLine = text.split(/\r?\n/).map(line => line.trim()).find(Boolean) ?? '';
+  return firstLine.length > 68 ? `${firstLine.slice(0, 65)}...` : firstLine;
+}
+
+function ThinkingStepRow({
+  step,
+  isLive,
+}: {
+  step: Extract<ChatProcessStep, { type: 'thinking' }>;
+  isLive: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const open = isLive || expanded;
+  const dur = formatThinkingDuration(step.startedAt, step.finishedAt);
+  const summary = summarizeThinking(step.text);
+
+  useEffect(() => {
+    if (isLive && bodyRef.current) {
+      bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
+    }
+  }, [isLive, step.text]);
+
+  return (
+    <div className={`chat-tool-call chat-thinking-step${isLive ? ' chat-thinking-step--live' : ''}`}>
+      <Button
+        variant="icon"
+        size="xs"
+        className="chat-tool-call-header chat-tool-call-header--expandable"
+        aria-expanded={open}
+        onClick={() => setExpanded(prev => !prev)}
+      >
+        <span className="chat-tool-call-icon">
+          <span className={`chat-thinking-dot${isLive ? ' chat-thinking-dot--live' : ''}`} aria-hidden="true" />
+        </span>
+        <span className="chat-tool-call-sig" title={summary || 'Thinking'}>
+          <span className={`chat-tool-call-label${isLive ? ' chat-thinking-label--live' : ''}`}>
+            {isLive ? 'Thinking' : summary ? `Thought · ${summary}` : 'Thought'}
+          </span>
+        </span>
+        {!isLive && dur && <span className="chat-thinking-duration">{dur}</span>}
+        <span className={`chat-tool-call-chevron${open ? ' chat-tool-call-chevron--open' : ''}`}>
+          {CHEVRON_SVG}
+        </span>
+      </Button>
+      <div className={`chat-tool-details-reveal${open ? ' chat-tool-details-reveal--open' : ''}`}>
+        <div className="chat-tool-details-reveal__inner">
+          <div
+            ref={bodyRef}
+            className={`chat-thinking-body${isLive ? ' chat-thinking-body--live' : ''}`}
+          >
+            {step.text}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export const ChatToolCalls = ({
   tools,
+  steps,
   collapsed,
   expandedTools,
   showSectionHeader,
@@ -55,6 +136,10 @@ export const ChatToolCalls = ({
     tool,
     status: displayToolStatus(tool),
   })), [tools]);
+  const statusByToolId = useMemo(
+    () => new Map(displayTools.map(entry => [entry.tool.id, entry.status])),
+    [displayTools],
+  );
   const counts = useMemo(() => ({
     queued: displayTools.filter(({ status }) => status === 'queued').length,
     running: displayTools.filter(({ status }) => status === 'running').length,
@@ -62,7 +147,15 @@ export const ChatToolCalls = ({
     failed: displayTools.filter(({ status }) => status === 'failed').length,
     cancelled: displayTools.filter(({ status }) => status === 'cancelled').length,
   }), [displayTools]);
-  const single = displayTools.length === 1 ? displayTools[0] : undefined;
+  const thinkingCount = useMemo(
+    () => (steps ? steps.filter(step => step.type === 'thinking').length : 0),
+    [steps],
+  );
+  const hasLiveThinking = useMemo(
+    () => Boolean(isStreaming && steps?.some(step => step.type === 'thinking' && step.finishedAt === undefined)),
+    [isStreaming, steps],
+  );
+  const single = displayTools.length === 1 && thinkingCount === 0 ? displayTools[0] : undefined;
   const completedLabel = counts.running > 0 || counts.queued > 0
     ? t('chat.toolCalls.runningSummary', {
         running: counts.running + counts.queued,
@@ -71,8 +164,10 @@ export const ChatToolCalls = ({
       })
     : counts.failed > 0 || counts.cancelled > 0
       ? t('chat.toolCalls.summary', counts)
-      : t('chat.toolCalls.completed', { count: counts.succeeded });
-  const hasLiveTools = counts.running > 0 || counts.queued > 0;
+      : displayTools.length === 0 && thinkingCount > 0
+        ? (thinkingCount === 1 ? 'Thought' : `${thinkingCount} thoughts`)
+        : t('chat.toolCalls.completed', { count: counts.succeeded });
+  const hasLiveTools = counts.running > 0 || counts.queued > 0 || hasLiveThinking;
   const singleCodemodeSummary = single ? formatCodemodeSummary(single.tool, t) : null;
   const summaryLabel = single && singleCodemodeSummary
     ? singleCodemodeSummary
@@ -92,7 +187,7 @@ export const ChatToolCalls = ({
           type="button"
           className="chat-tool-calls chat-tool-calls--collapsed"
           aria-expanded="false"
-          aria-label={t('chat.toolCalls.expandSection', { count: tools.length })}
+          aria-label={t('chat.toolCalls.expandSection', { count: tools.length || thinkingCount })}
           onClick={onToggleSection}
         >
           <span className="chat-tool-call-icon">
@@ -102,106 +197,97 @@ export const ChatToolCalls = ({
               <span aria-hidden="true">!</span>
             ) : counts.cancelled > 0 ? (
               <span aria-hidden="true">×</span>
-            ) : (
-              <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-                <path d="M3 6l2 2 4-4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            )}
+            ) : CHECK_SVG}
           </span>
           <span className="chat-tool-calls-summary" title={summaryLabel}>{summaryLabel}</span>
-          <span className="chat-tool-call-chevron">
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-              <path d="M3 4l2 2 2-2" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </span>
+          <span className="chat-tool-call-chevron">{CHEVRON_SVG}</span>
         </button>
         <DelegationCards items={delegationTools} />
       </>
     );
   }
 
+  const renderToolRow = (tool: ToolCallStatus, status: ToolCallStatus['status']) => {
+    const canToggle = !!(tool.result || tool.error || tool.args !== undefined || tool.partialInput);
+    const expanded = expandedTools.has(tool.id);
+    const description = formatCodemodeSummary(tool, t) ?? formatToolDescription(tool);
+    const label = description ?? formatToolLabel(tool.name, status, t);
+    const signature = formatToolSignature(tool.name, tool.args);
+    const showRawName = !description && (
+      !TOOL_LABEL_SLUGS[tool.name]
+      || status === 'failed'
+      || status === 'cancelled'
+    );
+    const headerTitle = description ? `${description} · ${signature}` : signature;
+    const headerContent = (
+      <>
+        <span className="chat-tool-call-icon">
+          {status === 'running' || status === 'queued' ? (
+            <SpinnerIcon size={12} className="chat-tool-call-spinner" />
+          ) : status === 'failed' ? (
+            <span aria-hidden="true">!</span>
+          ) : status === 'cancelled' ? (
+            <span aria-hidden="true">×</span>
+          ) : CHECK_SVG}
+        </span>
+        <span className="chat-tool-call-sig" title={headerTitle}>
+          <span className="chat-tool-call-label">{label}</span>
+          {showRawName && <span className="chat-tool-call-name">{tool.name}</span>}
+        </span>
+        {canToggle && (
+          <span className={`chat-tool-call-chevron${expanded ? ' chat-tool-call-chevron--open' : ''}`}>
+            {CHEVRON_SVG}
+          </span>
+        )}
+      </>
+    );
+
+    return (
+      <div key={tool.id} className={`chat-tool-call chat-tool-call--${status}`}>
+        {canToggle ? (
+          <button
+            type="button"
+            className="chat-tool-call-header chat-tool-call-header--expandable"
+            aria-expanded={expanded}
+            aria-label={expanded
+              ? t('chat.toolCalls.collapseResult', { name: tool.name })
+              : t('chat.toolCalls.expandResult', { name: tool.name })}
+            onClick={() => onToggleToolExpand(tool.id)}
+          >
+            {headerContent}
+          </button>
+        ) : (
+          <div className="chat-tool-call-header">
+            {headerContent}
+          </div>
+        )}
+        <ChatToolCallDetails tool={tool} expanded={expanded} />
+      </div>
+    );
+  };
+
+  const hasTimeline = (steps?.length ?? displayTools.length) > 1;
   const toolList = (
-    <div className="chat-tool-calls">
-      {showSectionHeader && tools.length > 0 && (
+    <div className={`chat-tool-calls${hasTimeline ? ' chat-tool-calls--timeline' : ''}`}>
+      {showSectionHeader && (tools.length > 0 || thinkingCount > 0) && (
         <button
           type="button"
           className="chat-tool-calls-section-header"
           aria-expanded="true"
-          aria-label={t('chat.toolCalls.collapseSection', { count: tools.length })}
+          aria-label={t('chat.toolCalls.collapseSection', { count: tools.length || thinkingCount })}
           onClick={onToggleSection}
         >
           <span className="chat-tool-calls-summary" title={summaryLabel}>{summaryLabel}</span>
           <span className="chat-tool-call-chevron chat-tool-call-chevron--open">
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-              <path d="M3 4l2 2 2-2" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
+            {CHEVRON_SVG}
           </span>
         </button>
       )}
-      {displayTools.map(({ tool, status }) => {
-        const canToggle = !!(tool.result || tool.error || tool.args !== undefined || tool.partialInput);
-        const expanded = expandedTools.has(tool.id);
-        const description = formatCodemodeSummary(tool, t) ?? formatToolDescription(tool);
-        const label = description ?? formatToolLabel(tool.name, status, t);
-        const signature = formatToolSignature(tool.name, tool.args);
-        const showRawName = !description && (
-          !TOOL_LABEL_SLUGS[tool.name]
-          || status === 'failed'
-          || status === 'cancelled'
-        );
-        const headerTitle = description ? `${description} · ${signature}` : signature;
-        const headerContent = (
-          <>
-            <span className="chat-tool-call-icon">
-              {status === 'running' || status === 'queued' ? (
-                <SpinnerIcon size={12} className="chat-tool-call-spinner" />
-              ) : status === 'failed' ? (
-                <span aria-hidden="true">!</span>
-              ) : status === 'cancelled' ? (
-                <span aria-hidden="true">×</span>
-              ) : (
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-                  <path d="M3 6l2 2 4-4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              )}
-            </span>
-            <span className="chat-tool-call-sig" title={headerTitle}>
-              <span className="chat-tool-call-label">{label}</span>
-              {showRawName && <span className="chat-tool-call-name">{tool.name}</span>}
-            </span>
-            {canToggle && (
-              <span className={`chat-tool-call-chevron${expanded ? ' chat-tool-call-chevron--open' : ''}`}>
-                <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-                  <path d="M3 4l2 2 2-2" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              </span>
-            )}
-          </>
-        );
-
-        return (
-          <div key={tool.id} className={`chat-tool-call chat-tool-call--${status}`}>
-            {canToggle ? (
-              <button
-                type="button"
-                className="chat-tool-call-header chat-tool-call-header--expandable"
-                aria-expanded={expanded}
-                aria-label={expanded
-                  ? t('chat.toolCalls.collapseResult', { name: tool.name })
-                  : t('chat.toolCalls.expandResult', { name: tool.name })}
-                onClick={() => onToggleToolExpand(tool.id)}
-              >
-                {headerContent}
-              </button>
-            ) : (
-              <div className="chat-tool-call-header">
-                {headerContent}
-              </div>
-            )}
-            <ChatToolCallDetails tool={tool} expanded={expanded} />
-          </div>
-        );
-      })}
+      {steps
+        ? steps.map((step, idx) => step.type === 'thinking'
+            ? <ThinkingStepRow key={step.key} step={step} isLive={isStreaming && step.finishedAt === undefined && idx === steps.length - 1} />
+            : renderToolRow(step.tool, statusByToolId.get(step.tool.id) ?? displayToolStatus(step.tool)))
+        : displayTools.map(({ tool, status }) => renderToolRow(tool, status))}
     </div>
   );
 

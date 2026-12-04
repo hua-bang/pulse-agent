@@ -1,4 +1,4 @@
-import { appendContentText, appendContentTool, contentText, finishContentBlocks, retainContentText } from '../../../shared/chat-content-blocks';
+import { appendContentText, appendContentThinking, appendContentTool, contentText, finishContentBlocks, retainContentText } from '../../../shared/chat-content-blocks';
 import type { AgentChatContentBlock } from '../../../shared/agent-chat';
 import { friendlyChatFailure } from '../../../shared/chat-failure';
 import type { EngineStreamCallbacks } from './engine-stream-callbacks';
@@ -29,6 +29,10 @@ export function createFailedTurnToolTracker(forward: EngineStreamCallbacks = {})
     onText: delta => {
       blocks = appendContentText(blocks, delta);
       forward.onText?.(delta);
+    },
+    onReasoning: delta => {
+      blocks = appendContentThinking(blocks, delta);
+      forward.onReasoning?.(delta);
     },
     onToolCall: data => {
       const tool = upsert(data.toolCallId, data.name);

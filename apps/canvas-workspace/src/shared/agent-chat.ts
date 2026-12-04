@@ -144,6 +144,7 @@ export interface AgentDebugRunDetail extends AgentDebugRunSummary {
 /** Ordered public output; tool results remain keyed in toolCalls. Missing on legacy messages. */
 export type AgentChatContentBlock =
   | { type: 'text'; text: string }
+  | { type: 'thinking'; text: string; startedAt?: number; finishedAt?: number }
   | { type: 'tool'; toolCallId?: string; toolId: number };
 
 export interface AgentChatMessage extends AgentContextMcpApps {
