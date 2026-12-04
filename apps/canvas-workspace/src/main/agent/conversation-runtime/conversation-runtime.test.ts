@@ -86,6 +86,44 @@ describe('ConversationRuntime (main, async owner)', () => {
     ]);
   });
 
+  it('allows retrying a turn whose earlier send aborted during remote loadMessages and syncs peer turns before truncateAt', async () => {
+    const runner = makeRunner();
+    const deps = makeDeps(keyA, runner);
+    let remoteHistory: AgentChatMessage[] = [user('first'), assistant('one')];
+    let failNextLoad = false;
+    deps.resolveSenderName = () => 'Alice';
+    deps.loadMessages = async () => {
+      if (failNextLoad) {
+        failNextLoad = false;
+        throw new Error('Remote storage request error: This operation was aborted');
+      }
+      return [...remoteHistory];
+    };
+    const rt = new ConversationRuntime(deps);
+    await rt.open();
+
+    // A peer adds a turn on the VPS while this runtime still only holds indices 0..1.
+    remoteHistory = [...remoteHistory, user('peer msg'), assistant('peer reply')];
+
+    // User sends at optimistic index 4, but remote loadMessages aborts before main pushes it.
+    failNextLoad = true;
+    const failed = await rt.sendAndWait({ message: 'complex idea' });
+    expect(failed.error).toMatch(/This operation was aborted/);
+    expect(runner.calls).toHaveLength(0);
+
+    // Clicking "Try again" sends truncateAt: 4; runtime syncs peer turns (len 4) and retries cleanly.
+    const retried = await rt.sendAndWait({ message: 'complex idea', truncateAt: 4 });
+    expect(retried.error).toBeUndefined();
+    expect(deps.stored.map(message => [message.role, message.content])).toEqual([
+      ['user', 'first'],
+      ['assistant', 'one'],
+      ['user', 'peer msg'],
+      ['assistant', 'peer reply'],
+      ['user', 'complex idea'],
+      ['assistant', 'echo:[Alice]: complex idea'],
+    ]);
+  });
+
   it('waits for the initial user-message save before starting the model turn', async () => {
     const runner = makeRunner();
     const deps = makeDeps(keyA, runner);
