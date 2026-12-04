@@ -277,7 +277,7 @@ html[data-pulse-web='true'] .canvas-container {
     justify-content: flex-start !important;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
-    z-index: 950 !important;
+    z-index: var(--layer-canvas-chrome) !important;
   }
 
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .floating-toolbar::-webkit-scrollbar {
@@ -310,7 +310,7 @@ html[data-pulse-web='true'] .canvas-container {
     padding: 8px 10px 4px;
     font-size: 12px;
     font-weight: 500;
-    color: var(--text-secondary, #64748b);
+    color: var(--text-secondary);
   }
 
   .pulse-h5-drawer-row.is-nested {
