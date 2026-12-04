@@ -141,9 +141,15 @@ const ChatMessageView = ({
   const compacting = useContext(ChatCompactionContext) !== null;
   const showActivityStatus = showActivity || (message.role === 'assistant' && isStreaming && compacting);
   const toggleSection = useCallback(() => onToggleSection(index), [index, onToggleSection]);
-  const renderTools = (groupTools: ToolCallStatus[], groupCollapsed: boolean, toggleGroup: () => void) => (
+  const renderTools = (
+    groupTools: ToolCallStatus[],
+    groupCollapsed: boolean,
+    toggleGroup: () => void,
+    steps?: import('../../../../../../shared/chat-content-blocks').ChatProcessStep[],
+  ) => (
     <ChatMessageToolResults
       tools={groupTools}
+      steps={steps}
       collapsed={showActivity ? false : groupCollapsed}
       expandedTools={expandedTools}
       loading={showActivity || (!message.contentBlocks && loading)}
@@ -280,6 +286,19 @@ const ChatMessageView = ({
           retryable={message.retryable}
           onRetry={canRecoverTurn ? handleRegenerate : undefined}
         />
+      )}
+      {message.role === 'assistant'
+        && !isStreaming
+        && !message.content.trim()
+        && !message.attachments?.length
+        && (!message.turnStatus || (hideStoppedOutcome && message.turnStatus === 'stopped')) && (
+        <div className="chat-message-empty-note" role="status">
+          {message.turnStatus === 'stopped'
+            ? 'Stopped'
+            : tools && tools.length > 0
+              ? 'Finished steps without a text summary.'
+              : 'No response.'}
+        </div>
       )}
       <PluginChatCardForMessage message={isStreaming ? { ...message, runId: undefined } : message} />
       {confirmRegenerateVisible && (

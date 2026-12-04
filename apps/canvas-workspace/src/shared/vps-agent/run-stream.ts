@@ -26,6 +26,7 @@ export interface VpsRunToolResult {
 
 export interface VpsRunHandlers {
   onText?: (delta: string) => void;
+  onReasoning?: (delta: string) => void;
   onToolCall?: (call: VpsRunToolCall) => void;
   onToolResult?: (result: VpsRunToolResult) => void;
   onToolInputStart?: (chunk: { id: string; toolName: string }) => void;
@@ -152,6 +153,8 @@ export function applyVpsRunEvent(
   if (event === 'text_delta' && typeof payload.delta === 'string') {
     state.text += payload.delta;
     handlers.onText?.(payload.delta);
+  } else if (event === 'reasoning_delta' && typeof payload.delta === 'string') {
+    handlers.onReasoning?.(payload.delta);
   } else if (event === 'tool_call' && typeof payload.toolCallId === 'string') {
     if (state.tools.has(payload.toolCallId)) return;
     state.tools.set(payload.toolCallId, 'running');

@@ -91,6 +91,7 @@ export function createWebAgentRuntime(
   loadMessages: (workspaceId: string, sessionId: string) => Promise<AgentChatMessage[]> = async () => [],
 ): Partial<AgentApi> {
   const textListeners = createListenerRegistry<TextDeltaCb>();
+  const reasoningListeners = createListenerRegistry<TextDeltaCb>();
   const toolCallListeners = createListenerRegistry<ToolCallCb>();
   const toolResultListeners = createListenerRegistry<ToolResultCb>();
   const toolInputStartListeners = createListenerRegistry<ToolInputStartCb>();
@@ -118,6 +119,7 @@ export function createWebAgentRuntime(
   const handlersFor = (sessionId: string, extra: VpsRunHandlers = {}): VpsRunHandlers => ({
     ...extra,
     onText: (delta) => textListeners.emit(sessionId, (cb) => cb(delta)),
+    onReasoning: (delta) => reasoningListeners.emit(sessionId, (cb) => cb(delta)),
     onToolCall: (call) => toolCallListeners.emit(sessionId, (cb) => cb({
       name: call.name,
       args: call.args,
@@ -372,6 +374,7 @@ export function createWebAgentRuntime(
       }
     },
     onTextDelta: (sessionId, cb) => textListeners.subscribe(sessionId, cb),
+    onReasoningDelta: (sessionId, cb) => reasoningListeners.subscribe(sessionId, cb),
     onToolCall: (sessionId, cb) => toolCallListeners.subscribe(sessionId, cb),
     onToolResult: (sessionId, cb) => toolResultListeners.subscribe(sessionId, cb),
     onToolInputStart: (sessionId, cb) => toolInputStartListeners.subscribe(sessionId, cb),

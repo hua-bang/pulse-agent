@@ -13,6 +13,7 @@ import {
 } from '../../../../../shared/conversation-runtime';
 import {
   appendConversationTextAt,
+  appendConversationThinkingAt,
   appendConversationToolsAt,
   readConversationSnapshot,
   setConversationClarification,
@@ -116,7 +117,16 @@ export function observeConversationTurn(options: TurnObserverOptions, hooks: Tur
     }
     count('chat-stream-commit');
   };
+  const flushAssistantThinking = (delta: string) => {
+    if (assistantIndex < 0) return;
+    if (!appendConversationThinkingAt(key, assistantIndex, delta)) {
+      assistantIndex = -1;
+      ensureAssistant();
+      appendConversationThinkingAt(key, assistantIndex, delta);
+    }
+  };
   const textBatcher = createConversationTextBatcher(flushAssistantText);
+  const thinkingBatcher = createConversationTextBatcher(flushAssistantThinking);
   const live = <T,>(handler: (payload: T) => void) => (payload: T) => {
     if (!paused) handler(payload);
   };
@@ -135,6 +145,7 @@ export function observeConversationTurn(options: TurnObserverOptions, hooks: Tur
       if (completeResult.code === 'CHAT_SESSION_CHANGED') void hooks.onSessionChanged?.(error);
       return;
     }
+    thinkingBatcher.flush();
     textBatcher.flush();
     settleStreamTools(segmentTools, completeResult.stopped);
     const current = readConversationSnapshot(key).messages;
@@ -205,13 +216,20 @@ export function observeConversationTurn(options: TurnObserverOptions, hooks: Tur
   unsubs = [
     agent.onTextDelta(sessionId, live(delta => {
       endCompaction();
+      thinkingBatcher.flush();
       ensureAssistant();
       count('chat-stream-delta');
       assistantText += delta;
       textBatcher.push(delta);
     })),
+    ...(agent.onReasoningDelta ? [agent.onReasoningDelta(sessionId, live(delta => {
+      endCompaction();
+      ensureAssistant();
+      thinkingBatcher.push(delta);
+    }))] : []),
     agent.onToolCall(sessionId, live(data => {
       endCompaction();
+      thinkingBatcher.flush();
       textBatcher.flush();
       ensureAssistant();
       const existing = data.toolCallId

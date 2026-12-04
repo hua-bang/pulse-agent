@@ -61,6 +61,7 @@ export interface AgentRunContext {
   emit(
     event:
       | 'text_delta'
+      | 'reasoning_delta'
       | 'tool_call'
       | 'tool_result'
       | 'tool_input_start'

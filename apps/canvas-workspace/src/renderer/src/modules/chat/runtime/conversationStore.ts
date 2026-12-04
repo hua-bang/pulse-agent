@@ -1,4 +1,4 @@
-import { appendContentText, appendContentTool } from '../../../../../shared/chat-content-blocks';
+import { appendContentText, appendContentThinking, appendContentTool } from '../../../../../shared/chat-content-blocks';
 import { useSyncExternalStore } from 'react';
 import type {
   AgentChatMessage,
@@ -238,6 +238,25 @@ export function appendConversationTextAt(
     ...target,
     content: target.content + delta,
     ...(target.contentBlocks ? { contentBlocks: appendContentText(target.contentBlocks, delta) } : {}),
+  };
+  state.messages = messages;
+  publish(key);
+  return true;
+}
+
+/** Append a streamed reasoning/thinking delta to one turn-owned assistant slot. */
+export function appendConversationThinkingAt(
+  key: ConversationKey,
+  messageIndex: number,
+  delta: string,
+): boolean {
+  const state = getState(key);
+  const messages = [...state.messages];
+  const target = messages[messageIndex];
+  if (target?.role !== 'assistant' || !target.contentBlocks) return false;
+  messages[messageIndex] = {
+    ...target,
+    contentBlocks: appendContentThinking(target.contentBlocks, delta),
   };
   state.messages = messages;
   publish(key);

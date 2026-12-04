@@ -186,6 +186,7 @@ export interface CompactionEvent extends CompactStats {
 
 export interface LoopOptions {
   onText?: (delta: string) => void;
+  onReasoning?: (delta: string) => void;
   onToolCall?: (toolCall: any) => void;
   onToolResult?: (toolResult: any) => void;
   /**
@@ -715,6 +716,10 @@ export async function loop(context: Context, options?: LoopOptions): Promise<str
             lastChunkAt = chunkAt;
             if (chunk.type === 'text-delta') {
               options?.onText?.(chunk.text);
+            }
+            if (chunk.type === 'reasoning-delta' && typeof (chunk as { text?: unknown }).text === 'string') {
+              const reasoningDelta = (chunk as { text: string }).text;
+              if (reasoningDelta) options?.onReasoning?.(reasoningDelta);
             }
             if (chunk.type === 'tool-call') {
               options?.onToolCall?.(chunk);

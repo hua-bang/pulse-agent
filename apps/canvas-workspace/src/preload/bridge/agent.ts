@@ -105,6 +105,9 @@ export const createAgentApi = (ipcRenderer: IpcRenderer): AgentApi => ({
   onTextDelta: (sessionId, callback) =>
     subscribe<string>(ipcRenderer, `canvas-agent:text-delta:${sessionId}`, callback),
 
+  onReasoningDelta: (sessionId, callback) =>
+    subscribe<string>(ipcRenderer, `canvas-agent:reasoning-delta:${sessionId}`, callback),
+
   onChatComplete: (sessionId, callback) =>
     subscribe(ipcRenderer, `canvas-agent:chat-complete:${sessionId}`, callback),
 

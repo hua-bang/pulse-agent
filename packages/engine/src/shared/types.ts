@@ -112,6 +112,7 @@ export interface ChildRunOptions {
   /** Parent model configuration; engine defaults apply when omitted. */
   llm?: RunModelConfig;
   onText?: (delta: string) => void;
+  onReasoning?: (delta: string) => void;
   onToolCall?: (toolCall: any) => void;
   onToolResult?: (toolResult: any) => void;
 }

@@ -43,6 +43,7 @@ export interface TurnSegmentRequest {
   /** Always provided: the executor pre-wraps it so every delta is
    *  accumulated into the segment's `streamedText` before forwarding. */
   onText: (delta: string) => void;
+  onReasoning?: (delta: string) => void;
   onToolCall?: (data: { name: string; args: any; toolCallId?: string }) => void;
   onToolResult?: (data: CanvasToolResultEvent) => void;
   onToolInputStart?: (data: { id: string; toolName: string }) => void;

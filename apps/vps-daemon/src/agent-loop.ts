@@ -500,6 +500,9 @@ export function createVpsAgentController(options: {
           ctx.emit('text_delta', { delta });
           mirrorRoom();
         },
+        onReasoning: (delta) => {
+          ctx.emit('reasoning_delta', { delta });
+        },
         onToolInputStart: (chunk) => {
           ctx.emit('tool_input_start', { id: chunk.id, toolName: chunk.toolName });
         },

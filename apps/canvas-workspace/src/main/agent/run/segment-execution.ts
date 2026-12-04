@@ -31,6 +31,7 @@ interface ExecuteCanvasAgentSegmentOptions {
   executionMode: 'auto' | 'ask';
   onClarificationRequest?: ClarificationHandler;
   onText?: (delta: string) => void;
+  onReasoning?: (delta: string) => void;
   onToolCall?: (data: { name: string; args: any; toolCallId?: string }) => void;
   onToolResult?: (data: CanvasToolResultEvent) => void;
   onToolInputStart?: (data: { id: string; toolName: string }) => void;
@@ -112,6 +113,7 @@ export async function executeCanvasAgentSegment(
     const result = await backend.runSegment({
       ...options,
       onText: handleText,
+      onReasoning: delta => { markActivity(); options.onReasoning?.(delta); },
       onToolCall: data => { markActivity(); options.onToolCall?.(data); },
       onToolResult: data => { markActivity(); options.onToolResult?.(data); },
       onToolInputStart: data => { markActivity(); options.onToolInputStart?.(data); },

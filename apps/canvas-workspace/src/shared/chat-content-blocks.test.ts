@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { appendContentText, appendContentTool, contentText, finishContentBlocks, groupContentBlocks } from './chat-content-blocks';
+import {
+  appendContentText,
+  appendContentThinking,
+  appendContentTool,
+  contentText,
+  finishContentBlocks,
+  groupContentBlocks,
+} from './chat-content-blocks';
 import type { AgentChatContentBlock, AgentChatToolCall } from './agent-chat';
 
 const first: AgentChatToolCall = { id: 1, toolCallId: 'a', name: 'read', status: 'running' };
@@ -46,5 +53,32 @@ describe('ordered public chat content', () => {
       { type: 'tool', toolId: 1, toolCallId: 'a' },
       { type: 'text', text: 'done' },
     ]);
+  });
+
+  it('coalesces interleaved thinking and tool rounds into one chronological process group before text', () => {
+    let blocks: AgentChatContentBlock[] = appendContentThinking([], 'Plan 1', 1000);
+    blocks = appendContentThinking(blocks, ' details', 1100);
+    blocks = appendContentTool(blocks, first);
+    blocks = appendContentThinking(blocks, 'Plan 2', 2000);
+    blocks = appendContentTool(blocks, second);
+    blocks = appendContentText(blocks, 'Final answer');
+
+    expect(contentText(blocks)).toBe('Final answer');
+    const groups = groupContentBlocks(blocks, [
+      { ...first, status: 'succeeded' },
+      { ...second, status: 'succeeded' },
+    ]);
+    expect(groups.map(g => g.type)).toEqual(['tools', 'text']);
+    const processGroup = groups[0];
+    expect(processGroup.type === 'tools' && processGroup.steps?.map(s => s.type)).toEqual([
+      'thinking',
+      'tool',
+      'thinking',
+      'tool',
+    ]);
+    if (processGroup.type === 'tools' && processGroup.steps?.[0].type === 'thinking') {
+      expect(processGroup.steps[0].text).toBe('Plan 1 details');
+      expect(processGroup.steps[0].finishedAt).toBeDefined();
+    }
   });
 });

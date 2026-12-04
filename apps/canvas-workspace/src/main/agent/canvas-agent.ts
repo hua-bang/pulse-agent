@@ -399,6 +399,7 @@ export class CanvasAgent {
     runAbortSignal?: AbortSignal,
     modelConfigOverride?: ResolvedCanvasModel, performanceTiming?: CanvasAgentPerformanceTiming,
     persistMessages?: (sessionId: string, messages: CanvasAgentMessage[]) => void,
+    onReasoning?: (delta: string) => void,
   ): Promise<{ response: string; runId?: string; stopped?: boolean; speakerRole?: { id: string; name: string; color: string }; sessionChanged?: { activeSessionId: string | null; error: string } }> {
     const workspaceId = this.config.scope.kind === 'workspace'
       ? this.config.scope.workspaceId
@@ -537,7 +538,7 @@ export class CanvasAgent {
           runState.clarifications.wait(req, onClarificationRequest, abortController.signal)
       : undefined;
     const failedTurnTools = createFailedTurnToolTracker({
-      onText, onToolCall, onToolResult, onToolInputStart, onToolInputDelta, onToolInputEnd,
+      onText, onReasoning, onToolCall, onToolResult, onToolInputStart, onToolInputDelta, onToolInputEnd,
     });
 
     const segments: Array<AgentRoleDefinition | null> = activeRoles.length > 0 ? activeRoles : [null];

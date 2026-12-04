@@ -116,6 +116,7 @@ export class CanvasAgentService {
     runAbortSignal?: AbortSignal,
     modelConfig?: ResolvedCanvasModel,
     observabilityRunId?: string,
+    onReasoning?: (delta: string) => void,
   ): Promise<ChatResponse> {
     const timing = beginCanvasHostRun(scope.kind, observabilityRunId, requestContext?.expectedConversationSessionId ?? undefined);
     // Anchor to the conversation the renderer showed, not the current pointer.
@@ -135,6 +136,7 @@ export class CanvasAgentService {
           runAbortSignal, modelConfig,
           timing,
           persistTo,
+          onReasoning,
         );
         if (turn.sessionChanged) {
           return {
