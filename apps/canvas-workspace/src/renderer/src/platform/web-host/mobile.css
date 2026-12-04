@@ -1471,7 +1471,7 @@ html[data-pulse-web='true'] .canvas-container {
   .pulse-h5-scroll-bottom-btn {
     position: fixed;
     right: 16px;
-    bottom: calc(144px + env(safe-area-inset-bottom));
+    bottom: calc(168px + env(safe-area-inset-bottom));
     width: 36px;
     height: 36px;
     border-radius: var(--radius-pill);
