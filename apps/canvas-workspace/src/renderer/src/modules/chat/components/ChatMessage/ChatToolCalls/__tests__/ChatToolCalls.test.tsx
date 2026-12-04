@@ -72,7 +72,7 @@ describe('ChatToolCalls tab tool labels', () => {
       { id: 1, name: 'session_search', status: 'succeeded' },
       { id: 2, name: 'session_summary', status: 'succeeded' },
     ], new Set(), false, false, true);
-    expect(host!.querySelector('.chat-tool-calls-summary')?.textContent).toBe('Completed 2 operations');
+    expect(host!.querySelector('.chat-tool-calls-summary')?.textContent).toBe('Worked · 2 tools');
   });
 
   it.each(['failed', 'cancelled'] as const)('does not show a success check for a collapsed %s tool', status => {
@@ -217,6 +217,15 @@ describe('ChatToolCalls tab tool labels', () => {
     renderToolCalls([{ id: 40, name: 'read', status: 'succeeded' }]);
 
     expect(host!.querySelector('.chat-tool-call-label')?.textContent).toBe('Read file');
+  });
+
+  it('formats bash first-line commands and canvas node reads when description is absent', () => {
+    renderToolCalls([
+      { id: 401, name: 'bash', status: 'succeeded', args: { command: 'git status --short\necho done' }, result: 'ok' },
+      { id: 402, name: 'canvas_read_node', status: 'succeeded', args: { title: 'Pulse Canvas 产品截图' }, result: 'ok' },
+    ]);
+    const labels = Array.from(host!.querySelectorAll('.chat-tool-call-label')).map(el => el.textContent);
+    expect(labels).toEqual(['Run git status --short', 'Read Pulse Canvas 产品截图']);
   });
 
   it('keeps a completed tab result persistently expandable without an undo claim', () => {

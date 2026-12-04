@@ -60,14 +60,14 @@ function isTabKind(value: string): value is TabKind {
     || value === 'terminal';
 }
 
+const TAB_ID_KEYS = ['url', 'workspaceId', 'nodeId', 'artifactId', 'sessionId'] as const;
+
 function persistedTabIdentity(tab: AgentContextTabRef): PersistedTabIdentity {
-  return {
-    ...(tab.url ? { url: tab.url } : {}),
-    ...(tab.workspaceId ? { workspaceId: tab.workspaceId } : {}),
-    ...(tab.nodeId ? { nodeId: tab.nodeId } : {}),
-    ...(tab.artifactId ? { artifactId: tab.artifactId } : {}),
-    ...(tab.sessionId ? { sessionId: tab.sessionId } : {}),
-  };
+  const out: PersistedTabIdentity = {};
+  for (const key of TAB_ID_KEYS) {
+    if (tab[key]) out[key] = tab[key];
+  }
+  return out;
 }
 
 function encodeTabIdentity(tab: AgentContextTabRef): string {
@@ -92,20 +92,12 @@ function parseTabIdentity(part: string | undefined): PersistedTabIdentity {
     const value = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
     if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
     const record = value as Record<string, unknown>;
-    const stringField = (key: keyof PersistedTabIdentity): string | undefined =>
-      typeof record[key] === 'string' && record[key] ? record[key] : undefined;
-    const url = stringField('url');
-    const workspaceId = stringField('workspaceId');
-    const nodeId = stringField('nodeId');
-    const artifactId = stringField('artifactId');
-    const sessionId = stringField('sessionId');
-    return {
-      ...(url ? { url } : {}),
-      ...(workspaceId ? { workspaceId } : {}),
-      ...(nodeId ? { nodeId } : {}),
-      ...(artifactId ? { artifactId } : {}),
-      ...(sessionId ? { sessionId } : {}),
-    };
+    const out: PersistedTabIdentity = {};
+    for (const key of TAB_ID_KEYS) {
+      const v = record[key];
+      if (typeof v === 'string' && v) out[key] = v;
+    }
+    return out;
   } catch {
     return {};
   }
