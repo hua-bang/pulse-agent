@@ -56,8 +56,9 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
     };
     const onJoin = () => latest.current.openJoinShared?.();
     const onOpenGlobalChat = () => openGlobal();
-    const onExitGlobalChat = () => {
-      latest.current.collapseDock?.();
+    const onExitGlobalChat = (event: Event) => {
+      const keepDockOpen = Boolean((event as CustomEvent<{ keepDockOpen?: boolean }>).detail?.keepDockOpen);
+      if (!keepDockOpen) latest.current.collapseDock?.();
       latest.current.exitGlobalChat?.();
     };
     const onFocusNode = (event: Event) => {

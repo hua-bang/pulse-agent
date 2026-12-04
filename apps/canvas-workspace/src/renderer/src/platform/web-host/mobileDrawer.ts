@@ -291,16 +291,16 @@ const HISTORY_ICON_SVG =
 /** Build the static outer DOM skeleton for the H5 mobile shell. */
 export function renderMobileShellHtml(opts: { canCreateWorkspace: boolean; canEdit: boolean }): string {
   return `
-    <div class="pulse-h5-chat-topbar" data-h5-chat-topbar hidden>
-      <button type="button" class="pulse-h5-icon-btn" data-h5-action="open-drawer" aria-label="打开工作区抽屉">${DRAWER_ICON_SVG}</button>
-      <button type="button" class="pulse-h5-scope-title" data-h5-action="open-drawer">
+    <div class="pulse-h5-float-topbar" data-h5-chat-topbar hidden>
+      <button type="button" class="pulse-h5-circle-btn" data-h5-action="open-drawer" aria-label="打开工作区抽屉">${DRAWER_ICON_SVG}</button>
+      <button type="button" class="pulse-h5-context-pill" data-h5-action="open-drawer">
         <span class="pulse-h5-dot" data-h5-chat-dot></span>
         <span data-h5-chat-scope-label>全局 Agent</span>
         <span class="pulse-h5-chevron" aria-hidden="true">⌄</span>
       </button>
-      <div class="pulse-h5-topbar-right">
-        <button type="button" class="pulse-h5-icon-btn" data-h5-action="chat-history" aria-label="会话列表">${HISTORY_ICON_SVG}</button>
-        <button type="button" class="pulse-h5-icon-btn" data-h5-action="chat-new" aria-label="新建对话">${PLUS_ICON_SVG}</button>
+      <div class="pulse-h5-pill-group">
+        <button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="chat-history" aria-label="会话列表">${HISTORY_ICON_SVG}</button>
+        <button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="chat-new" aria-label="新建对话">${PLUS_ICON_SVG}</button>
       </div>
     </div>
     <div class="pulse-h5-float-topbar" data-h5-canvas-topbar hidden>
@@ -317,14 +317,14 @@ export function renderMobileShellHtml(opts: { canCreateWorkspace: boolean; canEd
     </div>
     <button type="button" class="pulse-h5-running-pill" data-h5-running-pill hidden></button>
     <div class="pulse-h5-overlay" data-h5-view="cards">
-      <div class="pulse-h5-topbar">
-        <button type="button" class="pulse-h5-icon-btn" data-h5-action="open-drawer" aria-label="打开工作区抽屉">${DRAWER_ICON_SVG}</button>
-        <button type="button" class="pulse-h5-scope-title" data-h5-action="open-drawer">
+      <div class="pulse-h5-topbar pulse-h5-topbar--floating">
+        <button type="button" class="pulse-h5-circle-btn" data-h5-action="open-drawer" aria-label="打开工作区抽屉">${DRAWER_ICON_SVG}</button>
+        <button type="button" class="pulse-h5-context-pill" data-h5-action="open-drawer">
           <span class="pulse-h5-dot"></span>
           <span data-h5-cards-ws-label>工作区</span>
           <span class="pulse-h5-chevron" aria-hidden="true">⌄</span>
         </button>
-        <button type="button" class="pulse-h5-icon-btn" data-h5-action="more" aria-label="连接与更多">⋯</button>
+        <button type="button" class="pulse-h5-circle-btn" data-h5-action="more" aria-label="连接与更多">⋯</button>
       </div>
       <div class="pulse-h5-search-bar">
         <input id="pulse-h5-search" type="search" placeholder="搜索节点标题或内容..." autocomplete="off" />
