@@ -469,19 +469,50 @@ function rememberSessionWorkspace(session: WebHostAuthSession): void {
 
 export async function resolveWebHostSession(root: HTMLElement): Promise<WebHostAuthSession> {
   const fromUrl = readCredentialsFromUrl();
-  const candidate = fromUrl ?? readStoredCredentials();
-  if (candidate) {
+  const stored = readStoredCredentials();
+  const candidates: WebHostStoredCredentials[] = [];
+  const seen = new Set<string>();
+  const pushCandidate = (c: WebHostStoredCredentials | null | undefined) => {
+    if (!c?.token?.trim()) return;
+    const key = `${normalizeEndpoint(c.endpoint)}::${c.token.trim()}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    candidates.push(c);
+  };
+
+  pushCandidate(fromUrl);
+  pushCandidate(stored);
+  for (const saved of readSavedWebWorkspaces()) {
+    pushCandidate({
+      endpoint: saved.endpoint,
+      token: saved.token,
+      ...(saved.senderName ? { senderName: saved.senderName } : {}),
+      ...(saved.workspaceName ? { workspaceName: saved.workspaceName } : {}),
+    });
+  }
+
+  let firstError: string | undefined;
+  let firstCandidate: WebHostStoredCredentials | undefined;
+  for (const candidate of candidates) {
+    if (!firstCandidate) firstCandidate = candidate;
     const verified = await verifyWebHostCredentials(candidate);
     if (verified.ok) {
-      if (fromUrl) saveWebHostCredentials(candidate);
+      saveWebHostCredentials(candidate);
       rememberSessionWorkspace(verified.session);
       return verified.session;
     }
-    const session = await mountAuthGate(root, candidate, verified.error);
-    rememberSessionWorkspace(session);
-    return session;
+    if (!firstError) firstError = verified.error;
+    // Prune stale saved workspace entries that return 401/403 so they stop failing on reload.
+    if (verified.error.includes('401')) {
+      const failedEndpoint = normalizeEndpoint(candidate.endpoint);
+      const stale = readSavedWebWorkspaces().filter(
+        (w) => w.endpoint === failedEndpoint && w.token === candidate.token.trim(),
+      );
+      for (const s of stale) removeSavedWebWorkspace(s.workspaceId);
+    }
   }
-  const session = await mountAuthGate(root, {});
+
+  const session = await mountAuthGate(root, firstCandidate ?? {}, firstError);
   rememberSessionWorkspace(session);
   return session;
 }

@@ -373,6 +373,11 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
           selectWorkspaceById(id);
           if (activeTab === 'chat') switchTab('cards');
         },
+        onRemoveWorkspace: (id) => {
+          void api.remoteVps?.removeConfig?.(id).then(() => {
+            void refreshWorkspaces();
+          });
+        },
         onCreateWorkspace: triggerCreateWorkspace,
         onJoinShared: () => window.dispatchEvent(new CustomEvent(H5_JOIN_SHARED_EVENT)),
         onOpenMenu: () => openConnectionMenuSheet({ api, session, workspaceId: activeWorkspaceId }),
