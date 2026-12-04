@@ -42,10 +42,21 @@ const formatCodemodeSummary = (tool: ToolCallStatus, t: Translate): string | nul
     : t('chat.codemode.summary', { count: view.calls.length });
 };
 
+const CHECK_SVG = (
+  <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+    <path d="M3 6l2 2 4-4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+const CHEVRON_SVG = (
+  <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+    <path d="M3 4l2 2 2-2" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
 function formatThinkingDuration(startedAt?: number, finishedAt?: number): string {
   if (!startedAt || !finishedAt || finishedAt <= startedAt) return '';
-  const sec = Math.max(1, Math.round((finishedAt - startedAt) / 1000));
-  return `${sec}s`;
+  return `${Math.max(1, Math.round((finishedAt - startedAt) / 1000))}s`;
 }
 
 function summarizeThinking(text: string): string {
@@ -75,7 +86,7 @@ function ThinkingStepRow({
   return (
     <div className={`chat-tool-call chat-thinking-step${isLive ? ' chat-thinking-step--live' : ''}`}>
       <Button
-        variant="ghost"
+        variant="icon"
         size="xs"
         className="chat-tool-call-header chat-tool-call-header--expandable"
         aria-expanded={open}
@@ -91,9 +102,7 @@ function ThinkingStepRow({
         </span>
         {!isLive && dur && <span className="chat-thinking-duration">{dur}</span>}
         <span className={`chat-tool-call-chevron${open ? ' chat-tool-call-chevron--open' : ''}`}>
-          <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-            <path d="M3 4l2 2 2-2" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
+          {CHEVRON_SVG}
         </span>
       </Button>
       <div className={`chat-tool-details-reveal${open ? ' chat-tool-details-reveal--open' : ''}`}>
@@ -188,18 +197,10 @@ export const ChatToolCalls = ({
               <span aria-hidden="true">!</span>
             ) : counts.cancelled > 0 ? (
               <span aria-hidden="true">×</span>
-            ) : (
-              <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-                <path d="M3 6l2 2 4-4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            )}
+            ) : CHECK_SVG}
           </span>
           <span className="chat-tool-calls-summary" title={summaryLabel}>{summaryLabel}</span>
-          <span className="chat-tool-call-chevron">
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-              <path d="M3 4l2 2 2-2" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </span>
+          <span className="chat-tool-call-chevron">{CHEVRON_SVG}</span>
         </button>
         <DelegationCards items={delegationTools} />
       </>
@@ -227,11 +228,7 @@ export const ChatToolCalls = ({
             <span aria-hidden="true">!</span>
           ) : status === 'cancelled' ? (
             <span aria-hidden="true">×</span>
-          ) : (
-            <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-              <path d="M3 6l2 2 4-4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          )}
+          ) : CHECK_SVG}
         </span>
         <span className="chat-tool-call-sig" title={headerTitle}>
           <span className="chat-tool-call-label">{label}</span>
@@ -239,9 +236,7 @@ export const ChatToolCalls = ({
         </span>
         {canToggle && (
           <span className={`chat-tool-call-chevron${expanded ? ' chat-tool-call-chevron--open' : ''}`}>
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-              <path d="M3 4l2 2 2-2" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
+            {CHEVRON_SVG}
           </span>
         )}
       </>
@@ -284,9 +279,7 @@ export const ChatToolCalls = ({
         >
           <span className="chat-tool-calls-summary" title={summaryLabel}>{summaryLabel}</span>
           <span className="chat-tool-call-chevron chat-tool-call-chevron--open">
-            <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-              <path d="M3 4l2 2 2-2" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
+            {CHEVRON_SVG}
           </span>
         </button>
       )}

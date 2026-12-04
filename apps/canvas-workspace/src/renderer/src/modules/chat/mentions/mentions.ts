@@ -51,7 +51,7 @@ function roleAccentStyleAttr(color: string | undefined): string {
 
 const roleChipHtml = (name: string, color: string | undefined): string =>
   `<span class="chat-mention-chip chat-mention-chip--role" data-node-type="role"${roleAccentStyleAttr(color)}>`
-  + `<span class="chat-mention-chip-icon"><svg width="12" height="12" viewBox="0 0 14 14" fill="none">${mentionIconSvg('role')}</svg></span>`
+  + `<span class="chat-mention-chip-icon">${mentionSvg('role')}</span>`
   + `<span class="chat-mention-chip-label">${escapeHtml(name)}</span></span>`;
 
 /**
@@ -205,7 +205,7 @@ export function createMentionChipElement(item: MentionItem, nodes?: CanvasNode[]
 
     const iconSpan = document.createElement('span');
     iconSpan.className = 'chat-mention-chip-icon';
-    iconSpan.innerHTML = `<svg width="12" height="12" viewBox="0 0 14 14" fill="none">${mentionIconSvg('session')}</svg>`;
+    iconSpan.innerHTML = mentionSvg('session');
     chip.appendChild(iconSpan);
 
     const labelSpan = document.createElement('span');
@@ -236,7 +236,7 @@ export function createMentionChipElement(item: MentionItem, nodes?: CanvasNode[]
 
     const iconSpan = document.createElement('span');
     iconSpan.className = 'chat-mention-chip-icon';
-    iconSpan.innerHTML = `<svg width="12" height="12" viewBox="0 0 14 14" fill="none">${mentionIconSvg('role')}</svg>`;
+    iconSpan.innerHTML = mentionSvg('role');
     chip.appendChild(iconSpan);
 
     const labelSpan = document.createElement('span');
@@ -258,7 +258,7 @@ export function createMentionChipElement(item: MentionItem, nodes?: CanvasNode[]
     const iconSpan = document.createElement('span');
     iconSpan.className = 'chat-mention-chip-icon';
     iconSpan.innerHTML = pluginMentionIconMarkup(item.label, item.pluginIconKey, 12)
-      || `<svg width="12" height="12" viewBox="0 0 14 14" fill="none">${mentionIconSvg('plugin')}</svg>`;
+      || mentionSvg('plugin');
     chip.appendChild(iconSpan);
 
     const labelSpan = document.createElement('span');
@@ -324,7 +324,7 @@ export function createMentionChipElement(item: MentionItem, nodes?: CanvasNode[]
     iconSpan.className = 'chat-mention-chip-icon';
     iconSpan.innerHTML = isFile ? fileMentionIconMarkup(item.path || item.label) : isTag
       ? '<span class="chat-mention-chip-hash">#</span>'
-      : `<svg width="12" height="12" viewBox="0 0 14 14" fill="none">${mentionIconSvg(nodeType)}</svg>`;
+      : mentionSvg(nodeType);
     chip.appendChild(iconSpan);
   }
 
@@ -340,13 +340,28 @@ export function createMentionChipElement(item: MentionItem, nodes?: CanvasNode[]
 // re-exported so existing importers are unaffected.
 export { collectContextRefsFromEditable } from './contextRefs';
 
+function mentionSvg(kind: string): string {
+  return `<svg width="12" height="12" viewBox="0 0 14 14" fill="none">${mentionIconSvg(kind)}</svg>`;
+}
+
+function chipHtml(
+  nodeType: string,
+  label: string,
+  opts?: { cls?: string; attrs?: string; icon?: string | null },
+): string {
+  const icon = opts?.icon === null
+    ? ''
+    : `<span class="chat-mention-chip-icon">${opts?.icon ?? mentionSvg(nodeType)}</span>`;
+  return `<span class="chat-mention-chip${opts?.cls ?? ''}" data-node-type="${escapeHtml(nodeType)}"${opts?.attrs ?? ''}>${icon}<span class="chat-mention-chip-label">${escapeHtml(label)}</span></span>`;
+}
+
 /** Node chip; clickable only when it resolved to a node on this canvas. */
 function nodeChipHtml(node: CanvasNode | undefined, label: string): string {
   const nodeType = node?.type ?? 'file';
   const nodeId = node?.id ?? '';
-  const clickableClass = nodeId ? ' chat-mention-chip--clickable' : '';
-  const interactiveAttrs = nodeId ? ' role="button" tabindex="0"' : '';
-  return `<span class="chat-mention-chip${clickableClass}" data-node-type="${escapeHtml(nodeType)}" data-node-id="${escapeHtml(nodeId)}"${interactiveAttrs}><span class="chat-mention-chip-icon"><svg width="12" height="12" viewBox="0 0 14 14" fill="none">${mentionIconSvg(nodeType)}</svg></span><span class="chat-mention-chip-label">${escapeHtml(label)}</span></span>`;
+  const cls = nodeId ? ' chat-mention-chip--clickable' : '';
+  const attrs = ` data-node-id="${escapeHtml(nodeId)}"${nodeId ? ' role="button" tabindex="0"' : ''}`;
+  return chipHtml(nodeType, label, { cls, attrs });
 }
 
 export function renderMdWithMentions(
@@ -368,13 +383,11 @@ export function renderMdWithMentions(
 
   const withMarkers = transformHtmlText(html, text => text.replace(MENTION_RE, (_match, rawLabel: string) => {
     if (rawLabel.startsWith(CANVAS_MENTION_PREFIX)) {
-      const workspaceLabel = rawLabel.slice(CANVAS_MENTION_PREFIX.length);
-      return `<span class="chat-mention-chip chat-mention-chip--workspace" data-node-type="workspace"><span class="chat-mention-chip-icon"><svg width="12" height="12" viewBox="0 0 14 14" fill="none">${mentionIconSvg('workspace')}</svg></span><span class="chat-mention-chip-label">${escapeHtml(workspaceLabel)}</span></span>`;
+      return chipHtml('workspace', rawLabel.slice(CANVAS_MENTION_PREFIX.length), { cls: ' chat-mention-chip--workspace' });
     }
 
     if (rawLabel.startsWith(SKILL_MENTION_PREFIX)) {
-      const skillLabel = rawLabel.slice(SKILL_MENTION_PREFIX.length);
-      return `<span class="chat-mention-chip chat-mention-chip--skill" data-node-type="skill"><span class="chat-mention-chip-label">${escapeHtml(skillLabel)}</span></span>`;
+      return chipHtml('skill', rawLabel.slice(SKILL_MENTION_PREFIX.length), { cls: ' chat-mention-chip--skill', icon: null });
     }
 
     if (rawLabel.startsWith(APP_MENTION_PREFIX)) return renderAppMentionHtml(rawLabel);
@@ -384,29 +397,29 @@ export function renderMdWithMentions(
         .slice(PLUGIN_MENTION_PREFIX.length).split('|');
       const pluginLabel = decodeMentionPart(encodedLabel || encodedId || 'Plugin');
       const pluginIcon = pluginMentionIconMarkup(pluginLabel, decodeMentionPart(encodedIconKey), 12)
-        || `<svg width="12" height="12" viewBox="0 0 14 14" fill="none">${mentionIconSvg('plugin')}</svg>`;
-      return `<span class="chat-mention-chip chat-mention-chip--plugin" data-node-type="plugin"><span class="chat-mention-chip-icon">${pluginIcon}</span><span class="chat-mention-chip-label">${escapeHtml(pluginLabel)}</span></span>`;
+        || mentionSvg('plugin');
+      return chipHtml('plugin', pluginLabel, { cls: ' chat-mention-chip--plugin', icon: pluginIcon });
     }
 
     if (rawLabel.startsWith(FOLDER_MENTION_PREFIX)) {
       const folderLabel = rawLabel.slice(FOLDER_MENTION_PREFIX.length);
       const filePath = resolveMentionFilePath(options?.rootFolder, folderLabel);
-      const filePathAttrs = filePath
-        ? ` data-file-path="${escapeHtml(filePath)}" title="${escapeHtml(filePath)}"`
+      const attrs = filePath
+        ? ` data-file-path="${escapeHtml(filePath)}" title="${escapeHtml(filePath)}" role="button" tabindex="0"`
         : '';
-      const clickableClass = filePath ? ' chat-mention-chip--clickable' : '';
-      const interactiveAttrs = filePath ? ' role="button" tabindex="0"' : '';
-      return `<span class="chat-mention-chip chat-mention-chip--folder${clickableClass}" data-node-type="folder"${filePathAttrs}${interactiveAttrs}><span class="chat-mention-chip-icon"><svg width="12" height="12" viewBox="0 0 14 14" fill="none">${mentionIconSvg('folder')}</svg></span><span class="chat-mention-chip-label">${escapeHtml(fileMentionLabel(folderLabel).replace(/\/$/, ''))}/</span></span>`;
+      const cls = ` chat-mention-chip--folder${filePath ? ' chat-mention-chip--clickable' : ''}`;
+      return chipHtml('folder', `${fileMentionLabel(folderLabel).replace(/\/$/, '')}/`, { cls, attrs });
     }
 
     if (rawLabel.startsWith(TAG_MENTION_PREFIX)) {
-      const tagLabel = rawLabel.slice(TAG_MENTION_PREFIX.length);
-      return `<span class="chat-mention-chip chat-mention-chip--tag" data-node-type="tag"><span class="chat-mention-chip-icon"><span class="chat-mention-chip-hash">#</span></span><span class="chat-mention-chip-label">${escapeHtml(tagLabel)}</span></span>`;
+      return chipHtml('tag', rawLabel.slice(TAG_MENTION_PREFIX.length), {
+        cls: ' chat-mention-chip--tag',
+        icon: '<span class="chat-mention-chip-hash">#</span>',
+      });
     }
 
     if (rawLabel.startsWith(DOM_MENTION_PREFIX)) {
-      const domLabel = pipedMentionLabel(rawLabel, DOM_MENTION_PREFIX, 'DOM selection');
-      return `<span class="chat-mention-chip chat-mention-chip--dom" data-node-type="dom"><span class="chat-mention-chip-icon"><svg width="12" height="12" viewBox="0 0 14 14" fill="none">${mentionIconSvg('dom')}</svg></span><span class="chat-mention-chip-label">${escapeHtml(domLabel)}</span></span>`;
+      return chipHtml('dom', pipedMentionLabel(rawLabel, DOM_MENTION_PREFIX, 'DOM selection'), { cls: ' chat-mention-chip--dom' });
     }
 
     if (rawLabel.startsWith(TAB_MENTION_PREFIX)) {
@@ -419,7 +432,7 @@ export function renderMdWithMentions(
       const pipeIndex = body.indexOf('|');
       const roleId = pipeIndex >= 0 ? body.slice(0, pipeIndex) : body;
       const accent = roleAccentStyleAttr(options?.roleColors?.get(roleId));
-      return `<span class="chat-mention-chip chat-mention-chip--role" data-node-type="role"${accent}><span class="chat-mention-chip-icon"><svg width="12" height="12" viewBox="0 0 14 14" fill="none">${mentionIconSvg('role')}</svg></span><span class="chat-mention-chip-label">${escapeHtml(roleLabel)}</span></span>`;
+      return chipHtml('role', roleLabel, { cls: ' chat-mention-chip--role', attrs: accent });
     }
 
     if (rawLabel.startsWith(SESSION_MENTION_PREFIX)) {
@@ -428,7 +441,8 @@ export function renderMdWithMentions(
         const indexAttr = sessionRef.messageIndex !== undefined
           ? ` data-message-index="${sessionRef.messageIndex}"`
           : '';
-        return `<span class="chat-mention-chip chat-mention-chip--session chat-mention-chip--clickable" role="button" tabindex="0" data-action="session-jump" data-session-id="${escapeHtml(sessionRef.sessionId)}" data-workspace-id="${escapeHtml(sessionRef.workspaceId)}"${indexAttr}><span class="chat-mention-chip-icon"><svg width="12" height="12" viewBox="0 0 14 14" fill="none">${mentionIconSvg('session')}</svg></span><span class="chat-mention-chip-label">${escapeHtml(sessionRef.label)}</span></span>`;
+        const attrs = ` role="button" tabindex="0" data-action="session-jump" data-session-id="${escapeHtml(sessionRef.sessionId)}" data-workspace-id="${escapeHtml(sessionRef.workspaceId)}"${indexAttr}`;
+        return chipHtml('session', sessionRef.label, { cls: ' chat-mention-chip--session chat-mention-chip--clickable', attrs });
       }
       // Malformed marker — fall through to render as a plain (non-clickable) chip.
       return `<span class="chat-mention-chip chat-mention-chip--session"><span class="chat-mention-chip-label">${escapeHtml(rawLabel.slice(SESSION_MENTION_PREFIX.length))}</span></span>`;
