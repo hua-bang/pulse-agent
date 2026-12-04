@@ -197,12 +197,12 @@ export function openBindPrimaryHostSheet(
         <span class="pulse-h5-sheet-title">绑定主机器（Primary Host）</span>
         <button type="button" class="pulse-h5-sheet-close" data-bind-close aria-label="关闭">✕</button>
       </div>
-      <form class="pulse-h5-create-form" data-bind-form>
+      <form class="pulse-h5-bind-form" data-bind-form>
         <p class="pulse-h5-primary-desc">绑定后，此 VPS + Admin Token 即成为你的云端身份：解锁全局 Agent，并把本地已保存的共享工作区同步到所有浏览器。</p>
-        <input type="url" name="endpoint" placeholder="主 VPS 地址（如 https://vps.example.com）" autocomplete="off" />
-        <input type="password" name="token" placeholder="Admin Token（或直接粘贴含 token 的链接）" autocomplete="off" required />
+        <input type="url" name="endpoint" class="pulse-h5-bind-input" placeholder="主 VPS 地址（如 https://vps.example.com）" autocomplete="off" />
+        <input type="password" name="token" class="pulse-h5-bind-input" placeholder="Admin Token（或直接粘贴含 token 的链接）" autocomplete="off" required />
         <div class="pulse-h5-primary-err" data-bind-err hidden></div>
-        <button type="submit" class="pulse-h5-btn-primary" data-bind-submit>确认绑定并同步</button>
+        <button type="submit" class="pulse-h5-bind-submit" data-bind-submit>确认绑定并同步</button>
       </form>
     </div>`;
   document.body.appendChild(backdrop);
