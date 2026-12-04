@@ -199,7 +199,7 @@ html[data-pulse-web='true'] .canvas-container {
   html[data-pulse-web='true'] .chat-page-body .chat-input-box,
   html[data-pulse-web='true'] .chat-page-body .chat-input-box:focus-within {
     border-color: color-mix(in srgb, var(--border) 90%, var(--text) 10%) !important;
-    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.04) !important;
+    box-shadow: var(--shadow-sm) !important;
     outline: none !important;
   }
 
@@ -470,7 +470,7 @@ html[data-pulse-web='true'] .canvas-container {
   .pulse-h5-search-bar input {
     width: 100%;
     padding: 9px 14px;
-    border-radius: 12px;
+    border-radius: var(--radius-lg);
     border: none;
     background: var(--surface-alt);
     color: var(--text);
@@ -901,7 +901,7 @@ html[data-pulse-web='true'] .canvas-container {
     -webkit-backdrop-filter: blur(20px);
     border: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
     border-radius: var(--radius-pill);
-    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.07);
+    box-shadow: var(--shadow-float);
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     gap: 2px;
@@ -1122,7 +1122,7 @@ html[data-pulse-web='true'] .canvas-container {
     color: var(--text-secondary);
     background: var(--surface-alt);
     border: none;
-    border-radius: 12px;
+    border-radius: var(--radius-lg);
     padding: 11px 14px;
     display: flex;
     flex-direction: column;
@@ -1134,7 +1134,7 @@ html[data-pulse-web='true'] .canvas-container {
     width: 100%;
     min-height: 44px;
     padding: 10px 14px;
-    border-radius: 12px;
+    border-radius: var(--radius-lg);
     border: none;
     background: var(--surface-alt);
     color: var(--text);
