@@ -280,7 +280,7 @@ export function createVpsAgentController(options: {
       });
     };
 
-    const persistReply = async (turnStatus?: 'stopped' | 'failed') => {
+    const persistReply = async (turnStatus?: 'stopped' | 'failed', errorMessage?: string) => {
       // Tools still running when the turn ended never produced a result.
       const pending = [...toolNameById.entries()]
         .filter(([callId]) => !recordedTools.some((tool) => tool.toolCallId === callId))
@@ -289,7 +289,8 @@ export function createVpsAgentController(options: {
           name,
           args: toolArgsById.get(callId) ?? {},
           toolCallId: callId,
-          status: 'cancelled' as const,
+          status: (turnStatus === 'failed' ? 'failed' : 'cancelled') as 'failed' | 'cancelled',
+          ...(turnStatus === 'failed' && errorMessage ? { error: errorMessage.slice(0, 1000) } : {}),
         }));
       const toolCalls = [...recordedTools, ...pending];
       if (!fullAssistantText && toolCalls.length === 0 && !turnStatus) return;
@@ -564,7 +565,7 @@ export function createVpsAgentController(options: {
       const stopped = ctx.signal.aborted;
       const message = err instanceof Error ? err.message : String(err);
       // Keep the partial reply; losing it is worse than a failed marker.
-      await persistReply(stopped ? 'stopped' : 'failed').catch(() => undefined);
+      await persistReply(stopped ? 'stopped' : 'failed', stopped ? undefined : message).catch(() => undefined);
       return { ok: false, stopped, response: fullAssistantText, error: stopped ? 'Aborted' : message };
     } finally {
       await engine?.dispose().catch(() => undefined);
