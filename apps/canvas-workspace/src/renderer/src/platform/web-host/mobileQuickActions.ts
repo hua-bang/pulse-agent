@@ -2,6 +2,7 @@ import type { CanvasNode, CanvasSaveData } from '../../../../shared/canvas';
 import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
 import { clearWebHostCredentials } from './authGate';
 import { escapeHtml } from './mobileCardsRender';
+import { mountAnimatedBackdrop } from './mobileDrawer';
 import type { WebHostAuthSession } from './types';
 
 type CreateKind = 'text' | 'image' | 'iframe';
@@ -61,9 +62,10 @@ export function openQuickCreateSheet(opts: {
 
   backdrop.innerHTML = `
     <form class="pulse-h5-sheet" id="pulse-h5-create-form">
+      <div class="pulse-h5-sheet-handle" aria-hidden="true"></div>
       <div class="pulse-h5-sheet-head">
         <span class="pulse-h5-sheet-title">快速新建卡片</span>
-        <button type="button" class="pulse-h5-sheet-close" data-sheet-close>✕</button>
+        <button type="button" class="pulse-h5-sheet-close" data-sheet-close aria-label="关闭">✕</button>
       </div>
       <div class="pulse-h5-sheet-tabs">
         <button type="button" class="pulse-h5-chip is-active" data-create-kind="text">笔记</button>
@@ -89,7 +91,6 @@ export function openQuickCreateSheet(opts: {
       </div>
     </form>
   `;
-  document.body.appendChild(backdrop);
 
   let kind: CreateKind = 'text';
   const form = backdrop.querySelector<HTMLFormElement>('#pulse-h5-create-form')!;
@@ -103,10 +104,7 @@ export function openQuickCreateSheet(opts: {
   const errorEl = backdrop.querySelector<HTMLElement>('#pulse-h5-create-error')!;
   const submitBtn = backdrop.querySelector<HTMLButtonElement>('#pulse-h5-create-submit')!;
 
-  const close = () => backdrop.remove();
-  backdrop.addEventListener('click', (e) => {
-    if (e.target === backdrop) close();
-  });
+  const close = mountAnimatedBackdrop(backdrop, form, 'y');
   backdrop.querySelector('[data-sheet-close]')?.addEventListener('click', close);
 
   const kindButtons = Array.from(backdrop.querySelectorAll<HTMLButtonElement>('[data-create-kind]'));
@@ -188,10 +186,85 @@ export function openQuickCreateSheet(opts: {
   });
 }
 
+/** Attaches a left-edge swipe-right gesture on the Reader overlay to return smoothly to Cards. */
+export function bindReaderEdgeSwipe(
+  readerOverlay: HTMLElement,
+  isOpen: () => boolean,
+  onClose: () => void,
+): void {
+  let start: { x: number; y: number } | null = null;
+  let swipeDx = 0;
+  readerOverlay.addEventListener(
+    'touchstart',
+    (e) => {
+      if (e.touches.length !== 1 || !isOpen()) return;
+      const x = e.touches[0].clientX;
+      start = x < 36 ? { x, y: e.touches[0].clientY } : null;
+      swipeDx = 0;
+    },
+    { passive: true },
+  );
+  readerOverlay.addEventListener(
+    'touchmove',
+    (e) => {
+      if (!start || e.touches.length !== 1) return;
+      const dx = e.touches[0].clientX - start.x;
+      const dy = Math.abs(e.touches[0].clientY - start.y);
+      if (dx > 10 && dx > dy * 1.2) {
+        swipeDx = dx;
+        readerOverlay.style.transition = 'none';
+        readerOverlay.style.transform = `translate3d(${dx}px, 0, 0)`;
+      }
+    },
+    { passive: true },
+  );
+  const finish = () => {
+    if (!start) return;
+    readerOverlay.style.transition = '';
+    readerOverlay.style.transform = '';
+    if (swipeDx > 80) onClose();
+    start = null;
+    swipeDx = 0;
+  };
+  readerOverlay.addEventListener('touchend', finish, { passive: true });
+  readerOverlay.addEventListener('touchcancel', finish, { passive: true });
+}
+
+export function openCreateWorkspaceSheet(opts: { onCreate: (name: string) => void }): void {
+  document.getElementById('pulse-h5-sheet-backdrop')?.remove();
+  const backdrop = document.createElement('div');
+  backdrop.id = 'pulse-h5-sheet-backdrop';
+  backdrop.className = 'pulse-h5-sheet-backdrop';
+  backdrop.innerHTML = `
+    <form class="pulse-h5-sheet" id="pulse-h5-new-ws-form">
+      <div class="pulse-h5-sheet-handle" aria-hidden="true"></div>
+      <div class="pulse-h5-sheet-head">
+        <span class="pulse-h5-sheet-title">新建工作区</span>
+        <button type="button" class="pulse-h5-sheet-close" data-sheet-close aria-label="关闭">✕</button>
+      </div>
+      <div class="pulse-h5-sheet-body">
+        <input id="pulse-h5-new-ws-name" class="pulse-h5-field" type="text" placeholder="工作区名称（留空使用默认名）" autocomplete="off" />
+        <button type="submit" class="pulse-h5-sheet-submit">创建工作区</button>
+      </div>
+    </form>
+  `;
+  const form = backdrop.querySelector<HTMLFormElement>('#pulse-h5-new-ws-form')!;
+  const input = backdrop.querySelector<HTMLInputElement>('#pulse-h5-new-ws-name')!;
+  const close = mountAnimatedBackdrop(backdrop, form, 'y');
+  backdrop.querySelector('[data-sheet-close]')?.addEventListener('click', close);
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = input.value.trim();
+    close();
+    opts.onCreate(name);
+  });
+}
+
 export function openConnectionMenuSheet(opts: {
   api: CanvasWorkspaceApi;
   session: WebHostAuthSession;
   workspaceId: string;
+  workspaceName?: string;
 }): void {
   document.getElementById('pulse-h5-sheet-backdrop')?.remove();
   const backdrop = document.createElement('div');
@@ -205,12 +278,16 @@ export function openConnectionMenuSheet(opts: {
         : opts.session.role === 'editor'
           ? '编辑者'
           : '只读访客';
+  const shareLabel = opts.workspaceName
+    ? `复制「${escapeHtml(opts.workspaceName)}」分享链接`
+    : '复制当前工作区分享链接';
 
   backdrop.innerHTML = `
     <div class="pulse-h5-sheet">
+      <div class="pulse-h5-sheet-handle" aria-hidden="true"></div>
       <div class="pulse-h5-sheet-head">
         <span class="pulse-h5-sheet-title">连接与更多</span>
-        <button type="button" class="pulse-h5-sheet-close" data-sheet-close>✕</button>
+        <button type="button" class="pulse-h5-sheet-close" data-sheet-close aria-label="关闭">✕</button>
       </div>
       <div class="pulse-h5-sheet-body">
         <div class="pulse-h5-conn-meta">
@@ -222,19 +299,15 @@ export function openConnectionMenuSheet(opts: {
             ? '<button type="button" class="pulse-h5-menu-btn" data-menu-action="model">配置 Agent 模型</button>'
             : ''
         }
-        <button type="button" class="pulse-h5-menu-btn" data-menu-action="share">复制当前工作区分享链接</button>
+        ${opts.workspaceId ? `<button type="button" class="pulse-h5-menu-btn" data-menu-action="share">${shareLabel}</button>` : ''}
         <button type="button" class="pulse-h5-menu-btn pulse-h5-menu-btn--danger" data-menu-action="logout">切换 / 退出 VPS 连接</button>
         <p id="pulse-h5-menu-status" class="pulse-h5-sheet-status" hidden></p>
       </div>
     </div>
   `;
-  document.body.appendChild(backdrop);
 
   const statusEl = backdrop.querySelector<HTMLElement>('#pulse-h5-menu-status')!;
-  const close = () => backdrop.remove();
-  backdrop.addEventListener('click', (e) => {
-    if (e.target === backdrop) close();
-  });
+  const close = mountAnimatedBackdrop(backdrop, backdrop.querySelector<HTMLElement>('.pulse-h5-sheet'), 'y');
   backdrop.querySelector('[data-sheet-close]')?.addEventListener('click', close);
 
   backdrop.querySelector('[data-menu-action="model"]')?.addEventListener('click', () => {
@@ -371,4 +444,46 @@ export async function saveMobileNodeEdit(
   });
   const saved = await api.store.save(workspaceId, { ...existing, nodes });
   return saved.ok ? { ok: true } : { ok: false, error: saved.error || '保存失败' };
+}
+
+/** Handles inline reader edit form submission with button loading state and inline error feedback. */
+export async function submitMobileEditForm(
+  form: HTMLFormElement,
+  api: CanvasWorkspaceApi,
+  workspaceId: string,
+  nodeId: string,
+  onSaved: () => Promise<void>,
+): Promise<void> {
+  const titleVal = form.querySelector<HTMLInputElement>('#pulse-h5-edit-title')?.value.trim() ?? '';
+  const bodyVal = form.querySelector<HTMLInputElement | HTMLTextAreaElement>('#pulse-h5-edit-body')?.value;
+  const errorEl = form.querySelector<HTMLElement>('#pulse-h5-edit-error');
+  const submitBtn = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = '保存中...';
+  }
+  const res = await saveMobileNodeEdit(api, workspaceId, nodeId, titleVal, bodyVal);
+  if (res.ok) {
+    await onSaved();
+    return;
+  }
+  if (submitBtn) {
+    submitBtn.disabled = false;
+    submitBtn.textContent = '保存修改';
+  }
+  if (errorEl) {
+    errorEl.textContent = res.error || '保存失败';
+    errorEl.hidden = false;
+  }
+}
+
+/** Wires single-bar mobile Chat header actions to the hidden React ChatPageTopbar controls. */
+export function bindChatTopbarActions(host: HTMLElement): void {
+  host.querySelector<HTMLButtonElement>('[data-h5-action="chat-history"]')?.addEventListener('click', () => {
+    document.querySelector<HTMLButtonElement>('.chat-page-topbar [aria-controls="chat-page-session-rail"]')?.click();
+  });
+  host.querySelector<HTMLButtonElement>('[data-h5-action="chat-new"]')?.addEventListener('click', () => {
+    const btns = document.querySelectorAll<HTMLButtonElement>('.chat-page-topbar .chat-panel-action-btn');
+    btns[btns.length - 1]?.click();
+  });
 }
