@@ -153,6 +153,36 @@ function createMockDaemon() {
         role: 'assistant',
         content: 'All three H5 views are wired against the shared Canvas renderer with mobile touch guards.',
         timestamp: now - 90_000,
+        toolCalls: [
+          {
+            id: 1,
+            name: 'canvas_read_node',
+            status: 'succeeded',
+            args: { title: 'Pulse Canvas 产品截图' },
+            result: 'ok',
+          },
+          {
+            id: 2,
+            name: 'ls',
+            status: 'succeeded',
+            args: { path: 'apps/canvas-workspace' },
+            result: 'ok',
+          },
+          {
+            id: 3,
+            name: 'bash',
+            status: 'succeeded',
+            args: { command: 'git status --short' },
+            result: 'ok',
+          },
+          {
+            id: 4,
+            name: 'bash',
+            status: 'succeeded',
+            args: { command: 'pnpm --filter canvas-workspace test' },
+            result: 'ok',
+          },
+        ],
       },
     ],
   };
@@ -421,6 +451,11 @@ async function main() {
           .waitForSelector('.chat-input-box, [contenteditable="true"], textarea', { timeout: 8000 })
           .catch(() => {});
         await page.waitForTimeout(400);
+        const toolHeader = page.locator('.chat-tool-calls-section-header, button:has-text("Completed")').first();
+        if (await toolHeader.isVisible().catch(() => false)) {
+          await toolHeader.click();
+          await page.waitForTimeout(300);
+        }
 
         const composerCheck = await page.evaluate(() => {
           const box = document.querySelector('.chat-input-box');

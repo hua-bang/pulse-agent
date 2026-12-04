@@ -196,6 +196,7 @@
   appearance: none;
   border: 0;
   font: inherit;
+  color: inherit;
   background: transparent;
   width: 100%;
   display: flex;
@@ -285,10 +286,16 @@
   flex: 0 0 14px;
   width: 14px;
   height: 14px;
-  color: rgba(var(--ink-rgb), 0.3);
+  color: rgba(var(--ink-rgb), 0.28);
+  opacity: 0.45;
   line-height: 0;
   transform-origin: center;
-  transition: transform 0.15s;
+  transition: transform 0.15s, opacity 0.15s;
+}
+
+.chat-tool-call-header--expandable:hover .chat-tool-call-chevron,
+.chat-tool-call-chevron--open {
+  opacity: 1;
 }
 
 .chat-tool-call-chevron svg {

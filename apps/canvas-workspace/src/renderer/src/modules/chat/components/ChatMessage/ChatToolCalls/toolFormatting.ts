@@ -102,6 +102,16 @@ export function formatToolDescription(tool: Pick<ToolCallStatus, 'name' | 'args'
       const path = pickStringArg(args, ['path']);
       return path ? `List ${compactPath(path)}` : null;
     }
+    case 'bash': {
+      const cmd = pickStringArg(args, ['command']);
+      const line = cmd?.split(/\r?\n/).map((s) => s.trim()).find(Boolean);
+      return line ? `Run ${truncate(line, 56)}` : null;
+    }
+    case 'canvas_read_node':
+    case 'knowledge_read_node': {
+      const ref = pickStringArg(args, ['title', 'nodeId', 'id']);
+      return ref ? `Read ${truncate(ref, 48)}` : null;
+    }
     case 'delegate_to_workspace': {
       const workspaceId = pickStringArg(args, ['workspaceId']);
       if (!workspaceId) return null;

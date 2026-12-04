@@ -219,6 +219,15 @@ describe('ChatToolCalls tab tool labels', () => {
     expect(host!.querySelector('.chat-tool-call-label')?.textContent).toBe('Read file');
   });
 
+  it('formats bash first-line commands and canvas node reads when description is absent', () => {
+    renderToolCalls([
+      { id: 401, name: 'bash', status: 'succeeded', args: { command: 'git status --short\necho done' }, result: 'ok' },
+      { id: 402, name: 'canvas_read_node', status: 'succeeded', args: { title: 'Pulse Canvas 产品截图' }, result: 'ok' },
+    ]);
+    const labels = Array.from(host!.querySelectorAll('.chat-tool-call-label')).map(el => el.textContent);
+    expect(labels).toEqual(['Run git status --short', 'Read Pulse Canvas 产品截图']);
+  });
+
   it('keeps a completed tab result persistently expandable without an undo claim', () => {
     renderToolCalls([{
       id: 42,
