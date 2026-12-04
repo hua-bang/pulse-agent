@@ -201,9 +201,9 @@ describe('ChatToolCalls tab tool labels', () => {
     const labels = Array.from(host!.querySelectorAll('.chat-tool-call-label'))
       .map(element => element.textContent);
     expect(labels).toEqual([
-      'Read /workspace/apps/canvas-workspace/src/App.tsx',
+      'Read …/src/App.tsx',
       'Write /workspace/tmp/report.md',
-      'Edit /workspace/packages/core/index.ts',
+      'Edit …/core/index.ts',
       'Search "magibook" in apps packages',
       'List apps/canvas-workspace',
     ]);
