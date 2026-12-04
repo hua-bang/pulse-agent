@@ -5,7 +5,9 @@ export function resolveDockWorkspaceId(
   activeCanvasWorkspaceId: string,
   chatWorkspaceId: string | null,
 ): string {
-  return activeView === 'chat'
-    ? chatWorkspaceId ?? GLOBAL_CHAT_STORE_ID
-    : activeCanvasWorkspaceId;
+  if (activeView === 'chat') return chatWorkspaceId ?? GLOBAL_CHAT_STORE_ID;
+  if (activeView === 'canvas' || activeView === 'nodes' || activeView === 'graph') {
+    return activeCanvasWorkspaceId;
+  }
+  return GLOBAL_CHAT_STORE_ID;
 }
