@@ -12,8 +12,19 @@ describe('resolveDockWorkspaceId', () => {
     expect(resolveDockWorkspaceId('chat', 'other-canvas', null)).toBe('__global_chat__');
   });
 
-  it('ignores retained Chat scope outside the Chat route', () => {
+  it('ignores retained Chat scope on workspace-bound views', () => {
     expect(resolveDockWorkspaceId('canvas', 'canvas-workspace', 'chat-workspace'))
       .toBe('canvas-workspace');
+    expect(resolveDockWorkspaceId('nodes', 'canvas-workspace', 'chat-workspace'))
+      .toBe('canvas-workspace');
+    expect(resolveDockWorkspaceId('graph', 'canvas-workspace', 'chat-workspace'))
+      .toBe('canvas-workspace');
+  });
+
+  it('uses the global local dock scope on plugin and global routes instead of inheriting a VPS workspace', () => {
+    expect(resolveDockWorkspaceId('plugin:focus-reader', 'vps-workspace', 'chat-workspace'))
+      .toBe('__global_chat__');
+    expect(resolveDockWorkspaceId('plugins', 'vps-workspace', null)).toBe('__global_chat__');
+    expect(resolveDockWorkspaceId('scheduled', 'vps-workspace', null)).toBe('__global_chat__');
   });
 });
