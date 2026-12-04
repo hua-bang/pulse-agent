@@ -257,10 +257,22 @@ function isTextEditableElement(el: Element | null): boolean {
 export function bindMobileViewport(): () => void {
   const vv = window.visualViewport;
   let blurTimer: number | null = null;
+  let focusCheckTimer: number | null = null;
+  let wasShrunk = false;
 
   const isViewportShrunk = () => {
     if (!vv) return false;
     return window.innerHeight - vv.height > 120 || document.documentElement.clientHeight - vv.height > 120;
+  };
+
+  const setKeyboard = (open: boolean) => {
+    if (open) {
+      if (document.documentElement.dataset.pulseH5Keyboard !== 'true') {
+        document.documentElement.dataset.pulseH5Keyboard = 'true';
+      }
+    } else if ('pulseH5Keyboard' in document.documentElement.dataset) {
+      delete document.documentElement.dataset.pulseH5Keyboard;
+    }
   };
 
   let lastVvHeight = '';
@@ -268,7 +280,7 @@ export function bindMobileViewport(): () => void {
 
   const sync = () => {
     if (window.innerWidth > 768) {
-      delete document.documentElement.dataset.pulseH5Keyboard;
+      setKeyboard(false);
       if (lastVvHeight) {
         lastVvHeight = '';
         document.documentElement.style.removeProperty('--h5-vv-height');
@@ -290,15 +302,15 @@ export function bindMobileViewport(): () => void {
         lastVvOffsetTop = nextTop;
         document.documentElement.style.setProperty('--h5-vv-offset-top', nextTop);
       }
-    }
-    const keyboardOpen = isViewportShrunk() || isTextEditableElement(document.activeElement);
-    if (keyboardOpen) {
-      if (document.documentElement.dataset.pulseH5Keyboard !== 'true') {
-        document.documentElement.dataset.pulseH5Keyboard = 'true';
+      const shrunk = isViewportShrunk();
+      if (wasShrunk && !shrunk && isTextEditableElement(document.activeElement)) {
+        (document.activeElement as HTMLElement).blur?.();
       }
-    } else if ('pulseH5Keyboard' in document.documentElement.dataset) {
-      delete document.documentElement.dataset.pulseH5Keyboard;
+      wasShrunk = shrunk;
+      setKeyboard(shrunk);
+      return;
     }
+    setKeyboard(isTextEditableElement(document.activeElement));
   };
 
   const onFocusIn = (event: FocusEvent) => {
@@ -309,7 +321,14 @@ export function bindMobileViewport(): () => void {
     }
     const target = event.target instanceof Element ? event.target : document.activeElement;
     if (isTextEditableElement(target)) {
-      document.documentElement.dataset.pulseH5Keyboard = 'true';
+      setKeyboard(true);
+      if (vv) {
+        if (focusCheckTimer !== null) window.clearTimeout(focusCheckTimer);
+        focusCheckTimer = window.setTimeout(() => {
+          focusCheckTimer = null;
+          if (!isViewportShrunk()) setKeyboard(false);
+        }, 450);
+      }
     }
   };
 
@@ -328,11 +347,12 @@ export function bindMobileViewport(): () => void {
   sync();
   return () => {
     if (blurTimer !== null) window.clearTimeout(blurTimer);
+    if (focusCheckTimer !== null) window.clearTimeout(focusCheckTimer);
     vv?.removeEventListener('resize', sync);
     vv?.removeEventListener('scroll', sync);
     document.removeEventListener('focusin', onFocusIn, true);
     document.removeEventListener('focusout', onFocusOut, true);
-    delete document.documentElement.dataset.pulseH5Keyboard;
+    setKeyboard(false);
   };
 }
 

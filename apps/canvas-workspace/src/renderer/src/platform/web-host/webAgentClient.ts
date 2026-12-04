@@ -105,7 +105,15 @@ export function createWebAgentRuntime(
   const workspaceFor = (scope: AgentScope) =>
     scope.kind === 'global' && canUseGlobal
       ? '__global_chat__'
-      : session.workspaceId || workspaceIdFromScope(scope, getActiveWorkspaceId());
+      : workspaceIdFromScope(scope, getActiveWorkspaceId()) || session.workspaceId || '';
+
+  const connFor = (workspaceId?: string) => {
+    if (workspaceId && workspaceId !== '__global_chat__' && workspaceId !== session.workspaceId) {
+      const saved = readSavedWebWorkspaces().find((w) => w.workspaceId === workspaceId);
+      if (saved?.endpoint && saved?.token) return { endpoint: saved.endpoint, token: saved.token };
+    }
+    return { endpoint: session.endpoint, token: session.token };
+  };
 
   const handlersFor = (sessionId: string, extra: VpsRunHandlers = {}): VpsRunHandlers => ({
     ...extra,
@@ -139,14 +147,15 @@ export function createWebAgentRuntime(
   };
 
   /** Follow a run to the end and report it; replaces any run this tab followed for the session. */
-  const follow = (sessionId: string, start: FollowVpsRunOptions['start'], extra?: VpsRunHandlers) => {
+  const follow = (sessionId: string, start: FollowVpsRunOptions['start'], extra?: VpsRunHandlers, workspaceId?: string) => {
     following.get(sessionId)?.detach.abort();
     const detach = new AbortController();
     const runId = start.kind === 'start' ? start.body.runId : start.runId;
     following.set(sessionId, { runId, detach });
+    const conn = connFor(workspaceId ?? (start.kind === 'start' ? start.body.workspaceId : undefined));
     const run = followVpsRun({
-      endpoint: session.endpoint,
-      token: session.token,
+      endpoint: conn.endpoint,
+      token: conn.token,
       start,
       signal: detach.signal,
       handlers: handlersFor(sessionId, extra),
