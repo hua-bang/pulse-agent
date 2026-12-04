@@ -74,8 +74,8 @@ describe('installMobileTouchBridge', () => {
 
     expect(onWheel).toHaveBeenCalledTimes(1);
     const wheelEv = onWheel.mock.calls[0][0] as WheelEvent;
-    expect(wheelEv.deltaX).toBe(-25);
-    expect(wheelEv.deltaY).toBe(-25);
+    expect(wheelEv.deltaX).toBe(-45);
+    expect(wheelEv.deltaY).toBe(-35);
   });
 
   it('ignores touch events when H5 is on a non-canvas tab', () => {

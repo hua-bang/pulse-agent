@@ -1,14 +1,15 @@
-import type { CanvasNode, CanvasSaveData } from '../../../../shared/canvas';
+import type { CanvasSaveData } from '../../../../shared/canvas';
 import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
 import {
   type CardFilter,
-  escapeHtml,
-  extractNodeText,
-  findParentFrame,
+  filterContentNodes,
   renderCardHtml,
+  renderCardsEmptyHtml,
   renderFilterChipsHtml,
   renderReaderEditorHtml,
   renderReaderHtml,
+  resolveCardFilterClick,
+  resolveMindmapZoomAction,
 } from './mobileCardsRender';
 import {
   bindMobileViewport,
@@ -19,12 +20,15 @@ import {
   showH5Toast,
 } from './mobileDrawer';
 import {
+  bindReaderEdgeSwipe,
   deleteMobileNode,
   openConnectionMenuSheet,
+  openCreateWorkspaceSheet,
   openQuickCreateSheet,
   prefillChatComposer,
-  saveMobileNodeEdit,
+  submitMobileEditForm,
 } from './mobileQuickActions';
+import { wasRecentCanvasGesture } from './touchBridge';
 import {
   H5_CREATE_WORKSPACE_EVENT,
   H5_EXIT_GLOBAL_CHAT_EVENT,
@@ -40,11 +44,9 @@ type MobileTab = 'chat' | 'cards' | 'canvas';
 
 /**
  * Mounts a compact, native-feeling H5 mobile shell (`<= 768px` only) over the
- * shared Pulse Canvas renderer: unified floating chrome, 3-tab frosted-glass
- * pill bar (对话 / 卡片 / 画布) defaulting to Global Agent chat when not
- * workspace-locked, 2-column masonry cards with SVG mindmap previews & filters,
- * quick create FAB, inline card editor, canvas node bottom sheet, background
- * task indicator, and `visualViewport` keyboard adaptation.
+ * shared Pulse Canvas renderer: unified 3-tab topbar, frosted-glass pill bar
+ * (对话 / 卡片 / 画布), animated slide drawer & bottom sheets, swipe-back card
+ * reader, quick create FAB, background task pill, and visualViewport keyboard sync.
  */
 export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAuthSession): () => void {
   const host = document.createElement('div');
@@ -56,15 +58,16 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   host.innerHTML = renderMobileShellHtml({ canCreateWorkspace, canEdit });
   document.body.appendChild(host);
 
+  const chatTopbar = host.querySelector<HTMLElement>('[data-h5-chat-topbar]')!;
+  const chatScopeLabelEl = host.querySelector<HTMLElement>('[data-h5-chat-scope-label]')!;
   const canvasTopbar = host.querySelector<HTMLElement>('[data-h5-canvas-topbar]')!;
   const canvasWsLabelEl = host.querySelector<HTMLElement>('[data-h5-canvas-ws-label]')!;
+  const cardsWsLabelEl = host.querySelector<HTMLElement>('[data-h5-cards-ws-label]')!;
   const runningPillEl = host.querySelector<HTMLButtonElement>('[data-h5-running-pill]')!;
   const cardsOverlay = host.querySelector<HTMLElement>('[data-h5-view="cards"]')!;
   const readerOverlay = host.querySelector<HTMLElement>('[data-h5-view="reader"]')!;
   const readerBodyEl = host.querySelector<HTMLElement>('[data-h5-reader-body]')!;
   const editToggleBtn = host.querySelector<HTMLButtonElement>('[data-h5-action="toggle-edit"]');
-  const wsSelect = host.querySelector<HTMLSelectElement>('#pulse-h5-ws-select')!;
-  const onlineEl = host.querySelector<HTMLElement>('[data-h5-online]')!;
   const searchInput = host.querySelector<HTMLInputElement>('#pulse-h5-search')!;
   const filtersEl = host.querySelector<HTMLElement>('[data-h5-filters]')!;
   const cardsEl = host.querySelector<HTMLElement>('[data-h5-cards]')!;
@@ -83,42 +86,35 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   let runningCount = 0;
   let peerCount = 1;
 
+  const getActiveWorkspaceName = () => workspaces.find((w) => w.id === activeWorkspaceId)?.name || '工作区';
+
   const syncModeDataset = () => {
     document.documentElement.dataset.pulseH5Tab = activeTab;
     window.dispatchEvent(new CustomEvent('pulse-h5-tab-change', { detail: activeTab }));
   };
 
   function renderWorkspaceOptions(): void {
-    wsSelect.innerHTML = workspaces
-      .map(
-        (w) =>
-          `<option value="${escapeHtml(w.id)}" ${w.id === activeWorkspaceId ? 'selected' : ''}>${escapeHtml(w.name)}</option>`,
-      )
-      .join('');
-    const activeName = workspaces.find((w) => w.id === activeWorkspaceId)?.name || '工作区';
+    const activeName = getActiveWorkspaceName();
     canvasWsLabelEl.textContent = activeName;
-    onlineEl.textContent = `${peerCount} 人在线`;
+    cardsWsLabelEl.textContent = activeName;
+    chatScopeLabelEl.textContent = usesGlobalChat ? '全局 Agent' : activeName;
   }
 
-  function renderCardsGrid(): void {
+  function renderCardsGrid(rebuildFilters = true): void {
     const nodes = canvasData?.nodes ?? [];
     const frames = nodes.filter((n) => n.type === 'frame');
     const contentNodes = nodes.filter((n) => n.type !== 'frame');
-    filtersEl.innerHTML = renderFilterChipsHtml(contentNodes, frames, activeFilter);
+    if (rebuildFilters) {
+      const prevScrollLeft = filtersEl.scrollLeft;
+      filtersEl.innerHTML = renderFilterChipsHtml(contentNodes, frames, activeFilter);
+      filtersEl.scrollLeft = prevScrollLeft;
+    }
 
-    const q = searchQuery.trim().toLowerCase();
-    const filtered = contentNodes.filter((n) => {
-      if (activeFilter.kind === 'type' && n.type !== activeFilter.type) return false;
-      if (activeFilter.kind === 'frame' && findParentFrame(n, frames)?.id !== activeFilter.frameId) return false;
-      if (!q) return true;
-      const title = (n.title ?? '').toLowerCase();
-      const body = extractNodeText(n).toLowerCase();
-      return title.includes(q) || body.includes(q);
-    });
+    const filtered = filterContentNodes(contentNodes, frames, activeFilter, searchQuery);
 
     if (filtered.length === 0) {
       cardsEl.className = 'pulse-h5-masonry is-empty';
-      cardsEl.innerHTML = `<div class="pulse-h5-empty">${q ? '未找到匹配的节点' : '当前分类暂无节点'}</div>`;
+      cardsEl.innerHTML = renderCardsEmptyHtml(Boolean(searchQuery.trim()), canEdit);
       return;
     }
     cardsEl.className = 'pulse-h5-masonry';
@@ -132,16 +128,21 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     renderReader();
   }
 
+  function setReaderOpen(open: boolean): void {
+    readerOverlay.classList.toggle('is-open', open);
+    readerOverlay.setAttribute('aria-hidden', open ? 'false' : 'true');
+  }
+
   function renderReader(): void {
     if (!selectedNodeId) {
-      readerOverlay.hidden = true;
+      setReaderOpen(false);
       return;
     }
     const node = (canvasData?.nodes ?? []).find((n) => n.id === selectedNodeId);
     if (!node) {
       selectedNodeId = null;
       editingReader = false;
-      readerOverlay.hidden = true;
+      setReaderOpen(false);
       return;
     }
     if (editToggleBtn) {
@@ -151,20 +152,21 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     readerBodyEl.innerHTML = editingReader
       ? renderReaderEditorHtml(node)
       : renderReaderHtml(node, activeWorkspaceId, terminalOutput, mindmapZoom);
-    readerOverlay.hidden = activeTab !== 'cards';
+    setReaderOpen(activeTab === 'cards');
   }
 
   function syncTabVisibility(): void {
     for (const btn of tabButtons) {
       btn.classList.toggle('is-active', btn.dataset.h5Tab === activeTab);
     }
+    chatTopbar.hidden = activeTab !== 'chat';
     canvasTopbar.hidden = activeTab !== 'canvas';
     runningPillEl.hidden = runningCount <= 0 || activeTab === 'chat';
     if (runningCount > 0) {
       runningPillEl.textContent = `● ${runningCount} 个后台任务运行中 · 查看 →`;
     }
-    cardsOverlay.hidden = activeTab !== 'cards' || Boolean(selectedNodeId);
-    readerOverlay.hidden = activeTab !== 'cards' || !selectedNodeId;
+    cardsOverlay.hidden = activeTab !== 'cards';
+    setReaderOpen(activeTab === 'cards' && Boolean(selectedNodeId));
   }
 
   function switchTab(next: MobileTab): void {
@@ -186,14 +188,16 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   }
 
   async function refreshCanvas(): Promise<void> {
-    if (!activeWorkspaceId) return;
+    if (!activeWorkspaceId) {
+      renderCardsGrid();
+      return;
+    }
     const [loaded, presence] = await Promise.all([
       api.store.load(activeWorkspaceId),
       api.remoteVps.getPresence?.(activeWorkspaceId).catch(() => null),
     ]);
     if (loaded.ok) canvasData = loaded.data ?? null;
     if (presence?.ok) peerCount = Math.max(1, presence.peers.length);
-    onlineEl.textContent = `${peerCount} 人在线`;
     renderCardsGrid();
     if (selectedNodeId) renderReader();
   }
@@ -222,18 +226,19 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   });
 
   filtersEl.addEventListener('click', (event) => {
-    const btn = (event.target as Element | null)?.closest<HTMLButtonElement>('[data-filter-kind]');
-    if (!btn) return;
-    const kind = btn.dataset.filterKind;
-    const val = btn.dataset.filterValue ?? '';
-    if (kind === 'all') activeFilter = { kind: 'all' };
-    else if (kind === 'type' && val) activeFilter = { kind: 'type', type: val };
-    else if (kind === 'frame' && val) activeFilter = { kind: 'frame', frameId: val };
+    const next = resolveCardFilterClick(event.target as Element | null);
+    if (!next) return;
+    activeFilter = next;
     renderCardsGrid();
   });
 
   cardsEl.addEventListener('click', (event) => {
-    const btn = (event.target as Element | null)?.closest<HTMLButtonElement>('[data-h5-node]');
+    const target = event.target as Element | null;
+    if (target?.closest('[data-h5-action="quick-create"]')) {
+      triggerQuickCreate();
+      return;
+    }
+    const btn = target?.closest<HTMLButtonElement>('[data-h5-node]');
     if (!btn?.dataset.h5Node) return;
     selectedNodeId = btn.dataset.h5Node;
     editingReader = false;
@@ -245,11 +250,13 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     if (node?.type === 'terminal') void loadTerminalOutput(node.id);
   });
 
-  host.querySelector<HTMLButtonElement>('[data-h5-action="back"]')?.addEventListener('click', () => {
+  const closeReader = () => {
     selectedNodeId = null;
     editingReader = false;
     syncTabVisibility();
-  });
+  };
+  host.querySelector<HTMLButtonElement>('[data-h5-action="back"]')?.addEventListener('click', closeReader);
+  bindReaderEdgeSwipe(readerOverlay, () => Boolean(selectedNodeId), closeReader);
 
   editToggleBtn?.addEventListener('click', () => {
     editingReader = !editingReader;
@@ -258,18 +265,9 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
 
   readerBodyEl.addEventListener('click', (event) => {
     const target = event.target as Element | null;
-    if (target?.closest('[data-h5-action="mm-zoom-in"]')) {
-      mindmapZoom = Math.min(2, Math.round((mindmapZoom + 0.25) * 100) / 100);
-      renderReader();
-      return;
-    }
-    if (target?.closest('[data-h5-action="mm-zoom-out"]')) {
-      mindmapZoom = Math.max(0.5, Math.round((mindmapZoom - 0.25) * 100) / 100);
-      renderReader();
-      return;
-    }
-    if (target?.closest('[data-h5-action="mm-zoom-reset"]')) {
-      mindmapZoom = 1;
+    const nextZoom = resolveMindmapZoomAction(target, mindmapZoom);
+    if (nextZoom !== null) {
+      mindmapZoom = nextZoom;
       renderReader();
       return;
     }
@@ -277,13 +275,18 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
       void loadTerminalOutput(selectedNodeId);
       return;
     }
-    if (target?.closest('[data-h5-action="delete-node"]') && selectedNodeId && activeWorkspaceId) {
+    const delBtn = target?.closest<HTMLButtonElement>('[data-h5-action="delete-node"]');
+    if (delBtn && selectedNodeId && activeWorkspaceId) {
       const targetId = selectedNodeId;
+      delBtn.disabled = true;
+      delBtn.textContent = '删除中...';
       void deleteMobileNode(api, activeWorkspaceId, targetId).then(async (ok) => {
-        if (!ok) return;
-        selectedNodeId = null;
-        editingReader = false;
-        syncTabVisibility();
+        if (!ok) {
+          delBtn.disabled = false;
+          delBtn.textContent = '删除卡片';
+          return;
+        }
+        closeReader();
         await refreshCanvas();
         showH5Toast('已删除卡片');
       });
@@ -294,18 +297,10 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     const form = (event.target as Element | null)?.closest<HTMLFormElement>('#pulse-h5-edit-form');
     if (!form || !selectedNodeId || !activeWorkspaceId) return;
     event.preventDefault();
-    const titleVal = form.querySelector<HTMLInputElement>('#pulse-h5-edit-title')?.value.trim() ?? '';
-    const bodyVal = form.querySelector<HTMLInputElement | HTMLTextAreaElement>('#pulse-h5-edit-body')?.value;
-    const errorEl = form.querySelector<HTMLElement>('#pulse-h5-edit-error');
-    void saveMobileNodeEdit(api, activeWorkspaceId, selectedNodeId, titleVal, bodyVal).then(async (res) => {
-      if (res.ok) {
-        editingReader = false;
-        await refreshCanvas();
-        showH5Toast('已保存修改');
-      } else if (errorEl) {
-        errorEl.textContent = res.error || '保存失败';
-        errorEl.hidden = false;
-      }
+    void submitMobileEditForm(form, api, activeWorkspaceId, selectedNodeId, async () => {
+      editingReader = false;
+      await refreshCanvas();
+      showH5Toast('已保存修改');
     });
   });
 
@@ -337,9 +332,11 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   };
 
   const triggerCreateWorkspace = () => {
-    const name = window.prompt('新工作区名称', '')?.trim();
-    if (name === undefined) return;
-    window.dispatchEvent(new CustomEvent(H5_CREATE_WORKSPACE_EVENT, { detail: { name } }));
+    openCreateWorkspaceSheet({
+      onCreate: (name) => {
+        window.dispatchEvent(new CustomEvent(H5_CREATE_WORKSPACE_EVENT, { detail: { name } }));
+      },
+    });
   };
 
   const triggerQuickCreate = () => {
@@ -356,6 +353,14 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     });
   };
 
+  const openMenu = () =>
+    openConnectionMenuSheet({
+      api,
+      session,
+      workspaceId: activeWorkspaceId,
+      workspaceName: getActiveWorkspaceName(),
+    });
+
   host.querySelectorAll<HTMLButtonElement>('[data-h5-action="quick-create"]').forEach((btn) => {
     btn.addEventListener('click', triggerQuickCreate);
   });
@@ -366,6 +371,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
         workspaces,
         activeWorkspaceId,
         usesGlobalChat,
+        isGlobalActive: usesGlobalChat && activeTab === 'chat',
         canCreateWorkspace,
         peerCount,
         onSelectGlobal: () => switchTab('chat'),
@@ -375,35 +381,27 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
         },
         onRemoveWorkspace: (id) => {
           void api.remoteVps?.removeConfig?.(id).then(() => {
+            showH5Toast('已移除工作区');
             void refreshWorkspaces();
           });
         },
         onCreateWorkspace: triggerCreateWorkspace,
         onJoinShared: () => window.dispatchEvent(new CustomEvent(H5_JOIN_SHARED_EVENT)),
-        onOpenMenu: () => openConnectionMenuSheet({ api, session, workspaceId: activeWorkspaceId }),
+        onOpenMenu: openMenu,
       });
     });
   });
 
   host.querySelectorAll<HTMLButtonElement>('[data-h5-action="more"]').forEach((btn) => {
-    btn.addEventListener('click', () => openConnectionMenuSheet({ api, session, workspaceId: activeWorkspaceId }));
-  });
-
-  host.querySelector<HTMLButtonElement>('[data-h5-action="new-ws"]')?.addEventListener('click', triggerCreateWorkspace);
-  host.querySelector<HTMLButtonElement>('[data-h5-action="join-ws"]')?.addEventListener('click', () => {
-    window.dispatchEvent(new CustomEvent(H5_JOIN_SHARED_EVENT));
+    btn.addEventListener('click', openMenu);
   });
   runningPillEl.addEventListener('click', () => switchTab('chat'));
 
-  wsSelect.addEventListener('change', () => selectWorkspaceById(wsSelect.value));
-
   const onCanvasNodeClick = (event: MouseEvent) => {
-    if (activeTab !== 'canvas' || window.innerWidth > 768) return;
+    if (activeTab !== 'canvas' || window.innerWidth > 768 || wasRecentCanvasGesture()) return;
     const target = event.target as Element | null;
     if (!target || target.closest('button, a, input, textarea, [contenteditable="true"]')) return;
-    const header = target.closest('.node-header');
-    const nodeEl = header?.closest<HTMLElement>('.canvas-node[data-node-id]');
-    const nodeId = nodeEl?.dataset.nodeId;
+    const nodeId = target.closest('.node-header')?.closest<HTMLElement>('.canvas-node[data-node-id]')?.dataset.nodeId;
     if (!nodeId || !activeWorkspaceId) return;
     const node = (canvasData?.nodes ?? []).find((n) => n.id === nodeId);
     if (!node) return;
@@ -447,7 +445,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
 
   searchInput.addEventListener('input', () => {
     searchQuery = searchInput.value;
-    renderCardsGrid();
+    renderCardsGrid(false);
   });
 
   const unbindViewport = bindMobileViewport();
@@ -464,9 +462,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   window.addEventListener(H5_WORKSPACE_CREATED_EVENT, onWorkspaceCreated);
 
   const unsubscribe = api.store.onExternalUpdate((event) => {
-    if (event.workspaceId === activeWorkspaceId) {
-      void refreshCanvas();
-    }
+    if (event.workspaceId === activeWorkspaceId) void refreshCanvas();
   });
 
   if (usesGlobalChat) {
@@ -476,6 +472,12 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   syncModeDataset();
   if (usesGlobalChat) {
     window.dispatchEvent(new CustomEvent(H5_OPEN_GLOBAL_CHAT_EVENT));
+    // Prevent desktop auto-focus from showing a phantom blue focus ring on first H5 load.
+    window.setTimeout(() => {
+      if (window.innerWidth <= 768 && document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+    }, 120);
   }
   void refreshWorkspaces().then(() => refreshRunningTasks());
 

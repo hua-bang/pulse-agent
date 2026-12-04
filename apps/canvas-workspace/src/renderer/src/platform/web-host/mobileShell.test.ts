@@ -111,9 +111,10 @@ describe('mountMobileWebShell', () => {
       unmount = mountMobileWebShell(createMockApi(), session);
       await new Promise((r) => setTimeout(r, 10));
 
-      const wsSelect = document.querySelector<HTMLSelectElement>('#pulse-h5-ws-select')!;
-      wsSelect.value = 'ws-2';
-      wsSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      const chatTopbar = document.querySelector<HTMLElement>('[data-h5-chat-topbar]')!;
+      expect(chatTopbar.hidden).toBe(false);
+      chatTopbar.querySelector<HTMLButtonElement>('[data-h5-action="open-drawer"]')!.click();
+      document.querySelector<HTMLButtonElement>('[data-drawer-ws="ws-2"]')!.click();
       expect(selectedIds).toContain('ws-2');
 
       document.querySelector<HTMLButtonElement>('[data-h5-tab="canvas"]')!.click();

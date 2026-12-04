@@ -1,7 +1,15 @@
+let lastCanvasGestureAt = 0;
+
+/** Returns true if a canvas pan, pinch, or node drag ended within `windowMs`. */
+export function wasRecentCanvasGesture(windowMs = 260): boolean {
+  return Date.now() - lastCanvasGestureAt < windowMs;
+}
+
 /**
  * Lightweight mobile H5 touch bridge for the desktop-first canvas surface.
- * Translates single-finger pan and two-finger pinch gestures on `.canvas-container`
- * into standard wheel events consumed by the existing canvas camera controller.
+ * Translates single-finger pan (with inertial momentum) and two-finger pinch
+ * gestures on `.canvas-container` into standard wheel events consumed by the
+ * existing canvas camera controller.
  */
 export function installMobileTouchBridge(): () => void {
   let lastSingle: { x: number; y: number } | null = null;
@@ -10,7 +18,13 @@ export function installMobileTouchBridge(): () => void {
   let dragTarget: Element | null = null;
   let isNodeDragging = false;
   let lastPinchDist: number | null = null;
-  const PAN_DEADZONE_PX = 8;
+  let lastMoveTime = 0;
+  let panVx = 0;
+  let panVy = 0;
+  let momentumRafId: number | null = null;
+  let momentumTarget: Element | null = null;
+  let momentumClient = { x: 0, y: 0 };
+  const PAN_DEADZONE_PX = 6;
 
   const isInteractiveTarget = (target: EventTarget | null): boolean => {
     if (!(target instanceof Element)) return false;
@@ -112,6 +126,56 @@ export function installMobileTouchBridge(): () => void {
     return Boolean(tab && tab !== 'canvas');
   };
 
+  const stopMomentum = () => {
+    if (momentumRafId !== null) {
+      window.cancelAnimationFrame(momentumRafId);
+      momentumRafId = null;
+    }
+    momentumTarget = null;
+  };
+
+  const startMomentum = (target: Element, client: { x: number; y: number }) => {
+    stopMomentum();
+    const speed = Math.hypot(panVx, panVy);
+    if (speed < 0.25) return;
+    let vx = Math.max(-3.5, Math.min(3.5, panVx));
+    let vy = Math.max(-3.5, Math.min(3.5, panVy));
+    momentumTarget = target;
+    momentumClient = { ...client };
+    let lastTs = performance.now();
+
+    const step = (now: number) => {
+      momentumRafId = null;
+      if (!momentumTarget || isCanvasTabInactive()) {
+        momentumTarget = null;
+        return;
+      }
+      const dt = Math.min(32, Math.max(8, now - lastTs));
+      lastTs = now;
+      const decay = 0.92 ** (dt / 16);
+      vx *= decay;
+      vy *= decay;
+      const dx = vx * dt;
+      const dy = vy * dt;
+      if (Math.hypot(dx, dy) < 0.6) {
+        momentumTarget = null;
+        return;
+      }
+      momentumTarget.dispatchEvent(
+        new WheelEvent('wheel', {
+          deltaX: dx,
+          deltaY: dy,
+          clientX: momentumClient.x,
+          clientY: momentumClient.y,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      momentumRafId = window.requestAnimationFrame(step);
+    };
+    momentumRafId = window.requestAnimationFrame(step);
+  };
+
   const clearPendingPan = () => {
     if (panRafId !== null) {
       window.cancelAnimationFrame(panRafId);
@@ -159,6 +223,9 @@ export function installMobileTouchBridge(): () => void {
   };
 
   const onTouchStart = (event: TouchEvent) => {
+    stopMomentum();
+    panVx = 0;
+    panVy = 0;
     if (isCanvasTabInactive() || isInteractiveTarget(event.target) || !findCanvasSurface(event.target)) {
       resetSingleTouch();
       clearPendingPan();
@@ -176,6 +243,7 @@ export function installMobileTouchBridge(): () => void {
       const pt = { x: event.touches[0].clientX, y: event.touches[0].clientY };
       lastSingle = pt;
       startSingle = pt;
+      lastMoveTime = performance.now();
       isSinglePanning = false;
       dragTarget = handle ? (event.target as Element) : null;
       isNodeDragging = false;
@@ -240,14 +308,17 @@ export function installMobileTouchBridge(): () => void {
           return;
         }
         isSinglePanning = true;
-        lastSingle = { x: curX, y: curY };
-        return;
       }
       const dx = lastSingle.x - curX;
       const dy = lastSingle.y - curY;
+      const now = performance.now();
+      const dt = Math.max(4, now - lastMoveTime);
+      lastMoveTime = now;
       lastSingle = { x: curX, y: curY };
       if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
         event.preventDefault();
+        panVx = panVx * 0.45 + (dx / dt) * 0.55;
+        panVy = panVy * 0.45 + (dy / dt) * 0.55;
         pendingPanX += dx;
         pendingPanY += dy;
         pendingPanClient = { x: curX, y: curY };
@@ -290,28 +361,45 @@ export function installMobileTouchBridge(): () => void {
 
   const onTouchEnd = (event: TouchEvent) => {
     if (event.touches.length < 2) {
+      if (lastPinchDist !== null) lastCanvasGestureAt = Date.now();
       clearPendingPinch();
       if (document.documentElement.dataset.pulsePinching === 'true') {
         setPinching(false);
       }
     }
     if (event.touches.length === 1) {
+      if (isSinglePanning || isNodeDragging) lastCanvasGestureAt = Date.now();
       resetSingleTouch();
       flushPan();
       clearPendingPan();
       const pt = { x: event.touches[0].clientX, y: event.touches[0].clientY };
       lastSingle = pt;
       startSingle = pt;
+      lastMoveTime = performance.now();
       lastPinchDist = null;
     } else if (event.touches.length === 0) {
       const changed = event.changedTouches[0];
+      const wasPanning = isSinglePanning;
+      const panTarget = pendingPanTarget ?? findCanvasSurface(event.target);
+      const clientPt = {
+        x: changed?.clientX ?? lastSingle?.x ?? 0,
+        y: changed?.clientY ?? lastSingle?.y ?? 0,
+      };
       if (isNodeDragging) {
-        endNodeDrag(changed?.clientX ?? lastSingle?.x ?? 0, changed?.clientY ?? lastSingle?.y ?? 0);
+        lastCanvasGestureAt = Date.now();
+        endNodeDrag(clientPt.x, clientPt.y);
+      } else if (wasPanning) {
+        lastCanvasGestureAt = Date.now();
       }
       resetSingleTouch();
       flushPan();
       clearPendingPan();
       lastPinchDist = null;
+      if (wasPanning && panTarget && performance.now() - lastMoveTime < 90) {
+        startMomentum(panTarget, clientPt);
+      }
+      panVx = 0;
+      panVy = 0;
     }
   };
 
@@ -331,6 +419,7 @@ export function installMobileTouchBridge(): () => void {
   window.addEventListener('gestureend', preventSafariGesture, { passive: false });
 
   return () => {
+    stopMomentum();
     resetSingleTouch();
     clearPendingPan();
     clearPendingPinch();

@@ -257,3 +257,61 @@ export function renderFilterChipsHtml(
   }
   return chips.join('');
 }
+
+/** Build empty state markup for the mobile cards view. */
+export function renderCardsEmptyHtml(hasQuery: boolean, canEdit: boolean): string {
+  if (hasQuery) {
+    return '<div class="pulse-h5-empty"><div class="pulse-h5-empty-title">未找到匹配的卡片</div><div class="pulse-h5-empty-desc">试试更换关键词或切换筛选分类</div></div>';
+  }
+  return `
+    <div class="pulse-h5-empty">
+      <div class="pulse-h5-empty-title">当前工作区还没有卡片</div>
+      <div class="pulse-h5-empty-desc">新建笔记、图片或网页卡片，也可以在「对话」里让 Agent 帮你整理</div>
+      ${canEdit ? '<button type="button" class="pulse-h5-empty-cta" data-h5-action="quick-create">+ 新建第一张卡片</button>' : ''}
+    </div>
+  `;
+}
+
+/** Parse a filter chip click into the next CardFilter, or null if unrelated. */
+export function resolveCardFilterClick(target: Element | null): CardFilter | null {
+  const btn = target?.closest<HTMLButtonElement>('[data-filter-kind]');
+  if (!btn) return null;
+  const kind = btn.dataset.filterKind;
+  const val = btn.dataset.filterValue ?? '';
+  if (kind === 'all') return { kind: 'all' };
+  if (kind === 'type' && val) return { kind: 'type', type: val };
+  if (kind === 'frame' && val) return { kind: 'frame', frameId: val };
+  return null;
+}
+
+/** Filter canvas content nodes by active type/frame chip and search query. */
+export function filterContentNodes(
+  contentNodes: CanvasNode[],
+  frames: CanvasNode[],
+  activeFilter: CardFilter,
+  searchQuery: string,
+): CanvasNode[] {
+  const q = searchQuery.trim().toLowerCase();
+  return contentNodes.filter((n) => {
+    if (activeFilter.kind === 'type' && n.type !== activeFilter.type) return false;
+    if (activeFilter.kind === 'frame' && findParentFrame(n, frames)?.id !== activeFilter.frameId) return false;
+    if (!q) return true;
+    const title = (n.title ?? '').toLowerCase();
+    const body = extractNodeText(n).toLowerCase();
+    return title.includes(q) || body.includes(q);
+  });
+}
+
+/** Resolve next mindmap zoom level from a click inside the reader body, or null if unrelated. */
+export function resolveMindmapZoomAction(target: Element | null, currentZoom: number): number | null {
+  if (target?.closest('[data-h5-action="mm-zoom-in"]')) {
+    return Math.min(2, Math.round((currentZoom + 0.25) * 100) / 100);
+  }
+  if (target?.closest('[data-h5-action="mm-zoom-out"]')) {
+    return Math.max(0.5, Math.round((currentZoom - 0.25) * 100) / 100);
+  }
+  if (target?.closest('[data-h5-action="mm-zoom-reset"]')) {
+    return 1;
+  }
+  return null;
+}

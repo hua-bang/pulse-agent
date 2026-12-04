@@ -4,13 +4,10 @@
  * and unmounts canvas GPU backing stores while the user is on the Cards or Chat tab.
  */
 @media (max-width: 768px) {
-  html[data-pulse-web='true'] * {
-    -webkit-backdrop-filter: none !important;
-    backdrop-filter: none !important;
-  }
-
   html[data-pulse-web='true'] .canvas-container,
   html[data-pulse-web='true'] .canvas-container * {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
     will-change: auto !important;
   }
 

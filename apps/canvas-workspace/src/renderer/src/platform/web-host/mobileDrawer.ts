@@ -6,6 +6,111 @@ const NODE_SHEET_ID = 'pulse-h5-node-sheet-backdrop';
 const TOAST_ID = 'pulse-h5-toast';
 
 let toastTimer: number | null = null;
+let openModalCount = 0;
+
+function syncModalScrollLock(): void {
+  if (openModalCount > 0) {
+    document.documentElement.dataset.pulseH5Modal = 'true';
+  } else {
+    delete document.documentElement.dataset.pulseH5Modal;
+  }
+}
+
+/**
+ * Mounts a backdrop + sliding panel with spring enter/exit transitions,
+ * background scroll lock, and finger-tracking swipe-to-dismiss (`x` = swipe left
+ * for drawers, `y` = swipe down for bottom sheets).
+ */
+export function mountAnimatedBackdrop(
+  backdrop: HTMLElement,
+  panel: HTMLElement | null,
+  axis: 'x' | 'y',
+): () => void {
+  document.body.appendChild(backdrop);
+  openModalCount += 1;
+  syncModalScrollLock();
+  window.requestAnimationFrame(() => {
+    backdrop.classList.add('is-open');
+  });
+
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    openModalCount = Math.max(0, openModalCount - 1);
+    syncModalScrollLock();
+    backdrop.classList.remove('is-open');
+    window.setTimeout(() => backdrop.remove(), 230);
+  };
+
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) close();
+  });
+
+  if (panel) {
+    let startX = 0;
+    let startY = 0;
+    let delta = 0;
+    let dragging = false;
+
+    panel.addEventListener(
+      'touchstart',
+      (e) => {
+        if (e.touches.length !== 1) return;
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+        delta = 0;
+        dragging = false;
+      },
+      { passive: true },
+    );
+
+    panel.addEventListener(
+      'touchmove',
+      (e) => {
+        if (e.touches.length !== 1) return;
+        const dx = e.touches[0].clientX - startX;
+        const dy = e.touches[0].clientY - startY;
+        if (!dragging) {
+          if (axis === 'x' && dx < -10 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+            dragging = true;
+            panel.style.transition = 'none';
+          } else if (axis === 'y' && dy > 10 && Math.abs(dy) > Math.abs(dx) * 1.2 && panel.scrollTop <= 0) {
+            dragging = true;
+            panel.style.transition = 'none';
+          } else {
+            return;
+          }
+        }
+        if (axis === 'x') {
+          delta = Math.min(0, dx);
+          panel.style.transform = `translate3d(${delta}px, 0, 0)`;
+        } else {
+          delta = Math.max(0, dy);
+          panel.style.transform = `translate3d(0, ${delta}px, 0)`;
+        }
+      },
+      { passive: true },
+    );
+
+    const endDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      panel.style.transition = '';
+      if (Math.abs(delta) > 72) {
+        panel.style.transform = '';
+        close();
+      } else {
+        panel.style.transform = '';
+      }
+      delta = 0;
+    };
+    panel.addEventListener('touchend', endDrag, { passive: true });
+    panel.addEventListener('touchcancel', endDrag, { passive: true });
+  }
+
+  return close;
+}
 
 /** Show a lightweight floating toast at the top of the mobile screen. */
 export function showH5Toast(message: string): void {
@@ -17,18 +122,19 @@ export function showH5Toast(message: string): void {
     document.body.appendChild(el);
   }
   el.textContent = message;
-  el.hidden = false;
+  el.classList.add('is-visible');
   if (toastTimer !== null) window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => {
     toastTimer = null;
-    if (el) el.hidden = true;
-  }, 2000);
+    el?.classList.remove('is-visible');
+  }, 2200);
 }
 
 export interface MobileDrawerOptions {
   workspaces: Array<{ id: string; name: string }>;
   activeWorkspaceId: string;
   usesGlobalChat: boolean;
+  isGlobalActive?: boolean;
   canCreateWorkspace: boolean;
   peerCount: number;
   onSelectGlobal: () => void;
@@ -45,23 +151,25 @@ export function openMobileDrawer(opts: MobileDrawerOptions): void {
   const backdrop = document.createElement('div');
   backdrop.id = DRAWER_ID;
   backdrop.className = 'pulse-h5-drawer-backdrop';
-  const close = () => backdrop.remove();
 
-  const wsRows = opts.workspaces
-    .map(
-      (w) => `
-      <div class="pulse-h5-drawer-row" style="display:flex;align-items:center;gap:4px">
-        <button type="button" class="pulse-h5-drawer-item${w.id === opts.activeWorkspaceId ? ' is-active' : ''}" style="flex:1;min-width:0" data-drawer-ws="${escapeHtml(w.id)}">
+  const wsRows =
+    opts.workspaces.length > 0
+      ? opts.workspaces
+          .map(
+            (w) => `
+      <div class="pulse-h5-drawer-row">
+        <button type="button" class="pulse-h5-drawer-item${!opts.isGlobalActive && w.id === opts.activeWorkspaceId ? ' is-active' : ''}" data-drawer-ws="${escapeHtml(w.id)}">
           <span>❖ ${escapeHtml(w.name)}</span>
         </button>
         ${
           opts.onRemoveWorkspace
-            ? `<button type="button" class="pulse-h5-sheet-close" style="flex-shrink:0;width:28px;height:28px;font-size:12px" data-drawer-remove-ws="${escapeHtml(w.id)}" title="移除工作区" aria-label="移除工作区">✕</button>`
+            ? `<button type="button" class="pulse-h5-drawer-remove" data-drawer-remove-ws="${escapeHtml(w.id)}" title="移除工作区" aria-label="移除工作区">✕</button>`
             : ''
         }
       </div>`,
-    )
-    .join('');
+          )
+          .join('')
+      : '<div class="pulse-h5-drawer-empty">暂无已绑定工作区，可在下方新建或加入分享</div>';
 
   backdrop.innerHTML = `
     <div class="pulse-h5-drawer" role="dialog" aria-label="工作区与导航">
@@ -72,7 +180,7 @@ export function openMobileDrawer(opts: MobileDrawerOptions): void {
       <div class="pulse-h5-drawer-section">
         ${
           opts.usesGlobalChat
-            ? '<button type="button" class="pulse-h5-drawer-item pulse-h5-drawer-item--global" data-drawer-action="global"><span>◎ 全局 Agent · 全部工作区</span></button>'
+            ? `<button type="button" class="pulse-h5-drawer-item pulse-h5-drawer-item--global${opts.isGlobalActive ? ' is-active' : ''}" data-drawer-action="global"><span>◎ 全局 Agent · 全部工作区</span></button>`
             : ''
         }
         <div class="pulse-h5-drawer-label">工作区</div>
@@ -91,10 +199,7 @@ export function openMobileDrawer(opts: MobileDrawerOptions): void {
     </div>
   `;
 
-  document.body.appendChild(backdrop);
-  backdrop.addEventListener('click', (e) => {
-    if (e.target === backdrop) close();
-  });
+  const close = mountAnimatedBackdrop(backdrop, backdrop.querySelector<HTMLElement>('.pulse-h5-drawer'), 'x');
   backdrop.querySelector('[data-drawer-close]')?.addEventListener('click', close);
   backdrop.querySelector('[data-drawer-action="global"]')?.addEventListener('click', () => {
     close();
@@ -111,6 +216,7 @@ export function openMobileDrawer(opts: MobileDrawerOptions): void {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       const id = btn.dataset.drawerRemoveWs;
+      btn.disabled = true;
       close();
       if (id) opts.onRemoveWorkspace?.(id);
     });
@@ -143,10 +249,10 @@ export function openCanvasNodeSheet(opts: CanvasNodeSheetOptions): void {
   const backdrop = document.createElement('div');
   backdrop.id = NODE_SHEET_ID;
   backdrop.className = 'pulse-h5-sheet-backdrop';
-  const close = () => backdrop.remove();
 
   backdrop.innerHTML = `
     <div class="pulse-h5-sheet" role="dialog" aria-label="节点操作">
+      <div class="pulse-h5-sheet-handle" aria-hidden="true"></div>
       <div class="pulse-h5-sheet-head">
         <span class="pulse-h5-sheet-title">${escapeHtml(opts.node.title || '未命名节点')} · ${escapeHtml(nodeTypeLabel(opts.node.type))}</span>
         <button type="button" class="pulse-h5-sheet-close" data-ns-close aria-label="关闭">✕</button>
@@ -159,10 +265,7 @@ export function openCanvasNodeSheet(opts: CanvasNodeSheetOptions): void {
     </div>
   `;
 
-  document.body.appendChild(backdrop);
-  backdrop.addEventListener('click', (e) => {
-    if (e.target === backdrop) close();
-  });
+  const close = mountAnimatedBackdrop(backdrop, backdrop.querySelector<HTMLElement>('.pulse-h5-sheet'), 'y');
   backdrop.querySelector('[data-ns-close]')?.addEventListener('click', close);
   backdrop.querySelector('[data-ns-action="read"]')?.addEventListener('click', () => {
     close();
@@ -178,37 +281,45 @@ export function openCanvasNodeSheet(opts: CanvasNodeSheetOptions): void {
   });
 }
 
+const DRAWER_ICON_SVG =
+  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="8" x2="20" y2="8"/><line x1="4" y1="15" x2="14" y2="15"/></svg>';
+const PLUS_ICON_SVG =
+  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
+
 /** Build the static outer DOM skeleton for the H5 mobile shell. */
 export function renderMobileShellHtml(opts: { canCreateWorkspace: boolean; canEdit: boolean }): string {
   return `
-    <div class="pulse-h5-float-topbar" data-h5-canvas-topbar hidden>
-      <button type="button" class="pulse-h5-circle-btn" data-h5-action="open-drawer" aria-label="打开工作区抽屉">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="8" x2="20" y2="8"/><line x1="4" y1="15" x2="14" y2="15"/></svg>
+    <div class="pulse-h5-chat-topbar" data-h5-chat-topbar hidden>
+      <button type="button" class="pulse-h5-icon-btn" data-h5-action="open-drawer" aria-label="打开工作区抽屉">${DRAWER_ICON_SVG}</button>
+      <button type="button" class="pulse-h5-scope-pill" data-h5-action="open-drawer">
+        <span class="pulse-h5-dot" data-h5-chat-dot></span>
+        <span data-h5-chat-scope-label>全局 Agent</span>
+        <span class="pulse-h5-chevron" aria-hidden="true">⌄</span>
       </button>
+      <button type="button" class="pulse-h5-icon-btn" data-h5-action="more" aria-label="连接与更多">⋯</button>
+    </div>
+    <div class="pulse-h5-float-topbar" data-h5-canvas-topbar hidden>
+      <button type="button" class="pulse-h5-circle-btn" data-h5-action="open-drawer" aria-label="打开工作区抽屉">${DRAWER_ICON_SVG}</button>
       <button type="button" class="pulse-h5-context-pill" data-h5-action="open-drawer">
         <span class="pulse-h5-dot"></span>
         <span data-h5-canvas-ws-label>工作区</span>
       </button>
       ${
         opts.canEdit
-          ? '<button type="button" class="pulse-h5-circle-btn" data-h5-action="quick-create" aria-label="新建卡片"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>'
+          ? `<button type="button" class="pulse-h5-circle-btn" data-h5-action="quick-create" aria-label="新建卡片">${PLUS_ICON_SVG}</button>`
           : '<button type="button" class="pulse-h5-circle-btn" data-h5-action="more" aria-label="更多">⋯</button>'
       }
     </div>
     <button type="button" class="pulse-h5-running-pill" data-h5-running-pill hidden></button>
     <div class="pulse-h5-overlay" data-h5-view="cards">
       <div class="pulse-h5-topbar">
-        <div class="pulse-h5-ws-wrap">
-          <button type="button" class="pulse-h5-ws-action" data-h5-action="open-drawer" aria-label="抽屉">≡</button>
+        <button type="button" class="pulse-h5-icon-btn" data-h5-action="open-drawer" aria-label="打开工作区抽屉">${DRAWER_ICON_SVG}</button>
+        <button type="button" class="pulse-h5-scope-pill" data-h5-action="open-drawer">
           <span class="pulse-h5-dot"></span>
-          <select class="pulse-h5-ws-select" id="pulse-h5-ws-select" aria-label="Workspace"></select>
-        </div>
-        <div class="pulse-h5-ws-actions">
-          ${opts.canCreateWorkspace ? '<button type="button" class="pulse-h5-ws-action" data-h5-action="new-ws">新建</button>' : ''}
-          <button type="button" class="pulse-h5-ws-action" data-h5-action="join-ws">加入</button>
-          <span class="pulse-h5-online" data-h5-online>1 人在线</span>
-          <button type="button" class="pulse-h5-ws-action pulse-h5-more-btn" data-h5-action="more" aria-label="更多">⋯</button>
-        </div>
+          <span data-h5-cards-ws-label>工作区</span>
+          <span class="pulse-h5-chevron" aria-hidden="true">⌄</span>
+        </button>
+        <button type="button" class="pulse-h5-icon-btn" data-h5-action="more" aria-label="连接与更多">⋯</button>
       </div>
       <div class="pulse-h5-search-bar">
         <input id="pulse-h5-search" type="search" placeholder="搜索节点标题或内容..." autocomplete="off" />
@@ -219,7 +330,7 @@ export function renderMobileShellHtml(opts: { canCreateWorkspace: boolean; canEd
       </div>
       ${opts.canEdit ? '<button type="button" class="pulse-h5-fab" data-h5-action="quick-create" aria-label="新建卡片">+</button>' : ''}
     </div>
-    <div class="pulse-h5-overlay pulse-h5-reader-overlay" data-h5-view="reader" hidden>
+    <div class="pulse-h5-overlay pulse-h5-reader-overlay" data-h5-view="reader" aria-hidden="true">
       <div class="pulse-h5-topbar">
         <button type="button" class="pulse-h5-back" data-h5-action="back">← 返回</button>
         <div class="pulse-h5-reader-actions">
@@ -273,7 +384,6 @@ function isTextEditableElement(el: Element | null): boolean {
 export function bindMobileViewport(): () => void {
   const vv = window.visualViewport;
   let blurTimer: number | null = null;
-  let focusCheckTimer: number | null = null;
   let wasShrunk = false;
 
   const isViewportShrunk = () => {
@@ -329,23 +439,16 @@ export function bindMobileViewport(): () => void {
     setKeyboard(isTextEditableElement(document.activeElement));
   };
 
+  // Only fall back to focusin/focusout when visualViewport is unavailable; otherwise
+  // let visualViewport.resize drive keyboard state cleanly without 2-stage bounce.
   const onFocusIn = (event: FocusEvent) => {
-    if (window.innerWidth > 768) return;
+    if (vv || window.innerWidth > 768) return;
     if (blurTimer !== null) {
       window.clearTimeout(blurTimer);
       blurTimer = null;
     }
     const target = event.target instanceof Element ? event.target : document.activeElement;
-    if (isTextEditableElement(target)) {
-      setKeyboard(true);
-      if (vv) {
-        if (focusCheckTimer !== null) window.clearTimeout(focusCheckTimer);
-        focusCheckTimer = window.setTimeout(() => {
-          focusCheckTimer = null;
-          if (!isViewportShrunk()) setKeyboard(false);
-        }, 450);
-      }
-    }
+    if (isTextEditableElement(target)) setKeyboard(true);
   };
 
   const onFocusOut = () => {
@@ -363,7 +466,6 @@ export function bindMobileViewport(): () => void {
   sync();
   return () => {
     if (blurTimer !== null) window.clearTimeout(blurTimer);
-    if (focusCheckTimer !== null) window.clearTimeout(focusCheckTimer);
     vv?.removeEventListener('resize', sync);
     vv?.removeEventListener('scroll', sync);
     document.removeEventListener('focusin', onFocusIn, true);
