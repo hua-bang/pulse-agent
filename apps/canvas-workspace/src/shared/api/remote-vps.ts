@@ -91,6 +91,15 @@ export interface RemoteVpsPresencePeer {
   self?: boolean;
 }
 
+export interface RemoteVpsChatRoomToolPreview {
+  id: number;
+  name: string;
+  status: 'running' | 'succeeded' | 'failed';
+  args?: Record<string, unknown>;
+  startedAt?: number;
+  finishedAt?: number;
+}
+
 export interface RemoteVpsChatRoomActiveTurn {
   clientId: string;
   senderName: string;
@@ -100,6 +109,7 @@ export interface RemoteVpsChatRoomActiveTurn {
   prompt?: string;
   text: string;
   toolName?: string;
+  tools?: RemoteVpsChatRoomToolPreview[];
   startedAt: number;
   updatedAt: number;
   self?: boolean;
@@ -261,6 +271,7 @@ export interface RemoteVpsApi {
     conversationId: string,
     text: string,
     toolName?: string,
+    tools?: RemoteVpsChatRoomToolPreview[],
   ) => Promise<{ ok: boolean }>;
   releaseChatRoom?: (workspaceId: string, conversationId: string) => Promise<{ ok: boolean }>;
   cancelChatRoomQueued?: (

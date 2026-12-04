@@ -1,6 +1,5 @@
 import './index.css';
 import { ChatView } from '../ChatView';
-import { PeerStreamBridge } from './PeerStreamBridge';
 import { SharedChatRoomBar } from './SharedChatRoomBar';
 import { useSharedChatRoom } from './hooks/useSharedChatRoom';
 import type { ChatPanelProps } from './types';
@@ -43,24 +42,9 @@ export const ChatPanel = (props: ChatPanelProps) => {
           <SharedChatRoomBar
             active={sharedRoom.chatRoomActive}
             typingPeers={sharedRoom.typingPeers}
-            noteOnly={sharedRoom.noteOnly}
-            onToggleNoteOnly={sharedRoom.toggleNoteOnly}
+            queue={sharedRoom.queue}
+            onCancelQueued={sharedRoom.cancelQueued}
           />
-        ),
-        banner: (
-          <>
-            {viewProps.chrome.banner}
-            <PeerStreamBridge
-              workspaceId={workspaceId}
-              conversationId={conversationKey ?? ''}
-              messages={messages}
-              loading={loading}
-              chatRoomActive={sharedRoom.chatRoomActive}
-              roomActiveTurn={sharedRoom.activeTurn}
-              onNewBranch={viewProps.chrome.onNewSession}
-              onPeerStreamFinished={chatRoom.reloadSession}
-            />
-          </>
         ),
       }}
     />

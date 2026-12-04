@@ -362,5 +362,100 @@ describe('useSharedChatRoom streaming deduplication', () => {
       root.unmount();
     });
   });
+
+  it('preserves full streamed tool timeline with args and contentOffset on the receiver', async () => {
+    const root = createRoot(host);
+
+    await act(async () => {
+      root.render(
+        createElement(I18nProvider, null, createElement(Harness, { messages: [], loading: false })),
+      );
+      await Promise.resolve();
+    });
+
+    act(() => {
+      emitEvent?.({
+        workspaceId: 'ws-1',
+        conversationId: 'sess-1',
+        activeTurn: {
+          clientId: 'peer-mac',
+          senderName: 'Mac',
+          conversationId: 'sess-1',
+          prompt: '再深度分析下',
+          text: '这次重点看产品定位、架构取舍和当前材料能支持的判断',
+          toolName: 'image_analyze',
+          tools: [
+            { id: 1, name: 'canvas_read_node', status: 'succeeded', args: { nodeId: 'node-7c62c6f2' }, startedAt: 10, finishedAt: 20 },
+            { id: 2, name: 'tool_search', status: 'succeeded', args: { query: '^image_analyze$' }, startedAt: 21, finishedAt: 30 },
+            { id: 3, name: 'image_analyze', status: 'running', startedAt: 31 },
+          ],
+          startedAt: 1,
+          updatedAt: 35,
+          self: false,
+        },
+        queue: [],
+      });
+    });
+
+    expect(latest?.displayMessages).toHaveLength(2);
+    expect(latest?.displayMessages[1].toolCalls).toEqual([
+      { id: 1, name: 'canvas_read_node', status: 'succeeded', args: { nodeId: 'node-7c62c6f2' }, startedAt: 10, finishedAt: 20 },
+      { id: 2, name: 'tool_search', status: 'succeeded', args: { query: '^image_analyze$' }, startedAt: 21, finishedAt: 30 },
+      { id: 3, name: 'image_analyze', status: 'running', startedAt: 31 },
+    ]);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('routes submits through enqueueChatRoom even while loading so concurrent senders queue in FIFO order', async () => {
+    const enqueueChatRoom = vi.fn(async () => ({
+      ok: true,
+      claimed: false,
+      queuedItem: { id: 'q-self', clientId: 'self', senderName: 'Me', message: 'follow up', createdAt: 200, self: true },
+      queue: [{ id: 'q-self', clientId: 'self', senderName: 'Me', message: 'follow up', createdAt: 200, self: true }],
+    }));
+    const onSubmit = vi.fn(async () => true);
+    const clearInput = vi.fn();
+    (window as unknown as { canvasWorkspace: { remoteVps: Record<string, unknown> } }).canvasWorkspace.remoteVps.enqueueChatRoom = enqueueChatRoom;
+
+    const root = createRoot(host);
+    function SubmitHarness() {
+      latest = useSharedChatRoom({
+        workspaceId: 'ws-1',
+        conversationId: 'sess-1',
+        messages: [],
+        loading: true,
+        input: 'follow up',
+        mentionOpen: false,
+        onSubmit,
+        onKeyDown: () => {},
+        sendMessage: () => {},
+        clearInput,
+        reloadSession: () => {},
+      });
+      return null;
+    }
+
+    await act(async () => {
+      root.render(createElement(I18nProvider, null, createElement(SubmitHarness)));
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      await latest?.onSubmit();
+    });
+
+    expect(enqueueChatRoom).toHaveBeenCalledWith('ws-1', 'sess-1', 'follow up');
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(clearInput).toHaveBeenCalledTimes(1);
+    expect(latest?.queue).toHaveLength(1);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
 });
+
 

@@ -239,7 +239,16 @@ export function registerRemoteChatRoomIpc(selfClientId: string): void {
 
   ipcMain.handle(
     'remote-vps:chatRoomStream',
-    async (_e, p: { workspaceId: string; conversationId: string; text: string; toolName?: string }) => {
+    async (
+      _e,
+      p: {
+        workspaceId: string;
+        conversationId: string;
+        text: string;
+        toolName?: string;
+        tools?: unknown[];
+      },
+    ) => {
       // The daemon mirrors its own runs into the room; a desktop preview would fight it.
       if (await vpsChatActive(p.workspaceId)) return { ok: true };
       try {
@@ -249,6 +258,7 @@ export function registerRemoteChatRoomIpc(selfClientId: string): void {
           conversationId: p.conversationId,
           text: p.text,
           ...(p.toolName ? { toolName: p.toolName } : {}),
+          ...(Array.isArray(p.tools) && p.tools.length > 0 ? { tools: p.tools } : {}),
           ...(leaseEpoch !== undefined ? { leaseEpoch } : {}),
         });
         if (res?.status === 409) {

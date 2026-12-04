@@ -474,7 +474,10 @@ export const useChatPageBodyController = ({
     },
     viewProps,
     chatRoom: {
-      reloadSession: () => void (activeSessionId ? handleLoadSession(activeSessionId, undefined, true) : retrySession()),
+      reloadSession: (targetSessionId?: string) => {
+        const sid = targetSessionId && targetSessionId !== workspaceId ? targetSessionId : activeSessionId;
+        return sid ? handleLoadSession(sid, undefined, true) : retrySession();
+      },
       sendMessage: (message: string) => sendMessage(message, requestContext),
       clearInput,
     },
