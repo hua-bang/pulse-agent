@@ -7,6 +7,12 @@ import {
   type WebHostStoredCredentials,
 } from './types';
 import {
+  pushMountToPrimaryHost,
+  readPrimaryHost,
+  savePrimaryHost,
+  syncPrimaryHostMounts,
+} from './primaryHost';
+import {
   readSavedWebWorkspaces,
   removeSavedWebWorkspace,
   syncSavedWorkspacesForCredential,
@@ -366,19 +372,36 @@ function mountAuthGate(
 
 function rememberSessionWorkspace(session: WebHostAuthSession): void {
   if (!session.workspaceId) return;
-  upsertSavedWebWorkspace({
+  const entry = {
     workspaceId: session.workspaceId,
     ...(session.workspaceName ? { workspaceName: session.workspaceName } : {}),
     ...(session.shareLabel ? { shareLabel: session.shareLabel } : {}),
     endpoint: session.endpoint,
     token: session.token,
     senderName: session.senderName,
-  });
+  };
+  upsertSavedWebWorkspace(entry);
+  pushMountToPrimaryHost(entry);
+}
+
+async function finalizeAuthenticatedSession(
+  candidate: WebHostStoredCredentials,
+  session: WebHostAuthSession,
+): Promise<WebHostAuthSession> {
+  saveWebHostCredentials(candidate);
+  if (session.role === 'admin' && !session.workspaceId) {
+    savePrimaryHost(candidate);
+    await syncPrimaryHostMounts(candidate);
+  } else {
+    rememberSessionWorkspace(session);
+  }
+  return session;
 }
 
 export async function resolveWebHostSession(root: HTMLElement): Promise<WebHostAuthSession> {
   const fromUrl = readCredentialsFromUrl();
   const stored = readStoredCredentials();
+  const primary = readPrimaryHost();
   const candidates: WebHostStoredCredentials[] = [];
   const seen = new Set<string>();
   const pushCandidate = (c: WebHostStoredCredentials | null | undefined) => {
@@ -391,6 +414,7 @@ export async function resolveWebHostSession(root: HTMLElement): Promise<WebHostA
 
   pushCandidate(fromUrl);
   pushCandidate(stored);
+  pushCandidate(primary);
   for (const saved of readSavedWebWorkspaces()) {
     pushCandidate({
       endpoint: saved.endpoint,
@@ -406,9 +430,7 @@ export async function resolveWebHostSession(root: HTMLElement): Promise<WebHostA
     if (!firstCandidate) firstCandidate = candidate;
     const verified = await verifyWebHostCredentials(candidate);
     if (verified.ok) {
-      saveWebHostCredentials(candidate);
-      rememberSessionWorkspace(verified.session);
-      return verified.session;
+      return finalizeAuthenticatedSession(candidate, verified.session);
     }
     if (!firstError) firstError = verified.error;
     // Prune stale saved workspace entries that return 401/403 so they stop failing on reload.
@@ -422,6 +444,8 @@ export async function resolveWebHostSession(root: HTMLElement): Promise<WebHostA
   }
 
   const session = await mountAuthGate(root, firstCandidate ?? {}, firstError);
-  rememberSessionWorkspace(session);
-  return session;
+  return finalizeAuthenticatedSession(
+    { endpoint: session.endpoint, token: session.token, senderName: session.senderName },
+    session,
+  );
 }

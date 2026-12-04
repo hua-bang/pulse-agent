@@ -373,6 +373,9 @@ function createMockDaemon() {
     if (pathname === '/v1/presence') {
       return sendJson(200, { peers: [{ id: 'self', label: 'Verify' }] });
     }
+    if (pathname === '/v1/web-mounts' || pathname.startsWith('/v1/web-mounts/')) {
+      return sendJson(200, { ok: true, mounts: [] });
+    }
     return sendJson(200, { ok: true, items: [] });
   });
 

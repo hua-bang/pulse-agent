@@ -137,6 +137,8 @@ export interface MobileDrawerOptions {
   isGlobalActive?: boolean;
   canCreateWorkspace: boolean;
   peerCount: number;
+  primaryHostHtml?: string;
+  onPrimaryHostAction?: (action: 'bind' | 'return' | 'unbind') => void;
   onSelectGlobal: () => void;
   onSelectWorkspace: (id: string) => void;
   onRemoveWorkspace?: (id: string) => void;
@@ -151,7 +153,6 @@ export function openMobileDrawer(opts: MobileDrawerOptions): void {
   const backdrop = document.createElement('div');
   backdrop.id = DRAWER_ID;
   backdrop.className = 'pulse-h5-drawer-backdrop';
-
   const wsRows =
     opts.workspaces.length > 0
       ? opts.workspaces
@@ -170,7 +171,6 @@ export function openMobileDrawer(opts: MobileDrawerOptions): void {
           )
           .join('')
       : '<div class="pulse-h5-drawer-empty">暂无已绑定工作区，可在下方新建或加入分享</div>';
-
   backdrop.innerHTML = `
     <div class="pulse-h5-drawer" role="dialog" aria-label="工作区与导航">
       <div class="pulse-h5-drawer-head">
@@ -178,6 +178,7 @@ export function openMobileDrawer(opts: MobileDrawerOptions): void {
         <button type="button" class="pulse-h5-sheet-close" data-drawer-close aria-label="关闭">${H5_ICONS.close}</button>
       </div>
       <div class="pulse-h5-drawer-section">
+        ${opts.primaryHostHtml ?? ''}
         ${
           opts.usesGlobalChat
             ? `<button type="button" class="pulse-h5-drawer-item pulse-h5-drawer-item--global${opts.isGlobalActive ? ' is-active' : ''}" data-drawer-action="global"><span>◎ 全局 Agent · 全部工作区</span></button>`
@@ -198,9 +199,11 @@ export function openMobileDrawer(opts: MobileDrawerOptions): void {
       </div>
     </div>
   `;
-
   const close = mountAnimatedBackdrop(backdrop, backdrop.querySelector<HTMLElement>('.pulse-h5-drawer'), 'x');
   backdrop.querySelector('[data-drawer-close]')?.addEventListener('click', close);
+  backdrop.querySelector('[data-drawer-bind-primary]')?.addEventListener('click', () => { close(); opts.onPrimaryHostAction?.('bind'); });
+  backdrop.querySelector('[data-drawer-return-primary]')?.addEventListener('click', () => { close(); opts.onPrimaryHostAction?.('return'); });
+  backdrop.querySelector('[data-drawer-unbind-primary]')?.addEventListener('click', () => { close(); opts.onPrimaryHostAction?.('unbind'); });
   backdrop.querySelector('[data-drawer-action="global"]')?.addEventListener('click', () => {
     close();
     opts.onSelectGlobal();

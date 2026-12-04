@@ -1,4 +1,5 @@
 import { saveWebHostCredentials } from './authGate';
+import { deleteMountFromPrimaryHost } from './primaryHost';
 import {
   WEB_HOST_ACTIVE_WS_KEY,
   WEB_HOST_WORKSPACES_KEY,
@@ -107,6 +108,7 @@ export function syncSavedWorkspacesForCredential(
 export function removeSavedWebWorkspace(workspaceId: string): WebHostSavedWorkspace[] {
   const next = readSavedWebWorkspaces().filter((item) => item.workspaceId !== workspaceId);
   writeSavedWebWorkspaces(next);
+  deleteMountFromPrimaryHost(workspaceId);
   return next;
 }
 
