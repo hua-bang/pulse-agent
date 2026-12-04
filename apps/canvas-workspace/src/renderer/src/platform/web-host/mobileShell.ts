@@ -79,7 +79,8 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
 
   let activeTab: MobileTab = usesGlobalChat ? 'chat' : 'cards';
   let chatScope: 'global' | 'workspace' = usesGlobalChat ? 'global' : 'workspace';
-  let workspaces: Array<{ id: string; name: string }> = [];
+  let workspaces: Array<{ id: string; name: string; folderId?: string; icon?: unknown }> = [];
+  let workspaceFolders: Array<{ id: string; name: string; icon?: unknown; parentId?: string }> = [];
   let activeWorkspaceId = session.workspaceId ?? '';
   let canvasData: CanvasSaveData | null = null;
   let searchQuery = '';
@@ -211,12 +212,11 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   }
 
   async function refreshWorkspaces(): Promise<void> {
-    const { workspaces: list, activeId } = await loadMobileWorkspaces((id) => api.store.load(id));
+    const { workspaces: list, folders, activeId } = await loadMobileWorkspaces((id) => api.store.load(id));
+    workspaceFolders = folders;
     if (list.length > 0) {
       workspaces = list;
-      if (!activeWorkspaceId || !workspaces.some((w) => w.id === activeWorkspaceId)) {
-        activeWorkspaceId = activeId || workspaces[0].id;
-      }
+      if (!activeWorkspaceId || !workspaces.some((w) => w.id === activeWorkspaceId)) activeWorkspaceId = activeId || workspaces[0].id;
     }
     renderWorkspaceOptions();
     await refreshCanvas();
@@ -367,6 +367,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     btn.addEventListener('click', () => {
       openMobileDrawer({
         workspaces,
+        folders: workspaceFolders,
         activeWorkspaceId,
         usesGlobalChat,
         isGlobalActive: chatScope === 'global',

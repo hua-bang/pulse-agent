@@ -46,10 +46,14 @@ describe('syncRemoteWorkspaceNames', () => {
     };
 
     const manifest = {
+      folders: [
+        { id: 'f-ai', name: 'AI 项目' },
+        { id: 'f-local', name: '仅本地文件夹' },
+      ],
       workspaces: [
-        { id: 'ws-1', name: 'Pulse Canvas' },
+        { id: 'ws-1', name: 'Pulse Canvas', folderId: 'f-ai', icon: { kind: 'emoji', value: '🚀' } },
         { id: 'ws-2', name: 'AI 实践化' },
-        { id: 'local-only', name: 'Local' },
+        { id: 'local-only', name: 'Local', folderId: 'f-local' },
         { id: 'viewer-ws', name: 'ReadOnly' },
         { id: 'ws-raw-id', name: 'ws-raw-id' },
       ],
@@ -66,9 +70,10 @@ describe('syncRemoteWorkspaceNames', () => {
         metadata: expect.objectContaining({
           workspaces: [
             { id: 'ws-existing-only-on-vps', name: 'VPS Only' },
-            { id: 'ws-1', name: 'Pulse Canvas' },
+            { id: 'ws-1', name: 'Pulse Canvas', folderId: 'f-ai', icon: { kind: 'emoji', value: '🚀' } },
             { id: 'ws-2', name: 'AI 实践化' },
           ],
+          folders: [{ id: 'f-ai', name: 'AI 项目' }],
         }),
       }),
     );
