@@ -409,10 +409,10 @@ html[data-pulse-web='true'] .canvas-container {
   }
 
   .pulse-h5-chevron {
-    font-size: 12px;
+    flex-shrink: 0;
     color: var(--text-secondary);
-    opacity: 0.7;
-    margin-left: -1px;
+    opacity: 0.72;
+    margin-left: -2px;
   }
 
   .pulse-h5-dot {
@@ -540,8 +540,9 @@ html[data-pulse-web='true'] .canvas-container {
   }
 
   .pulse-h5-card {
-    display: flex;
+    display: inline-flex;
     flex-direction: column;
+    vertical-align: top;
     gap: 6px;
     width: 100%;
     margin: 0 0 10px;
@@ -651,7 +652,10 @@ html[data-pulse-web='true'] .canvas-container {
     color: var(--accent);
     font-size: 14px;
     font-weight: 500;
-    padding: 4px 0;
+    padding: 6px 4px;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
     cursor: pointer;
   }
 

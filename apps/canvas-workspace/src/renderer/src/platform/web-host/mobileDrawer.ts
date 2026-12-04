@@ -1,5 +1,5 @@
 import type { CanvasNode } from '../../../../shared/canvas';
-import { escapeHtml, nodeTypeLabel } from './mobileCardsRender';
+import { H5_ICONS, escapeHtml, nodeTypeLabel } from './mobileCardsRender';
 
 const DRAWER_ID = 'pulse-h5-drawer-backdrop';
 const NODE_SHEET_ID = 'pulse-h5-node-sheet-backdrop';
@@ -163,7 +163,7 @@ export function openMobileDrawer(opts: MobileDrawerOptions): void {
         </button>
         ${
           opts.onRemoveWorkspace
-            ? `<button type="button" class="pulse-h5-drawer-remove" data-drawer-remove-ws="${escapeHtml(w.id)}" title="移除工作区" aria-label="移除工作区">✕</button>`
+            ? `<button type="button" class="pulse-h5-drawer-remove" data-drawer-remove-ws="${escapeHtml(w.id)}" title="移除工作区" aria-label="移除工作区">${H5_ICONS.close}</button>`
             : ''
         }
       </div>`,
@@ -175,7 +175,7 @@ export function openMobileDrawer(opts: MobileDrawerOptions): void {
     <div class="pulse-h5-drawer" role="dialog" aria-label="工作区与导航">
       <div class="pulse-h5-drawer-head">
         <span class="pulse-h5-sheet-title">Pulse Canvas</span>
-        <button type="button" class="pulse-h5-sheet-close" data-drawer-close aria-label="关闭">✕</button>
+        <button type="button" class="pulse-h5-sheet-close" data-drawer-close aria-label="关闭">${H5_ICONS.close}</button>
       </div>
       <div class="pulse-h5-drawer-section">
         ${
@@ -193,7 +193,7 @@ export function openMobileDrawer(opts: MobileDrawerOptions): void {
         </div>
         <div class="pulse-h5-drawer-meta">
           <span>${opts.peerCount} 人在线</span>
-          <button type="button" class="pulse-h5-ws-action" data-drawer-action="more">连接与设置 ⋯</button>
+          <button type="button" class="pulse-h5-ws-action" data-drawer-action="more">连接与设置</button>
         </div>
       </div>
     </div>
@@ -255,7 +255,7 @@ export function openCanvasNodeSheet(opts: CanvasNodeSheetOptions): void {
       <div class="pulse-h5-sheet-handle" aria-hidden="true"></div>
       <div class="pulse-h5-sheet-head">
         <span class="pulse-h5-sheet-title">${escapeHtml(opts.node.title || '未命名节点')} · ${escapeHtml(nodeTypeLabel(opts.node.type))}</span>
-        <button type="button" class="pulse-h5-sheet-close" data-ns-close aria-label="关闭">✕</button>
+        <button type="button" class="pulse-h5-sheet-close" data-ns-close aria-label="关闭">${H5_ICONS.close}</button>
       </div>
       <div class="pulse-h5-node-sheet-actions">
         <button type="button" class="pulse-h5-menu-btn" data-ns-action="read">阅读 / 编辑</button>
@@ -281,50 +281,44 @@ export function openCanvasNodeSheet(opts: CanvasNodeSheetOptions): void {
   });
 }
 
-const DRAWER_ICON_SVG =
-  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="4" y1="8" x2="20" y2="8"/><line x1="4" y1="15" x2="14" y2="15"/></svg>';
-const PLUS_ICON_SVG =
-  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
-const HISTORY_ICON_SVG =
-  '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>';
-
 /** Build the static outer DOM skeleton for the H5 mobile shell. */
 export function renderMobileShellHtml(opts: { canCreateWorkspace: boolean; canEdit: boolean }): string {
   return `
     <div class="pulse-h5-float-topbar" data-h5-chat-topbar hidden>
-      <button type="button" class="pulse-h5-circle-btn" data-h5-action="open-drawer" aria-label="打开工作区抽屉">${DRAWER_ICON_SVG}</button>
+      <button type="button" class="pulse-h5-circle-btn" data-h5-action="open-drawer" aria-label="打开工作区抽屉">${H5_ICONS.drawer}</button>
       <button type="button" class="pulse-h5-context-pill" data-h5-action="open-drawer">
         <span class="pulse-h5-dot" data-h5-chat-dot></span>
         <span data-h5-chat-scope-label>全局 Agent</span>
-        <span class="pulse-h5-chevron" aria-hidden="true">⌄</span>
+        ${H5_ICONS.chevronDown}
       </button>
       <div class="pulse-h5-pill-group">
-        <button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="chat-history" aria-label="会话列表">${HISTORY_ICON_SVG}</button>
-        <button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="chat-new" aria-label="新建对话">${PLUS_ICON_SVG}</button>
+        <button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="chat-history" aria-label="会话列表">${H5_ICONS.history}</button>
+        <button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="chat-new" aria-label="新建对话">${H5_ICONS.plus}</button>
       </div>
     </div>
     <div class="pulse-h5-float-topbar" data-h5-canvas-topbar hidden>
-      <button type="button" class="pulse-h5-circle-btn" data-h5-action="open-drawer" aria-label="打开工作区抽屉">${DRAWER_ICON_SVG}</button>
+      <button type="button" class="pulse-h5-circle-btn" data-h5-action="open-drawer" aria-label="打开工作区抽屉">${H5_ICONS.drawer}</button>
       <button type="button" class="pulse-h5-context-pill" data-h5-action="open-drawer">
         <span class="pulse-h5-dot"></span>
         <span data-h5-canvas-ws-label>工作区</span>
+        ${H5_ICONS.chevronDown}
       </button>
       ${
         opts.canEdit
-          ? `<button type="button" class="pulse-h5-circle-btn" data-h5-action="quick-create" aria-label="新建卡片">${PLUS_ICON_SVG}</button>`
-          : '<button type="button" class="pulse-h5-circle-btn" data-h5-action="more" aria-label="更多">⋯</button>'
+          ? `<button type="button" class="pulse-h5-circle-btn" data-h5-action="quick-create" aria-label="新建卡片">${H5_ICONS.plus}</button>`
+          : `<button type="button" class="pulse-h5-circle-btn" data-h5-action="more" aria-label="更多">${H5_ICONS.more}</button>`
       }
     </div>
     <button type="button" class="pulse-h5-running-pill" data-h5-running-pill hidden></button>
     <div class="pulse-h5-overlay" data-h5-view="cards">
       <div class="pulse-h5-topbar pulse-h5-topbar--floating">
-        <button type="button" class="pulse-h5-circle-btn" data-h5-action="open-drawer" aria-label="打开工作区抽屉">${DRAWER_ICON_SVG}</button>
+        <button type="button" class="pulse-h5-circle-btn" data-h5-action="open-drawer" aria-label="打开工作区抽屉">${H5_ICONS.drawer}</button>
         <button type="button" class="pulse-h5-context-pill" data-h5-action="open-drawer">
           <span class="pulse-h5-dot"></span>
           <span data-h5-cards-ws-label>工作区</span>
-          <span class="pulse-h5-chevron" aria-hidden="true">⌄</span>
+          ${H5_ICONS.chevronDown}
         </button>
-        <button type="button" class="pulse-h5-circle-btn" data-h5-action="more" aria-label="连接与更多">⋯</button>
+        <button type="button" class="pulse-h5-circle-btn" data-h5-action="more" aria-label="连接与更多">${H5_ICONS.more}</button>
       </div>
       <div class="pulse-h5-search-bar">
         <input id="pulse-h5-search" type="search" placeholder="搜索节点标题或内容..." autocomplete="off" />
@@ -333,11 +327,11 @@ export function renderMobileShellHtml(opts: { canCreateWorkspace: boolean; canEd
       <div class="pulse-h5-card-scroll">
         <div class="pulse-h5-masonry" data-h5-cards></div>
       </div>
-      ${opts.canEdit ? '<button type="button" class="pulse-h5-fab" data-h5-action="quick-create" aria-label="新建卡片">+</button>' : ''}
+      ${opts.canEdit ? `<button type="button" class="pulse-h5-fab" data-h5-action="quick-create" aria-label="新建卡片">${H5_ICONS.plus}</button>` : ''}
     </div>
     <div class="pulse-h5-overlay pulse-h5-reader-overlay" data-h5-view="reader" aria-hidden="true">
       <div class="pulse-h5-topbar">
-        <button type="button" class="pulse-h5-back" data-h5-action="back">← 返回</button>
+        <button type="button" class="pulse-h5-back" data-h5-action="back">${H5_ICONS.back}<span>返回</span></button>
         <div class="pulse-h5-reader-actions">
           <button type="button" class="pulse-h5-ws-action" data-h5-action="locate-node">定位</button>
           ${opts.canEdit ? '<button type="button" class="pulse-h5-ws-action" data-h5-action="toggle-edit">编辑</button>' : ''}

@@ -1,7 +1,7 @@
 import type { CanvasNode, CanvasSaveData } from '../../../../shared/canvas';
 import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
 import { clearWebHostCredentials } from './authGate';
-import { escapeHtml } from './mobileCardsRender';
+import { H5_ICONS, escapeHtml } from './mobileCardsRender';
 import { mountAnimatedBackdrop } from './mobileDrawer';
 import type { WebHostAuthSession } from './types';
 
@@ -65,7 +65,7 @@ export function openQuickCreateSheet(opts: {
       <div class="pulse-h5-sheet-handle" aria-hidden="true"></div>
       <div class="pulse-h5-sheet-head">
         <span class="pulse-h5-sheet-title">快速新建卡片</span>
-        <button type="button" class="pulse-h5-sheet-close" data-sheet-close aria-label="关闭">✕</button>
+        <button type="button" class="pulse-h5-sheet-close" data-sheet-close aria-label="关闭">${H5_ICONS.close}</button>
       </div>
       <div class="pulse-h5-sheet-tabs">
         <button type="button" class="pulse-h5-chip is-active" data-create-kind="text">笔记</button>
@@ -240,7 +240,7 @@ export function openCreateWorkspaceSheet(opts: { onCreate: (name: string) => voi
       <div class="pulse-h5-sheet-handle" aria-hidden="true"></div>
       <div class="pulse-h5-sheet-head">
         <span class="pulse-h5-sheet-title">新建工作区</span>
-        <button type="button" class="pulse-h5-sheet-close" data-sheet-close aria-label="关闭">✕</button>
+        <button type="button" class="pulse-h5-sheet-close" data-sheet-close aria-label="关闭">${H5_ICONS.close}</button>
       </div>
       <div class="pulse-h5-sheet-body">
         <input id="pulse-h5-new-ws-name" class="pulse-h5-field" type="text" placeholder="工作区名称（留空使用默认名）" autocomplete="off" />
@@ -287,7 +287,7 @@ export function openConnectionMenuSheet(opts: {
       <div class="pulse-h5-sheet-handle" aria-hidden="true"></div>
       <div class="pulse-h5-sheet-head">
         <span class="pulse-h5-sheet-title">连接与更多</span>
-        <button type="button" class="pulse-h5-sheet-close" data-sheet-close aria-label="关闭">✕</button>
+        <button type="button" class="pulse-h5-sheet-close" data-sheet-close aria-label="关闭">${H5_ICONS.close}</button>
       </div>
       <div class="pulse-h5-sheet-body">
         <div class="pulse-h5-conn-meta">
