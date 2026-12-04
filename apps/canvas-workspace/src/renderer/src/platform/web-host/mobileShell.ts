@@ -2,7 +2,10 @@ import type { CanvasSaveData } from '../../../../shared/canvas';
 import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
 import {
   type CardFilter,
+  bindRunningTasksPolling,
+  cleanupMobileShellDom,
   filterContentNodes,
+  loadMobileWorkspaces,
   renderCardHtml,
   renderCardsEmptyHtml,
   renderFilterChipsHtml,
@@ -75,6 +78,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   const tabButtons = Array.from(host.querySelectorAll<HTMLButtonElement>('[data-h5-tab]'));
 
   let activeTab: MobileTab = usesGlobalChat ? 'chat' : 'cards';
+  let chatScope: 'global' | 'workspace' = usesGlobalChat ? 'global' : 'workspace';
   let workspaces: Array<{ id: string; name: string }> = [];
   let activeWorkspaceId = session.workspaceId ?? '';
   let canvasData: CanvasSaveData | null = null;
@@ -91,6 +95,11 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
 
   const syncModeDataset = () => {
     document.documentElement.dataset.pulseH5Tab = activeTab;
+    if (chatScope === 'global') {
+      document.documentElement.dataset.pulseH5Global = 'true';
+    } else {
+      delete document.documentElement.dataset.pulseH5Global;
+    }
     window.dispatchEvent(new CustomEvent('pulse-h5-tab-change', { detail: activeTab }));
   };
 
@@ -98,7 +107,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     const activeName = getActiveWorkspaceName();
     canvasWsLabelEl.textContent = activeName;
     cardsWsLabelEl.textContent = activeName;
-    chatScopeLabelEl.textContent = usesGlobalChat ? '全局 Agent' : activeName;
+    chatScopeLabelEl.textContent = chatScope === 'global' ? '全局 Agent' : activeName;
   }
 
   function renderCardsGrid(rebuildFilters = true): void {
@@ -176,16 +185,19 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   function switchTab(next: MobileTab): void {
     activeTab = next;
     syncTabVisibility();
-    if (usesGlobalChat) {
-      if (next === 'chat') {
-        window.dispatchEvent(new CustomEvent(H5_OPEN_GLOBAL_CHAT_EVENT));
-      } else {
-        window.dispatchEvent(new CustomEvent(H5_EXIT_GLOBAL_CHAT_EVENT));
+    renderWorkspaceOptions();
+    if (next === 'chat' && chatScope === 'global') {
+      window.dispatchEvent(new CustomEvent(H5_OPEN_GLOBAL_CHAT_EVENT));
+    } else if (next === 'chat') {
+      window.dispatchEvent(new CustomEvent(H5_EXIT_GLOBAL_CHAT_EVENT, { detail: { keepDockOpen: true } }));
+      const dock = document.querySelector<HTMLElement>('.right-dock');
+      if (dock && dock.dataset.expanded !== 'true') {
+        document.querySelector<HTMLButtonElement>('.chat-floating-button')?.click();
       }
-    } else if (next !== 'chat') {
+    } else {
       window.dispatchEvent(new CustomEvent(H5_EXIT_GLOBAL_CHAT_EVENT));
     }
-    if ((next === 'canvas' || (next === 'chat' && !usesGlobalChat)) && activeWorkspaceId && !document.querySelector('.right-dock')) {
+    if ((next === 'canvas' || (next === 'chat' && chatScope === 'workspace')) && activeWorkspaceId && !document.querySelector('.right-dock')) {
       window.dispatchEvent(new CustomEvent(H5_SELECT_WORKSPACE_EVENT, { detail: { id: activeWorkspaceId } }));
     }
     syncModeDataset();
@@ -207,15 +219,11 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   }
 
   async function refreshWorkspaces(): Promise<void> {
-    const manifest = await api.store.load('__workspaces__');
-    const raw = manifest.data as unknown as {
-      workspaces?: Array<{ id: string; name: string }>;
-      activeId?: string;
-    } | null;
-    if (Array.isArray(raw?.workspaces) && raw.workspaces.length > 0) {
-      workspaces = raw.workspaces;
+    const { workspaces: list, activeId } = await loadMobileWorkspaces((id) => api.store.load(id));
+    if (list.length > 0) {
+      workspaces = list;
       if (!activeWorkspaceId || !workspaces.some((w) => w.id === activeWorkspaceId)) {
-        activeWorkspaceId = raw.activeId || workspaces[0].id;
+        activeWorkspaceId = activeId || workspaces[0].id;
       }
     }
     renderWorkspaceOptions();
@@ -320,12 +328,14 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   host.querySelector<HTMLButtonElement>('[data-h5-action="ask-node"]')?.addEventListener('click', () => {
     const node = (canvasData?.nodes ?? []).find((n) => n.id === selectedNodeId);
     const title = node?.title?.trim() || '当前卡片';
+    chatScope = 'workspace';
     switchTab('chat');
     prefillChatComposer(`请帮我分析一下「${title}」这张卡片的内容：`);
   });
 
   const selectWorkspaceById = (id: string) => {
     activeWorkspaceId = id;
+    chatScope = 'workspace';
     selectedNodeId = null;
     editingReader = false;
     activeFilter = { kind: 'all' };
@@ -333,14 +343,6 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     void api.store.save('__workspaces__', { activeId: activeWorkspaceId });
     window.dispatchEvent(new CustomEvent(H5_SELECT_WORKSPACE_EVENT, { detail: { id: activeWorkspaceId } }));
     void refreshCanvas();
-  };
-
-  const triggerCreateWorkspace = () => {
-    openCreateWorkspaceSheet({
-      onCreate: (name) => {
-        window.dispatchEvent(new CustomEvent(H5_CREATE_WORKSPACE_EVENT, { detail: { name } }));
-      },
-    });
   };
 
   const triggerQuickCreate = () => {
@@ -375,13 +377,16 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
         workspaces,
         activeWorkspaceId,
         usesGlobalChat,
-        isGlobalActive: usesGlobalChat && activeTab === 'chat',
+        isGlobalActive: chatScope === 'global',
         canCreateWorkspace,
         peerCount,
-        onSelectGlobal: () => switchTab('chat'),
+        onSelectGlobal: () => {
+          chatScope = 'global';
+          switchTab('chat');
+        },
         onSelectWorkspace: (id) => {
           selectWorkspaceById(id);
-          if (activeTab === 'chat') switchTab('cards');
+          if (activeTab === 'chat') switchTab('chat');
         },
         onRemoveWorkspace: (id) => {
           void api.remoteVps?.removeConfig?.(id).then(() => {
@@ -389,7 +394,10 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
             void refreshWorkspaces();
           });
         },
-        onCreateWorkspace: triggerCreateWorkspace,
+        onCreateWorkspace: () =>
+          openCreateWorkspaceSheet({
+            onCreate: (name) => window.dispatchEvent(new CustomEvent(H5_CREATE_WORKSPACE_EVENT, { detail: { name } })),
+          }),
         onJoinShared: () => window.dispatchEvent(new CustomEvent(H5_JOIN_SHARED_EVENT)),
         onOpenMenu: openMenu,
       });
@@ -405,7 +413,15 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   const onCanvasNodeClick = (event: MouseEvent) => {
     if (activeTab !== 'canvas' || window.innerWidth > 768 || wasRecentCanvasGesture()) return;
     const target = event.target as Element | null;
-    if (!target || target.closest('button, a, input, textarea, [contenteditable="true"]')) return;
+    if (!target) return;
+    if (target.closest('.node-add-to-chat, .node-ask-bar button')) {
+      window.setTimeout(() => {
+        chatScope = 'workspace';
+        switchTab('chat');
+      }, 60);
+      return;
+    }
+    if (target.closest('button, a, input, textarea, [contenteditable="true"]')) return;
     const nodeId = target.closest('.node-header')?.closest<HTMLElement>('.canvas-node[data-node-id]')?.dataset.nodeId;
     if (!nodeId || !activeWorkspaceId) return;
     const node = (canvasData?.nodes ?? []).find((n) => n.id === nodeId);
@@ -423,6 +439,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
         if (node.type === 'terminal') void loadTerminalOutput(node.id);
       },
       onAskAgent: () => {
+        chatScope = 'workspace';
         switchTab('chat');
         prefillChatComposer(`请帮我分析一下「${node.title || '当前节点'}」：`);
       },
@@ -442,11 +459,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     runningCount = await countRunningMobileTasks(api.agent, usesGlobalChat, activeWorkspaceId);
     syncTabVisibility();
   };
-  const onVisibilityChange = () => {
-    if (document.visibilityState === 'visible') void refreshRunningTasks();
-  };
-  document.addEventListener('visibilitychange', onVisibilityChange);
-  const runningTimer = window.setInterval(() => void refreshRunningTasks(), 20_000);
+  const unbindRunning = bindRunningTasksPolling(refreshRunningTasks);
 
   searchInput.addEventListener('input', () => {
     searchQuery = searchInput.value;
@@ -459,6 +472,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     const id = (event as CustomEvent<{ id?: string }>).detail?.id;
     if (!id) return;
     activeWorkspaceId = id;
+    chatScope = 'workspace';
     selectedNodeId = null;
     editingReader = false;
     activeFilter = { kind: 'all' };
@@ -470,29 +484,17 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     if (event.workspaceId === activeWorkspaceId) void refreshCanvas();
   });
 
-  if (usesGlobalChat) {
-    document.documentElement.dataset.pulseH5Global = 'true';
-  }
   syncTabVisibility();
   syncModeDataset();
-  if (usesGlobalChat) {
-    window.dispatchEvent(new CustomEvent(H5_OPEN_GLOBAL_CHAT_EVENT));
-  }
+  if (usesGlobalChat) window.dispatchEvent(new CustomEvent(H5_OPEN_GLOBAL_CHAT_EVENT));
   void refreshWorkspaces().then(() => refreshRunningTasks());
 
   return () => {
-    window.clearInterval(runningTimer);
+    unbindRunning();
     document.removeEventListener('click', onCanvasNodeClick);
-    document.removeEventListener('visibilitychange', onVisibilityChange);
     unbindViewport();
     window.removeEventListener(H5_WORKSPACE_CREATED_EVENT, onWorkspaceCreated);
     unsubscribe();
-    document.getElementById('pulse-h5-sheet-backdrop')?.remove();
-    document.getElementById('pulse-h5-drawer-backdrop')?.remove();
-    document.getElementById('pulse-h5-node-sheet-backdrop')?.remove();
-    document.getElementById('pulse-h5-toast')?.remove();
-    host.remove();
-    delete document.documentElement.dataset.pulseH5Tab;
-    delete document.documentElement.dataset.pulseH5Global;
+    cleanupMobileShellDom(host);
   };
 }

@@ -315,3 +315,40 @@ export function resolveMindmapZoomAction(target: Element | null, currentZoom: nu
   }
   return null;
 }
+
+/** Remove all H5 mobile shell DOM nodes and root dataset attributes on unmount. */
+export function cleanupMobileShellDom(host: HTMLElement): void {
+  document.getElementById('pulse-h5-sheet-backdrop')?.remove();
+  document.getElementById('pulse-h5-drawer-backdrop')?.remove();
+  document.getElementById('pulse-h5-node-sheet-backdrop')?.remove();
+  document.getElementById('pulse-h5-toast')?.remove();
+  host.remove();
+  delete document.documentElement.dataset.pulseH5Tab;
+  delete document.documentElement.dataset.pulseH5Global;
+  delete document.documentElement.dataset.pulseH5Modal;
+}
+
+/** Poll running tasks on visibility resume and interval, returning an unbind callback. */
+export function bindRunningTasksPolling(refresh: () => Promise<void>, intervalMs = 20_000): () => void {
+  const onVisibilityChange = () => {
+    if (document.visibilityState === 'visible') void refresh();
+  };
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  const timer = window.setInterval(() => void refresh(), intervalMs);
+  return () => {
+    window.clearInterval(timer);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+  };
+}
+
+/** Load the workspace manifest list and active workspace id from the Web store. */
+export async function loadMobileWorkspaces(
+  loadStore: (id: string) => Promise<{ ok: boolean; data?: unknown }>,
+): Promise<{ workspaces: Array<{ id: string; name: string }>; activeId?: string }> {
+  const manifest = await loadStore('__workspaces__');
+  const raw = manifest.data as { workspaces?: Array<{ id: string; name: string }>; activeId?: string } | null;
+  return {
+    workspaces: Array.isArray(raw?.workspaces) ? raw.workspaces : [],
+    activeId: raw?.activeId,
+  };
+}
