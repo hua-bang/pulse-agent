@@ -108,7 +108,7 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
   const workspaceList = createWebWorkspaceList(
     session,
     () => listDaemonWorkspaces(getStorage, session),
-    (entries) => persistDaemonWorkspaceNames(getStorage, entries),
+    (entries, folders) => persistDaemonWorkspaceNames(getStorage, entries, folders),
   );
 
   let currentWorkspaceId: string | undefined = session.workspaceId || workspaceList.initialActiveId();

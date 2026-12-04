@@ -630,6 +630,9 @@ export const setupCanvasStoreIpc = () => {
         if (payload.id === MANIFEST_ID) {
           const { saveWorkspaceManifest } = await import('./persistence/workspace-trash');
           await saveWorkspaceManifest(STORE_DIR, payload.data);
+          void import('../remote/sync/workspace-names')
+            .then((m) => m.syncRemoteWorkspaceNames(payload.data))
+            .catch(() => undefined);
         } else {
           await ensureWorkspaceDir(payload.id);
           // Lazy migration: if this is a v1 workspace, transparently

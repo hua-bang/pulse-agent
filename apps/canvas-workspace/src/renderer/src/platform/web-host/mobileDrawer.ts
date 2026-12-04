@@ -1,5 +1,12 @@
 import type { CanvasNode } from '../../../../shared/canvas';
-import { H5_ICONS, escapeHtml, nodeTypeLabel } from './mobileCardsRender';
+import {
+  H5_ICONS,
+  escapeHtml,
+  nodeTypeLabel,
+  renderDrawerWorkspaceRows,
+  type MobileWorkspaceFolder,
+  type MobileWorkspaceItem,
+} from './mobileCardsRender';
 
 const DRAWER_ID = 'pulse-h5-drawer-backdrop';
 const NODE_SHEET_ID = 'pulse-h5-node-sheet-backdrop';
@@ -131,7 +138,8 @@ export function showH5Toast(message: string): void {
 }
 
 export interface MobileDrawerOptions {
-  workspaces: Array<{ id: string; name: string }>;
+  workspaces: readonly MobileWorkspaceItem[];
+  folders?: readonly MobileWorkspaceFolder[];
   activeWorkspaceId: string;
   usesGlobalChat: boolean;
   isGlobalActive?: boolean;
@@ -153,24 +161,13 @@ export function openMobileDrawer(opts: MobileDrawerOptions): void {
   const backdrop = document.createElement('div');
   backdrop.id = DRAWER_ID;
   backdrop.className = 'pulse-h5-drawer-backdrop';
-  const wsRows =
-    opts.workspaces.length > 0
-      ? opts.workspaces
-          .map(
-            (w) => `
-      <div class="pulse-h5-drawer-row">
-        <button type="button" class="pulse-h5-drawer-item${!opts.isGlobalActive && w.id === opts.activeWorkspaceId ? ' is-active' : ''}" data-drawer-ws="${escapeHtml(w.id)}">
-          <span>❖ ${escapeHtml(w.name)}</span>
-        </button>
-        ${
-          opts.onRemoveWorkspace
-            ? `<button type="button" class="pulse-h5-drawer-remove" data-drawer-remove-ws="${escapeHtml(w.id)}" title="移除工作区" aria-label="移除工作区">${H5_ICONS.close}</button>`
-            : ''
-        }
-      </div>`,
-          )
-          .join('')
-      : '<div class="pulse-h5-drawer-empty">暂无已绑定工作区，可在下方新建或加入分享</div>';
+  const wsRows = renderDrawerWorkspaceRows({
+    workspaces: opts.workspaces,
+    folders: opts.folders,
+    activeWorkspaceId: opts.activeWorkspaceId,
+    isGlobalActive: Boolean(opts.isGlobalActive),
+    canRemove: Boolean(opts.onRemoveWorkspace),
+  });
   backdrop.innerHTML = `
     <div class="pulse-h5-drawer" role="dialog" aria-label="工作区与导航">
       <div class="pulse-h5-drawer-head">

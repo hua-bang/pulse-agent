@@ -341,14 +341,33 @@ export function bindRunningTasksPolling(refresh: () => Promise<void>, intervalMs
   };
 }
 
-/** Load the workspace manifest list and active workspace id from the Web store. */
+export interface MobileWorkspaceItem {
+  id: string;
+  name: string;
+  folderId?: string;
+  icon?: unknown;
+}
+
+export interface MobileWorkspaceFolder {
+  id: string;
+  name: string;
+  icon?: unknown;
+  parentId?: string;
+}
+
+/** Load the workspace manifest list, folders, and active workspace id from the Web store. */
 export async function loadMobileWorkspaces(
   loadStore: (id: string) => Promise<{ ok: boolean; data?: unknown }>,
-): Promise<{ workspaces: Array<{ id: string; name: string }>; activeId?: string }> {
+): Promise<{ workspaces: MobileWorkspaceItem[]; folders: MobileWorkspaceFolder[]; activeId?: string }> {
   const manifest = await loadStore('__workspaces__');
-  const raw = manifest.data as { workspaces?: Array<{ id: string; name: string }>; activeId?: string } | null;
+  const raw = manifest.data as {
+    workspaces?: MobileWorkspaceItem[];
+    folders?: MobileWorkspaceFolder[];
+    activeId?: string;
+  } | null;
   return {
     workspaces: Array.isArray(raw?.workspaces) ? raw.workspaces : [],
+    folders: Array.isArray(raw?.folders) ? raw.folders : [],
     activeId: raw?.activeId,
   };
 }
@@ -366,4 +385,67 @@ export const H5_ICONS = {
   close:
     '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
   back: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>',
+  workspace:
+    '<svg class="pulse-h5-ws-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><rect x="7" y="8" width="4" height="4" rx="1"/><circle cx="15.5" cy="14" r="2"/></svg>',
+  folder:
+    '<svg class="pulse-h5-ws-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
 } as const;
+
+function renderWorkspaceIconHtml(icon: unknown): string {
+  if (icon && typeof icon === 'object') {
+    const rec = icon as { kind?: unknown; value?: unknown };
+    if (rec.kind === 'emoji' && typeof rec.value === 'string' && rec.value.trim()) {
+      return `<span class="pulse-h5-ws-emoji" aria-hidden="true">${escapeHtml(rec.value.trim())}</span>`;
+    }
+  }
+  return H5_ICONS.workspace;
+}
+
+export function renderDrawerWorkspaceRows(opts: {
+  workspaces: readonly MobileWorkspaceItem[];
+  folders?: readonly MobileWorkspaceFolder[];
+  activeWorkspaceId: string;
+  isGlobalActive: boolean;
+  canRemove: boolean;
+}): string {
+  if (opts.workspaces.length === 0) {
+    return '<div class="pulse-h5-drawer-empty">暂无已绑定工作区，可在下方新建或加入分享</div>';
+  }
+  const renderRow = (w: MobileWorkspaceItem, nested = false) => `
+    <div class="pulse-h5-drawer-row${nested ? ' is-nested' : ''}">
+      <button type="button" class="pulse-h5-drawer-item${!opts.isGlobalActive && w.id === opts.activeWorkspaceId ? ' is-active' : ''}" data-drawer-ws="${escapeHtml(w.id)}">
+        <span class="pulse-h5-drawer-item-inner">${renderWorkspaceIconHtml(w.icon)}<span>${escapeHtml(w.name)}</span></span>
+      </button>
+      ${
+        opts.canRemove
+          ? `<button type="button" class="pulse-h5-drawer-remove" data-drawer-remove-ws="${escapeHtml(w.id)}" title="移除工作区" aria-label="移除工作区">${H5_ICONS.close}</button>`
+          : ''
+      }
+    </div>`;
+
+  const folders = opts.folders ?? [];
+  if (folders.length === 0) {
+    return opts.workspaces.map((w) => renderRow(w, false)).join('');
+  }
+  const folderIds = new Set(folders.map((f) => f.id));
+  const grouped = new Map<string, MobileWorkspaceItem[]>();
+  const ungrouped: MobileWorkspaceItem[] = [];
+  for (const w of opts.workspaces) {
+    if (w.folderId && folderIds.has(w.folderId)) {
+      const bucket = grouped.get(w.folderId) ?? [];
+      bucket.push(w);
+      grouped.set(w.folderId, bucket);
+    } else {
+      ungrouped.push(w);
+    }
+  }
+  const parts: string[] = [];
+  for (const f of folders) {
+    const items = grouped.get(f.id);
+    if (!items || items.length === 0) continue;
+    parts.push(`<div class="pulse-h5-drawer-folder">${H5_ICONS.folder}<span>${escapeHtml(f.name)}</span></div>`);
+    parts.push(...items.map((w) => renderRow(w, true)));
+  }
+  parts.push(...ungrouped.map((w) => renderRow(w, false)));
+  return parts.join('');
+}

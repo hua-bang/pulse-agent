@@ -256,16 +256,65 @@ html[data-pulse-web='true'] .canvas-container {
     display: none !important;
   }
 
-  /* Hide desktop creation floating toolbar & minimap toggle on phones */
-  html[data-pulse-web='true'] .floating-toolbar,
+  /* Hide minimap toggle on phones, and hide desktop FloatingToolbar outside Canvas tab */
+  html[data-pulse-web='true']:not([data-pulse-h5-tab='canvas']) .floating-toolbar,
   html[data-pulse-web='true'] .zoom-indicator-group > .zoom-indicator--stepper:first-child {
     display: none !important;
   }
 
-  /* Position Fit + Zoom cleanly above the floating pill bottom bar */
+  /* Reuse real Desktop FloatingToolbar as a compact scrollable glass pill on H5 Canvas tab */
+  html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .floating-toolbar {
+    position: fixed !important;
+    left: 12px !important;
+    right: 12px !important;
+    bottom: calc(82px + env(safe-area-inset-bottom)) !important;
+    transform: none !important;
+    width: auto !important;
+    max-width: calc(100vw - 24px) !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    flex-wrap: nowrap !important;
+    justify-content: flex-start !important;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    z-index: var(--layer-canvas-chrome) !important;
+  }
+
+  html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .floating-toolbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Position Fit + Zoom cleanly above the floating creation toolbar */
   html[data-pulse-web='true'] .zoom-indicator-group {
     left: 16px !important;
-    bottom: calc(88px + env(safe-area-inset-bottom)) !important;
+    bottom: calc(136px + env(safe-area-inset-bottom)) !important;
+  }
+
+  .pulse-h5-drawer-item-inner {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .pulse-h5-ws-svg,
+  .pulse-h5-ws-emoji {
+    flex-shrink: 0;
+    opacity: 0.78;
+  }
+
+  .pulse-h5-drawer-folder {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px 4px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-secondary);
+  }
+
+  .pulse-h5-drawer-row.is-nested {
+    padding-left: 14px;
   }
 
   /* Prevent accidental collapse and double-header on mobile Chat tab */

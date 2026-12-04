@@ -112,13 +112,28 @@ export function removeSavedWebWorkspace(workspaceId: string): WebHostSavedWorksp
   return next;
 }
 
+import {
+  listDaemonWorkspaces,
+  parseFolders,
+  persistDaemonWorkspaceNames,
+  type DaemonWorkspaceEntry,
+  type DaemonWorkspaceListing,
+  type WebWorkspaceFolder,
+} from './manifest/daemonManifest';
+
+export { listDaemonWorkspaces, persistDaemonWorkspaceNames };
+export type { DaemonWorkspaceEntry, DaemonWorkspaceListing, WebWorkspaceFolder };
+
 interface ManifestEntry {
   id?: string;
   name?: string;
+  folderId?: string;
+  icon?: unknown;
 }
 
 export interface WebWorkspaceManifest {
-  workspaces: Array<{ id: string; name: string }>;
+  workspaces: Array<{ id: string; name: string; folderId?: string; icon?: unknown }>;
+  folders?: WebWorkspaceFolder[];
   activeId: string;
 }
 
@@ -139,146 +154,20 @@ function writeStoredActiveWorkspace(id: string | undefined): void {
   }
 }
 
-export interface DaemonWorkspaceEntry {
-  id: string;
-  name?: string;
-}
-
-type DaemonCanvasStorage = Pick<import('@pulse-coder/storage').PulseStorage, 'canvas'>;
-
-/**
- * Discover all workspaces on the VPS along with any stored human-readable names
- * from `__workspaces__` manifest metadata, per-canvas metadata, and `/v1/shares` labels.
- */
-export async function listDaemonWorkspaces(
-  getStorage: () => Promise<DaemonCanvasStorage>,
-  session: Pick<WebHostAuthSession, 'endpoint' | 'token' | 'role' | 'workspaceId'>,
-): Promise<DaemonWorkspaceEntry[]> {
-  const storage = await getStorage();
-  const names = new Map<string, string>();
-  const ids: string[] = [];
-
-  // 1. Read saved workspace names from VPS `__workspaces__` manifest if present.
-  try {
-    const manifestSnap = await storage.canvas.read('__workspaces__');
-    const rawList = manifestSnap?.metadata?.workspaces;
-    if (Array.isArray(rawList)) {
-      for (const entry of rawList) {
-        if (!entry || typeof entry !== 'object') continue;
-        const rec = entry as { id?: unknown; name?: unknown };
-        const id = typeof rec.id === 'string' ? rec.id.trim() : '';
-        const name = typeof rec.name === 'string' ? rec.name.trim() : '';
-        if (id && name && name !== id) names.set(id, name);
-      }
-    }
-  } catch {
-    // Manifest is optional on older daemons.
-  }
-
-  // 2. Paginate all canvases on the VPS and extract any metadata.name/title.
-  let cursor: string | undefined;
-  do {
-    const page = await storage.canvas.list({ cursor, limit: 200 });
-    for (const item of page.items) {
-      if (item.workspaceId.startsWith('__')) continue;
-      if (!ids.includes(item.workspaceId)) ids.push(item.workspaceId);
-      const metaName =
-        (typeof item.metadata?.name === 'string' && item.metadata.name.trim()) ||
-        (typeof item.metadata?.title === 'string' && item.metadata.title.trim()) ||
-        '';
-      if (metaName && metaName !== item.workspaceId && !names.has(item.workspaceId)) {
-        names.set(item.workspaceId, metaName);
-      }
-    }
-    cursor = page.nextCursor;
-  } while (cursor);
-
-  // 3. Fall back to share labels on admin sessions for workspaces that have share links.
-  if (session.role === 'admin' && !session.workspaceId && ids.some((id) => !names.has(id))) {
-    try {
-      const res = await fetch(`${normalizeEndpoint(session.endpoint)}/v1/shares`, {
-        headers: { Authorization: `Bearer ${session.token}` },
-        signal: AbortSignal.timeout(4_000),
-      });
-      if (res.ok) {
-        const data = (await res.json()) as { shares?: Array<{ workspaceId?: string; label?: string }> };
-        for (const share of data.shares ?? []) {
-          const id = share.workspaceId?.trim() ?? '';
-          const label = share.label?.trim() ?? '';
-          if (id && label && label !== id && !names.has(id)) {
-            names.set(id, label);
-          }
-        }
-      }
-    } catch {
-      // Non-fatal fallback.
-    }
-  }
-
-  return ids.map((id) => ({ id, ...(names.get(id) ? { name: names.get(id) } : {}) }));
-}
-
-/** Persist admin-owned workspace display names to VPS `__workspaces__` so all browsers see them. */
-export async function persistDaemonWorkspaceNames(
-  getStorage: () => Promise<DaemonCanvasStorage>,
-  entries: ReadonlyArray<{ id: string; name: string }>,
-): Promise<void> {
-  const valid = entries.filter((e) => e.id && e.name && e.name !== e.id);
-  if (valid.length === 0) return;
-  try {
-    const storage = await getStorage();
-    if (!storage.canvas.commit) return;
-    const existing = await storage.canvas.read('__workspaces__');
-    const prevList = Array.isArray(existing?.metadata?.workspaces)
-      ? (existing.metadata.workspaces as Array<{ id?: string; name?: string }>)
-      : [];
-    const byId = new Map<string, string>();
-    for (const item of prevList) {
-      if (typeof item?.id === 'string' && typeof item?.name === 'string' && item.name.trim()) {
-        byId.set(item.id, item.name.trim());
-      }
-    }
-    let changed = false;
-    for (const { id, name } of valid) {
-      if (byId.get(id) !== name) {
-        byId.set(id, name);
-        changed = true;
-      }
-    }
-    if (!changed) return;
-    const workspaces = Array.from(byId, ([id, name]) => ({ id, name }));
-    await storage.canvas.commit({
-      workspaceId: '__workspaces__',
-      expectedRevision: existing?.revision ?? null,
-      ...(existing?.generation ? { expectedGeneration: existing.generation } : {}),
-      metadata: { ...(existing?.metadata ?? {}), version: 2, workspaces, updatedAt: Date.now() },
-    });
-  } catch {
-    // Non-fatal: localStorage still retains the names locally.
-  }
-}
-
-/**
- * The Web workspace list. It holds what the current sign-in reads plus the
- * workspaces of other saved sign-ins. Only an explicit selection (a manifest
- * save) switches to another sign-in; reads never do.
- */
 export function createWebWorkspaceList(
   session: WebHostAuthSession,
-  listDaemonEntries: () => Promise<Array<string | DaemonWorkspaceEntry>>,
-  persistNames?: (entries: Array<{ id: string; name: string }>) => Promise<void>,
+  listDaemonEntries: () => Promise<Array<string | DaemonWorkspaceEntry> | DaemonWorkspaceListing>,
+  persistManifest?: (
+    entries: Array<{ id: string; name: string; folderId?: string; icon?: unknown }>,
+    folders?: WebWorkspaceFolder[],
+  ) => Promise<void>,
 ) {
   const sessionEndpoint = normalizeEndpoint(session.endpoint);
   const isAdmin = session.role === 'admin' && !session.workspaceId;
   let switchingSession = false;
-  /** Workspaces this sign-in reads itself; filled by each list call. */
   let ownIds = new Set<string>(session.workspaceId ? [session.workspaceId] : []);
-  /** Human-readable names discovered from the daemon for own workspaces. */
-  const daemonNames = new Map<string, string>();
-  /**
-   * Workspaces an admin created on this page. The daemon lists a workspace
-   * only after its first canvas save, so keep these listed until then.
-   */
+  const daemonMeta = new Map<string, { name?: string; folderId?: string; icon?: unknown }>();
+  let daemonFolders: WebWorkspaceFolder[] = [];
   const createdIds = new Set<string>();
 
   function otherSignIn(workspaceId: string): WebHostSavedWorkspace | undefined {
@@ -306,47 +195,63 @@ export function createWebWorkspaceList(
     }
   }
 
-  /**
-   * The daemon stores canvases, not names. Web keeps the names the user gave
-   * its own workspaces, so a new or renamed workspace keeps its name on reload.
-   */
-  function rememberWorkspaceNames(entries: ManifestEntry[]): void {
+  function rememberWorkspaceMetadata(entries: ManifestEntry[], folders?: WebWorkspaceFolder[]): void {
     const savedById = new Map(readSavedWebWorkspaces().map((item) => [item.workspaceId, item]));
-    const ownNamed: Array<{ id: string; name: string }> = [];
+    const ownEntries: Array<{ id: string; name: string; folderId?: string; icon?: unknown }> = [];
     for (const entry of entries) {
-      const name = entry.name?.trim();
-      if (!entry.id || !name || name === entry.id || otherSignIn(entry.id)) continue;
-      ownNamed.push({ id: entry.id, name });
-      daemonNames.set(entry.id, name);
-      if (savedById.get(entry.id)?.workspaceName === name) continue;
-      upsertSavedWebWorkspace({
-        workspaceId: entry.id,
-        workspaceName: name,
-        endpoint: session.endpoint,
-        token: session.token,
-        senderName: session.senderName,
+      if (!entry.id || otherSignIn(entry.id)) continue;
+      const name = entry.name?.trim() || entry.id;
+      const folderId = typeof entry.folderId === 'string' && entry.folderId.trim() ? entry.folderId.trim() : undefined;
+      ownEntries.push({
+        id: entry.id,
+        name,
+        ...(folderId ? { folderId } : {}),
+        ...(entry.icon !== undefined ? { icon: entry.icon } : {}),
       });
+      daemonMeta.set(entry.id, {
+        ...(name !== entry.id ? { name } : {}),
+        ...(folderId ? { folderId } : {}),
+        ...(entry.icon !== undefined ? { icon: entry.icon } : {}),
+      });
+      if (name !== entry.id && savedById.get(entry.id)?.workspaceName !== name) {
+        upsertSavedWebWorkspace({
+          workspaceId: entry.id,
+          workspaceName: name,
+          endpoint: session.endpoint,
+          token: session.token,
+          senderName: session.senderName,
+        });
+      }
     }
-    if (isAdmin && persistNames && ownNamed.length > 0) {
-      void persistNames(ownNamed);
+    if (folders !== undefined) daemonFolders = folders;
+    if (isAdmin && persistManifest && (ownEntries.length > 0 || folders !== undefined)) {
+      void persistManifest(ownEntries, folders);
     }
   }
 
   async function listOwnIds(): Promise<string[]> {
     if (session.workspaceId) return [session.workspaceId];
-    const rawEntries = await listDaemonEntries();
+    const result = await listDaemonEntries();
+    const rawEntries = Array.isArray(result) ? result : result.entries;
+    if (!Array.isArray(result) && result.folders) {
+      daemonFolders = result.folders;
+    }
     const ids: string[] = [];
     for (const item of rawEntries) {
       const id = typeof item === 'string' ? item : item.id;
-      const name = typeof item === 'string' ? undefined : item.name?.trim();
       if (!ids.includes(id)) ids.push(id);
-      if (name && name !== id) daemonNames.set(id, name);
+      if (typeof item !== 'string') {
+        const name = item.name?.trim();
+        daemonMeta.set(id, {
+          ...(name && name !== id ? { name } : {}),
+          ...(item.folderId ? { folderId: item.folderId } : {}),
+          ...(item.icon !== undefined ? { icon: item.icon } : {}),
+        });
+      }
     }
     for (const id of createdIds) {
       if (!ids.includes(id)) ids.push(id);
     }
-    // An admin session carries no workspace of its own, so record what it
-    // reads. A later share sign-in still lists these and can switch back.
     syncSavedWorkspacesForCredential(session, ids);
     return ids;
   }
@@ -366,32 +271,37 @@ export function createWebWorkspaceList(
     const savedById = new Map(readSavedWebWorkspaces().map((item) => [item.workspaceId, item]));
     const workspaces = ids.map((wsId) => {
       const saved = savedById.get(wsId);
-      const remoteName = daemonNames.get(wsId);
+      const remote = daemonMeta.get(wsId);
       const name =
         wsId === session.workspaceId
-          ? session.workspaceName || saved?.workspaceName || remoteName || session.shareLabel || saved?.shareLabel || wsId
-          : saved?.workspaceName || remoteName || saved?.shareLabel || wsId;
-      return { id: wsId, name };
+          ? session.workspaceName || saved?.workspaceName || remote?.name || session.shareLabel || saved?.shareLabel || wsId
+          : saved?.workspaceName || remote?.name || saved?.shareLabel || wsId;
+      return {
+        id: wsId,
+        name,
+        ...(remote?.folderId ? { folderId: remote.folderId } : {}),
+        ...(remote?.icon !== undefined ? { icon: remote.icon } : {}),
+      };
     });
     const storedActive = readStoredActiveWorkspace();
-    // Boot opens a workspace this sign-in reads, so it never switches sign-ins.
     const activeId =
       session.workspaceId ??
       (storedActive && ownIds.has(storedActive) ? storedActive : undefined) ??
       ids.find((wsId) => ownIds.has(wsId)) ??
       'default';
-    return { workspaces, activeId };
+    return {
+      workspaces,
+      ...(daemonFolders.length > 0 ? { folders: daemonFolders } : {}),
+      activeId,
+    };
   }
 
-  /**
-   * Applies a manifest save from the app. Returns the workspace to follow, or
-   * `switching` when the selection belongs to another sign-in and the page reloads.
-   */
-  function saveManifest(data: { activeId?: string; workspaces?: ManifestEntry[] } | null): {
+  function saveManifest(data: { activeId?: string; workspaces?: ManifestEntry[]; folders?: unknown } | null): {
     activeId?: string;
     switching: boolean;
   } {
     const entries = Array.isArray(data?.workspaces) ? data.workspaces : [];
+    const folders = Array.isArray(data?.folders) ? parseFolders(data.folders) : undefined;
     if (isAdmin) {
       for (const entry of entries) {
         if (entry.id && !ownIds.has(entry.id) && !otherSignIn(entry.id)) {
@@ -400,7 +310,7 @@ export function createWebWorkspaceList(
         }
       }
     }
-    rememberWorkspaceNames(entries);
+    rememberWorkspaceMetadata(entries, folders);
     const activeId = data?.activeId;
     const other = activeId ? otherSignIn(activeId) : undefined;
     if (other) {
