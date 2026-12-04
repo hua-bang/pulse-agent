@@ -160,6 +160,8 @@ function createMockDaemon() {
             status: 'succeeded',
             args: { title: 'Pulse Canvas 产品截图' },
             result: 'ok',
+            startedAt: now - 104_000,
+            finishedAt: now - 101_000,
           },
           {
             id: 2,
@@ -167,6 +169,8 @@ function createMockDaemon() {
             status: 'succeeded',
             args: { path: 'apps/canvas-workspace' },
             result: 'ok',
+            startedAt: now - 101_000,
+            finishedAt: now - 99_000,
           },
           {
             id: 3,
@@ -174,6 +178,8 @@ function createMockDaemon() {
             status: 'succeeded',
             args: { command: 'git status --short' },
             result: 'ok',
+            startedAt: now - 99_000,
+            finishedAt: now - 95_000,
           },
           {
             id: 4,
@@ -181,6 +187,30 @@ function createMockDaemon() {
             status: 'succeeded',
             args: { command: 'pnpm --filter canvas-workspace test' },
             result: 'ok',
+            startedAt: now - 95_000,
+            finishedAt: now - 90_000,
+          },
+        ],
+        contentBlocks: [
+          {
+            type: 'thinking',
+            text: '先读取画布里的产品截图节点并检查工作区目录结构，确认 H5 改动范围。',
+            startedAt: now - 106_000,
+            finishedAt: now - 104_000,
+          },
+          { type: 'tool', toolId: 1 },
+          { type: 'tool', toolId: 2 },
+          {
+            type: 'thinking',
+            text: '目录结构确认完毕，接下来检查 git 状态并运行 canvas-workspace 单元测试确保无回归。',
+            startedAt: now - 99_500,
+            finishedAt: now - 99_000,
+          },
+          { type: 'tool', toolId: 3 },
+          { type: 'tool', toolId: 4 },
+          {
+            type: 'text',
+            text: 'All three H5 views are wired against the shared Canvas renderer with mobile touch guards.',
           },
         ],
       },
@@ -451,7 +481,8 @@ async function main() {
           .waitForSelector('.chat-input-box, [contenteditable="true"], textarea', { timeout: 8000 })
           .catch(() => {});
         await page.waitForTimeout(400);
-        const toolHeader = page.locator('.chat-tool-calls-section-header, button:has-text("Completed")').first();
+        await page.screenshot({ path: path.join(outDir, 'h5-chat-collapsed.png') });
+        const toolHeader = page.locator('.chat-tool-calls-section-header, button:has-text("Worked")').first();
         if (await toolHeader.isVisible().catch(() => false)) {
           await toolHeader.click();
           await page.waitForTimeout(300);

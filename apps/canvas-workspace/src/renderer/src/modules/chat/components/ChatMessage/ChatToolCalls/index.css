@@ -208,6 +208,16 @@
   line-height: 20px;
 }
 
+.chat-thinking-step > .chat-tool-call-header {
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  justify-content: flex-start;
+  padding: 0;
+  font-weight: 400;
+  text-align: left;
+}
+
 .chat-tool-call-header--expandable {
   cursor: pointer;
   transition: background 0.1s;

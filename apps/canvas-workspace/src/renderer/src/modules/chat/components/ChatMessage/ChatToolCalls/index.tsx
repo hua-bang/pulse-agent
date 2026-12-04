@@ -155,18 +155,42 @@ export const ChatToolCalls = ({
     () => Boolean(isStreaming && steps?.some(step => step.type === 'thinking' && step.finishedAt === undefined)),
     [isStreaming, steps],
   );
+  const workedSec = useMemo(() => {
+    let minStart = Number.POSITIVE_INFINITY;
+    let maxEnd = 0;
+    for (const tool of tools) {
+      if (tool.startedAt) minStart = Math.min(minStart, tool.startedAt);
+      if (tool.finishedAt) maxEnd = Math.max(maxEnd, tool.finishedAt);
+    }
+    for (const step of steps ?? []) {
+      if (step.type === 'thinking') {
+        if (step.startedAt) minStart = Math.min(minStart, step.startedAt);
+        if (step.finishedAt) maxEnd = Math.max(maxEnd, step.finishedAt);
+      }
+    }
+    if (!Number.isFinite(minStart) || maxEnd <= minStart) return null;
+    return Math.max(1, Math.round((maxEnd - minStart) / 1000));
+  }, [tools, steps]);
   const single = displayTools.length === 1 && thinkingCount === 0 ? displayTools[0] : undefined;
-  const completedLabel = counts.running > 0 || counts.queued > 0
-    ? t('chat.toolCalls.runningSummary', {
+  const completedLabel = (() => {
+    if (counts.running > 0 || counts.queued > 0) {
+      return t('chat.toolCalls.runningSummary', {
         running: counts.running + counts.queued,
         succeeded: counts.succeeded,
         failed: counts.failed,
-      })
-    : counts.failed > 0 || counts.cancelled > 0
-      ? t('chat.toolCalls.summary', counts)
-      : displayTools.length === 0 && thinkingCount > 0
-        ? (thinkingCount === 1 ? 'Thought' : `${thinkingCount} thoughts`)
-        : t('chat.toolCalls.completed', { count: counts.succeeded });
+      });
+    }
+    if (counts.failed > 0 || counts.cancelled > 0) {
+      return t('chat.toolCalls.summary', counts);
+    }
+    const parts: string[] = [];
+    if (thinkingCount > 0) parts.push(`${thinkingCount} ${thinkingCount === 1 ? 'thought' : 'thoughts'}`);
+    if (counts.succeeded > 0) parts.push(`${counts.succeeded} ${counts.succeeded === 1 ? 'tool' : 'tools'}`);
+    const detail = parts.join(', ');
+    if (workedSec !== null && detail) return `Worked for ${workedSec}s · ${detail}`;
+    if (detail) return `Worked · ${detail}`;
+    return t('chat.toolCalls.completed', { count: counts.succeeded });
+  })();
   const hasLiveTools = counts.running > 0 || counts.queued > 0 || hasLiveThinking;
   const singleCodemodeSummary = single ? formatCodemodeSummary(single.tool, t) : null;
   const summaryLabel = single && singleCodemodeSummary

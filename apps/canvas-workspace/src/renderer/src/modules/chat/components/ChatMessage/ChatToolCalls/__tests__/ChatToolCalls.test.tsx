@@ -72,7 +72,7 @@ describe('ChatToolCalls tab tool labels', () => {
       { id: 1, name: 'session_search', status: 'succeeded' },
       { id: 2, name: 'session_summary', status: 'succeeded' },
     ], new Set(), false, false, true);
-    expect(host!.querySelector('.chat-tool-calls-summary')?.textContent).toBe('Completed 2 operations');
+    expect(host!.querySelector('.chat-tool-calls-summary')?.textContent).toBe('Worked · 2 tools');
   });
 
   it.each(['failed', 'cancelled'] as const)('does not show a success check for a collapsed %s tool', status => {

@@ -10,46 +10,34 @@ import { AppLogoIcon } from '../../../../../components/icons';
 import { useI18n, type I18nKey } from '../../../../../i18n';
 
 function QuickActionIcon({ action }: { action: EmptyStateQuickAction }) {
-  switch (action.key) {
-    case 'summarize_canvas':
-    case 'summarize_knowledge':
-    case 'review_recent_work':
-      return (
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-          <path d="M2.5 4h11M2.5 8h7.5M2.5 12h9" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
-        </svg>
-      );
-    case 'analyze_relations':
-    case 'discover_themes':
-    case 'find_connections':
-      return (
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-          <circle cx="4" cy="8" r="1.7" stroke="currentColor" strokeWidth="1.25" />
-          <circle cx="12" cy="4" r="1.7" stroke="currentColor" strokeWidth="1.25" />
-          <circle cx="12" cy="12" r="1.7" stroke="currentColor" strokeWidth="1.25" />
-          <path d="M5.6 7.4l4.8-2.6M5.6 8.6l4.8 2.6" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-        </svg>
-      );
-    case 'create_mindmap':
-      return (
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-          <circle cx="4" cy="8" r="1.6" stroke="currentColor" strokeWidth="1.25" />
-          <circle cx="12" cy="3.8" r="1.4" stroke="currentColor" strokeWidth="1.25" />
-          <circle cx="12" cy="8" r="1.4" stroke="currentColor" strokeWidth="1.25" />
-          <circle cx="12" cy="12.2" r="1.4" stroke="currentColor" strokeWidth="1.25" />
-          <path d="M5.5 8l5-4M5.6 8h4.8M5.5 8l5 4" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
-        </svg>
-      );
-    case 'organize_selection':
-    case 'improve_node':
-    default:
-      return (
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-          <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.25" />
-          <path d="M5 8.2l2 2 4-4.4" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      );
-  }
+  const k = action.key;
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeLinecap="round">
+      {k === 'summarize_canvas' || k === 'summarize_knowledge' || k === 'review_recent_work' ? (
+        <path d="M2.5 4h11M2.5 8h7.5M2.5 12h9" strokeWidth="1.35" />
+      ) : k === 'analyze_relations' || k === 'discover_themes' || k === 'find_connections' ? (
+        <>
+          <circle cx="4" cy="8" r="1.7" strokeWidth="1.25" />
+          <circle cx="12" cy="4" r="1.7" strokeWidth="1.25" />
+          <circle cx="12" cy="12" r="1.7" strokeWidth="1.25" />
+          <path d="M5.6 7.4l4.8-2.6M5.6 8.6l4.8 2.6" strokeWidth="1.2" />
+        </>
+      ) : k === 'create_mindmap' ? (
+        <>
+          <circle cx="4" cy="8" r="1.6" strokeWidth="1.25" />
+          <circle cx="12" cy="3.8" r="1.4" strokeWidth="1.25" />
+          <circle cx="12" cy="8" r="1.4" strokeWidth="1.25" />
+          <circle cx="12" cy="12.2" r="1.4" strokeWidth="1.25" />
+          <path d="M5.5 8l5-4M5.6 8h4.8M5.5 8l5 4" strokeWidth="1.1" />
+        </>
+      ) : (
+        <>
+          <circle cx="8" cy="8" r="6" strokeWidth="1.25" />
+          <path d="M5 8.2l2 2 4-4.4" strokeWidth="1.35" strokeLinejoin="round" />
+        </>
+      )}
+    </svg>
+  );
 }
 
 interface ChatEmptyStateProps {

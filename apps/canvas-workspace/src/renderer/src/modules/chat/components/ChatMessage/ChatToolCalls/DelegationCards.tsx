@@ -29,28 +29,16 @@ const parseDelegationResult = (raw: string): Record<string, unknown> | null => {
   try {
     return asRecord(JSON.parse(raw));
   } catch {
-    // Long worker summaries may be truncated before the closing brace; recover
-    // leading metadata fields so the session-jump button still works.
-    const matchStr = (key: string): string | undefined => {
-      const m = new RegExp(`"${key}"\\s*:\\s*"([^"]*)"`).exec(raw);
-      return m?.[1]?.trim() || undefined;
-    };
-    const matchBool = (key: string): boolean | undefined => {
-      const m = new RegExp(`"${key}"\\s*:\\s*(true|false)`).exec(raw);
-      return m ? m[1] === 'true' : undefined;
-    };
-    const sessionId = matchStr('sessionId');
-    const workspaceId = matchStr('workspaceId');
-    const nodeId = matchStr('nodeId');
-    if (!sessionId && !workspaceId && !nodeId) return null;
-    return {
-      ...(sessionId ? { sessionId } : {}),
-      ...(workspaceId ? { workspaceId } : {}),
-      ...(nodeId ? { nodeId } : {}),
-      ...(matchBool('reused') !== undefined ? { reused: matchBool('reused') } : {}),
-      ...(matchBool('dispatched') !== undefined ? { dispatched: matchBool('dispatched') } : {}),
-      ...(matchStr('error') ? { error: matchStr('error') } : {}),
-    };
+    const out: Record<string, unknown> = {};
+    for (const k of ['sessionId', 'workspaceId', 'nodeId', 'error']) {
+      const v = new RegExp(`"${k}"\\s*:\\s*"([^"]*)"`).exec(raw)?.[1]?.trim();
+      if (v) out[k] = v;
+    }
+    for (const k of ['reused', 'dispatched']) {
+      const v = new RegExp(`"${k}"\\s*:\\s*(true|false)`).exec(raw)?.[1];
+      if (v) out[k] = v === 'true';
+    }
+    return out.sessionId || out.workspaceId || out.nodeId ? out : null;
   }
 };
 
