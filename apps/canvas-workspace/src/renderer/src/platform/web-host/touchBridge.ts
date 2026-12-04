@@ -16,6 +16,9 @@ export function installMobileTouchBridge(): () => void {
   let startSingle: { x: number; y: number } | null = null;
   let isSinglePanning = false;
   let dragTarget: Element | null = null;
+  let dragNodeEl: Element | null = null;
+  let dragUnlocked = false;
+  let dragHoldTimer: number | null = null;
   let isNodeDragging = false;
   let lastPinchDist: number | null = null;
   let lastMoveTime = 0;
@@ -25,6 +28,19 @@ export function installMobileTouchBridge(): () => void {
   let momentumTarget: Element | null = null;
   let momentumClient = { x: 0, y: 0 };
   const PAN_DEADZONE_PX = 6;
+  const NODE_DRAG_HOLD_MS = 320;
+
+  const clearDragHold = () => {
+    if (dragHoldTimer !== null) {
+      window.clearTimeout(dragHoldTimer);
+      dragHoldTimer = null;
+    }
+    if (dragNodeEl) {
+      dragNodeEl.classList.remove('pulse-h5-node-dragging');
+      dragNodeEl = null;
+    }
+    dragUnlocked = false;
+  };
 
   const isInteractiveTarget = (target: EventTarget | null): boolean => {
     if (!(target instanceof Element)) return false;
@@ -87,6 +103,7 @@ export function installMobileTouchBridge(): () => void {
     if (isNodeDragging) {
       dispatchMouse(window, 'mouseup', x, y);
     }
+    clearDragHold();
     isNodeDragging = false;
     dragTarget = null;
   };
@@ -95,6 +112,7 @@ export function installMobileTouchBridge(): () => void {
     if (isNodeDragging && lastSingle) {
       endNodeDrag(lastSingle.x, lastSingle.y);
     } else {
+      clearDragHold();
       isNodeDragging = false;
       dragTarget = null;
     }
@@ -245,9 +263,26 @@ export function installMobileTouchBridge(): () => void {
       startSingle = pt;
       lastMoveTime = performance.now();
       isSinglePanning = false;
+      clearDragHold();
       dragTarget = handle ? (event.target as Element) : null;
       isNodeDragging = false;
       lastPinchDist = null;
+      if (handle && dragTarget) {
+        const isResize = handle.classList.contains('resize-handle');
+        if (isResize) {
+          dragUnlocked = true;
+        } else {
+          const targetEl = dragTarget;
+          dragHoldTimer = window.setTimeout(() => {
+            dragHoldTimer = null;
+            if (dragTarget !== targetEl || isSinglePanning) return;
+            dragUnlocked = true;
+            dragNodeEl = targetEl.closest('[data-node-id], .canvas-node');
+            dragNodeEl?.classList.add('pulse-h5-node-dragging');
+            try { navigator.vibrate?.(12); } catch { /* ignore */ }
+          }, NODE_DRAG_HOLD_MS);
+        }
+      }
     } else if (event.touches.length === 2) {
       event.preventDefault();
       resetSingleTouch();
@@ -288,19 +323,25 @@ export function installMobileTouchBridge(): () => void {
       const curX = event.touches[0].clientX;
       const curY = event.touches[0].clientY;
 
-      // Node drag mode: bridge touch gestures on drag handles to mouse drag events.
+      // Node drag mode: only active after long-press unlock (or on resize handles).
+      // Moving before the hold timer fires cancels node drag and pans the canvas instead.
       if (dragTarget) {
-        if (!isNodeDragging) {
-          if (Math.hypot(curX - startSingle.x, curY - startSingle.y) < PAN_DEADZONE_PX) {
-            return;
+        const dist = Math.hypot(curX - startSingle.x, curY - startSingle.y);
+        if (!dragUnlocked) {
+          if (dist < PAN_DEADZONE_PX) return;
+          clearDragHold();
+          dragTarget = null;
+        } else {
+          if (!isNodeDragging) {
+            if (dist < PAN_DEADZONE_PX) return;
+            isNodeDragging = true;
+            dispatchMouse(dragTarget, 'mousedown', startSingle.x, startSingle.y);
           }
-          isNodeDragging = true;
-          dispatchMouse(dragTarget, 'mousedown', startSingle.x, startSingle.y);
+          event.preventDefault();
+          lastSingle = { x: curX, y: curY };
+          dispatchMouse(window, 'mousemove', curX, curY);
+          return;
         }
-        event.preventDefault();
-        lastSingle = { x: curX, y: curY };
-        dispatchMouse(window, 'mousemove', curX, curY);
-        return;
       }
 
       if (!isSinglePanning) {

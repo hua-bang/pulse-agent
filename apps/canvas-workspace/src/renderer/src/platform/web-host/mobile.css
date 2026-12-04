@@ -1466,6 +1466,56 @@ html[data-pulse-web='true'] .canvas-container {
     transform: translate3d(-50%, 0, 0);
     opacity: 1;
   }
+
+  /* Floating scroll-to-bottom pill when user scrolls up in Chat */
+  .pulse-h5-scroll-bottom-btn {
+    position: fixed;
+    right: 16px;
+    bottom: calc(144px + env(safe-area-inset-bottom));
+    width: 36px;
+    height: 36px;
+    border-radius: var(--radius-pill);
+    border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    color: var(--text);
+    box-shadow: var(--shadow-float);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    z-index: var(--layer-search);
+    opacity: 0;
+    pointer-events: none;
+    transform: translate3d(0, 10px, 0) scale(0.92);
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
+    cursor: pointer;
+  }
+
+  .pulse-h5-scroll-bottom-btn.is-visible {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+
+  .pulse-h5-scroll-bottom-btn:active {
+    transform: scale(0.92);
+  }
+
+  /* Subtle lift ring when a canvas node enters long-press drag mode */
+  .pulse-h5-node-dragging {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    box-shadow: var(--shadow-float);
+  }
+
+  /* Keep native @ mention popover comfortably inside mobile viewport */
+  html[data-pulse-web='true'] .chat-mention-popup {
+    max-width: calc(100vw - 24px) !important;
+    max-height: 44dvh !important;
+    border-radius: var(--radius-lg) !important;
+    box-shadow: var(--shadow-float) !important;
+  }
 }
 
 /* Keep hover-only chat message actions tappable on touch devices */
