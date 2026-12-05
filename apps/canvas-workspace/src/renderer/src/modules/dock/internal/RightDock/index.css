@@ -899,24 +899,3 @@
   color: var(--text-secondary);
   transform: none;
 }
-
-@media (max-width: 768px) {
-  /* Never let a workspace's persisted terminal/browser/split pane hijack H5 Chat surfaces. */
-  html[data-pulse-web='true'][data-pulse-h5-tab='chat']:not([data-pulse-h5-global='true']) .right-dock__panes .right-dock__pane--chat,
-  html[data-pulse-web='true'][data-pulse-h5-tab='canvas'][data-pulse-h5-canvas-chat] .right-dock__panes .right-dock__pane--chat {
-    visibility: visible;
-    pointer-events: auto;
-    inset: 0;
-    width: auto;
-    border-right: none;
-    z-index: 2;
-  }
-
-  html[data-pulse-web='true'][data-pulse-h5-tab='chat']:not([data-pulse-h5-global='true']) .right-dock__panes .right-dock__pane:not(.right-dock__pane--chat),
-  html[data-pulse-web='true'][data-pulse-h5-tab='chat']:not([data-pulse-h5-global='true']) .right-dock__panes .right-dock__split-divider,
-  html[data-pulse-web='true'][data-pulse-h5-tab='canvas'][data-pulse-h5-canvas-chat] .right-dock__panes .right-dock__pane:not(.right-dock__pane--chat),
-  html[data-pulse-web='true'][data-pulse-h5-tab='canvas'][data-pulse-h5-canvas-chat] .right-dock__panes .right-dock__split-divider {
-    visibility: hidden;
-    pointer-events: none;
-  }
-}
