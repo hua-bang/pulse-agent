@@ -182,7 +182,7 @@ export function openMobileDrawer(opts: MobileDrawerOptions): void {
         ${opts.primaryHostHtml ?? ''}
         ${
           opts.usesGlobalChat
-            ? `<button type="button" class="pulse-h5-drawer-item pulse-h5-drawer-item--global${opts.isGlobalActive ? ' is-active' : ''}" data-drawer-action="global"><span>◎ 全局 Agent · 全部工作区</span></button>`
+            ? `<button type="button" class="pulse-h5-drawer-item pulse-h5-drawer-item--global${opts.isGlobalActive ? ' is-active' : ''}" data-drawer-action="global"><span>◎ Pulse Agent</span></button>`
             : ''
         }
         <div class="pulse-h5-drawer-label">工作区</div>
@@ -293,7 +293,7 @@ export function renderMobileShellHtml(opts: { canCreateWorkspace: boolean; canEd
       <button type="button" class="pulse-h5-circle-btn" data-h5-action="open-drawer" aria-label="打开工作区抽屉">${H5_ICONS.drawer}</button>
       <button type="button" class="pulse-h5-context-pill" data-h5-action="open-drawer">
         <span class="pulse-h5-dot" data-h5-chat-dot></span>
-        <span data-h5-chat-scope-label>全局 Agent</span>
+        <span data-h5-chat-scope-label>Pulse Agent</span>
         ${H5_ICONS.chevronDown}
       </button>
       <div class="pulse-h5-pill-group">

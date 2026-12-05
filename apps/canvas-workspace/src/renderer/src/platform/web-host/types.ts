@@ -40,12 +40,19 @@ export interface WebHostOwnedDevice {
   lastUsedAt?: number;
 }
 
+export interface WebHostPendingNav {
+  workspaceId: string;
+  chatScope: 'workspace';
+  tab?: 'chat' | 'cards' | 'canvas';
+}
+
 export const WEB_HOST_STORAGE_KEY = 'pulse.webHost.auth.v1';
 export const WEB_HOST_PRIMARY_KEY = 'pulse.webHost.primaryHost.v1';
 export const WEB_HOST_OWNED_HOSTS_KEY = 'pulse.webHost.ownedHosts.v1';
 export const WEB_HOST_WORKSPACES_KEY = 'pulse.webHost.workspaces.v1';
 export const WEB_HOST_CLIENT_ID_KEY = 'pulse.webHost.clientId.v1';
 export const WEB_HOST_ACTIVE_WS_KEY = 'pulse.webHost.activeWorkspace.v1';
+export const WEB_HOST_PENDING_NAV_KEY = 'pulse.webHost.pendingNav.v1';
 
 export function normalizeEndpoint(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '');

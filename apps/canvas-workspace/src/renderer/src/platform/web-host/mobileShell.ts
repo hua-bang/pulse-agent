@@ -35,7 +35,7 @@ import {
   submitMobileEditForm,
 } from './mobileQuickActions';
 import { handlePrimaryHostDrawerAction, renderPrimaryHostDrawerHtml } from './primaryHost';
-import { readSavedWebWorkspaces } from './webWorkspaceList';
+import { consumePendingWebNav, readSavedWebWorkspaces } from './webWorkspaceList';
 import { wasRecentCanvasGesture } from './touchBridge';
 import {
   H5_CREATE_WORKSPACE_EVENT,
@@ -79,11 +79,12 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   const cardsEl = host.querySelector<HTMLElement>('[data-h5-cards]')!;
   const tabButtons = Array.from(host.querySelectorAll<HTMLButtonElement>('[data-h5-tab]'));
 
-  let activeTab: MobileTab = usesGlobalChat ? 'chat' : 'cards';
-  let chatScope: 'global' | 'workspace' = usesGlobalChat ? 'global' : 'workspace';
+  const pendingNav = consumePendingWebNav();
+  let activeTab: MobileTab = pendingNav?.tab ?? (usesGlobalChat ? 'chat' : 'cards');
+  let chatScope: 'global' | 'workspace' = pendingNav ? pendingNav.chatScope : usesGlobalChat ? 'global' : 'workspace';
   let workspaces: Array<{ id: string; name: string; folderId?: string; icon?: unknown }> = [];
   let workspaceFolders: Array<{ id: string; name: string; icon?: unknown; parentId?: string }> = [];
-  let activeWorkspaceId = session.workspaceId ?? '';
+  let activeWorkspaceId = pendingNav?.workspaceId || session.workspaceId || '';
   let canvasData: CanvasSaveData | null = null;
   let searchQuery = '';
   let activeFilter: CardFilter = { kind: 'all' };
@@ -95,14 +96,13 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   let peerCount = 1;
 
   const getActiveWorkspaceName = () => workspaces.find((w) => w.id === activeWorkspaceId)?.name || '工作区';
-
   const syncModeDataset = () => syncMobileModeDataset(activeTab, chatScope);
 
   function renderWorkspaceOptions(): void {
     const activeName = getActiveWorkspaceName();
     canvasWsLabelEl.textContent = activeName;
     cardsWsLabelEl.textContent = activeName;
-    chatScopeLabelEl.textContent = chatScope === 'global' ? '全局 Agent' : activeName;
+    chatScopeLabelEl.textContent = chatScope === 'global' ? 'Pulse Agent' : activeName;
   }
 
   function renderCardsGrid(rebuildFilters = true): void {
@@ -483,7 +483,8 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
 
   syncTabVisibility();
   syncModeDataset();
-  if (usesGlobalChat) window.dispatchEvent(new CustomEvent(H5_OPEN_GLOBAL_CHAT_EVENT));
+  if (activeTab === 'chat' && chatScope === 'global') window.dispatchEvent(new CustomEvent(H5_OPEN_GLOBAL_CHAT_EVENT));
+  else if (activeTab === 'chat') canvasChatDrawer.ensureDockChatOpen();
   void refreshWorkspaces().then(() => refreshRunningTasks());
 
   return () => {

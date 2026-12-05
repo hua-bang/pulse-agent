@@ -16,6 +16,8 @@ interface H5WorkspaceActions {
   openJoinShared?: () => void;
   enterChatTarget?: (target: ChatTarget) => void;
   collapseDock?: () => void;
+  openDockChat?: () => void;
+  activeWorkspaceId?: string;
   globalChatLabel?: string;
   exitGlobalChat?: () => void;
   focusNode?: (workspaceId: string, nodeId: string) => void;
@@ -58,7 +60,11 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
     const onOpenGlobalChat = () => openGlobal();
     const onExitGlobalChat = (event: Event) => {
       const keepDockOpen = Boolean((event as CustomEvent<{ keepDockOpen?: boolean }>).detail?.keepDockOpen);
-      if (!keepDockOpen) latest.current.collapseDock?.();
+      if (keepDockOpen) {
+        latest.current.openDockChat?.();
+      } else {
+        latest.current.collapseDock?.();
+      }
       latest.current.exitGlobalChat?.();
     };
     const onFocusNode = (event: Event) => {
@@ -67,12 +73,13 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
         latest.current.focusNode?.(detail.workspaceId, detail.nodeId);
       }
     };
-    const syncMobileGlobalChat = () => {
-      if (
-        document.documentElement.dataset.pulseH5Global === 'true' &&
-        document.documentElement.dataset.pulseH5Tab === 'chat'
-      ) {
+    const syncMobileChatSurface = () => {
+      if (document.documentElement.dataset.pulseH5Tab !== 'chat') return;
+      if (document.documentElement.dataset.pulseH5Global === 'true') {
         openGlobal();
+      } else {
+        latest.current.exitGlobalChat?.();
+        latest.current.openDockChat?.();
       }
     };
     let wasMobile = window.innerWidth <= 768;
@@ -80,7 +87,7 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
       const isMobile = window.innerWidth <= 768;
       const enteredMobile = isMobile && !wasMobile;
       wasMobile = isMobile;
-      if (enteredMobile) syncMobileGlobalChat();
+      if (enteredMobile) syncMobileChatSurface();
     };
     window.addEventListener(H5_CREATE_WORKSPACE_EVENT, onCreate);
     window.addEventListener(H5_SELECT_WORKSPACE_EVENT, onSelect);
@@ -91,7 +98,7 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
     const mobileQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 768px)') : null;
     mobileQuery?.addEventListener?.('change', onViewportChange);
     window.addEventListener('resize', onViewportChange);
-    if (wasMobile) syncMobileGlobalChat();
+    if (wasMobile) syncMobileChatSurface();
     return () => {
       window.removeEventListener(H5_CREATE_WORKSPACE_EVENT, onCreate);
       window.removeEventListener(H5_SELECT_WORKSPACE_EVENT, onSelect);
@@ -103,4 +110,17 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
       window.removeEventListener('resize', onViewportChange);
     };
   }, []);
+
+  // After switching workspaces on H5 Chat tab, DockStore.setActiveWorkspace may
+  // restore a workspace's persisted terminal/browser tab. Force the chat pane back.
+  useEffect(() => {
+    if (typeof __PULSE_WEB_HOST__ === 'undefined' || !__PULSE_WEB_HOST__) return;
+    if (window.innerWidth > 768) return;
+    if (
+      document.documentElement.dataset.pulseH5Tab === 'chat' &&
+      document.documentElement.dataset.pulseH5Global !== 'true'
+    ) {
+      latest.current.openDockChat?.();
+    }
+  }, [actions.activeWorkspaceId]);
 }
