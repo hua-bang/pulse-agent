@@ -415,7 +415,20 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/storage/rpc') {
-      await handleStorageRpc(req, res, storage, principal, () => broadcaster.wake());
+      await handleStorageRpc(
+        req,
+        res,
+        storage,
+        principal,
+        () => broadcaster.wake(),
+        async (entries) => {
+          for (const entry of entries) {
+            if (entry.rootFolder) {
+              await workspaceDirs.resolve(entry.id, entry.rootFolder, principal);
+            }
+          }
+        },
+      );
       return;
     }
 

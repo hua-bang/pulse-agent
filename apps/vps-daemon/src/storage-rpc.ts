@@ -294,6 +294,7 @@ export async function handleStorageRpc(
   storage: PulseStorage,
   principal: AuthPrincipal,
   onMutation?: () => void,
+  onManifestWorkspaces?: (entries: ReadonlyArray<{ id: string; rootFolder?: string }>) => Promise<void>,
 ): Promise<void> {
   try {
     // Workspace import carries whole conversation histories in one call.
@@ -315,6 +316,28 @@ export async function handleStorageRpc(
       return;
     }
     const result = await dispatchRpc(storage, principal, body.method, body.args);
+    if (
+      principal.kind === 'admin' &&
+      body.method === 'canvas.commit' &&
+      onManifestWorkspaces &&
+      body.args[0] &&
+      typeof body.args[0] === 'object'
+    ) {
+      const commitArg = body.args[0] as { workspaceId?: unknown; metadata?: { workspaces?: unknown } };
+      if (commitArg.workspaceId === '__workspaces__' && Array.isArray(commitArg.metadata?.workspaces)) {
+        const entries: Array<{ id: string; rootFolder?: string }> = [];
+        for (const item of commitArg.metadata.workspaces) {
+          if (!item || typeof item !== 'object') continue;
+          const rec = item as { id?: unknown; rootFolder?: unknown };
+          const id = typeof rec.id === 'string' ? rec.id.trim() : '';
+          const rootFolder = typeof rec.rootFolder === 'string' ? rec.rootFolder.trim() : '';
+          if (id && rootFolder) entries.push({ id, rootFolder });
+        }
+        if (entries.length > 0) {
+          await onManifestWorkspaces(entries).catch(() => undefined);
+        }
+      }
+    }
     if (
       body.method.endsWith('.commit') ||
       body.method.endsWith('.remove') ||
