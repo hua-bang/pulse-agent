@@ -184,6 +184,25 @@
   display: flex;
 }
 
+.sidebar-rail-device-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.sidebar-rail-online-dot {
+  position: absolute;
+  top: -2px;
+  right: -3px;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--success);
+  outline: 1.5px solid var(--surface);
+}
+
 /* The wide rail stretches each destination; the hover wrapper must too. */
 .sidebar--rail-expanded .sidebar-rail > span > .sidebar-rail-btn {
   flex: 1;

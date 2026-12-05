@@ -1512,6 +1512,67 @@ describe('vps-daemon end-to-end', () => {
       { type: 'exit', exitCode: 0 },
     ]);
   });
+
+  it('creates, polls, and single-use exchanges pairing codes while blocking share tokens', async () => {
+    const { daemon, token } = await boot();
+    const adminHeaders = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+
+    const shareRes = await fetch(`${daemon.url}/v1/shares`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ workspaceId: 'ws-pair', role: 'collaborator', label: 'Guest' }),
+    });
+    const shareBody = (await shareRes.json()) as { share: { token: string } };
+    const forbiddenCreate = await fetch(`${daemon.url}/v1/pairing/create`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${shareBody.share.token}` },
+    });
+    expect(forbiddenCreate.status).toBe(403);
+
+    const createRes = await fetch(`${daemon.url}/v1/pairing/create`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({}),
+    });
+    expect(createRes.status).toBe(200);
+    const created = (await createRes.json()) as { ok: boolean; code: string; expiresAt: number };
+    expect(created.ok).toBe(true);
+    expect(created.code).toMatch(/^pair_/);
+
+    const pendingRes = await fetch(
+      `${daemon.url}/v1/pairing/status?code=${encodeURIComponent(created.code)}`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    expect(await pendingRes.json()).toMatchObject({ ok: true, state: 'pending' });
+
+    const exchangeRes = await fetch(`${daemon.url}/v1/pairing/exchange`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: created.code, clientLabel: 'iPhone Safari' }),
+    });
+    expect(exchangeRes.status).toBe(200);
+    const exchanged = (await exchangeRes.json()) as { ok: boolean; token: string; role: string };
+    expect(exchanged.ok).toBe(true);
+    expect(exchanged.token).toBe(token);
+    expect(exchanged.role).toBe('admin');
+
+    const consumedRes = await fetch(
+      `${daemon.url}/v1/pairing/status?code=${encodeURIComponent(created.code)}`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    expect(await consumedRes.json()).toMatchObject({
+      ok: true,
+      state: 'consumed',
+      clientLabel: 'iPhone Safari',
+    });
+
+    const replayRes = await fetch(`${daemon.url}/v1/pairing/exchange`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: created.code }),
+    });
+    expect(replayRes.status).toBe(401);
+  });
 });
 
 

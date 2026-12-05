@@ -13,7 +13,7 @@
  * becomes a real problem.
  */
 
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Button, SegmentedControl } from '../../../../components/ui';
 import { ModelsSection } from '../ModelSettings';
 import { useCanvasModels } from '../../../models';
@@ -33,7 +33,9 @@ import { runViewTransition } from '../../../../shared/viewTransition';
 import { usePageEscape } from '../../../../hooks/usePageEscape';
 import './index.css';
 
-type SettingsPage = 'models' | 'chat' | 'agent' | 'tools-integrations' | 'general' | 'experimental';
+const DevicesSection = lazy(() => import('./DevicesSection'));
+
+type SettingsPage = 'models' | 'chat' | 'agent' | 'tools-integrations' | 'devices' | 'general' | 'experimental';
 type ChatSettingsTab = 'reply-style' | 'chat-roles';
 type ToolsSettingsTab = 'built-in-tools' | 'mcp' | 'plugins';
 
@@ -95,6 +97,12 @@ const SECTION_GROUPS: SectionGroup[] = [
     id: 'app',
     labelKey: 'settings.group.app',
     sections: [
+      {
+        id: 'devices',
+        labelKey: 'settings.devices.label',
+        descriptionKey: 'settings.devices.description',
+        titleKey: 'settings.devices.title',
+      },
       {
         id: 'general',
         labelKey: 'settings.general.label',
@@ -263,6 +271,11 @@ export const Settings = ({ initialSection, onClose }: SettingsProps) => {
                 )}
               </div>
             </div>
+          )}
+          {activePage === 'devices' && (
+            <Suspense fallback={null}>
+              <DevicesSection />
+            </Suspense>
           )}
           {activePage === 'general' && (
             <div className="settings-general-page">

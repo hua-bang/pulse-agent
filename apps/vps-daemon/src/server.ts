@@ -12,6 +12,7 @@ import { ChatRoomHub, handleChatRoomRequest } from './chat-room.js';
 import { handleExecJsonl } from './exec-jsonl.js';
 import { handleFsBrowseRequest } from './fs-browse.js';
 import { handleNodesRequest } from './nodes-registry.js';
+import { PairingStore } from './pairing.js';
 import { PresenceHub, type PresenceViewport } from './presence.js';
 import { PtyHub, type PtySpawner } from './pty-hub.js';
 import {
@@ -143,6 +144,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
   const workspaceDirs = new WorkspaceDirRegistry(dataDir, workDir);
   const ptyHub = new PtyHub(workDir, options.ptySpawner, dataDir, workspaceDirs);
   const capabilityRelay = new CapabilityRelay();
+  const pairingStore = new PairingStore();
   const presenceHub = new PresenceHub();
   const chatRoomHub = new ChatRoomHub();
   const agentController = createVpsAgentController({
@@ -187,6 +189,39 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
         ...(bundleHash ? { bundleHash } : {}),
         ...(webDir ? { webUi: true } : {}),
       });
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/pairing/exchange') {
+      try {
+        const body = await readJsonBody<{ code?: string; clientLabel?: string }>(req);
+        const code = typeof body.code === 'string' ? body.code : '';
+        const clientLabel = typeof body.clientLabel === 'string' ? body.clientLabel : undefined;
+        const remoteIp = req.socket.remoteAddress ?? 'unknown';
+        const exchanged = pairingStore.exchange(code, remoteIp, clientLabel);
+        if (!exchanged.ok) {
+          sendJson(res, exchanged.code === 'rate_limited' ? 429 : 401, {
+            ok: false,
+            code: exchanged.code,
+            message: exchanged.message,
+          });
+          return;
+        }
+        const tailscaleUrl = await detectTailscaleUrl();
+        sendJson(res, 200, {
+          ok: true,
+          token: options.token,
+          role: 'admin',
+          consumedAt: exchanged.consumedAt,
+          ...(tailscaleUrl ? { tailscaleUrl } : {}),
+        });
+      } catch (err) {
+        sendJson(res, 400, {
+          ok: false,
+          code: 'invalid_argument',
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
       return;
     }
 
@@ -239,6 +274,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
           'exec-jsonl',
           'fs-list-dirs',
           'shares',
+          'pairing',
           'tools-exec',
           'tools-exec-stream',
           'capability-relay',
@@ -250,6 +286,36 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
         ],
       });
       return;
+    }
+
+    if (url.pathname === '/v1/pairing/create' || url.pathname === '/v1/pairing/status') {
+      if (principal.kind !== 'admin') {
+        sendJson(res, 403, {
+          ok: false,
+          code: 'forbidden',
+          message: 'Admin token required for pairing management',
+        });
+        return;
+      }
+      if (req.method === 'POST' && url.pathname === '/v1/pairing/create') {
+        try {
+          const body = await readJsonBody<{ ttlMs?: number }>(req).catch(() => ({} as { ttlMs?: number }));
+          const created = pairingStore.create({ ttlMs: body.ttlMs });
+          sendJson(res, 200, { ok: true, ...created });
+        } catch (err) {
+          sendJson(res, 400, {
+            ok: false,
+            code: 'invalid_argument',
+            message: err instanceof Error ? err.message : String(err),
+          });
+        }
+        return;
+      }
+      if (req.method === 'GET' && url.pathname === '/v1/pairing/status') {
+        const code = url.searchParams.get('code') ?? '';
+        sendJson(res, 200, { ok: true, ...pairingStore.getStatus(code) });
+        return;
+      }
     }
 
     if (await handleNodesRequest(req, res, url, principal, options.dataDir)) {

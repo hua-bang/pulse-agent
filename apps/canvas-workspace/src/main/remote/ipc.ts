@@ -341,5 +341,85 @@ export function setupRemoteVpsIpc(deps: RemoteVpsIpcDeps): void {
     return stopLocalHostDaemon();
   });
 
+  ipcMain.handle('remote-vps:enableLocalTailscaleHttps', async () => {
+    const { enableLocalHostTailscaleHttps } = await import('./local-host');
+    return enableLocalHostTailscaleHttps();
+  });
+
+  ipcMain.handle('remote-vps:listOwnedDevices', async () => {
+    try {
+      const { listOwnedDevices } = await import('./devices');
+      return await listOwnedDevices();
+    } catch (error) {
+      return {
+        ok: false,
+        localHost: {
+          ok: false,
+          running: false,
+          port: 4770,
+          lanIp: '127.0.0.1',
+          endpoint: 'http://127.0.0.1:4770',
+          localUrl: 'http://127.0.0.1:4770',
+        },
+        sshServers: [],
+        discoveredSshHosts: [],
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  });
+
+  ipcMain.handle('remote-vps:connectSshDevice', async (_event, payload: { sshHost: string }) => {
+    const { connectOrUpgradeSshDevice } = await import('./devices');
+    return connectOrUpgradeSshDevice(payload?.sshHost ?? '');
+  });
+
+  ipcMain.handle(
+    'remote-vps:addDirectDevice',
+    async (_event, payload: { endpoint: string; token: string; label?: string }) => {
+      const { addDirectAdminDevice } = await import('./devices');
+      return addDirectAdminDevice(payload);
+    },
+  );
+
+  ipcMain.handle('remote-vps:upgradeSshDevice', async (_event, payload: { sshHost: string }) => {
+    const { connectOrUpgradeSshDevice } = await import('./devices');
+    return connectOrUpgradeSshDevice(payload?.sshHost ?? '');
+  });
+
+  ipcMain.handle(
+    'remote-vps:removeSshDevice',
+    async (_event, payload: { deviceId?: string; sshHost?: string }) => {
+      try {
+        const { removeStoredSshDevice } = await import('./devices');
+        const removed = removeStoredSshDevice(payload?.deviceId ?? payload?.sshHost ?? '');
+        return { ok: true, removed };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    },
+  );
+
+  ipcMain.handle(
+    'remote-vps:createDevicePairing',
+    async (_event, payload: { kind: 'local' | 'ssh' | 'direct'; sshHost?: string; deviceId?: string }) => {
+      const { createDevicePairing } = await import('./devices/pairing');
+      return createDevicePairing(payload);
+    },
+  );
+
+  ipcMain.handle(
+    'remote-vps:getDevicePairingStatus',
+    async (
+      _event,
+      payload: {
+        target: { kind: 'local' | 'ssh' | 'direct'; sshHost?: string; deviceId?: string };
+        code: string;
+      },
+    ) => {
+      const { getDevicePairingStatus } = await import('./devices/pairing');
+      return getDevicePairingStatus(payload.target, payload.code);
+    },
+  );
+
   void import('./share-ipc').then(({ setupRemoteVpsShareIpc }) => setupRemoteVpsShareIpc());
 }

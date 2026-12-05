@@ -48,6 +48,9 @@ export async function startStorage(writeLog: WriteLog): Promise<boolean> {
         getLocalStorage: () => getLocalCanvasStorage(STORE_DIR),
         getLocalWorkspaceDir: (workspaceId) => getWorkspaceDir(workspaceId),
       });
+      void import('../remote/local-host')
+        .then(({ restoreLocalHostIfEnabled }) => restoreLocalHostIfEnabled())
+        .catch(() => undefined);
     }).catch(() => undefined);
     return true;
   } catch (error) {

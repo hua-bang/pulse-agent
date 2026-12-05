@@ -55,12 +55,15 @@ afterEach(() => {
 
 describe('SidebarRail', () => {
   it('lists the top-level destinations with Settings last and marks the current one', () => {
-    render({ ...baseProps(), nodesEnabled: true });
+    const props = { ...baseProps(), nodesEnabled: true };
+    render(props);
 
     const labels = [...host.querySelectorAll('.sidebar-rail-btn')].map((el) => el.getAttribute('aria-label'));
-    expect(labels).toEqual(['Pulse Agent', 'Workspaces', 'Knowledge', 'Plugins', 'Scheduled', 'Show labels', 'Settings']);
+    expect(labels).toEqual(['Pulse Agent', 'Workspaces', 'Knowledge', 'Plugins', 'Scheduled', 'Devices', 'Show labels', 'Settings']);
     expect(button('Workspaces').getAttribute('aria-current')).toBe('page');
     expect(button('Pulse Agent').getAttribute('aria-current')).toBeNull();
+    act(() => button('Devices').click());
+    expect(props.onNavigate).toHaveBeenCalledWith('/settings?section=devices');
   });
 
   it('keeps Knowledge current across its list, graph and detail views', () => {
