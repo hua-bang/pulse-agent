@@ -1,5 +1,5 @@
-import { asSchema } from 'ai';
 import { validator, type Json, type Validate } from '@exodus/schemasafe';
+import { cachedAsSchema } from './schema-cache.js';
 import type { EngineHookMap } from '../plugin/EnginePlugin.js';
 import type { Context, NestedToolExecutor, Tool, ToolExecutionContext } from '../shared/types.js';
 
@@ -46,7 +46,7 @@ export async function executeToolWithHooks(
 ): Promise<unknown> {
   let finalInput = input;
   if (options.validate !== false) {
-    const schema = asSchema(tool.inputSchema);
+    const schema = cachedAsSchema(tool.inputSchema);
     if (schema.validate) {
       const result = await schema.validate(input);
       if (!result.success) throw new Error(`Invalid input for tool ${name}: ${result.error.message}`);
@@ -172,14 +172,26 @@ export async function prepareToolPresentation(
   let systemPrompt = input.systemPrompt;
   for (const hook of hooks) {
     const previous = tools;
-    const presentedTools = Object.fromEntries(Object.entries(previous)
-      .map(([name, tool]) => [name, { ...tool }]));
+    const presentedTools: Record<string, Tool> = {};
+    for (const name in previous) {
+      if (Object.hasOwn(previous, name)) {
+        presentedTools[name] = { ...previous[name] };
+      }
+    }
     const result = await hook({ ...input, tools: presentedTools, systemPrompt });
     if (result?.systemPrompt !== undefined) systemPrompt = result.systemPrompt;
     if (result?.tools !== undefined) {
-      tools = Object.fromEntries(Object.entries(result.tools)
-        .filter(([name]) => Object.hasOwn(previous, name))
-        .map(([name, presented]) => [name, { ...previous[name], description: presented.description }]));
+      const nextTools: Record<string, Tool> = {};
+      for (const name in result.tools) {
+        if (Object.hasOwn(result.tools, name) && Object.hasOwn(previous, name)) {
+          const prevTool = previous[name];
+          const presented = result.tools[name];
+          nextTools[name] = presented.description === prevTool.description
+            ? prevTool
+            : { ...prevTool, description: presented.description };
+        }
+      }
+      tools = nextTools;
     }
   }
   return { tools, systemPrompt };

@@ -1,6 +1,6 @@
-import { generateText, streamText, tool, type ModelMessage, type StepResult, type Tool } from 'ai';
+import { generateText, streamText, type ModelMessage, type StepResult, type Tool } from 'ai';
 import { DEFAULT_MODEL, COMPACT_SUMMARY_MODEL, OPENAI_REASONING_EFFORT, resolveProvider } from '../config';
-import z from 'zod';
+import { cachedAsSchema } from '../core/schema-cache.js';
 import { generateSystemPrompt } from '../prompt';
 import type { Tool as CoderTool, ToolExecutionContext, LLMProviderFactory, SystemPromptOption, ModelType } from '../shared/types';
 
@@ -40,9 +40,11 @@ function resolveMaxOutputTokens(modelType?: ModelType): number {
  * call-level option: the SDK only reads `cacheControl` on messages, parts and
  * tools, so breakpoints are placed by `withAnthropicCacheBreakpoints`.
  */
+const CLAUDE_PROVIDER_OPTIONS: Record<string, never> = {};
+
 export function resolveProviderOptions(modelType?: ModelType, promptCacheKey?: string) {
   if (modelType === 'claude') {
-    return openaiProviderOptions;
+    return CLAUDE_PROVIDER_OPTIONS;
   }
   if (promptCacheKey) {
     return { openai: { ...openaiProviderOptions.openai, promptCacheKey } };
@@ -66,6 +68,18 @@ const resolveSystemPrompt = (option: SystemPromptOption | undefined): string => 
   return option ? `${base}\n\n${option.append}` : base;
 };
 
+function withCachedToolSchemas<T extends Record<string, any>>(tools: T): Record<string, Tool> {
+  const prepared: Record<string, Tool> = {};
+  for (const name in tools) {
+    if (!Object.hasOwn(tools, name)) continue;
+    const t = tools[name];
+    prepared[name] = t && typeof t === 'object' && 'inputSchema' in t
+      ? { ...t, inputSchema: cachedAsSchema(t.inputSchema) } as Tool
+      : t as Tool;
+  }
+  return prepared;
+}
+
 
 export const generateTextAI = (
   messages: ModelMessage[],
@@ -79,7 +93,7 @@ export const generateTextAI = (
     model: provider(model),
     system: resolveSystemPrompt(options?.systemPrompt),
     messages,
-    tools,
+    tools: withCachedToolSchemas(tools),
     providerOptions: resolveProviderOptions(options?.modelType),
     maxOutputTokens: resolveMaxOutputTokens(options?.modelType),
   }) as unknown as ReturnType<typeof generateText> & { steps: StepResult<any>[]; finishReason: string };
@@ -112,13 +126,16 @@ export const wrapToolsWithContext = (
 ): Record<string, Tool> => {
   const wrappedTools: Record<string, Tool> = {};
 
-  for (const [name, tool] of Object.entries(tools)) {
+  for (const name in tools) {
+    if (!Object.hasOwn(tools, name)) continue;
+    const t = tools[name];
     wrappedTools[name] = {
-      ...tool,
+      ...t,
+      inputSchema: cachedAsSchema(t.inputSchema),
       execute: async (input: any, options?: any) => {
         // Forward the AI SDK's toolCallId so tools can stream side-channel
         // updates that the renderer correlates back to the tool-call frame.
-        return await tool.execute(input, { ...context, toolCallId: options?.toolCallId });
+        return await t.execute(input, { ...context, toolCallId: options?.toolCallId });
       }
     } as Tool;
   }
@@ -153,10 +170,10 @@ export const streamTextAI = (messages: ModelMessage[], tools: Record<string, Cod
   const provider = resolveProvider(options?.provider, options?.modelType);
   const model = options?.model ?? DEFAULT_MODEL;
 
-  // Wrap tools with execution context if provided
+  // Wrap tools with execution context and cached JSON Schema conversion
   const wrappedTools = options?.toolExecutionContext
     ? wrapToolsWithContext(tools, options.toolExecutionContext)
-    : tools;
+    : withCachedToolSchemas(tools);
 
   // Extract system-role messages from history and merge into system prompt.
   // Anthropic does not allow multiple system messages interleaved with user/assistant turns.

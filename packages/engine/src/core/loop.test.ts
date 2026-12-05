@@ -1098,6 +1098,28 @@ describe('loop', () => {
       expect(maybeCompactContextMock).toHaveBeenCalledTimes(1);
     });
 
+    it('forwards provider inputTokens plus newly appended message estimates as observedTokens', async () => {
+      const context: Context = { messages: [{ role: 'user', content: 'start' }] };
+      const appended = { role: 'assistant' as const, content: 'x'.repeat(400) };
+      streamTextAIMock
+        .mockImplementationOnce(() => ({
+          text: Promise.resolve(''),
+          steps: Promise.resolve([{ response: { messages: [appended] } }]),
+          finishReason: Promise.resolve('tool-calls'),
+          usage: Promise.resolve({ inputTokens: 50_000, outputTokens: 100 }),
+        }))
+        .mockImplementationOnce(() => stopResult('done'));
+
+      await expect(loop(context, {
+        onResponse: (msgs) => { context.messages.push(...msgs); },
+      })).resolves.toBe('done');
+
+      expect(maybeCompactContextMock).toHaveBeenCalledTimes(2);
+      expect(maybeCompactContextMock.mock.calls[0][1].observedTokens).toBeUndefined();
+      // 50,000 observed + estimateTokens([appended]) (104 tokens)
+      expect(maybeCompactContextMock.mock.calls[1][1].observedTokens).toBeGreaterThan(50_050);
+    });
+
     it('treats throughput limits as rate limits, not prompt overflow', async () => {
       const context: Context = { messages: [{ role: 'user', content: 'busy' }] };
       const tpm = Object.assign(new Error('Request too large for gpt-4o on tokens per min (TPM): Limit 30000'), { statusCode: 429 });

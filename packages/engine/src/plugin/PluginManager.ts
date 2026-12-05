@@ -191,11 +191,12 @@ export class PluginManager {
         },
 
         registerHook: (hookName, handler) => {
-          const wrapped = async (input: any) => {
+          const wrapped = (input: any) => {
+            if (this.events.listenerCount('hookTiming') === 0) {
+              return (handler as any)(input);
+            }
             const start = Date.now();
-            try {
-              return await (handler as any)(input);
-            } finally {
+            const emitTiming = () => {
               const payload = {
                 hookName,
                 pluginName: plugin.name,
@@ -208,6 +209,17 @@ export class PluginManager {
               } catch {
                 // best-effort only
               }
+            };
+            try {
+              const result = (handler as any)(input);
+              if (result && typeof result.then === 'function') {
+                return Promise.resolve(result).finally(emitTiming);
+              }
+              emitTiming();
+              return result;
+            } catch (error) {
+              emitTiming();
+              throw error;
             }
           };
           this.hooks[hookName].push(wrapped as any);

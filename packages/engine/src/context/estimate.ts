@@ -42,13 +42,46 @@ function estimateToolOutputTokens(output: unknown): number {
   return estimateTextTokens(safeStringify(typed.value ?? output));
 }
 
+interface PartTokenCacheEntry {
+  type: unknown;
+  text: unknown;
+  toolName: unknown;
+  input: unknown;
+  output: unknown;
+  outputType: unknown;
+  outputValue: unknown;
+  tokens: number;
+}
+
+const partTokenCache = new WeakMap<object, PartTokenCacheEntry>();
+const stringMessageTokenCache = new WeakMap<object, { content: string; tokens: number }>();
+
 function estimatePartTokens(part: unknown): number {
   if (!part || typeof part !== 'object') return estimateTextTokens(safeStringify(part));
   const typed = part as Record<string, unknown>;
+  const outputObj = typed.output && typeof typed.output === 'object'
+    ? (typed.output as { type?: unknown; value?: unknown })
+    : undefined;
+  const cached = partTokenCache.get(part);
+  if (
+    cached
+    && cached.type === typed.type
+    && cached.text === typed.text
+    && cached.toolName === typed.toolName
+    && cached.input === typed.input
+    && cached.output === typed.output
+    && cached.outputType === outputObj?.type
+    && cached.outputValue === outputObj?.value
+  ) {
+    return cached.tokens;
+  }
+
+  let tokens: number;
   switch (typed.type) {
     case 'text':
     case 'reasoning':
-      return estimateTextTokens(String(typed.text ?? ''));
+      tokens = estimateTextTokens(String(typed.text ?? ''));
+      break;
     case 'image':
     case 'file':
     case 'media':
@@ -56,29 +89,58 @@ function estimatePartTokens(part: unknown): number {
     case 'file-data':
     case 'image-url':
     case 'file-url':
-      return MEDIA_PART_TOKENS;
+      tokens = MEDIA_PART_TOKENS;
+      break;
     case 'tool-call':
-      return estimateTextTokens(`${String(typed.toolName ?? '')}${safeStringify(typed.input)}`);
+      tokens = estimateTextTokens(`${String(typed.toolName ?? '')}${safeStringify(typed.input)}`);
+      break;
     case 'tool-result':
-      return estimateTextTokens(String(typed.toolName ?? '')) + estimateToolOutputTokens(typed.output);
+      tokens = estimateTextTokens(String(typed.toolName ?? '')) + estimateToolOutputTokens(typed.output);
+      break;
     default:
-      return estimateTextTokens(safeStringify(part));
+      tokens = estimateTextTokens(safeStringify(part));
+      break;
   }
+
+  partTokenCache.set(part, {
+    type: typed.type,
+    text: typed.text,
+    toolName: typed.toolName,
+    input: typed.input,
+    output: typed.output,
+    outputType: outputObj?.type,
+    outputValue: outputObj?.value,
+    tokens,
+  });
+  return tokens;
 }
 
 export function estimateMessageTokens(message: ModelMessage): number {
   const content = (message as { content?: unknown }).content;
-  const body = typeof content === 'string'
-    ? estimateTextTokens(content)
-    : Array.isArray(content)
-      ? content.reduce<number>((sum, part) => sum + estimatePartTokens(part), 0)
-      : estimateTextTokens(safeStringify(content));
-  // Role and framing overhead per message.
-  return body + 4;
+  if (typeof content === 'string') {
+    const cached = stringMessageTokenCache.get(message);
+    if (cached && cached.content === content) {
+      return cached.tokens;
+    }
+    const tokens = estimateTextTokens(content) + 4;
+    stringMessageTokenCache.set(message, { content, tokens });
+    return tokens;
+  }
+  if (Array.isArray(content)) {
+    let body = 0;
+    for (let i = 0; i < content.length; i++) {
+      body += estimatePartTokens(content[i]);
+    }
+    // Role and framing overhead per message.
+    return body + 4;
+  }
+  return estimateTextTokens(safeStringify(content)) + 4;
 }
 
 export function estimateTokens(messages: ModelMessage[]): number {
   let total = 0;
-  for (const message of messages) total += estimateMessageTokens(message);
+  for (let i = 0; i < messages.length; i++) {
+    total += estimateMessageTokens(messages[i]);
+  }
   return total;
 }

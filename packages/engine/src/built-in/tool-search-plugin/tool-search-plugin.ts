@@ -1,7 +1,9 @@
 import type { EnginePlugin, EnginePluginContext } from '../../plugin/EnginePlugin';
-import { asSchema, type ModelMessage } from 'ai';
+import type { ModelMessage } from 'ai';
 import type { SystemPromptOption, Tool } from '../../shared/types';
 import { CONTEXT_WINDOW_TOKENS } from '../../config/index.js';
+import { estimateTextTokens } from '../../context/estimate.js';
+import { cachedAsSchema } from '../../core/schema-cache.js';
 import { z } from 'zod';
 import {
   buildToolSearchReferenceResult,
@@ -94,15 +96,13 @@ const buildConfig = (): ToolSearchConfig => {
   };
 };
 
-/**
- * Rough token estimate for a serialized tool definition. CJK characters cost
- * ~1 token each; ASCII/mixed text costs ~1 token per 4 characters. Good
- * enough for a threshold decision — exact tokenizers would be overkill.
- */
-function estimateTokens(text: string): number {
-  const cjk = (text.match(/[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/g) ?? []).length;
-  return Math.ceil((text.length - cjk) / 4) + cjk;
+interface DeferredTokenCacheEntry {
+  name: string;
+  description: string;
+  tokens: number;
 }
+
+const deferredTokenCache = new WeakMap<object, DeferredTokenCacheEntry>();
 
 /**
  * Serialize every deferred tool the way the Anthropic provider would (name,
@@ -115,14 +115,29 @@ function measureDeferredTokens(tools: Record<string, Tool>): number {
     if (!(tool.defer_loading || tool.deferLoading)) {
       continue;
     }
+    const description = tool.description ?? '';
+    const schemaKey = tool.inputSchema && typeof tool.inputSchema === 'object'
+      ? (tool.inputSchema as object)
+      : undefined;
+    if (schemaKey) {
+      const cached = deferredTokenCache.get(schemaKey);
+      if (cached && cached.name === name && cached.description === description) {
+        total += cached.tokens;
+        continue;
+      }
+    }
     try {
-      const schema = asSchema(tool.inputSchema);
+      const schema = cachedAsSchema(tool.inputSchema);
       const serialized = JSON.stringify({
         name,
-        description: tool.description ?? '',
+        description,
         input_schema: schema.jsonSchema,
       });
-      total += estimateTokens(serialized);
+      const tokens = estimateTextTokens(serialized);
+      if (schemaKey) {
+        deferredTokenCache.set(schemaKey, { name, description, tokens });
+      }
+      total += tokens;
     } catch {
       // A tool whose schema cannot be serialized is treated as zero-cost; the
       // threshold is a heuristic, not a hard gate.

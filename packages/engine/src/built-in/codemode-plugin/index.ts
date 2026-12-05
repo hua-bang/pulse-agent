@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { asSchema } from 'ai';
 import { z } from 'zod';
+import { cachedAsSchema } from '../../core/schema-cache.js';
 import type { EnginePlugin } from '../../plugin/EnginePlugin.js';
 import type { Tool } from '../../shared/types.js';
 import { runCodemode, type CodemodeRuntimeOptions } from './runtime.js';
@@ -41,8 +41,8 @@ export function createCodemodePlugin(options: CodemodePluginOptions = {}): Engin
             .map(([name, item]) => ({
               name,
               description: item.description,
-              inputSchema: asSchema(item.inputSchema).jsonSchema,
-              outputSchema: item.outputSchema ? asSchema(item.outputSchema).jsonSchema : undefined,
+              inputSchema: cachedAsSchema(item.inputSchema).jsonSchema,
+              outputSchema: item.outputSchema ? cachedAsSchema(item.outputSchema).jsonSchema : undefined,
             }));
           const parentToolCallId = executionContext.toolCallId ?? `codemode:${randomUUID()}`;
           return runCodemode({
