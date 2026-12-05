@@ -1,9 +1,23 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type {
   DevicePairingTarget,
   OwnedSshDeviceSummary,
 } from '../../../../../../shared/api/remote-vps';
-import { Button, FieldRow, SectionHeader, SegmentedControl, TextField } from '../../../../components/ui';
+import {
+  CheckIcon,
+  CopyIcon,
+  MoreIcon,
+  RefreshIcon,
+  TrashIcon,
+} from '../../../../components/icons';
+import {
+  Button,
+  FieldRow,
+  Popover,
+  SectionHeader,
+  SegmentedControl,
+  TextField,
+} from '../../../../components/ui';
 import { useI18n } from '../../../../i18n';
 import { devicesCopy } from './devicesCopy';
 
@@ -29,6 +43,173 @@ interface DevicesRemoteServersCardProps {
 }
 
 type AddDeviceMode = 'link' | 'manual';
+
+interface DeviceServerRowProps {
+  server: OwnedSshDeviceSummary;
+  isBusy: boolean;
+  isCopied: boolean;
+  copy: ReturnType<typeof devicesCopy>;
+  onUpgradeSsh: (sshHost: string) => void;
+  onRemoveServer: (server: OwnedSshDeviceSummary) => void;
+  onOpenQr: (deviceName: string, target: DevicePairingTarget) => void;
+  onCopyLink: (key: string, target: DevicePairingTarget) => void;
+  onOpenWorkspaces: (deviceId: string, deviceName: string) => void;
+}
+
+const DeviceServerRow = ({
+  server,
+  isBusy,
+  isCopied,
+  copy,
+  onUpgradeSsh,
+  onRemoveServer,
+  onOpenQr,
+  onCopyLink,
+  onOpenWorkspaces,
+}: DeviceServerRowProps) => {
+  const moreBtnRef = useRef<HTMLButtonElement>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  const displayName = server.label || server.sshHost || server.endpoint || server.id;
+  const inUse = server.workspaceCount > 0;
+  const hasUpdate = Boolean(server.outdatedDaemon && server.sshHost);
+  const target: DevicePairingTarget = {
+    kind: server.connectionKind === 'direct' ? 'direct' : 'ssh',
+    ...(server.sshHost ? { sshHost: server.sshHost } : {}),
+    deviceId: server.id,
+  };
+  const metaParts = [
+    server.tailscaleUrl || server.endpoint || `ssh://${server.sshHost}`,
+    server.version ? `v${server.version}` : null,
+  ].filter(Boolean);
+
+  return (
+    <div className="devices-row">
+      <div className="devices-row__main">
+        <span
+          className={`devices-status-dot${server.online ? ' is-online' : ' is-offline'}`}
+          aria-hidden="true"
+        />
+        <div className="devices-row__copy">
+          <div className="devices-row__title">
+            <span className="devices-row__name">{displayName}</span>
+            <span className="devices-kind-badge">
+              {server.connectionKind === 'direct' ? copy.remote.badgeDirect : copy.remote.badgeSsh}
+            </span>
+            {hasUpdate && (
+              <span className="devices-update-badge">
+                {isBusy ? copy.ssh.working : copy.remote.updateBadge}
+              </span>
+            )}
+          </div>
+          <div className="devices-row__meta">
+            {server.online ? metaParts.join(' · ') : server.lastError || copy.remote.offline}
+          </div>
+        </div>
+      </div>
+
+      <div className="devices-row__actions">
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={!server.online || isBusy}
+          onClick={() => onOpenWorkspaces(server.id, displayName)}
+        >
+          {inUse ? copy.remote.workspacesBtnWithCount(server.workspaceCount) : copy.remote.workspacesBtn}
+        </Button>
+
+        <div className="devices-row__more-wrap">
+          <Button
+            ref={moreBtnRef}
+            variant="icon"
+            size="md"
+            aria-label={`${copy.remote.moreActions}: ${displayName}`}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            disabled={isBusy}
+            onClick={() => setMenuOpen((prev) => !prev)}
+          >
+            <MoreIcon size={15} />
+          </Button>
+          {hasUpdate && !isBusy && <span className="devices-row__more-dot" aria-hidden="true" />}
+        </div>
+      </div>
+
+      {menuOpen && (
+        <Popover
+          anchorRef={moreBtnRef}
+          placement="bottom"
+          align="end"
+          gap={4}
+          ariaLabel={copy.remote.moreActions}
+          className="context-menu context-menu--in-dock devices-row-menu"
+          onClose={() => setMenuOpen(false)}
+        >
+          {hasUpdate && server.sshHost && (
+            <Button
+              size="sm"
+              className="context-menu-item devices-row-menu__item is-accent"
+              role="menuitem"
+              disabled={isBusy}
+              onClick={() => {
+                setMenuOpen(false);
+                onUpgradeSsh(server.sshHost);
+              }}
+            >
+              <RefreshIcon size={13} />
+              <span className="devices-row-menu__text">{copy.ssh.upgradeBtn}</span>
+            </Button>
+          )}
+          <Button
+            size="sm"
+            className="context-menu-item devices-row-menu__item"
+            role="menuitem"
+            disabled={!server.online || isBusy}
+            onClick={() => {
+              setMenuOpen(false);
+              onOpenQr(displayName, target);
+            }}
+          >
+            <span className="devices-row-menu__text">{copy.remote.scanQr}</span>
+          </Button>
+          <Button
+            size="sm"
+            className="context-menu-item devices-row-menu__item"
+            role="menuitem"
+            disabled={!server.online || isBusy}
+            onClick={() => {
+              setMenuOpen(false);
+              onCopyLink(server.id, target);
+            }}
+          >
+            {isCopied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+            <span className="devices-row-menu__text">
+              {isCopied ? copy.remote.copiedLink : copy.remote.copyLinkBtn}
+            </span>
+          </Button>
+          <div className="context-menu-separator" role="separator" />
+          <Button
+            size="sm"
+            className="context-menu-item context-menu-item--danger devices-row-menu__item"
+            role="menuitem"
+            disabled={isBusy || inUse}
+            title={inUse ? copy.remote.removeInUseTitle(server.workspaceCount) : undefined}
+            onClick={() => {
+              setMenuOpen(false);
+              onRemoveServer(server);
+            }}
+          >
+            <TrashIcon size={13} />
+            <span className="context-menu-label">
+              <strong>{copy.remote.removeBtn}</strong>
+              {inUse && <small>{copy.remote.removeInUseTitle(server.workspaceCount)}</small>}
+            </span>
+          </Button>
+        </Popover>
+      )}
+    </div>
+  );
+};
 
 export const DevicesRemoteServersCard = ({
   loading,
@@ -89,11 +270,18 @@ export const DevicesRemoteServersCard = ({
       <div className="devices-card__top">
         <SectionHeader title={copy.remote.title} description={copy.remote.description} />
         <div className="devices-card__header-actions">
-          <Button variant="secondary" size="sm" disabled={loading} onClick={onRefresh}>
-            {loading ? copy.remote.scanning : copy.remote.rescanSsh}
+          <Button
+            variant="icon"
+            size="md"
+            disabled={loading}
+            aria-label={loading ? copy.remote.scanning : copy.remote.rescanSsh}
+            title={loading ? copy.remote.scanning : copy.remote.rescanSsh}
+            onClick={onRefresh}
+          >
+            <RefreshIcon size={14} />
           </Button>
           <Button
-            variant="secondary"
+            variant={showDirectForm ? 'secondary' : 'primary'}
             size="sm"
             onClick={() => setShowDirectForm((prev) => !prev)}
           >
@@ -166,102 +354,31 @@ export const DevicesRemoteServersCard = ({
 
       {sshServers.length > 0 && (
         <div className="devices-list">
-          {sshServers.map((server) => {
-            const displayName = server.label || server.sshHost || server.endpoint || server.id;
-            const isBusy = busyHost === server.id || busyHost === server.sshHost;
-            const inUse = server.workspaceCount > 0;
-            const target: DevicePairingTarget = {
-              kind: server.connectionKind === 'direct' ? 'direct' : 'ssh',
-              ...(server.sshHost ? { sshHost: server.sshHost } : {}),
-              deviceId: server.id,
-            };
-            const metaParts = [
-              server.tailscaleUrl || server.endpoint || `ssh://${server.sshHost}`,
-              server.version ? `v${server.version}` : null,
-              inUse ? copy.remote.workspaceCount(server.workspaceCount) : null,
-            ].filter(Boolean);
-            return (
-              <div key={server.id} className="devices-row">
-                <div className="devices-row__main">
-                  <span
-                    className={`devices-status-dot${server.online ? ' is-online' : ' is-offline'}`}
-                    aria-hidden="true"
-                  />
-                  <div className="devices-row__copy">
-                    <div className="devices-row__title">
-                      <span>{displayName}</span>
-                      <span className="devices-kind-badge">
-                        {server.connectionKind === 'direct'
-                          ? copy.remote.badgeDirect
-                          : copy.remote.badgeSsh}
-                      </span>
-                    </div>
-                    <div className="devices-row__meta">
-                      {server.online
-                        ? metaParts.join(' · ')
-                        : server.lastError || copy.remote.offline}
-                    </div>
-                  </div>
-                </div>
-                <div className="devices-row__actions">
-                  {server.outdatedDaemon && server.sshHost && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={isBusy}
-                      onClick={() => onUpgradeSsh(server.sshHost)}
-                    >
-                      {isBusy ? copy.ssh.working : copy.ssh.upgradeBtn}
-                    </Button>
-                  )}
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={!server.online || isBusy}
-                    onClick={() => onOpenWorkspaces(server.id, displayName)}
-                  >
-                    {copy.remote.workspacesBtn}
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={!server.online || isBusy}
-                    onClick={() => onCopyLink(server.id, target)}
-                  >
-                    {copiedLinkKey === server.id ? copy.remote.copiedLink : copy.remote.copyLinkBtn}
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={!server.online || isBusy}
-                    onClick={() => onOpenQr(displayName, target)}
-                  >
-                    {copy.remote.scanQr}
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={isBusy || inUse}
-                    title={inUse ? copy.remote.removeInUseTitle(server.workspaceCount) : undefined}
-                    onClick={() => onRemoveServer(server)}
-                  >
-                    {copy.remote.removeBtn}
-                  </Button>
-                </div>
-              </div>
-            );
-          })}
+          {sshServers.map((server) => (
+            <DeviceServerRow
+              key={server.id}
+              server={server}
+              isBusy={busyHost === server.id || busyHost === server.sshHost}
+              isCopied={copiedLinkKey === server.id}
+              copy={copy}
+              onUpgradeSsh={onUpgradeSsh}
+              onRemoveServer={onRemoveServer}
+              onOpenQr={onOpenQr}
+              onCopyLink={onCopyLink}
+              onOpenWorkspaces={onOpenWorkspaces}
+            />
+          ))}
         </div>
       )}
 
       {discoveredSshHosts.length > 0 && (
         <div className="devices-discovered">
           <div className="devices-subheading">{copy.ssh.discoveredTitle}</div>
-          <div className="devices-list">
+          <div className="devices-list is-discovered">
             {discoveredSshHosts.map((host) => {
               const isBusy = busyHost === host;
               return (
-                <div key={host} className="devices-row is-discovered">
+                <div key={host} className="devices-row">
                   <div className="devices-row__main">
                     <span className="devices-status-dot is-idle" aria-hidden="true" />
                     <div className="devices-row__copy">

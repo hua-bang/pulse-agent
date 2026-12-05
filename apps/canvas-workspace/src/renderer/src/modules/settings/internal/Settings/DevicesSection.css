@@ -232,23 +232,32 @@
 .devices-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.devices-list.is-discovered {
+  border-style: dashed;
+  background: var(--surface-subtle);
 }
 
 .devices-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
   gap: 12px;
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--surface);
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--border);
+  transition: background-color 120ms ease;
 }
 
-.devices-row.is-discovered {
-  border-style: dashed;
+.devices-row:last-child {
+  border-bottom: none;
+}
+
+.devices-row:hover {
   background: var(--surface-subtle);
 }
 
@@ -262,6 +271,7 @@
 
 .devices-row__copy {
   min-width: 0;
+  flex: 1;
 }
 
 .devices-row__title {
@@ -273,6 +283,12 @@
   color: var(--text);
 }
 
+.devices-row__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .devices-kind-badge {
   font-size: 10px;
   font-weight: 500;
@@ -280,6 +296,17 @@
   border-radius: var(--radius-sm);
   background: var(--surface-subtle);
   color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.devices-update-badge {
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-light);
+  color: var(--accent);
+  flex-shrink: 0;
 }
 
 .devices-row__meta {
@@ -294,9 +321,41 @@
 .devices-row__actions {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 6px;
   flex-shrink: 0;
+}
+
+.devices-row__more-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.devices-row__more-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.devices-row-menu {
+  min-width: 176px;
+}
+
+.devices-row-menu__item {
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.devices-row-menu__item.is-accent {
+  color: var(--accent);
+}
+
+.devices-row-menu__text {
+  font-weight: 500;
 }
 
 .devices-discovered {
