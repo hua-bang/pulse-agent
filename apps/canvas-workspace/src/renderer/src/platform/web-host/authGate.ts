@@ -13,6 +13,11 @@ import {
   syncPrimaryHostMounts,
 } from './primaryHost';
 import {
+  exchangePairingCode,
+  extractPairingInput,
+  readPairingCodeFromUrl,
+} from './pairing';
+import {
   readSavedWebWorkspaces,
   removeSavedWebWorkspace,
   syncSavedWorkspacesForCredential,
@@ -347,13 +352,30 @@ function mountAuthGate(
       submitBtn.disabled = true;
       submitBtn.textContent = copy.connecting;
       try {
-        const parsed = parseInviteInput(tokenInput.value);
-        const creds: WebHostStoredCredentials = {
-          endpoint: parsed.endpoint ?? endpointInput.value.trim(),
-          token: parsed.token,
-          ...(nameInput.value.trim() ? { senderName: nameInput.value.trim() } : {}),
-          ...(parsed.workspaceName ? { workspaceName: parsed.workspaceName } : {}),
-        };
+        const pairingInput = extractPairingInput(tokenInput.value);
+        let creds: WebHostStoredCredentials;
+        if (pairingInput) {
+          const exchanged = await exchangePairingCode({
+            code: pairingInput.code,
+            endpoint: pairingInput.endpoint || endpointInput.value.trim(),
+          });
+          if (!exchanged.ok) {
+            errorEl.textContent = exchanged.error;
+            return;
+          }
+          creds = {
+            ...exchanged.creds,
+            ...(nameInput.value.trim() ? { senderName: nameInput.value.trim() } : {}),
+          };
+        } else {
+          const parsed = parseInviteInput(tokenInput.value);
+          creds = {
+            endpoint: parsed.endpoint ?? endpointInput.value.trim(),
+            token: parsed.token,
+            ...(nameInput.value.trim() ? { senderName: nameInput.value.trim() } : {}),
+            ...(parsed.workspaceName ? { workspaceName: parsed.workspaceName } : {}),
+          };
+        }
         const result = await verifyWebHostCredentials(creds);
         if (!result.ok) {
           errorEl.textContent = result.error;
@@ -399,6 +421,26 @@ async function finalizeAuthenticatedSession(
 }
 
 export async function resolveWebHostSession(root: HTMLElement): Promise<WebHostAuthSession> {
+  const pairingFromUrl = readPairingCodeFromUrl();
+  let pairedCreds: WebHostStoredCredentials | null = null;
+  let pairingError: string | undefined;
+  if (pairingFromUrl) {
+    const exchanged = await exchangePairingCode(pairingFromUrl);
+    if (exchanged.ok) {
+      pairedCreds = exchanged.creds;
+    } else {
+      pairingError = exchanged.error;
+    }
+  }
+
+  if (pairingError) {
+    const session = await mountAuthGate(root, { endpoint: pairingFromUrl?.endpoint }, pairingError);
+    return finalizeAuthenticatedSession(
+      { endpoint: session.endpoint, token: session.token, senderName: session.senderName },
+      session,
+    );
+  }
+
   const fromUrl = readCredentialsFromUrl();
   const stored = readStoredCredentials();
   const primary = readPrimaryHost();
@@ -412,6 +454,7 @@ export async function resolveWebHostSession(root: HTMLElement): Promise<WebHostA
     candidates.push(c);
   };
 
+  pushCandidate(pairedCreds);
   pushCandidate(fromUrl);
   pushCandidate(stored);
   pushCandidate(primary);

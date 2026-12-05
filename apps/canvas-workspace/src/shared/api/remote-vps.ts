@@ -134,6 +134,25 @@ export interface RemoteVpsChatRoomEvent {
   endedBySelf?: boolean;
 }
 
+export type TailscaleHostState =
+  | 'not_installed'
+  | 'stopped'
+  | 'needs_login'
+  | 'needs_serve_activation'
+  | 'ready'
+  | 'serving';
+
+export interface TailscaleHostInfo {
+  state: TailscaleHostState;
+  dnsName?: string;
+  tailscaleIp?: string;
+  httpsPort?: number;
+  httpsUrl?: string;
+  directIpUrl?: string;
+  activationUrl?: string;
+  error?: string;
+}
+
 export interface LocalHostStatusResult {
   ok: boolean;
   running: boolean;
@@ -143,7 +162,62 @@ export interface LocalHostStatusResult {
   localUrl: string;
   token?: string;
   webServed?: boolean;
+  autoStart?: boolean;
+  preventSleepActive?: boolean;
+  tailscale?: TailscaleHostInfo;
   defaultRemoteVps?: RemoteVpsWorkspaceConfigDto;
+  error?: string;
+}
+
+export interface OwnedSshDeviceSummary {
+  id: string;
+  connectionKind?: 'ssh' | 'direct';
+  label?: string;
+  sshHost: string;
+  sshPort?: number;
+  remotePort: number;
+  endpoint?: string;
+  tailscaleUrl?: string;
+  online: boolean;
+  version?: string;
+  bundleHash?: string;
+  outdatedDaemon?: boolean;
+  workspaceCount: number;
+  lastError?: string;
+}
+
+export interface OwnedDevicesSnapshot {
+  ok: boolean;
+  localHost: LocalHostStatusResult;
+  sshServers: OwnedSshDeviceSummary[];
+  discoveredSshHosts: string[];
+  error?: string;
+}
+
+export interface DevicePairingTarget {
+  kind: 'local' | 'ssh' | 'direct';
+  sshHost?: string;
+  deviceId?: string;
+}
+
+export interface DevicePairingCreateResult {
+  ok: boolean;
+  code?: string;
+  expiresAt?: number;
+  ttlMs?: number;
+  qrUrl?: string;
+  lanUrl?: string;
+  tailscaleUrl?: string;
+  endpoint?: string;
+  error?: string;
+}
+
+export interface DevicePairingStatusResult {
+  ok: boolean;
+  state?: 'pending' | 'consumed' | 'expired';
+  expiresAt?: number;
+  consumedAt?: number;
+  clientLabel?: string;
   error?: string;
 }
 
@@ -152,6 +226,27 @@ export interface RemoteVpsApi {
   getLocalHostStatus?: () => Promise<LocalHostStatusResult>;
   startLocalHost?: (options?: { port?: number }) => Promise<LocalHostStatusResult>;
   stopLocalHost?: () => Promise<{ ok: boolean; error?: string }>;
+  enableLocalTailscaleHttps?: () => Promise<LocalHostStatusResult>;
+  listOwnedDevices?: () => Promise<OwnedDevicesSnapshot>;
+  connectSshDevice?: (
+    sshHost: string,
+  ) => Promise<{ ok: boolean; device?: OwnedSshDeviceSummary; error?: string }>;
+  addDirectDevice?: (options: {
+    endpoint: string;
+    token: string;
+    label?: string;
+  }) => Promise<{ ok: boolean; device?: OwnedSshDeviceSummary; error?: string }>;
+  upgradeSshDevice?: (
+    sshHost: string,
+  ) => Promise<{ ok: boolean; device?: OwnedSshDeviceSummary; error?: string }>;
+  removeSshDevice?: (
+    deviceId: string,
+  ) => Promise<{ ok: boolean; removed?: boolean; error?: string }>;
+  createDevicePairing?: (target: DevicePairingTarget) => Promise<DevicePairingCreateResult>;
+  getDevicePairingStatus?: (
+    target: DevicePairingTarget,
+    code: string,
+  ) => Promise<DevicePairingStatusResult>;
   getConfig: (
     workspaceId: string,
   ) => Promise<{ ok: boolean; config: RemoteVpsWorkspaceConfigDto | null }>;

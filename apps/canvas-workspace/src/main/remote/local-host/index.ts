@@ -1,11 +1,10 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { homedir, networkInterfaces, type NetworkInterfaceInfo } from 'node:os';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { delimiter, join, resolve } from 'node:path';
 import type {
   LocalHostStatusResult,
-  RemoteVpsWorkspaceConfigDto,
+  TailscaleHostInfo,
 } from '../../../shared/api/remote-vps';
 import { resolveCanvasModel } from '../../models/config';
 import {
@@ -15,17 +14,28 @@ import {
   saveRemoteWorkspaceConfig,
 } from '../config';
 import { resolveBundledVpsDaemonPath } from '../ssh-bootstrap';
+import {
+  LOCAL_HOST_CONFIG_PATH,
+  acquirePreventSleep,
+  detectLanIpv4,
+  findDefaultRemoteVpsConfig,
+  isPreventSleepActive,
+  loadOrCreateLocalHostConfig,
+  readExistingLocalHostConfig,
+  releasePreventSleepSync,
+  updateLocalHostConfig,
+} from './power-and-config';
+import {
+  disableTailscaleHttps,
+  enableTailscaleHttps,
+  getTailscaleHostStatus,
+} from './tailscale';
 
-const DEFAULT_LOCAL_HOST_PORT = 4770;
-const LOCAL_HOST_CONFIG_PATH = join(homedir(), '.pulse-coder', 'local-host.json');
+export { detectLanIpv4, findDefaultRemoteVpsConfig, loadOrCreateLocalHostConfig };
+
 // Serve the user's real local canvas store directly (SQLite WAL supports concurrent
-// multi-process access) so turning LAN Share on/off never copies or splits workspace data.
+// multi-process access) so turning remote access on/off never copies or splits workspace data.
 const LOCAL_HOST_DATA_DIR = join(homedir(), '.pulse-coder', 'canvas');
-
-interface StoredLocalHostConfig {
-  token: string;
-  port: number;
-}
 
 interface ManagedLocalHost {
   child: ChildProcess;
@@ -36,77 +46,6 @@ interface ManagedLocalHost {
 
 let managed: ManagedLocalHost | null = null;
 let quitHookRegistered = false;
-
-function isPrivateLanIpv4(address: string): boolean {
-  if (address.startsWith('10.') || address.startsWith('192.168.')) return true;
-  const match = /^172\.(\d+)\./.exec(address);
-  if (!match) return false;
-  const second = Number.parseInt(match[1], 10);
-  return second >= 16 && second <= 31;
-}
-
-function interfaceRank(name: string, address: string): number {
-  let score = isPrivateLanIpv4(address) ? 0 : 10;
-  if (/^(en0|eth0|wlan0|wi-fi)$/i.test(name)) score -= 4;
-  else if (/^(en\d+|eth\d+|wlan\d+)/i.test(name)) score -= 2;
-  else if (/^(utun|tun|tap|docker|br-|veth|vmnet|bridge)/i.test(name)) score += 20;
-  return score;
-}
-
-/**
- * Pick the best non-internal IPv4 address for LAN peers (preferring RFC1918
- * addresses on primary Wi-Fi/Ethernet interfaces), falling back to 127.0.0.1.
- */
-export function detectLanIpv4(
-  ifaces: NodeJS.Dict<NetworkInterfaceInfo[]> = networkInterfaces(),
-): string {
-  const candidates: Array<{ name: string; address: string; rank: number }> = [];
-  for (const [name, entries] of Object.entries(ifaces)) {
-    if (!entries) continue;
-    for (const info of entries) {
-      const family = String(info.family);
-      if (family !== 'IPv4' && family !== '4') continue;
-      if (info.internal || !info.address) continue;
-      candidates.push({ name, address: info.address, rank: interfaceRank(name, info.address) });
-    }
-  }
-  candidates.sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
-  return candidates[0]?.address ?? '127.0.0.1';
-}
-
-export function loadOrCreateLocalHostConfig(
-  configPath = LOCAL_HOST_CONFIG_PATH,
-  requestedPort?: number,
-): StoredLocalHostConfig {
-  let existing: Partial<StoredLocalHostConfig> | null = null;
-  try {
-    const parsed = JSON.parse(readFileSync(configPath, 'utf8')) as Partial<StoredLocalHostConfig>;
-    if (parsed && typeof parsed === 'object') existing = parsed;
-  } catch {
-    existing = null;
-  }
-  const token =
-    typeof existing?.token === 'string' && existing.token.trim().length >= 16
-      ? existing.token.trim()
-      : randomBytes(24).toString('hex');
-  const port =
-    requestedPort && Number.isFinite(requestedPort) && requestedPort > 0 && requestedPort < 65536
-      ? Math.round(requestedPort)
-      : typeof existing?.port === 'number' && existing.port > 0 && existing.port < 65536
-        ? existing.port
-        : DEFAULT_LOCAL_HOST_PORT;
-
-  if (!existing || existing.token !== token || existing.port !== port) {
-    mkdirSync(dirname(configPath), { recursive: true });
-    const tmp = `${configPath}.${process.pid}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify({ token, port }, null, 2)}\n`, {
-      encoding: 'utf8',
-      mode: 0o600,
-    });
-    renameSync(tmp, configPath);
-  }
-  return { token, port };
-}
 
 function resolveLocalWebDir(): string | undefined {
   const candidates: string[] = [];
@@ -173,6 +112,7 @@ async function registerQuitCleanup(): Promise<void> {
 }
 
 function stopLocalHostDaemonSync(): void {
+  releasePreventSleepSync();
   const current = managed;
   managed = null;
   if (!current) return;
@@ -183,42 +123,22 @@ function stopLocalHostDaemonSync(): void {
   }
 }
 
-export function findDefaultRemoteVpsConfig(
-  localEndpoint: string,
-  storeDir?: string,
-): RemoteVpsWorkspaceConfigDto | undefined {
-  const normalizedLocal = localEndpoint.replace(/\/+$/, '');
-  for (const id of listConfiguredRemoteWorkspaceIds(storeDir)) {
-    const cfg = getRemoteWorkspaceConfig(id, storeDir);
-    if (!cfg || cfg.shareRole) continue;
-    const ep = cfg.endpoint?.replace(/\/+$/, '');
-    if (!cfg.sshHost && (!ep || ep === normalizedLocal || ep.startsWith('http://127.0.0.1:'))) {
-      continue;
-    }
-    return {
-      kind: 'vps',
-      ...(cfg.sshHost ? { sshHost: cfg.sshHost } : {}),
-      ...(cfg.sshPort ? { sshPort: cfg.sshPort } : {}),
-      ...(cfg.remotePort ? { remotePort: cfg.remotePort } : {}),
-      ...(ep ? { endpoint: ep } : {}),
-      ...(cfg.token ? { token: cfg.token } : {}),
-      ...(cfg.tokenEnv ? { tokenEnv: cfg.tokenEnv } : {}),
-      autoBootstrap: cfg.autoBootstrap ?? Boolean(cfg.sshHost),
-      allowCapabilityRelay: cfg.allowCapabilityRelay !== false,
-    };
-  }
-  return undefined;
-}
-
-export async function getLocalHostStatus(): Promise<LocalHostStatusResult> {
+export async function getLocalHostStatus(options?: {
+  includeTailscale?: boolean;
+}): Promise<LocalHostStatusResult> {
   const cfg = loadOrCreateLocalHostConfig();
   const lanIp = detectLanIpv4();
   const port = managed?.port ?? cfg.port;
   const token = managed?.token ?? cfg.token;
   const endpoint = `http://${lanIp}:${port}`;
   const localUrl = `http://127.0.0.1:${port}`;
-  const alive = Boolean(managed && managed.child.exitCode === null) || (await probeLocalHealth(port, token));
+  const alive =
+    Boolean(managed && managed.child.exitCode === null) || (await probeLocalHealth(port, token));
   const defaultRemoteVps = findDefaultRemoteVpsConfig(endpoint);
+  const tailscale =
+    options?.includeTailscale === false
+      ? undefined
+      : await getTailscaleHostStatus(port, cfg.tailscaleHttpsPort).catch(() => undefined);
   return {
     ok: true,
     running: alive,
@@ -226,6 +146,9 @@ export async function getLocalHostStatus(): Promise<LocalHostStatusResult> {
     lanIp,
     endpoint,
     localUrl,
+    autoStart: Boolean(cfg.autoStart),
+    preventSleepActive: alive && isPreventSleepActive(),
+    ...(tailscale ? { tailscale } : {}),
     ...(defaultRemoteVps ? { defaultRemoteVps } : {}),
     ...(alive ? { token, webServed: managed?.webServed ?? Boolean(resolveLocalWebDir()) } : {}),
   };
@@ -242,25 +165,6 @@ function readLocalWorkspaceRootFolder(workspaceId: string): string | undefined {
       : undefined;
   } catch {
     return undefined;
-  }
-}
-
-function resolveLocalHostConfigPath(configPath?: string): string {
-  return configPath || process.env.PULSE_LOCAL_HOST_CONFIG?.trim() || LOCAL_HOST_CONFIG_PATH;
-}
-
-function readExistingLocalHostConfig(configPath?: string): StoredLocalHostConfig | null {
-  try {
-    const parsed = JSON.parse(readFileSync(resolveLocalHostConfigPath(configPath), 'utf8')) as Partial<StoredLocalHostConfig>;
-    if (!parsed || typeof parsed !== 'object') return null;
-    const token = typeof parsed.token === 'string' ? parsed.token.trim() : '';
-    const port =
-      typeof parsed.port === 'number' && parsed.port > 0 && parsed.port < 65536
-        ? Math.round(parsed.port)
-        : DEFAULT_LOCAL_HOST_PORT;
-    return token.length >= 16 ? { token, port } : null;
-  } catch {
-    return null;
   }
 }
 
@@ -287,6 +191,58 @@ export function getOwnLocalHostLoopbackEndpoint(configPath?: string): string | n
   return port ? `http://127.0.0.1:${port}` : null;
 }
 
+async function ensureAutoTailscaleHttps(
+  localPort: number,
+  preferredHttpsPort?: number,
+): Promise<TailscaleHostInfo | undefined> {
+  try {
+    const status = await getTailscaleHostStatus(localPort, preferredHttpsPort);
+    if (status.state === 'serving') {
+      if (status.httpsPort && status.httpsPort !== preferredHttpsPort) {
+        updateLocalHostConfig({ tailscaleHttpsPort: status.httpsPort });
+      }
+      return status;
+    }
+    if (status.state === 'ready') {
+      const enabled = await enableTailscaleHttps(localPort, preferredHttpsPort);
+      if (enabled.state === 'serving' && enabled.httpsPort) {
+        updateLocalHostConfig({ tailscaleHttpsPort: enabled.httpsPort });
+      }
+      return enabled;
+    }
+    return status;
+  } catch {
+    return undefined;
+  }
+}
+
+async function finalizeRunningLocalHost(params: {
+  port: number;
+  token: string;
+  lanIp: string;
+  endpoint: string;
+  localUrl: string;
+  webServed: boolean;
+  preferredTailscalePort?: number;
+}): Promise<LocalHostStatusResult> {
+  updateLocalHostConfig({ autoStart: true, port: params.port });
+  const preventSleepActive = await acquirePreventSleep();
+  const tailscale = await ensureAutoTailscaleHttps(params.port, params.preferredTailscalePort);
+  return {
+    ok: true,
+    running: true,
+    port: params.port,
+    lanIp: params.lanIp,
+    endpoint: params.endpoint,
+    localUrl: params.localUrl,
+    token: params.token,
+    webServed: params.webServed,
+    autoStart: true,
+    preventSleepActive,
+    ...(tailscale ? { tailscale } : {}),
+  };
+}
+
 export async function startLocalHostDaemon(options?: {
   port?: number;
 }): Promise<LocalHostStatusResult> {
@@ -305,7 +261,8 @@ export async function startLocalHostDaemon(options?: {
       (isOwnLocalHostWorkspaceConfig(wsCfg) || wsCfg.endpoint === endpoint || wsCfg.endpoint === localUrl)
     ) {
       const nextCwd = wsCfg.cwd?.trim() || readLocalWorkspaceRootFolder(id);
-      const needsUpdate = !wsCfg.chatRuntime || wsCfg.endpoint !== endpoint || (nextCwd && nextCwd !== wsCfg.cwd);
+      const needsUpdate =
+        !wsCfg.chatRuntime || wsCfg.endpoint !== endpoint || (nextCwd && nextCwd !== wsCfg.cwd);
       if (needsUpdate) {
         saveRemoteWorkspaceConfig(id, {
           ...wsCfg,
@@ -319,32 +276,29 @@ export async function startLocalHostDaemon(options?: {
 
   if (managed && managed.child.exitCode === null && managed.port === cfg.port) {
     if (await probeLocalHealth(cfg.port, managed.token)) {
-      return {
-        ok: true,
-        running: true,
+      return finalizeRunningLocalHost({
         port: managed.port,
+        token: managed.token,
         lanIp,
         endpoint,
         localUrl,
-        token: managed.token,
         webServed: managed.webServed,
-      };
+        preferredTailscalePort: cfg.tailscaleHttpsPort,
+      });
     }
     stopLocalHostDaemonSync();
   }
 
-  // If a compatible daemon is already listening on this port with our token, adopt it.
   if (await probeLocalHealth(cfg.port, cfg.token)) {
-    return {
-      ok: true,
-      running: true,
+    return finalizeRunningLocalHost({
       port: cfg.port,
+      token: cfg.token,
       lanIp,
       endpoint,
       localUrl,
-      token: cfg.token,
       webServed: Boolean(resolveLocalWebDir()),
-    };
+      preferredTailscalePort: cfg.tailscaleHttpsPort,
+    });
   }
 
   let bundlePath: string;
@@ -409,13 +363,20 @@ export async function startLocalHostDaemon(options?: {
 
   let exitedError: string | null = null;
   child.once('exit', (code, signal) => {
-    if (managed?.child === child) managed = null;
+    if (managed?.child === child) {
+      managed = null;
+      releasePreventSleepSync();
+    }
     if (code !== 0) {
-      exitedError = stderrLines.join('\n') || `Local host exited (code=${code ?? 'null'}, signal=${signal ?? 'none'})`;
+      exitedError =
+        stderrLines.join('\n') || `Local host exited (code=${code ?? 'null'}, signal=${signal ?? 'none'})`;
     }
   });
   child.once('error', (err) => {
-    if (managed?.child === child) managed = null;
+    if (managed?.child === child) {
+      managed = null;
+      releasePreventSleepSync();
+    }
     exitedError = err.message;
   });
 
@@ -435,16 +396,15 @@ export async function startLocalHostDaemon(options?: {
       };
     }
     if (await probeLocalHealth(cfg.port, cfg.token)) {
-      return {
-        ok: true,
-        running: true,
+      return finalizeRunningLocalHost({
         port: cfg.port,
+        token: cfg.token,
         lanIp,
         endpoint,
         localUrl,
-        token: cfg.token,
         webServed: Boolean(webDir),
-      };
+        preferredTailscalePort: cfg.tailscaleHttpsPort,
+      });
     }
     await new Promise((r) => setTimeout(r, 200));
   }
@@ -461,7 +421,38 @@ export async function startLocalHostDaemon(options?: {
   };
 }
 
+export async function enableLocalHostTailscaleHttps(): Promise<LocalHostStatusResult> {
+  const status = await getLocalHostStatus({ includeTailscale: false });
+  if (!status.running) {
+    return startLocalHostDaemon();
+  }
+  const cfg = loadOrCreateLocalHostConfig();
+  const tailscale = await enableTailscaleHttps(status.port, cfg.tailscaleHttpsPort);
+  if (tailscale.state === 'serving' && tailscale.httpsPort) {
+    updateLocalHostConfig({ tailscaleHttpsPort: tailscale.httpsPort });
+  }
+  return {
+    ...status,
+    tailscale,
+  };
+}
+
 export async function stopLocalHostDaemon(): Promise<{ ok: boolean; error?: string }> {
+  const cfg = readExistingLocalHostConfig();
+  updateLocalHostConfig({ autoStart: false });
   stopLocalHostDaemonSync();
+  if (cfg?.tailscaleHttpsPort) {
+    await disableTailscaleHttps(cfg.tailscaleHttpsPort).catch(() => false);
+  }
   return { ok: true };
+}
+
+/**
+ * Restore local remote access automatically at desktop startup if the user left
+ * "允许手机 / 远端访问" turned on. Non-fatal on error.
+ */
+export async function restoreLocalHostIfEnabled(): Promise<void> {
+  const cfg = readExistingLocalHostConfig();
+  if (!cfg?.autoStart) return;
+  await startLocalHostDaemon({ port: cfg.port }).catch(() => undefined);
 }

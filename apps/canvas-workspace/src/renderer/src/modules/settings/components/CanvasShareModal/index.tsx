@@ -1,4 +1,5 @@
 import { useEffect, useId, useState, type RefObject } from 'react';
+import { useLocation } from 'wouter';
 import type {
   LocalHostStatusResult,
   RemoteVpsStatusResult,
@@ -186,7 +187,8 @@ export const CanvasShareModal = ({
   onExportWorkspace,
   onLeftSharedWorkspace,
 }: CanvasShareProps) => {
-  const { language } = useI18n();
+  const { language, t } = useI18n();
+  const [, setLocation] = useLocation();
   const copy = canvasShareCopy(language);
   const shareCopy = remoteShareCopy(language);
   const titleId = useId();
@@ -358,8 +360,8 @@ export const CanvasShareModal = ({
           </>
         )}
 
-        {onExportWorkspace && (
-          <div className="canvas-share-modal__footer">
+        <div className="canvas-share-modal__footer">
+          {onExportWorkspace ? (
             <Button
               variant="secondary"
               size="sm"
@@ -371,8 +373,20 @@ export const CanvasShareModal = ({
               <ExportIcon size={13} />
               <span>{copy.exportOfflineZip}</span>
             </Button>
-          </div>
-        )}
+          ) : (
+            <span />
+          )}
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              onClose();
+              setLocation('/settings?section=devices');
+            }}
+          >
+            {t('devices.shareMobileLink')}
+          </Button>
+        </div>
       </div>
     </>
   );

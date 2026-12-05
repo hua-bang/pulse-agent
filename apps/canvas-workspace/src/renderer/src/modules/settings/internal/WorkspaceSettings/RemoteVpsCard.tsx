@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useLocation } from 'wouter';
 import type {
   RemoteVpsStatusResult,
   RemoteVpsWorkspaceConfigDto,
@@ -23,7 +24,8 @@ function isDirectUrl(value: string): boolean {
 }
 
 export const RemoteVpsCard = ({ workspaceId, currentConfig, onConfigChange }: Props) => {
-  const { language } = useI18n();
+  const { language, t } = useI18n();
+  const [, setLocation] = useLocation();
   const copy = remoteVpsCopy(language);
   const shareCopy = remoteShareCopy(language);
   const [expanded, setExpanded] = useState(!currentConfig);
@@ -347,6 +349,13 @@ export const RemoteVpsCard = ({ workspaceId, currentConfig, onConfigChange }: Pr
               onClick={() => setShowAdvanced((prev) => !prev)}
             >
               {showAdvanced ? copy.advancedHide : copy.advancedShow}
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setLocation('/settings?section=devices')}
+            >
+              {t('devices.manageLink')}
             </Button>
           </div>
 

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { PluginNavItem } from '../../../../../plugins/types';
 import type { FolderEntry, WorkspaceEntry } from '../../../shared/workspaces';
 import type { McpAppEntrypointListing } from '../../../../../shared/mcp-apps';
@@ -119,7 +119,22 @@ export const SidebarRail = ({
   const { t } = useI18n();
   // null until the first hover, so the lazy flyout loads only when used.
   const [flyoutHovered, setFlyoutHovered] = useState<boolean | null>(null);
+  const [localHostOnline, setLocalHostOnline] = useState(false);
   const flyoutAnchorRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    const getStatus = window.canvasWorkspace?.remoteVps?.getLocalHostStatus;
+    if (!getStatus) return;
+    let cancelled = false;
+    void getStatus()
+      .then((res) => {
+        if (!cancelled) setLocalHostOnline(Boolean(res?.ok && res?.running));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [activeView]);
   // The wide rail already lists workspaces, so only the narrow rail hovers.
   const flyoutEnabled = !expanded;
   // Pulse Agent is one destination: the launcher, plus the chat page that
@@ -215,6 +230,31 @@ export const SidebarRail = ({
       )}
       {tree}
       <div className="sidebar-rail-spacer" />
+      <RailButton
+        active={false}
+        label={t('sidebar.devices')}
+        title={t('sidebar.devicesTitle')}
+        onClick={() => onNavigate('/settings?section=devices')}
+      >
+        <span className="sidebar-rail-device-icon">
+          <svg
+            width="15"
+            height="15"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <rect x="1.5" y="2.5" width="9.5" height="7" rx="1.2" />
+            <path d="M1 11.5h10.5" />
+            <rect x="11.2" y="6.2" width="3.8" height="7.3" rx="0.9" />
+          </svg>
+          {localHostOnline && <span className="sidebar-rail-online-dot" aria-hidden="true" />}
+        </span>
+      </RailButton>
       <div className="sidebar-rail-footer">
         <RailButton
           active={false}
