@@ -53,7 +53,7 @@ const MobilePtyPlaceholder = ({ node }: { node: CanvasNode }) => (
       {node.type === 'terminal' ? 'TERMINAL' : 'AGENT'}
     </div>
     <div className="canvas-node-mobile-placeholder__title">{node.title || node.type}</div>
-    <div className="canvas-node-mobile-placeholder__hint">点击标题栏查看输出</div>
+    <div className="canvas-node-mobile-placeholder__hint">点击卡片展开交互</div>
   </div>
 );
 
@@ -94,7 +94,7 @@ export const CanvasNodeBody = ({
             renderFullEditor={renderFullFileBody}
           />
         ) : node.type === 'terminal' ? (
-          mobileWeb ? (
+          mobileWeb && !isSelected ? (
             <MobilePtyPlaceholder node={node} />
           ) : (
             <TerminalNodeBody
@@ -156,7 +156,7 @@ export const CanvasNodeBody = ({
             isSelected={isSelected}
             readOnly={readOnly}
           />
-        ) : mobileWeb ? (
+        ) : mobileWeb && !isSelected ? (
           <MobilePtyPlaceholder node={node} />
         ) : (
           <AgentNodeBody

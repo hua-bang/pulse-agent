@@ -240,7 +240,7 @@ html[data-pulse-web='true'] .canvas-container {
 
   html[data-pulse-web='true'][data-pulse-h5-global='true'][data-pulse-h5-tab='chat'] .right-dock,
   html[data-pulse-web='true'][data-pulse-h5-tab='chat']:not([data-pulse-h5-global='true']) .chat-page,
-  html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .right-dock,
+  html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .right-dock:not(:has(.right-dock__pane--terminal.right-dock__pane--active)),
   html[data-pulse-web='true'][data-pulse-h5-tab='cards'] .right-dock,
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .chat-page,
   html[data-pulse-web='true'][data-pulse-h5-tab='cards'] .chat-page {
@@ -262,14 +262,14 @@ html[data-pulse-web='true'] .canvas-container {
     display: none !important;
   }
 
-  /* Reuse real Desktop FloatingToolbar as a compact scrollable glass pill on H5 Canvas tab */
+  /* Reuse only the rightmost NodeCreationGroup from Desktop FloatingToolbar as a single-row pill on H5 Canvas tab */
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .floating-toolbar {
     position: fixed !important;
-    left: 12px !important;
-    right: 12px !important;
+    left: 50% !important;
+    right: auto !important;
     bottom: calc(82px + env(safe-area-inset-bottom)) !important;
-    transform: none !important;
-    width: auto !important;
+    transform: translateX(-50%) !important;
+    width: fit-content !important;
     max-width: calc(100vw - 24px) !important;
     overflow-x: auto !important;
     overflow-y: hidden !important;
@@ -284,10 +284,19 @@ html[data-pulse-web='true'] .canvas-container {
     display: none;
   }
 
-  /* Position Fit + Zoom cleanly above the floating creation toolbar */
+  html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .floating-toolbar > .toolbar-group:not(:last-child),
+  html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .floating-toolbar > .toolbar-divider {
+    display: none !important;
+  }
+
+  html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .floating-toolbar > .toolbar-group:last-child {
+    flex-wrap: nowrap !important;
+  }
+
+  /* Position Fit + Zoom cleanly above the single-row floating creation toolbar */
   html[data-pulse-web='true'] .zoom-indicator-group {
     left: 16px !important;
-    bottom: calc(136px + env(safe-area-inset-bottom)) !important;
+    bottom: calc(134px + env(safe-area-inset-bottom)) !important;
   }
 
   .pulse-h5-drawer-item-inner {
@@ -317,8 +326,8 @@ html[data-pulse-web='true'] .canvas-container {
     padding-left: 14px;
   }
 
-  /* Prevent accidental collapse and double-header on mobile Chat tab */
-  html[data-pulse-web='true'] .right-dock__collapse,
+  /* Prevent accidental collapse and double-header on mobile Chat tab; allow collapse on Canvas terminal overlay */
+  html[data-pulse-web='true'][data-pulse-h5-tab='chat'] .right-dock__collapse,
   html[data-pulse-web='true'][data-pulse-h5-tab='chat'] .right-dock__tabs {
     display: none !important;
   }
