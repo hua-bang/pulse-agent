@@ -1,0 +1,90 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createCanvasChatDrawer } from './canvasChatDrawer';
+
+describe('createCanvasChatDrawer', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    document.body.innerHTML = '';
+    delete document.documentElement.dataset.pulseH5CanvasChat;
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    document.body.innerHTML = '';
+    delete document.documentElement.dataset.pulseH5CanvasChat;
+  });
+
+  it('opens half-screen Pulse Agent drawer on capture-phase .node-add-to-chat click even when stopPropagation is called', () => {
+    const floatClick = vi.fn(() => {
+      dock.dataset.expanded = 'true';
+    });
+    const chatTabClick = vi.fn(() => {
+      chatPane.classList.add('right-dock__pane--active');
+    });
+
+    const floatBtn = document.createElement('button');
+    floatBtn.className = 'chat-floating-button';
+    floatBtn.addEventListener('click', floatClick);
+    document.body.appendChild(floatBtn);
+
+    const dock = document.createElement('aside');
+    dock.className = 'right-dock';
+    dock.dataset.expanded = 'false';
+    const chatTab = document.createElement('button');
+    chatTab.className = 'right-dock__tab--chat';
+    chatTab.addEventListener('click', chatTabClick);
+    const chatPane = document.createElement('div');
+    chatPane.className = 'right-dock__pane--chat';
+    dock.append(chatTab, chatPane);
+    document.body.appendChild(dock);
+
+    const pulseBtn = document.createElement('button');
+    pulseBtn.className = 'node-add-to-chat';
+    pulseBtn.addEventListener('click', (e) => e.stopPropagation());
+    document.body.appendChild(pulseBtn);
+
+    const drawer = createCanvasChatDrawer(() => 'ws-1', () => true);
+
+    pulseBtn.click();
+    vi.advanceTimersByTime(80);
+
+    expect(drawer.isOpen()).toBe(true);
+    expect(document.documentElement.dataset.pulseH5CanvasChat).toBe('half');
+    expect(floatClick).toHaveBeenCalledTimes(1);
+    expect(chatTabClick).toHaveBeenCalledTimes(1);
+    expect(dock.querySelector('.pulse-h5-canvas-chat-handle')).not.toBeNull();
+
+    // Toggle to full screen and back, then close
+    dock.querySelector<HTMLButtonElement>('[data-h5-canvas-chat="toggle"]')?.click();
+    expect(document.documentElement.dataset.pulseH5CanvasChat).toBe('full');
+    dock.querySelector<HTMLButtonElement>('[data-h5-canvas-chat="close"]')?.click();
+    expect(drawer.isOpen()).toBe(false);
+    expect(document.documentElement.dataset.pulseH5CanvasChat).toBeUndefined();
+
+    drawer.destroy();
+  });
+
+  it('opens half-screen drawer when form.node-ask-bar submits on H5 Canvas', () => {
+    const dock = document.createElement('aside');
+    dock.className = 'right-dock';
+    dock.dataset.expanded = 'true';
+    const chatPane = document.createElement('div');
+    chatPane.className = 'right-dock__pane--chat right-dock__pane--active';
+    dock.appendChild(chatPane);
+    document.body.appendChild(dock);
+
+    const form = document.createElement('form');
+    form.className = 'node-ask-bar';
+    document.body.appendChild(form);
+
+    const drawer = createCanvasChatDrawer(() => 'ws-1', () => true);
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    vi.advanceTimersByTime(80);
+
+    expect(drawer.isOpen()).toBe(true);
+    expect(document.documentElement.dataset.pulseH5CanvasChat).toBe('half');
+    drawer.destroy();
+  });
+});

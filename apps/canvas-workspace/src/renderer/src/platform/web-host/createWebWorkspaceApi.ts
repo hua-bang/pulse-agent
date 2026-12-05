@@ -124,11 +124,11 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
     load: async (id) => {
       try {
         if (id === MANIFEST_ID) {
-          const { workspaces, activeId } = await workspaceList.manifest();
+          const { workspaces, folders, activeId } = await workspaceList.manifest();
           if (activeId !== 'default') currentWorkspaceId = activeId;
           return {
             ok: true,
-            data: { workspaces, folders: [], activeId } as unknown as CanvasSaveData,
+            data: { workspaces, folders: folders ?? [], activeId } as unknown as CanvasSaveData,
           };
         }
         // Reads (previews, references) never switch sign-ins. Only selecting the
