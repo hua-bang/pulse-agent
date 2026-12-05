@@ -159,9 +159,9 @@
       "gate": { "kind": "ratchet", "baseline": 124, "tolerancePct": 1, "scope": "bundle" }
     },
     "bundle.total_js_kb": {
-      "profile": "global-deterministic", "target": 6863, "warning": 6950,
-      "confidence": "high", "basis": "2026-11-26：PR #1263（共享会话发送者标识 + 独立 JoinSharedCanvasModal 与 Share 锚定浮层），总 JS 6859→6863KB，锚点上调到实测值，经 perf-baseline 标签批准。之前：2026-11-14 Phosphor 字重瘦身后收紧到 6791KB。", "asOf": "2026-11-26",
-      "gate": { "kind": "ratchet", "baseline": 6863, "tolerancePct": 1, "scope": "bundle" }
+      "profile": "global-deterministic", "target": 6961, "warning": 7050,
+      "confidence": "high", "basis": "2026-12-05：PR #1372（懒加载设备与远程面板、零依赖 SVG 二维码编码器与 QrPairingModal），master 合并前已贴死上限 6932/6932KB，新增懒加载 chunk 后实测总 JS 6961KB（首屏入口 705KB / gzip 210KB 仍在原门禁内），锚点上调到实测值，经 perf-baseline 标签批准。之前：2026-11-26 PR #1263 上调到 6863KB。", "asOf": "2026-12-05",
+      "gate": { "kind": "ratchet", "baseline": 6961, "tolerancePct": 1, "scope": "bundle" }
     },
     "bundle.main_raw_kb": {
       "profile": "global-deterministic", "target": 405, "warning": 550,
