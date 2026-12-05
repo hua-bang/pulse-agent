@@ -19,7 +19,7 @@
 .qr-pairing-modal__title {
   margin: 0;
   font-size: 15px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--text);
 }
 
@@ -137,8 +137,8 @@
   border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--success) 14%, transparent);
   color: var(--success);
-  font-size: 22px;
-  font-weight: 700;
+  font-size: 20px;
+  font-weight: 500;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -146,7 +146,7 @@
 
 .qr-pairing-modal__success-title {
   font-size: 15px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--text);
 }
 

@@ -6,6 +6,7 @@ import type {
 import { CloseIcon } from '../../../../components/icons';
 import { Button, Modal, SegmentedControl } from '../../../../components/ui';
 import { useI18n } from '../../../../i18n';
+import { devicesCopy } from '../../internal/Settings/devicesCopy';
 import { buildQrSvgPath, encodeQrMatrix } from './qrEncode';
 import './index.css';
 
@@ -33,7 +34,8 @@ const QrPairingModal = ({
   onClose,
   onConnected,
 }: QrPairingModalProps) => {
-  const { t } = useI18n();
+  const { language, t } = useI18n();
+  const qrCopy = devicesCopy(language).qr;
   const titleId = useId();
   const [loading, setLoading] = useState(false);
   const [pairing, setPairing] = useState<DevicePairingCreateResult | null>(null);
@@ -48,7 +50,7 @@ const QrPairingModal = ({
     if (!target) return;
     const api = window.canvasWorkspace?.remoteVps;
     if (!api?.createDevicePairing) {
-      setError(t('devices.qr.unavailable'));
+      setError(qrCopy.unavailable);
       return;
     }
     setLoading(true);
@@ -60,7 +62,7 @@ const QrPairingModal = ({
       const res = await api.createDevicePairing(target);
       if (!res.ok || !res.code || !res.qrUrl) {
         setPairing(null);
-        setError(res.error || t('devices.qr.createFailed'));
+        setError(res.error || qrCopy.createFailed);
         return;
       }
       setPairing(res);
@@ -68,18 +70,17 @@ const QrPairingModal = ({
       setRemainingMs(Math.max(0, (res.expiresAt ?? Date.now() + 300_000) - Date.now()));
     } catch (err) {
       setPairing(null);
-      setError(err instanceof Error ? err.message : t('devices.qr.createFailed'));
+      setError(err instanceof Error ? err.message : qrCopy.createFailed);
     } finally {
       setLoading(false);
     }
-  }, [target, t]);
+  }, [target, qrCopy.unavailable, qrCopy.createFailed]);
 
   useEffect(() => {
     if (!open || !target) return;
     void createCode();
   }, [open, target, createCode]);
 
-  // Countdown tick.
   useEffect(() => {
     if (!open || !pairing?.expiresAt || pairedClient || expired) return;
     const timer = window.setInterval(() => {
@@ -92,7 +93,6 @@ const QrPairingModal = ({
     return () => window.clearInterval(timer);
   }, [open, pairing?.expiresAt, pairedClient, expired]);
 
-  // Live status polling for instant connected receipt.
   useEffect(() => {
     if (!open || !target || !pairing?.code || pairedClient || expired) return;
     const api = window.canvasWorkspace?.remoteVps;
@@ -103,7 +103,7 @@ const QrPairingModal = ({
         const status = await api.getDevicePairingStatus!(target, pairing.code!);
         if (cancelled || !status.ok) return;
         if (status.state === 'consumed') {
-          setPairedClient(status.clientLabel || t('devices.qr.defaultClient'));
+          setPairedClient(status.clientLabel || qrCopy.defaultClient);
           onConnected?.(status.clientLabel);
         } else if (status.state === 'expired') {
           setExpired(true);
@@ -117,7 +117,7 @@ const QrPairingModal = ({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [open, target, pairing?.code, pairedClient, expired, onConnected, t]);
+  }, [open, target, pairing?.code, pairedClient, expired, onConnected, qrCopy.defaultClient]);
 
   const hasBothRoutes = Boolean(pairing?.tailscaleUrl && pairing?.lanUrl);
   const activeUrl =
@@ -150,7 +150,7 @@ const QrPairingModal = ({
       <div className="qr-pairing-modal__header">
         <div className="qr-pairing-modal__heading">
           <h2 id={titleId} className="qr-pairing-modal__title">
-            {t('devices.qr.title')}
+            {qrCopy.title}
           </h2>
           <p className="qr-pairing-modal__subtitle">{deviceName}</p>
         </div>
@@ -166,8 +166,8 @@ const QrPairingModal = ({
               value={routeMode}
               onChange={(val) => setRouteMode(val as RouteMode)}
               options={[
-                { id: 'primary', label: t('devices.qr.routeTailscale') },
-                { id: 'lan', label: t('devices.qr.routeLan') },
+                { id: 'primary', label: qrCopy.routeTailscale },
+                { id: 'lan', label: qrCopy.routeLan },
               ]}
             />
           </div>
@@ -176,32 +176,32 @@ const QrPairingModal = ({
         {pairedClient ? (
           <div className="qr-pairing-modal__success" role="status">
             <div className="qr-pairing-modal__success-badge">✓</div>
-            <div className="qr-pairing-modal__success-title">{t('devices.qr.connectedTitle')}</div>
+            <div className="qr-pairing-modal__success-title">{qrCopy.connectedTitle}</div>
             <div className="qr-pairing-modal__success-sub">
-              {t('devices.qr.connectedDetail', { client: pairedClient })}
+              {qrCopy.connectedDetail(pairedClient)}
             </div>
             <Button variant="primary" size="sm" onClick={onClose}>
-              {t('devices.qr.done')}
+              {qrCopy.done}
             </Button>
           </div>
         ) : error ? (
           <div className="qr-pairing-modal__error">
             <p>{error}</p>
             <Button variant="secondary" size="sm" onClick={() => void createCode()}>
-              {t('devices.qr.retry')}
+              {qrCopy.retry}
             </Button>
           </div>
         ) : (
           <>
             <div className={`qr-pairing-modal__frame${expired ? ' is-expired' : ''}`}>
               {loading || !qrSvg ? (
-                <div className="qr-pairing-modal__loading">{t('devices.qr.generating')}</div>
+                <div className="qr-pairing-modal__loading">{qrCopy.generating}</div>
               ) : (
                 <svg
                   className="qr-pairing-modal__svg"
                   viewBox={qrSvg.viewBox}
                   role="img"
-                  aria-label={t('devices.qr.codeAria')}
+                  aria-label={qrCopy.codeAria}
                   shapeRendering="crispEdges"
                 >
                   <rect width="100%" height="100%" fill="#ffffff" />
@@ -210,9 +210,9 @@ const QrPairingModal = ({
               )}
               {expired && (
                 <div className="qr-pairing-modal__expired-overlay">
-                  <span>{t('devices.qr.expired')}</span>
+                  <span>{qrCopy.expired}</span>
                   <Button variant="primary" size="sm" onClick={() => void createCode()}>
-                    {t('devices.qr.refresh')}
+                    {qrCopy.refresh}
                   </Button>
                 </div>
               )}
@@ -220,9 +220,7 @@ const QrPairingModal = ({
 
             <div className="qr-pairing-modal__meta">
               <span className="qr-pairing-modal__hint">
-                {expired
-                  ? t('devices.qr.expiredHint')
-                  : t('devices.qr.countdownHint', { time: formatCountdown(remainingMs) })}
+                {expired ? qrCopy.expiredHint : qrCopy.countdownHint(formatCountdown(remainingMs))}
               </span>
               {activeUrl && (
                 <code className="qr-pairing-modal__url" title={activeUrl}>
@@ -238,7 +236,7 @@ const QrPairingModal = ({
                 disabled={!activeUrl || loading || expired}
                 onClick={() => void handleCopy()}
               >
-                {copied ? t('devices.qr.copied') : t('devices.qr.copyLink')}
+                {copied ? qrCopy.copied : qrCopy.copyLink}
               </Button>
               <Button
                 variant="secondary"
@@ -246,7 +244,7 @@ const QrPairingModal = ({
                 disabled={loading}
                 onClick={() => void createCode()}
               >
-                {t('devices.qr.refresh')}
+                {qrCopy.refresh}
               </Button>
             </div>
           </>

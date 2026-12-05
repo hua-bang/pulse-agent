@@ -5,12 +5,52 @@ import type {
 } from '../../../shared/api/remote-vps';
 import { resolveRemoteTargetFromConfig } from '../client';
 import { resolveRemoteToken } from '../config';
-import { collectOwnedSshEntries, toDeviceWorkspaceConfigDto } from './index';
 import { getLocalHostStatus } from '../local-host';
+import { collectOwnedSshEntries, toDeviceWorkspaceConfigDto } from './index';
+
+const HOSTED_WEB_APP_ORIGIN = 'https://pulse-canvas-web.pages.dev';
 
 export function isLoopbackUrl(url: string | undefined): boolean {
   if (!url) return true;
   return /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?/i.test(url.trim());
+}
+
+export interface PublicEndpointProbe {
+  reachable: boolean;
+  webUi: boolean;
+}
+
+export async function probePublicEndpointHealth(
+  baseUrl: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<PublicEndpointProbe> {
+  const clean = baseUrl.trim().replace(/\/+$/, '');
+  if (!clean || isLoopbackUrl(clean)) return { reachable: false, webUi: false };
+  try {
+    const res = await fetchFn(`${clean}/health`, {
+      signal: AbortSignal.timeout(2_500),
+    });
+    if (!res.ok) return { reachable: false, webUi: false };
+    const body = (await res.json().catch(() => ({}))) as { ok?: boolean; webUi?: boolean };
+    if (!body?.ok) return { reachable: false, webUi: false };
+    return { reachable: true, webUi: Boolean(body.webUi) };
+  } catch {
+    return { reachable: false, webUi: false };
+  }
+}
+
+export function formatPairingUrl(baseUrl: string, code: string, webUiServed: boolean): string | null {
+  const clean = baseUrl.trim().replace(/\/+$/, '');
+  if (!clean || isLoopbackUrl(clean)) return null;
+  if (webUiServed) {
+    return `${clean}/?pair=${encodeURIComponent(code)}`;
+  }
+  // Headless HTTPS daemons (without bundled PULSE_VPS_WEB_DIR) pair via the hosted
+  // HTTPS Web/H5 shell, which exchanges the single-use code directly over CORS.
+  if (clean.startsWith('https://')) {
+    return `${HOSTED_WEB_APP_ORIGIN}/?pair=${encodeURIComponent(code)}&endpoint=${encodeURIComponent(clean)}`;
+  }
+  return null;
 }
 
 export function buildPairingUrls(params: {
@@ -19,9 +59,10 @@ export function buildPairingUrls(params: {
   directIpUrl?: string;
   lanEndpoint?: string;
   remoteEndpoint?: string;
+  webUiServed?: boolean;
 }): { qrUrl?: string; lanUrl?: string; tailscaleUrl?: string; endpoint?: string } {
-  const qs = `/?pair=${encodeURIComponent(params.code)}`;
   const clean = (u?: string) => u?.trim().replace(/\/+$/, '') || undefined;
+  const webUi = params.webUiServed !== false;
   const httpsBase = clean(params.httpsUrl);
   const directTsBase = clean(params.directIpUrl);
   const lanBase = clean(params.lanEndpoint);
@@ -29,23 +70,82 @@ export function buildPairingUrls(params: {
 
   const tailscaleBase = httpsBase || directTsBase;
   const primaryBase =
+    (remoteBase && !isLoopbackUrl(remoteBase) ? remoteBase : undefined) ||
     httpsBase ||
     directTsBase ||
-    (remoteBase && !isLoopbackUrl(remoteBase) ? remoteBase : undefined) ||
     (lanBase && !isLoopbackUrl(lanBase) ? lanBase : undefined);
 
+  const qrUrl = primaryBase ? formatPairingUrl(primaryBase, params.code, webUi) ?? undefined : undefined;
+  const lanUrl = lanBase ? formatPairingUrl(lanBase, params.code, webUi) ?? undefined : undefined;
+  const tailscaleUrl = tailscaleBase
+    ? formatPairingUrl(tailscaleBase, params.code, webUi) ?? undefined
+    : undefined;
+
   return {
-    ...(primaryBase ? { qrUrl: `${primaryBase}${qs}`, endpoint: primaryBase } : {}),
-    ...(lanBase && !isLoopbackUrl(lanBase) ? { lanUrl: `${lanBase}${qs}` } : {}),
-    ...(tailscaleBase ? { tailscaleUrl: `${tailscaleBase}${qs}` } : {}),
+    ...(qrUrl ? { qrUrl, endpoint: primaryBase } : {}),
+    ...(lanUrl ? { lanUrl } : {}),
+    ...(tailscaleUrl ? { tailscaleUrl } : {}),
+  };
+}
+
+export async function selectVerifiedRemotePairingUrl(params: {
+  code: string;
+  remoteEndpoint?: string;
+  advertisedTailscaleUrl?: string;
+  probe?: (baseUrl: string) => Promise<PublicEndpointProbe>;
+}): Promise<{ ok: true; qrUrl: string; endpoint: string } | { ok: false; error: string }> {
+  const probe = params.probe ?? probePublicEndpointHealth;
+  const candidates: string[] = [];
+  const pushUnique = (raw?: string) => {
+    const clean = raw?.trim().replace(/\/+$/, '');
+    if (clean && !isLoopbackUrl(clean) && !candidates.includes(clean)) {
+      candidates.push(clean);
+    }
+  };
+  // Prefer a known working configured remote endpoint over unverified Tailscale DNS metadata.
+  pushUnique(params.remoteEndpoint);
+  pushUnique(params.advertisedTailscaleUrl);
+
+  if (candidates.length === 0) {
+    return {
+      ok: false,
+      error: '该服务器尚未配置可从手机访问的公网或 Tailscale 地址，请先在服务器启用 Tailscale Serve / HTTPS 后重试。',
+    };
+  }
+
+  let sawHttpWithoutWebUi = false;
+  for (const base of candidates) {
+    const health = await probe(base);
+    if (!health.reachable) continue;
+    const url = formatPairingUrl(base, params.code, health.webUi);
+    if (url) {
+      return { ok: true, qrUrl: url, endpoint: base };
+    }
+    sawHttpWithoutWebUi = true;
+  }
+
+  if (sawHttpWithoutWebUi) {
+    return {
+      ok: false,
+      error:
+        '该服务器的守护进程未启用内嵌 Web 页面（PULSE_VPS_WEB_DIR）且当前地址不是 HTTPS，暂无法生成手机扫码链接。请启用 Tailscale Serve HTTPS 或配置 Web 资源目录。',
+    };
+  }
+
+  return {
+    ok: false,
+    error:
+      '检测到的服务器地址当前无法从手机访问（Tailscale HTTPS Serve 可能未开启）。请先在服务器开启 Tailscale Serve 或配置可达的 HTTPS 地址。',
   };
 }
 
 async function resolvePairingEndpoint(target: DevicePairingTarget): Promise<
   | {
       ok: true;
+      kind: 'local' | 'remote';
       apiBase: string;
       token: string;
+      webServed?: boolean;
       httpsUrl?: string;
       directIpUrl?: string;
       lanEndpoint?: string;
@@ -60,8 +160,10 @@ async function resolvePairingEndpoint(target: DevicePairingTarget): Promise<
     }
     return {
       ok: true,
+      kind: 'local',
       apiBase: status.localUrl,
       token: status.token,
+      webServed: status.webServed,
       httpsUrl: status.tailscale?.httpsUrl,
       directIpUrl: status.tailscale?.directIpUrl,
       lanEndpoint: status.endpoint,
@@ -93,6 +195,7 @@ async function resolvePairingEndpoint(target: DevicePairingTarget): Promise<
   }
   return {
     ok: true,
+    kind: 'remote',
     apiBase: resolved.endpoint,
     token,
     httpsUrl: tailscaleUrl,
@@ -133,20 +236,39 @@ export async function createDevicePairing(
       };
     }
 
+    if (resolved.kind === 'remote') {
+      const verified = await selectVerifiedRemotePairingUrl({
+        code: body.code,
+        remoteEndpoint: resolved.remoteEndpoint,
+        advertisedTailscaleUrl: resolved.httpsUrl,
+      });
+      if (!verified.ok) {
+        return { ok: false, error: verified.error };
+      }
+      return {
+        ok: true,
+        code: body.code,
+        expiresAt: body.expiresAt,
+        ttlMs: body.ttlMs,
+        qrUrl: verified.qrUrl,
+        endpoint: verified.endpoint,
+      };
+    }
+
     const urls = buildPairingUrls({
       code: body.code,
       httpsUrl: resolved.httpsUrl,
       directIpUrl: resolved.directIpUrl,
       lanEndpoint: resolved.lanEndpoint,
-      remoteEndpoint: resolved.remoteEndpoint,
+      webUiServed: resolved.webServed !== false,
     });
     if (!urls.qrUrl) {
       return {
         ok: false,
         error:
-          target.kind === 'local'
-            ? '未能检测到可用的局域网或 Tailscale 地址。'
-            : '该服务器尚未检测到 Tailscale 或公网访问地址，请先在服务器启用 Tailscale 后重试。',
+          resolved.webServed === false
+            ? '本机 Web 前端资源尚未构建（请先运行 build:web）或启用 Tailscale HTTPS 后重试。'
+            : '未能检测到可用的局域网或 Tailscale 地址。',
       };
     }
 

@@ -89,6 +89,26 @@ export function removeStoredSshDevice(deviceId: string, filePath?: string): bool
   return true;
 }
 
+export function removeOwnedSshDevice(
+  deviceId: string,
+  options?: { devicesPath?: string; storeDir?: string },
+): { ok: boolean; removed?: boolean; error?: string } {
+  const key = deviceId.trim();
+  if (!key) return { ok: false, removed: false, error: 'Device identifier is required.' };
+  const entry = collectOwnedSshEntries(options).find(
+    (e) => e.id === key || (e.sshHost && e.sshHost === key),
+  );
+  if (entry && entry.workspaceCount > 0) {
+    return {
+      ok: false,
+      removed: false,
+      error: `该服务器仍有 ${entry.workspaceCount} 个工作区正在使用，请先在对应工作区设置中解绑后再移除。`,
+    };
+  }
+  const removed = removeStoredSshDevice(entry?.id ?? key, options?.devicesPath);
+  return { ok: true, removed };
+}
+
 interface MergedSshEntry {
   id: string;
   connectionKind: 'ssh' | 'direct';

@@ -5,6 +5,7 @@ import type {
 } from '../../../../../../shared/api/remote-vps';
 import { Button, FieldRow, SectionHeader, TextField } from '../../../../components/ui';
 import { useI18n } from '../../../../i18n';
+import { devicesCopy } from './devicesCopy';
 
 interface DevicesRemoteServersCardProps {
   loading: boolean;
@@ -31,7 +32,8 @@ export const DevicesRemoteServersCard = ({
   onAddDirectVps,
   onOpenQr,
 }: DevicesRemoteServersCardProps) => {
-  const { t } = useI18n();
+  const { language } = useI18n();
+  const copy = devicesCopy(language);
   const [showDirectForm, setShowDirectForm] = useState(false);
   const [directEndpoint, setDirectEndpoint] = useState('');
   const [directToken, setDirectToken] = useState('');
@@ -60,34 +62,31 @@ export const DevicesRemoteServersCard = ({
   return (
     <div className="cfg-pane devices-card">
       <div className="devices-card__top">
-        <SectionHeader
-          title={t('devices.remote.title')}
-          description={t('devices.remote.description')}
-        />
+        <SectionHeader title={copy.remote.title} description={copy.remote.description} />
         <div className="devices-card__header-actions">
           <Button variant="secondary" size="sm" disabled={loading} onClick={onRefresh}>
-            {loading ? t('devices.remote.scanning') : t('devices.remote.rescanSsh')}
+            {loading ? copy.remote.scanning : copy.remote.rescanSsh}
           </Button>
           <Button
             variant="secondary"
             size="sm"
             onClick={() => setShowDirectForm((prev) => !prev)}
           >
-            {showDirectForm ? t('devices.direct.cancelBtn') : t('devices.direct.openBtn')}
+            {showDirectForm ? copy.direct.cancelBtn : copy.direct.openBtn}
           </Button>
         </div>
       </div>
 
       {showDirectForm && (
         <div className="devices-direct-form">
-          <FieldRow label={t('devices.direct.endpointLabel')} hint={t('devices.direct.endpointHint')}>
+          <FieldRow label={copy.direct.endpointLabel} hint={copy.direct.endpointHint}>
             <TextField
               value={directEndpoint}
               onChange={(e) => setDirectEndpoint(e.target.value)}
               placeholder="https://my-vps.tail1234.ts.net"
             />
           </FieldRow>
-          <FieldRow label={t('devices.direct.tokenLabel')}>
+          <FieldRow label={copy.direct.tokenLabel}>
             <TextField
               type="password"
               value={directToken}
@@ -95,11 +94,11 @@ export const DevicesRemoteServersCard = ({
               placeholder="PULSE_VPS_TOKEN"
             />
           </FieldRow>
-          <FieldRow label={t('devices.direct.nameLabel')}>
+          <FieldRow label={copy.direct.nameLabel}>
             <TextField
               value={directLabel}
               onChange={(e) => setDirectLabel(e.target.value)}
-              placeholder={t('devices.direct.namePlaceholder')}
+              placeholder={copy.direct.namePlaceholder}
             />
           </FieldRow>
           <div className="devices-direct-form__actions">
@@ -109,7 +108,7 @@ export const DevicesRemoteServersCard = ({
               disabled={!directEndpoint.trim() || !directToken.trim() || addingDirect}
               onClick={() => void handleSubmitDirect()}
             >
-              {addingDirect ? t('devices.direct.adding') : t('devices.direct.submitBtn')}
+              {addingDirect ? copy.direct.adding : copy.direct.submitBtn}
             </Button>
           </div>
         </div>
@@ -120,12 +119,11 @@ export const DevicesRemoteServersCard = ({
           {sshServers.map((server) => {
             const displayName = server.sshHost || server.label || server.endpoint || server.id;
             const isBusy = busyHost === server.id || busyHost === server.sshHost;
+            const inUse = server.workspaceCount > 0;
             const metaParts = [
               server.tailscaleUrl || server.endpoint || `ssh://${server.sshHost}`,
               server.version ? `v${server.version}` : null,
-              server.workspaceCount > 0
-                ? t('devices.remote.workspaceCount', { count: String(server.workspaceCount) })
-                : null,
+              inUse ? copy.remote.workspaceCount(server.workspaceCount) : null,
             ].filter(Boolean);
             return (
               <div key={server.id} className="devices-row">
@@ -139,14 +137,14 @@ export const DevicesRemoteServersCard = ({
                       <span>{displayName}</span>
                       <span className="devices-kind-badge">
                         {server.connectionKind === 'direct'
-                          ? t('devices.remote.badgeDirect')
-                          : t('devices.remote.badgeSsh')}
+                          ? copy.remote.badgeDirect
+                          : copy.remote.badgeSsh}
                       </span>
                     </div>
                     <div className="devices-row__meta">
                       {server.online
                         ? metaParts.join(' · ')
-                        : server.lastError || t('devices.remote.offline')}
+                        : server.lastError || copy.remote.offline}
                     </div>
                   </div>
                 </div>
@@ -158,7 +156,7 @@ export const DevicesRemoteServersCard = ({
                       disabled={isBusy}
                       onClick={() => onUpgradeSsh(server.sshHost)}
                     >
-                      {isBusy ? t('devices.ssh.working') : t('devices.ssh.upgradeBtn')}
+                      {isBusy ? copy.ssh.working : copy.ssh.upgradeBtn}
                     </Button>
                   )}
                   <Button
@@ -173,15 +171,16 @@ export const DevicesRemoteServersCard = ({
                       })
                     }
                   >
-                    {t('devices.remote.scanQr')}
+                    {copy.remote.scanQr}
                   </Button>
                   <Button
                     variant="secondary"
                     size="sm"
-                    disabled={isBusy}
+                    disabled={isBusy || inUse}
+                    title={inUse ? copy.remote.removeInUseTitle(server.workspaceCount) : undefined}
                     onClick={() => onRemoveServer(server)}
                   >
-                    {t('devices.remote.removeBtn')}
+                    {copy.remote.removeBtn}
                   </Button>
                 </div>
               </div>
@@ -192,7 +191,7 @@ export const DevicesRemoteServersCard = ({
 
       {discoveredSshHosts.length > 0 && (
         <div className="devices-discovered">
-          <div className="devices-subheading">{t('devices.ssh.discoveredTitle')}</div>
+          <div className="devices-subheading">{copy.ssh.discoveredTitle}</div>
           <div className="devices-list">
             {discoveredSshHosts.map((host) => {
               const isBusy = busyHost === host;
@@ -202,7 +201,7 @@ export const DevicesRemoteServersCard = ({
                     <span className="devices-status-dot is-idle" aria-hidden="true" />
                     <div className="devices-row__copy">
                       <div className="devices-row__title">{host}</div>
-                      <div className="devices-row__meta">{t('devices.ssh.discoveredMeta')}</div>
+                      <div className="devices-row__meta">{copy.ssh.discoveredMeta}</div>
                     </div>
                   </div>
                   <div className="devices-row__actions">
@@ -212,7 +211,7 @@ export const DevicesRemoteServersCard = ({
                       disabled={isBusy}
                       onClick={() => onConnectSsh(host)}
                     >
-                      {isBusy ? t('devices.ssh.connecting') : t('devices.ssh.connectBtn')}
+                      {isBusy ? copy.ssh.connecting : copy.ssh.connectBtn}
                     </Button>
                   </div>
                 </div>
@@ -223,10 +222,10 @@ export const DevicesRemoteServersCard = ({
       )}
 
       {!loading && sshServers.length === 0 && discoveredSshHosts.length === 0 && (
-        <div className="devices-empty">{t('devices.remote.empty')}</div>
+        <div className="devices-empty">{copy.remote.empty}</div>
       )}
 
-      <p className="devices-ownership-note">{t('devices.ownershipNote')}</p>
+      <p className="devices-ownership-note">{copy.ownershipNote}</p>
     </div>
   );
 };

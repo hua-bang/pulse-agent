@@ -8,6 +8,7 @@ import type {
 import { Button, SectionHeader, SegmentedControl } from '../../../../components/ui';
 import { useI18n } from '../../../../i18n';
 import { DevicesRemoteServersCard } from './DevicesRemoteServersCard';
+import { devicesCopy } from './devicesCopy';
 import './DevicesSection.css';
 
 const QrPairingModal = lazy(() => import('../../components/QrPairingModal'));
@@ -23,7 +24,8 @@ function openExternalUrl(url: string): void {
 }
 
 const DevicesSection = () => {
-  const { t } = useI18n();
+  const { language, t } = useI18n();
+  const copy = devicesCopy(language);
   const [snapshot, setSnapshot] = useState<OwnedDevicesSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [togglingLocal, setTogglingLocal] = useState(false);
@@ -74,19 +76,19 @@ const DevicesSection = () => {
       if (enable) {
         const started = await api.startLocalHost?.();
         if (!started?.ok) {
-          setBannerError(started?.error || t('devices.local.startFailed'));
+          setBannerError(started?.error || copy.local.startFailed);
           return;
         }
         setSnapshot((prev) => (prev ? { ...prev, localHost: started } : prev));
         setBannerOk(
           started.tailscale?.state === 'serving'
-            ? t('devices.local.startedHttps')
-            : t('devices.local.startedLan'),
+            ? copy.local.startedHttps
+            : copy.local.startedLan,
         );
       } else {
         const stopped = await api.stopLocalHost?.();
         if (!stopped?.ok) {
-          setBannerError(stopped?.error || t('devices.local.stopFailed'));
+          setBannerError(stopped?.error || copy.local.stopFailed);
           return;
         }
         await refresh();
@@ -106,7 +108,7 @@ const DevicesSection = () => {
       const next = await api.enableLocalTailscaleHttps();
       setSnapshot((prev) => (prev ? { ...prev, localHost: next } : prev));
       if (next.tailscale?.state === 'serving') {
-        setBannerOk(t('devices.local.startedHttps'));
+        setBannerOk(copy.local.startedHttps);
       } else if (next.tailscale?.error) {
         setBannerError(next.tailscale.error);
       }
@@ -124,10 +126,10 @@ const DevicesSection = () => {
     try {
       const res = await api.connectSshDevice(sshHost);
       if (!res.ok) {
-        setBannerError(res.error || t('devices.ssh.connectFailed', { host: sshHost }));
+        setBannerError(res.error || copy.ssh.connectFailed(sshHost));
         return;
       }
-      setBannerOk(t('devices.ssh.connected', { host: sshHost }));
+      setBannerOk(copy.ssh.connected(sshHost));
       await refresh();
     } finally {
       setBusyHost(null);
@@ -143,10 +145,10 @@ const DevicesSection = () => {
     try {
       const res = await api.upgradeSshDevice(sshHost);
       if (!res.ok) {
-        setBannerError(res.error || t('devices.ssh.upgradeFailed', { host: sshHost }));
+        setBannerError(res.error || copy.ssh.upgradeFailed(sshHost));
         return;
       }
-      setBannerOk(t('devices.ssh.upgraded', { host: sshHost }));
+      setBannerOk(copy.ssh.upgraded(sshHost));
       await refresh();
     } finally {
       setBusyHost(null);
@@ -162,7 +164,7 @@ const DevicesSection = () => {
     try {
       const res = await api.removeSshDevice(server.id);
       if (!res.ok) {
-        setBannerError(res.error || t('devices.ssh.removeFailed'));
+        setBannerError(res.error || copy.ssh.removeFailed);
         return;
       }
       await refresh();
@@ -182,10 +184,10 @@ const DevicesSection = () => {
     setBannerOk(null);
     const res = await api.addDirectDevice(input);
     if (!res.ok) {
-      setBannerError(res.error || t('devices.direct.addFailed'));
+      setBannerError(res.error || copy.direct.addFailed);
       return false;
     }
-    setBannerOk(t('devices.direct.added'));
+    setBannerOk(copy.direct.added);
     await refresh();
     return true;
   };
@@ -198,10 +200,10 @@ const DevicesSection = () => {
 
   const localStatusLabel =
     localStatusTone === 'https'
-      ? t('devices.local.statusHttps')
+      ? copy.local.statusHttps
       : localStatusTone === 'lan'
-        ? t('devices.local.statusLan')
-        : t('devices.local.statusLocalOnly');
+        ? copy.local.statusLan
+        : copy.local.statusLocalOnly;
 
   return (
     <div className="settings-general-page devices-section">
@@ -218,10 +220,7 @@ const DevicesSection = () => {
 
       <div className="cfg-pane devices-card">
         <div className="devices-card__top">
-          <SectionHeader
-            title={t('devices.local.title')}
-            description={t('devices.local.description')}
-          />
+          <SectionHeader title={copy.local.title} description={copy.local.description} />
           <span className={`devices-status-pill is-${localStatusTone}`}>
             <span className="devices-status-dot" aria-hidden="true" />
             {localStatusLabel}
@@ -230,8 +229,8 @@ const DevicesSection = () => {
 
         <div className="devices-local-switch-row">
           <div className="devices-local-switch-copy">
-            <div className="devices-local-switch-label">{t('devices.local.toggleLabel')}</div>
-            <div className="devices-local-switch-hint">{t('devices.local.toggleHint')}</div>
+            <div className="devices-local-switch-label">{copy.local.toggleLabel}</div>
+            <div className="devices-local-switch-hint">{copy.local.toggleHint}</div>
           </div>
           <SegmentedControl
             value={localHost?.running ? 'on' : 'off'}
@@ -246,7 +245,7 @@ const DevicesSection = () => {
               { id: 'on', label: t('experimental.on') },
               { id: 'off', label: t('experimental.off') },
             ]}
-            ariaLabel={t('devices.local.toggleLabel')}
+            ariaLabel={copy.local.toggleLabel}
           />
         </div>
 
@@ -255,18 +254,18 @@ const DevicesSection = () => {
             <div className="devices-address-list">
               {tailscale?.httpsUrl && (
                 <div className="devices-address-row">
-                  <span className="devices-address-tag is-https">{t('devices.local.httpsTag')}</span>
+                  <span className="devices-address-tag is-https">{copy.local.httpsTag}</span>
                   <code className="devices-address-code">{tailscale.httpsUrl}</code>
                 </div>
               )}
               {!tailscale?.httpsUrl && tailscale?.directIpUrl && (
                 <div className="devices-address-row">
-                  <span className="devices-address-tag">{t('devices.local.tailscaleIpTag')}</span>
+                  <span className="devices-address-tag">{copy.local.tailscaleIpTag}</span>
                   <code className="devices-address-code">{tailscale.directIpUrl}</code>
                 </div>
               )}
               <div className="devices-address-row">
-                <span className="devices-address-tag">{t('devices.local.lanTag')}</span>
+                <span className="devices-address-tag">{copy.local.lanTag}</span>
                 <code className="devices-address-code">{localHost.endpoint}</code>
               </div>
             </div>
@@ -277,12 +276,12 @@ const DevicesSection = () => {
                 size="sm"
                 onClick={() =>
                   setQrState({
-                    deviceName: t('devices.local.title'),
+                    deviceName: copy.local.title,
                     target: { kind: 'local' },
                   })
                 }
               >
-                {t('devices.local.scanQr')}
+                {copy.local.scanQr}
               </Button>
             </div>
 
@@ -290,32 +289,32 @@ const DevicesSection = () => {
               <div className="devices-tailscale-notice">
                 {tailscale.state === 'not_installed' && (
                   <>
-                    <span>{t('devices.tailscale.notInstalled')}</span>
+                    <span>{copy.tailscale.notInstalled}</span>
                     <Button
                       variant="secondary"
                       size="sm"
                       onClick={() => openExternalUrl(TAILSCALE_DOWNLOAD_URL)}
                     >
-                      {t('devices.tailscale.installBtn')}
+                      {copy.tailscale.installBtn}
                     </Button>
                   </>
                 )}
                 {(tailscale.state === 'stopped' || tailscale.state === 'needs_login') && (
                   <>
-                    <span>{t('devices.tailscale.needsLogin')}</span>
+                    <span>{copy.tailscale.needsLogin}</span>
                     <Button
                       variant="secondary"
                       size="sm"
                       disabled={retryingTailscale}
                       onClick={() => void handleRetryTailscale()}
                     >
-                      {t('devices.tailscale.recheckBtn')}
+                      {copy.tailscale.recheckBtn}
                     </Button>
                   </>
                 )}
                 {tailscale.state === 'needs_serve_activation' && (
                   <>
-                    <span>{t('devices.tailscale.needsActivation')}</span>
+                    <span>{copy.tailscale.needsActivation}</span>
                     <div className="devices-tailscale-actions">
                       {tailscale.activationUrl && (
                         <Button
@@ -323,7 +322,7 @@ const DevicesSection = () => {
                           size="sm"
                           onClick={() => openExternalUrl(tailscale.activationUrl!)}
                         >
-                          {t('devices.tailscale.activateBtn')}
+                          {copy.tailscale.activateBtn}
                         </Button>
                       )}
                       <Button
@@ -332,23 +331,21 @@ const DevicesSection = () => {
                         disabled={retryingTailscale}
                         onClick={() => void handleRetryTailscale()}
                       >
-                        {t('devices.tailscale.recheckBtn')}
+                        {copy.tailscale.recheckBtn}
                       </Button>
                     </div>
                   </>
                 )}
                 {tailscale.state === 'ready' && (
                   <>
-                    <span>{tailscale.error || t('devices.tailscale.readyHint')}</span>
+                    <span>{tailscale.error || copy.tailscale.readyHint}</span>
                     <Button
                       variant="secondary"
                       size="sm"
                       disabled={retryingTailscale}
                       onClick={() => void handleRetryTailscale()}
                     >
-                      {retryingTailscale
-                        ? t('devices.tailscale.enabling')
-                        : t('devices.tailscale.enableBtn')}
+                      {retryingTailscale ? copy.tailscale.enabling : copy.tailscale.enableBtn}
                     </Button>
                   </>
                 )}

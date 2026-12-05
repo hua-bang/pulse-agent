@@ -363,14 +363,20 @@ export async function startLocalHostDaemon(options?: {
 
   let exitedError: string | null = null;
   child.once('exit', (code, signal) => {
-    if (managed?.child === child) managed = null;
+    if (managed?.child === child) {
+      managed = null;
+      releasePreventSleepSync();
+    }
     if (code !== 0) {
       exitedError =
         stderrLines.join('\n') || `Local host exited (code=${code ?? 'null'}, signal=${signal ?? 'none'})`;
     }
   });
   child.once('error', (err) => {
-    if (managed?.child === child) managed = null;
+    if (managed?.child === child) {
+      managed = null;
+      releasePreventSleepSync();
+    }
     exitedError = err.message;
   });
 

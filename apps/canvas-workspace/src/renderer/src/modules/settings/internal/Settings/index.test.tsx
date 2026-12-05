@@ -101,6 +101,7 @@ describe('Settings navigation', () => {
       'Chat',
       'External Agents',
       'Tools & Integrations',
+      'Devices & Remote',
       'General',
       'Experimental',
     ]);

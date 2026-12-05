@@ -390,9 +390,8 @@ export function setupRemoteVpsIpc(deps: RemoteVpsIpcDeps): void {
     'remote-vps:removeSshDevice',
     async (_event, payload: { deviceId?: string; sshHost?: string }) => {
       try {
-        const { removeStoredSshDevice } = await import('./devices');
-        const removed = removeStoredSshDevice(payload?.deviceId ?? payload?.sshHost ?? '');
-        return { ok: true, removed };
+        const { removeOwnedSshDevice } = await import('./devices');
+        return removeOwnedSshDevice(payload?.deviceId ?? payload?.sshHost ?? '');
       } catch (error) {
         return { ok: false, error: error instanceof Error ? error.message : String(error) };
       }
