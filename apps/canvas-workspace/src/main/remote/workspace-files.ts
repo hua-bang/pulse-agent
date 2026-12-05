@@ -181,6 +181,21 @@ export async function readRemoteWorkspaceDocById(workspaceId: string): Promise<s
   }
 }
 
+const RECONNECTABLE_REPOS = [
+  'canvas',
+  'workspaces',
+  'conversations',
+  'conversationScopes',
+  'fileWrites',
+  'changes',
+] as const;
+
+type ReconnectableRepoKey = (typeof RECONNECTABLE_REPOS)[number];
+
+function isReconnectableRepoKey(prop: string | symbol): prop is ReconnectableRepoKey {
+  return typeof prop === 'string' && (RECONNECTABLE_REPOS as readonly string[]).includes(prop);
+}
+
 /**
  * Wraps a remote `PulseStorage` handle so cached callers (such as `SessionStore`)
  * transparently recover when an SSH tunnel restart or wake-from-sleep closes
@@ -191,7 +206,7 @@ export function wrapReconnectableStorage(
   reopen: () => Promise<PulseStorage | null>,
 ): PulseStorage {
   let active = initial;
-  const wrapRepo = <K extends 'canvas' | 'conversations' | 'conversationScopes'>(repoKey: K): PulseStorage[K] =>
+  const wrapRepo = <K extends ReconnectableRepoKey>(repoKey: K): PulseStorage[K] =>
     new Proxy({} as PulseStorage[K], {
       get(_target, prop) {
         return async (...args: unknown[]) => {
@@ -218,7 +233,7 @@ export function wrapReconnectableStorage(
 
   return new Proxy(initial, {
     get(_target, prop, receiver) {
-      if (prop === 'canvas' || prop === 'conversations' || prop === 'conversationScopes') {
+      if (isReconnectableRepoKey(prop)) {
         return wrapRepo(prop);
       }
       const value = Reflect.get(active, prop, receiver);

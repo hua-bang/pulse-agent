@@ -31,20 +31,27 @@ Report the commands actually run and any release-only or manual checks skipped.
 ## Real-App H5 / Mobile Verification
 
 Changes under `src/renderer/src/platform/web-host/` (mobile shell, touch gestures,
-or `mobile.css`) require real-app mobile viewport verification before presenting
-visual proof or claiming completion:
+or `mobile.css`) require real-app end-to-end verification before claiming completion:
 
-1. Run `node apps/canvas-workspace/harness/tools/verify-h5-real.mjs` from the
-   repository root. It starts the real Vite web build (`vite.web.config.ts`)
-   against a mock daemon, drives Playwright at `390x844` (`isMobile: true`,
-   `hasTouch: true`, `deviceScaleFactor: 2`), verifies zero `pageerror`s, and
-   captures real screenshots of the Chat, Cards, and Canvas tabs.
-2. Inspect the actual captured PNG pixels across all three tabs before reporting
-   success. Check topbar alignment, icon sizing, clipping, overlap, and canvas
-   framing.
+1. Run `node apps/canvas-workspace/harness/tools/verify-h5-real.mjs --ensure-build`
+   from the repository root (pass `--browser both` when WebKit is installed, or
+   `--dev` during rapid iteration). It launches a real ephemeral
+   `@pulse-coder/vps-daemon` serving `dist/web`, seeds schema-valid workspace
+   metadata, canvas nodes, and conversation history via `/v1/storage/rpc`, verifies
+   `/v1/agent/status` `cwd` parity, asserts 0 `pageerror`s and 0 failed `/v1/*`
+   requests across mobile (`390x844`) Chat, Drawer, Bind Primary Host sheet, Cards,
+   and Canvas (Frame child hit-test + half-screen Agent drawer), and verifies no
+   mobile shell/handle leaks on PC Web (`1280x800`).
+2. Inspect the actual captured PNG pixels across all three mobile tabs before
+   reporting visual changes. Check topbar alignment, icon sizing, clipping,
+   overlap, and canvas framing.
 3. Never substitute hand-written mock HTML pages or schematics for real product
    screenshots. Mock prototypes are allowed only for upfront design exploration
    when explicitly labeled as prototypes, never as post-implementation evidence.
+4. Automated Chromium/WebKit verification covers protocol, metadata, selector, and
+   layout regressions, but cannot emulate real iOS Safari virtual keyboard animations
+   or physical multi-touch inertia. Touch-gesture or iOS keyboard changes still
+   require a quick physical-device check over Local LAN Share.
 
 ## Pre-Push Governance and Bundle Budget
 
@@ -54,33 +61,41 @@ Before pushing renderer or main changes, check these fast-fail gates locally:
   `<button>` tags, raw `border-radius` literals (use `var(--radius-pill)` /
   `var(--radius-lg)`), or raw color/shadow literals in renderer components. Use
   `ui/Button` (`variant: 'primary' | 'secondary' | 'danger' | 'icon'`).
+- **Web-host override ratchet** (`web-host-governance.test.ts`): never grow
+  `mobile.css` `!important` count or line count, `.innerHTML` assignments, or
+  external `querySelector` hijacking of desktop chrome (`.right-dock`,
+  `.folder-browser`, `.floating-toolbar`) in `platform/web-host/`.
 - **File size governance** (`file-size-governance.test.ts`): keep new production
   `.ts`/`.tsx` files at or below 500 lines and never grow baselined files.
-- **Desktop bundle budget**: `totalJsKB` runs with near-zero headroom. Files
-  under `src/renderer/src/platform/web-host/` are Web/H5-only (0 KB desktop
-  impact), but shared renderer changes should deduplicate inline SVGs and keep
-  optional UI lazy so the CI `bundle` gate stays green.
+- **Desktop bundle budget**: `totalJsKB` runs with near-zero headroom. Keep
+  desktop-optional UI lazy; new Web/H5 UI belongs in lazy Web-only React modules
+  (also 0 KB desktop impact), NOT new `innerHTML` templates or `mobile.css`
+  `!important` overrides.
 
 ## Follow Through After a PR/MR Push
 
 Creating or updating a PR/MR is not the end of validation.
 
-1. Record the pushed HEAD commit and inspect the checks or pipeline attached to that
-   exact commit. Do not reuse green results from an older push.
+1. Record the pushed HEAD commit and run `node scripts/harness/check-pr-ready.mjs <pr-number>`
+   (pass `--strict-p2` for high-risk UI/remote changes). Do not reuse green results
+   from an older push or merge while automated reviews (such as
+   `chatgpt-codex-connector`) are still running or have unresolved P0/P1 findings.
 2. Distinguish passed, running/queued, failed, skipped/cancelled, and required-but-
    missing checks. If required checks are still running, report that CI is pending
    rather than claiming completion.
-3. For a failure, read the exact job and step output before proposing a fix. Capture
-   the command, error, measured value, baseline, or threshold that actually failed,
-   then reproduce the same command locally where practical.
+3. For a failure or P0/P1 review finding, read the exact job output or review line
+   before proposing a fix. Capture the command, error, measured value, baseline, or
+   threshold that actually failed, then reproduce it locally where practical.
 4. Fix the root cause. Do not default to weakening performance thresholds, updating
    baselines to hide a regression, deleting valid tests, or skipping a required
    check. Sweep sibling code for the same cause when the failure reveals a repeated
    pattern.
 5. Run the failed check and the selected Harness acceptance locally, push the fix,
-   then inspect the new HEAD's replacement CI run.
+   then re-run `node scripts/harness/check-pr-ready.mjs <pr-number>` on the new HEAD.
 
-Only report the PR/MR as complete when the current HEAD's required checks pass, the
-user explicitly accepts a pending run, or an external CI failure is documented as a
-blocker with evidence. Include the PR/MR link, current commit, final CI state, local
-evidence, and any remaining running, skipped, or missing checks.
+Only report the PR/MR as complete when `check-pr-ready.mjs` passes on the current
+HEAD (all required checks green and no unresolved P0/P1 findings), the user
+explicitly accepts a pending run, or an external CI failure is documented as a
+blocker with evidence. Include the PR/MR link, current commit, final CI state,
+review disposition, local evidence, and any remaining running, skipped, or missing
+checks.

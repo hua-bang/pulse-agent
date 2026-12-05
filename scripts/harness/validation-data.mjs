@@ -123,7 +123,11 @@ export function discoverWorkspaces(repoRoot) {
   return workspaces;
 }
 
+const GLOB_REGEXP_CACHE = new Map();
+
 export function globToRegExp(glob) {
+  const cached = GLOB_REGEXP_CACHE.get(glob);
+  if (cached) return cached;
   let expression = '';
   for (let i = 0; i < glob.length;) {
     if (glob.startsWith('**/', i)) { expression += '(?:.*/)?'; i += 3; continue; }
@@ -133,7 +137,9 @@ export function globToRegExp(glob) {
     expression += glob[i].replace(/[.+^$(){}|[\]\\]/g, '\\$&');
     i += 1;
   }
-  return new RegExp('^' + expression + '$');
+  const compiled = new RegExp('^' + expression + '$');
+  GLOB_REGEXP_CACHE.set(glob, compiled);
+  return compiled;
 }
 
 export function matchesAny(relative, patterns) {

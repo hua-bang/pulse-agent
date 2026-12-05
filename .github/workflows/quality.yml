@@ -165,3 +165,69 @@ jobs:
           name: canvas-visual-diff
           path: apps/canvas-workspace/test-results/
           if-no-files-found: ignore
+
+  vps-daemon:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build workspace packages
+        run: pnpm run build:core
+
+      - name: Typecheck, test, and build vps-daemon
+        run: |
+          pnpm --filter @pulse-coder/vps-daemon typecheck
+          pnpm --filter @pulse-coder/vps-daemon test
+          pnpm --filter @pulse-coder/vps-daemon build
+
+  web-h5:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build core, vps-daemon, and Canvas web bundle
+        run: |
+          pnpm run build:core
+          pnpm --filter @pulse-coder/vps-daemon build
+          pnpm --filter canvas-workspace build:web
+
+      - name: Install Playwright Chromium and WebKit
+        run: pnpm --filter canvas-workspace exec playwright install --with-deps chromium webkit
+
+      - name: Run real-daemon H5 and PC Web E2E verification
+        run: node apps/canvas-workspace/harness/tools/verify-h5-real.mjs --browser both
+
+      - name: Upload H5 verification screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-h5-verify-screenshots
+          path: .harness/h5-verify/
+          if-no-files-found: ignore
+

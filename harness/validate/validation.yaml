@@ -72,6 +72,24 @@ pathRules:
     required:
       - node apps/canvas-workspace/harness/tools/describe-canvas.mjs
 
+  # Cross-workspace contract between vps-daemon, Desktop remote sync/local-host,
+  # and the Web/H5 host client. Keep both sides verified whenever either moves.
+  - name: remote-vps-web-contract
+    paths:
+      - apps/vps-daemon/src/**
+      - apps/canvas-workspace/src/main/remote/**
+      - apps/canvas-workspace/src/shared/api/remote-vps.ts
+      - apps/canvas-workspace/src/renderer/src/platform/web-host/**
+    quick:
+      - pnpm --filter @pulse-coder/vps-daemon typecheck
+      - pnpm --filter canvas-workspace exec vitest run src/main/__tests__/web-host-governance.test.ts src/renderer/src/platform/web-host
+    required:
+      - pnpm --filter @pulse-coder/vps-daemon typecheck
+      - pnpm --filter @pulse-coder/vps-daemon test
+      - pnpm --filter @pulse-coder/vps-daemon build
+      - pnpm --filter canvas-workspace typecheck
+      - pnpm --filter canvas-workspace exec vitest run src/main/remote src/renderer/src/platform/web-host src/main/__tests__/web-host-governance.test.ts
+
 escalationRules:
   storagePublicApiChange:
     paths:
