@@ -145,6 +145,8 @@ export interface MobileDrawerOptions {
   isGlobalActive?: boolean;
   canCreateWorkspace: boolean;
   peerCount: number;
+  currentEndpoint?: string;
+  savedWorkspaces?: ReadonlyArray<{ workspaceId: string; endpoint: string; shareLabel?: string }>;
   primaryHostHtml?: string;
   onPrimaryHostAction?: (action: 'bind' | 'return' | 'unbind' | 'switch') => void;
   onSelectGlobal: () => void;
@@ -167,6 +169,8 @@ export function openMobileDrawer(opts: MobileDrawerOptions): void {
     activeWorkspaceId: opts.activeWorkspaceId,
     isGlobalActive: Boolean(opts.isGlobalActive),
     canRemove: Boolean(opts.onRemoveWorkspace),
+    currentEndpoint: opts.currentEndpoint,
+    savedWorkspaces: opts.savedWorkspaces,
   });
   backdrop.innerHTML = `
     <div class="pulse-h5-drawer" role="dialog" aria-label="工作区与导航">

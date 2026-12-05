@@ -35,6 +35,7 @@ import {
   submitMobileEditForm,
 } from './mobileQuickActions';
 import { handlePrimaryHostDrawerAction, renderPrimaryHostDrawerHtml } from './primaryHost';
+import { readSavedWebWorkspaces } from './webWorkspaceList';
 import { wasRecentCanvasGesture } from './touchBridge';
 import {
   H5_CREATE_WORKSPACE_EVENT,
@@ -380,6 +381,8 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
         isGlobalActive: chatScope === 'global',
         canCreateWorkspace,
         peerCount,
+        currentEndpoint: session.endpoint,
+        savedWorkspaces: readSavedWebWorkspaces(),
         primaryHostHtml: renderPrimaryHostDrawerHtml(session),
         onPrimaryHostAction: (action) => handlePrimaryHostDrawerAction(action, showH5Toast, session),
         onSelectGlobal: () => {

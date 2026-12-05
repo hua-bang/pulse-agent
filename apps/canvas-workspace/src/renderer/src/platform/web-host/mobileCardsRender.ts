@@ -401,12 +401,22 @@ function renderWorkspaceIconHtml(icon: unknown): string {
   return H5_ICONS.workspace;
 }
 
+function hostLabelFromEndpoint(endpoint: string): string {
+  try {
+    return new URL(endpoint).host || endpoint;
+  } catch {
+    return endpoint;
+  }
+}
+
 export function renderDrawerWorkspaceRows(opts: {
   workspaces: readonly MobileWorkspaceItem[];
   folders?: readonly MobileWorkspaceFolder[];
   activeWorkspaceId: string;
   isGlobalActive: boolean;
   canRemove: boolean;
+  currentEndpoint?: string;
+  savedWorkspaces?: ReadonlyArray<{ workspaceId: string; endpoint: string; shareLabel?: string }>;
 }): string {
   if (opts.workspaces.length === 0) {
     return '<div class="pulse-h5-drawer-empty">暂无已绑定工作区，可在下方新建或加入分享</div>';
@@ -423,14 +433,33 @@ export function renderDrawerWorkspaceRows(opts: {
       }
     </div>`;
 
-  const folders = opts.folders ?? [];
-  if (folders.length === 0) {
-    return opts.workspaces.map((w) => renderRow(w, false)).join('');
+  const currentEp = opts.currentEndpoint?.replace(/\/+$/, '');
+  const savedById = new Map((opts.savedWorkspaces ?? []).map((s) => [s.workspaceId, s]));
+  const primaryList: MobileWorkspaceItem[] = [];
+  const externalGroups = new Map<string, MobileWorkspaceItem[]>();
+  for (const w of opts.workspaces) {
+    const saved = savedById.get(w.id);
+    const savedEp = saved?.endpoint.replace(/\/+$/, '');
+    const isOtherHost = Boolean(currentEp && savedEp && savedEp !== currentEp);
+    if (saved?.shareLabel && isOtherHost) {
+      const bucket = externalGroups.get('共享给我') ?? [];
+      bucket.push(w);
+      externalGroups.set('共享给我', bucket);
+    } else if (isOtherHost && savedEp) {
+      const label = `来自 ${hostLabelFromEndpoint(savedEp)}`;
+      const bucket = externalGroups.get(label) ?? [];
+      bucket.push(w);
+      externalGroups.set(label, bucket);
+    } else {
+      primaryList.push(w);
+    }
   }
+
+  const folders = opts.folders ?? [];
   const folderIds = new Set(folders.map((f) => f.id));
   const grouped = new Map<string, MobileWorkspaceItem[]>();
   const ungrouped: MobileWorkspaceItem[] = [];
-  for (const w of opts.workspaces) {
+  for (const w of primaryList) {
     if (w.folderId && folderIds.has(w.folderId)) {
       const bucket = grouped.get(w.folderId) ?? [];
       bucket.push(w);
@@ -447,5 +476,9 @@ export function renderDrawerWorkspaceRows(opts: {
     parts.push(...items.map((w) => renderRow(w, true)));
   }
   parts.push(...ungrouped.map((w) => renderRow(w, false)));
+  for (const [label, items] of externalGroups) {
+    parts.push(`<div class="pulse-h5-drawer-label">${escapeHtml(label)}</div>`);
+    parts.push(...items.map((w) => renderRow(w, false)));
+  }
   return parts.join('');
 }

@@ -67,19 +67,25 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
         latest.current.focusNode?.(detail.workspaceId, detail.nodeId);
       }
     };
+    const syncMobileGlobalChat = () => {
+      if (
+        window.innerWidth <= 768 &&
+        document.documentElement.dataset.pulseH5Global === 'true' &&
+        document.documentElement.dataset.pulseH5Tab === 'chat'
+      ) {
+        openGlobal();
+      }
+    };
     window.addEventListener(H5_CREATE_WORKSPACE_EVENT, onCreate);
     window.addEventListener(H5_SELECT_WORKSPACE_EVENT, onSelect);
     window.addEventListener(H5_JOIN_SHARED_EVENT, onJoin);
     window.addEventListener(H5_OPEN_GLOBAL_CHAT_EVENT, onOpenGlobalChat);
     window.addEventListener(H5_EXIT_GLOBAL_CHAT_EVENT, onExitGlobalChat);
     window.addEventListener(H5_FOCUS_NODE_EVENT, onFocusNode);
-    if (
-      window.innerWidth <= 768 &&
-      document.documentElement.dataset.pulseH5Global === 'true' &&
-      document.documentElement.dataset.pulseH5Tab === 'chat'
-    ) {
-      openGlobal();
-    }
+    const mobileQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 768px)') : null;
+    mobileQuery?.addEventListener?.('change', syncMobileGlobalChat);
+    window.addEventListener('resize', syncMobileGlobalChat);
+    syncMobileGlobalChat();
     return () => {
       window.removeEventListener(H5_CREATE_WORKSPACE_EVENT, onCreate);
       window.removeEventListener(H5_SELECT_WORKSPACE_EVENT, onSelect);
@@ -87,6 +93,8 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
       window.removeEventListener(H5_OPEN_GLOBAL_CHAT_EVENT, onOpenGlobalChat);
       window.removeEventListener(H5_EXIT_GLOBAL_CHAT_EVENT, onExitGlobalChat);
       window.removeEventListener(H5_FOCUS_NODE_EVENT, onFocusNode);
+      mobileQuery?.removeEventListener?.('change', syncMobileGlobalChat);
+      window.removeEventListener('resize', syncMobileGlobalChat);
     };
   }, []);
 }

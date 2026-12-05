@@ -46,17 +46,30 @@ function broadcastEvent(event: RemoteVpsChatRoomEvent): void {
   }
 }
 
+async function resolveChatRoomTarget(
+  workspaceId: string,
+): Promise<{ endpoint: string; token: string; remoteWorkspaceId: string } | null> {
+  const [{ resolveRemoteWorkspaceTarget }, { getRunningLocalHostTarget }] = await Promise.all([
+    import('../client'),
+    import('../local-host'),
+  ]);
+  const configured = await resolveRemoteWorkspaceTarget(workspaceId, 'storage');
+  if (configured) return configured;
+  const local = getRunningLocalHostTarget();
+  if (!local) return null;
+  return { endpoint: local.endpoint, token: local.token, remoteWorkspaceId: workspaceId };
+}
+
 async function postChatRoom(
   workspaceId: string,
   path: string,
   clientId: string,
   payload: Record<string, unknown>,
 ): Promise<{ status: number; body: Record<string, any> } | null> {
-  const [{ resolveRemoteWorkspaceTarget }, { resolveRemoteWorkspaceSenderName }] = await Promise.all([
-    import('../client'),
+  const [target, { resolveRemoteWorkspaceSenderName }] = await Promise.all([
+    resolveChatRoomTarget(workspaceId),
     import('../config'),
   ]);
-  const target = await resolveRemoteWorkspaceTarget(workspaceId, 'storage');
   if (!target) return null;
   const senderName = resolveRemoteWorkspaceSenderName(workspaceId);
   const res = await fetch(`${target.endpoint}/v1/chat-room/${path}`, {
@@ -78,10 +91,9 @@ async function postChatRoom(
 }
 
 async function runSseLoop(workspaceId: string, selfId: string, abort: AbortController): Promise<void> {
-  const { resolveRemoteWorkspaceTarget } = await import('../client');
   while (!abort.signal.aborted) {
     try {
-      const target = await resolveRemoteWorkspaceTarget(workspaceId, 'storage');
+      const target = await resolveChatRoomTarget(workspaceId);
       if (!target) return;
       const res = await fetch(
         `${target.endpoint}/v1/chat-room/events?workspaceId=${encodeURIComponent(target.remoteWorkspaceId)}`,
@@ -151,11 +163,10 @@ export function registerRemoteChatRoomIpc(selfClientId: string): void {
     'remote-vps:chatRoomState',
     async (_e, p: { workspaceId: string; conversationId: string }) => {
       try {
-        const [{ resolveRemoteWorkspaceTarget }, { resolveRemoteWorkspaceSenderName }] = await Promise.all([
-          import('../client'),
+        const [target, { resolveRemoteWorkspaceSenderName }] = await Promise.all([
+          resolveChatRoomTarget(p.workspaceId),
           import('../config'),
         ]);
-        const target = await resolveRemoteWorkspaceTarget(p.workspaceId, 'storage');
         if (!target) return { ok: true, fallback: true, activeTurn: null, queue: [] };
         const selfName = resolveRemoteWorkspaceSenderName(p.workspaceId);
         const res = await fetch(

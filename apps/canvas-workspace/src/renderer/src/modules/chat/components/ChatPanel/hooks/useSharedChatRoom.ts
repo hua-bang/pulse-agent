@@ -90,10 +90,14 @@ export function useSharedChatRoom({
       return;
     }
     let cancelled = false;
-    void api.getConfig(workspaceId).then((res) => {
-      if (!cancelled) setIsRemote(Boolean(res.ok && res.config));
-    }).catch(() => {
-      if (!cancelled) setIsRemote(false);
+    void Promise.all([
+      api.getConfig(workspaceId).catch(() => ({ ok: false as const, config: undefined })),
+      api.getLocalHostStatus?.().catch(() => ({ ok: false as const, running: false })),
+    ]).then(([cfgRes, localRes]) => {
+      if (cancelled) return;
+      const hasWorkspaceRemote = Boolean(cfgRes.ok && cfgRes.config);
+      const hasMachineShare = Boolean(localRes?.ok && localRes.running);
+      setIsRemote(hasWorkspaceRemote || hasMachineShare);
     });
     return () => {
       cancelled = true;

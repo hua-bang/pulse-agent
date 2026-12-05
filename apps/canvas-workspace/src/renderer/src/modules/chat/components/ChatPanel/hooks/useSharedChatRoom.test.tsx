@@ -456,6 +456,28 @@ describe('useSharedChatRoom streaming deduplication', () => {
       root.unmount();
     });
   });
+
+  it('activates chat-room sync when whole-machine local-host is running without per-canvas share config', async () => {
+    const remoteVps = (window as any).canvasWorkspace.remoteVps;
+    remoteVps.getConfig = vi.fn().mockResolvedValue({ ok: true, config: undefined });
+    remoteVps.getLocalHostStatus = vi.fn().mockResolvedValue({ ok: true, running: true });
+    const root = createRoot(host);
+
+    await act(async () => {
+      root.render(
+        createElement(I18nProvider, null, createElement(Harness, { messages: [], loading: false })),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(latest?.chatRoomActive).toBe(true);
+    expect(remoteVps.getChatRoomState).toHaveBeenCalledWith('ws-1', 'sess-1');
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
 });
 
 
