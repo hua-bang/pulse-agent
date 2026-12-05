@@ -59,6 +59,12 @@ describe('createWebWorkspaceApi', () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       expect((init?.headers as Record<string, string>)?.Authorization).toBe('Bearer tok-test');
+      if (url.includes('/v1/agent/status')) {
+        return new Response(
+          JSON.stringify({ ok: true, available: true, cwd: '/root/project-ws1' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
       if (url.includes('/v1/presence')) {
         return new Response(
           JSON.stringify({
@@ -92,6 +98,7 @@ describe('createWebWorkspaceApi', () => {
     expect(cfg.ok).toBe(true);
     expect(cfg.config?.kind).toBe('vps');
     expect(cfg.config?.remoteWorkspaceId).toBe('ws-1');
+    expect(cfg.config?.cwd).toBe('/root/project-ws1');
 
     const presence = await api.remoteVps.getPresence?.('ws-1');
     expect(presence?.ok).toBe(true);

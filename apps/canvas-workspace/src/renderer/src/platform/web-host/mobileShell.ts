@@ -184,8 +184,9 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     } else if (next === 'chat') {
       window.dispatchEvent(new CustomEvent(H5_EXIT_GLOBAL_CHAT_EVENT, { detail: { keepDockOpen: true } }));
       const dock = document.querySelector<HTMLElement>('.right-dock');
-      if (dock && dock.dataset.expanded !== 'true') {
-        document.querySelector<HTMLButtonElement>('.chat-floating-button')?.click();
+      if (dock && dock.dataset.expanded !== 'true') document.querySelector<HTMLButtonElement>('.chat-floating-button')?.click();
+      if (dock && !dock.querySelector('.right-dock__pane--chat.right-dock__pane--active')) {
+        dock.querySelector<HTMLButtonElement>('.right-dock__tab--chat')?.click();
       }
     } else {
       window.dispatchEvent(new CustomEvent(H5_EXIT_GLOBAL_CHAT_EVENT));
@@ -405,17 +406,15 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   bindChatTopbarActions(host);
   runningPillEl.addEventListener('click', () => switchTab('chat'));
 
+  const jumpToWorkspaceChat = () => {
+    window.setTimeout(() => { chatScope = 'workspace'; switchTab('chat'); }, 60);
+  };
+
   const onCanvasNodeClick = (event: MouseEvent) => {
     if (activeTab !== 'canvas' || window.innerWidth > 768 || wasRecentCanvasGesture()) return;
     const target = event.target as Element | null;
     if (!target) return;
-    if (target.closest('.node-add-to-chat, .node-ask-bar button')) {
-      window.setTimeout(() => {
-        chatScope = 'workspace';
-        switchTab('chat');
-      }, 60);
-      return;
-    }
+    if (target.closest('.node-add-to-chat')) { jumpToWorkspaceChat(); return; }
     if (target.closest('button, a, input, textarea, [contenteditable="true"]')) return;
     const nodeId = target.closest('.node-header')?.closest<HTMLElement>('.canvas-node[data-node-id]')?.dataset.nodeId;
     if (!nodeId || !activeWorkspaceId) return;
@@ -448,7 +447,13 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
       },
     });
   };
+  const onNodeAskSubmit = (event: Event) => {
+    if (activeTab === 'canvas' && window.innerWidth <= 768 && (event.target as Element | null)?.matches('form.node-ask-bar')) {
+      jumpToWorkspaceChat();
+    }
+  };
   document.addEventListener('click', onCanvasNodeClick);
+  document.addEventListener('submit', onNodeAskSubmit);
 
   const refreshRunningTasks = async () => {
     runningCount = await countRunningMobileTasks(api.agent, usesGlobalChat, activeWorkspaceId);
@@ -456,10 +461,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   };
   const unbindRunning = bindRunningTasksPolling(refreshRunningTasks);
 
-  searchInput.addEventListener('input', () => {
-    searchQuery = searchInput.value;
-    renderCardsGrid(false);
-  });
+  searchInput.addEventListener('input', () => { searchQuery = searchInput.value; renderCardsGrid(false); });
 
   const unbindViewport = bindMobileViewport();
   const unbindChatUx = bindMobileChatUx(host, () => activeTab);
@@ -488,6 +490,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   return () => {
     unbindRunning();
     document.removeEventListener('click', onCanvasNodeClick);
+    document.removeEventListener('submit', onNodeAskSubmit);
     unbindViewport();
     unbindChatUx();
     window.removeEventListener(H5_WORKSPACE_CREATED_EVENT, onWorkspaceCreated);

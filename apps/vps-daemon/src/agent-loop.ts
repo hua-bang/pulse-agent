@@ -791,10 +791,14 @@ export function createVpsAgentController(options: {
       if (req.method === 'GET' && url.pathname === '/v1/agent/status') {
         const cfg = resolveAgentLlmConfig();
         const skills = await listVpsSkills(workDir);
+        const requestedWs = url.searchParams.get('workspaceId')?.trim() || '';
+        const targetWs = tokenWorkspace(principal) || (isSafeWorkspaceId(requestedWs) ? requestedWs : '');
+        const cwd = targetWs ? await workspaceDirs.resolve(targetWs, undefined, principal) : undefined;
         sendJson(res, 200, {
           ok: true,
           configured: Boolean(cfg),
           ...(cfg ? { provider: cfg.provider, model: cfg.model, baseUrl: cfg.baseUrl } : {}),
+          ...(cwd ? { cwd } : {}),
           skillsCount: skills.length,
         });
         return true;

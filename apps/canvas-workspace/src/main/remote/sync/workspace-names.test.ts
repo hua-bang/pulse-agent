@@ -32,7 +32,9 @@ describe('syncRemoteWorkspaceNames', () => {
           ? undefined
           : id === 'viewer-ws'
             ? { kind: 'vps' as const, endpoint: 'https://vps.example', remoteWorkspaceId: 'ws-viewer', shareRole: 'viewer' as const }
-            : { kind: 'vps' as const, endpoint: 'https://vps.example', remoteWorkspaceId: id },
+            : id === 'ws-1'
+              ? { kind: 'vps' as const, endpoint: 'https://vps.example', remoteWorkspaceId: id, cwd: '/root/pulse-agent' }
+              : { kind: 'vps' as const, endpoint: 'https://vps.example', remoteWorkspaceId: id },
       resolveTarget: async (id: string) => ({
         workspaceId: id,
         remoteWorkspaceId: id,
@@ -70,7 +72,7 @@ describe('syncRemoteWorkspaceNames', () => {
         metadata: expect.objectContaining({
           workspaces: [
             { id: 'ws-existing-only-on-vps', name: 'VPS Only' },
-            { id: 'ws-1', name: 'Pulse Canvas', folderId: 'f-ai', icon: { kind: 'emoji', value: '🚀' } },
+            { id: 'ws-1', name: 'Pulse Canvas', folderId: 'f-ai', icon: { kind: 'emoji', value: '🚀' }, rootFolder: '/root/pulse-agent' },
             { id: 'ws-2', name: 'AI 实践化' },
           ],
           folders: [{ id: 'f-ai', name: 'AI 项目' }],
