@@ -1025,4 +1025,32 @@ describe('remote VPS workspace client', () => {
     expect(isVpsChatRuntimeEnabled({ kind: 'vps', endpoint: 'https://vps.ts.net', chatRuntime: 'local' })).toBe(false);
     expect(isVpsChatRuntimeEnabled({ kind: 'vps', endpoint: 'https://vps.ts.net', chatRuntime: 'vps' })).toBe(true);
   });
+
+  it('auto-reopens closed remote storage when cached conversation store hits storage_closed', async () => {
+    const { StorageError } = await import('@pulse-coder/storage');
+    const { wrapReconnectableStorage } = await import('./workspace-files');
+    const closedStore = {
+      conversations: {
+        read: async () => {
+          throw new StorageError('storage_closed', 'Remote storage connection is closed');
+        },
+      },
+    } as unknown as import('@pulse-coder/storage').PulseStorage;
+    const freshStore = {
+      conversations: {
+        read: async (scopeId: string, sessionId: string) => ({ scopeId, sessionId, messages: [] }),
+      },
+    } as unknown as import('@pulse-coder/storage').PulseStorage;
+    let reopens = 0;
+    const wrapped = wrapReconnectableStorage(closedStore, async () => {
+      reopens += 1;
+      return freshStore;
+    });
+
+    const first = await wrapped.conversations.read('ws-1', 'sess-1');
+    const second = await wrapped.conversations.read('ws-1', 'sess-1');
+    expect(first).toEqual({ scopeId: 'ws-1', sessionId: 'sess-1', messages: [] });
+    expect(second).toEqual({ scopeId: 'ws-1', sessionId: 'sess-1', messages: [] });
+    expect(reopens).toBe(1);
+  });
 });
