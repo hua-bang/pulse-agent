@@ -15,6 +15,8 @@ on:
       - 'apps/canvas-workspace/package.json'
       - 'apps/vps-daemon/**'
       - 'packages/storage/**'
+      - 'packages/canvas-agent-tools/**'
+      - 'packages/engine/**'
       - '.github/workflows/canvas-web-deploy.yml'
   workflow_dispatch:
 
@@ -41,14 +43,18 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
 
+      - name: Install ripgrep
+        run: sudo apt-get update && sudo apt-get install -y ripgrep
+
       - name: Install dependencies
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
         run: pnpm install --frozen-lockfile
 
-      - name: Build storage, engine, test and build vps-daemon, and build Web/H5 bundle
+      - name: Build workspace deps, test and build vps-daemon, and build Web/H5 bundle
         run: |
           pnpm --filter @pulse-coder/storage build
+          pnpm --filter @pulse-coder/canvas-agent-tools build
           pnpm --filter pulse-coder-engine build
           pnpm --filter @pulse-coder/vps-daemon typecheck
           pnpm --filter @pulse-coder/vps-daemon test
