@@ -1,0 +1,13 @@
+version: 1
+
+pathRules:
+  - name: default
+    paths:
+      - src/**
+      - package.json
+      - tsconfig.json
+      - tsup.config.ts
+    required:
+      - pnpm --filter @pulse-coder/canvas-agent-tools typecheck
+      - pnpm --filter @pulse-coder/canvas-agent-tools test
+      - pnpm --filter @pulse-coder/canvas-agent-tools build

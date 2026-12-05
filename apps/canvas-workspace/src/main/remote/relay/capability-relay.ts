@@ -2,12 +2,12 @@ import type { ResolvedRemoteTarget } from '../client';
 import { getRemoteCapabilityExecutor, type RemoteCapabilityExecutor } from './capability-port';
 
 /**
- * Strict read-only allowlist of desktop capabilities that a remote VPS
- * (`pulse-canvas` CLI) may request from a connected Pulse Canvas desktop client.
+ * Default read-only allowlist of desktop capabilities that a remote VPS
+ * (`pulse-canvas` CLI or Web/H5 Agent via `vps-daemon` CapabilityRelay) may
+ * invoke on a connected Pulse Canvas desktop client.
  *
- * Unsafe or mutating desktop capabilities (`host.renderer.eval`, `plugins.install`,
- * `browser.page.eval`, `browser.page.click`, `browser.page.fill`, `browser.tabs.open`,
- * `browser.tabs.activate`, `canvas.nodes.update`) are deliberately excluded.
+ * High-risk capabilities (`host.renderer.eval`, `plugins.install`) are always
+ * refused over remote relay even when optional write opt-in is enabled.
  */
 export const ALLOWED_REMOTE_RELAY_CAPABILITIES = new Set<string>([
   'browser.page.read',
@@ -16,6 +16,11 @@ export const ALLOWED_REMOTE_RELAY_CAPABILITIES = new Set<string>([
   'browser.plugin-pages.list',
   'canvas.nodes.read',
   'canvas.nodes.search',
+]);
+
+const NEVER_RELAYABLE_CAPABILITIES = new Set<string>([
+  'host.renderer.eval',
+  'plugins.install',
 ]);
 
 interface RelayEventPayload {
@@ -28,6 +33,20 @@ interface RelayEventPayload {
 export interface CapabilityRelaySubscriptionOptions {
   resolveExecutor?: () => RemoteCapabilityExecutor | null;
   reconnectDelayMs?: number;
+  /** Optional user-approved extra capabilities (never permits NEVER_RELAYABLE_CAPABILITIES). */
+  extraAllowedCapabilities?: Iterable<string>;
+}
+
+function buildEffectiveAllowlist(extra?: Iterable<string>): Set<string> {
+  const allowed = new Set<string>(ALLOWED_REMOTE_RELAY_CAPABILITIES);
+  if (extra) {
+    for (const cap of extra) {
+      if (cap && !NEVER_RELAYABLE_CAPABILITIES.has(cap)) {
+        allowed.add(cap);
+      }
+    }
+  }
+  return allowed;
 }
 
 async function postRelayResponse(
@@ -54,6 +73,7 @@ async function handleRelayEvent(
   eventName: string,
   rawData: string,
   resolveExecutor: () => RemoteCapabilityExecutor | null,
+  allowedCapabilities: ReadonlySet<string>,
 ): Promise<void> {
   let payload: RelayEventPayload;
   try {
@@ -81,7 +101,7 @@ async function handleRelayEvent(
     try {
       const descriptors = executor
         .list()
-        .filter((item) => ALLOWED_REMOTE_RELAY_CAPABILITIES.has(item.name));
+        .filter((item) => allowedCapabilities.has(item.name));
       await postRelayResponse(target, { id, ok: true, value: descriptors });
     } catch (err) {
       await postRelayResponse(target, {
@@ -100,13 +120,13 @@ async function handleRelayEvent(
     const name = typeof payload.name === 'string' ? payload.name : '';
     const requestedWorkspaceId = typeof payload.workspaceId === 'string' ? payload.workspaceId : '';
 
-    if (!ALLOWED_REMOTE_RELAY_CAPABILITIES.has(name)) {
+    if (!allowedCapabilities.has(name)) {
       await postRelayResponse(target, {
         id,
         ok: false,
         error: {
           code: 'capability_forbidden',
-          message: `Capability "${name}" is not allowed over remote VPS relay (read-only allowlist).`,
+          message: `Capability "${name}" is not allowed over remote VPS relay.`,
         },
       });
       return;
@@ -146,8 +166,8 @@ async function handleRelayEvent(
 
 /**
  * Maintain a persistent outbound SSE relay connection to `vps-daemon` for a bound
- * VPS workspace so `pulse-canvas` CLI on the VPS can invoke read-only desktop
- * capabilities (such as `browser.page.read`) without SSH `-R` reverse ports.
+ * VPS workspace so `pulse-canvas` CLI and Web/H5 Agent on the VPS can invoke
+ * allowed desktop capabilities (such as `browser.page.read`) without SSH `-R`.
  */
 export function startRemoteCapabilityRelay(
   target: ResolvedRemoteTarget,
@@ -158,6 +178,7 @@ export function startRemoteCapabilityRelay(
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   const reconnectDelayMs = options.reconnectDelayMs ?? 2_000;
   const resolveExecutor = options.resolveExecutor ?? getRemoteCapabilityExecutor;
+  const allowedCapabilities = buildEffectiveAllowlist(options.extraAllowedCapabilities);
 
   const connect = async (): Promise<void> => {
     if (stopped) return;
@@ -210,7 +231,13 @@ export function startRemoteCapabilityRelay(
             }
           }
           if (dataLines.length > 0 && (eventName === 'capability_list' || eventName === 'capability_call')) {
-            void handleRelayEvent(target, eventName, dataLines.join('\n'), resolveExecutor);
+            void handleRelayEvent(
+              target,
+              eventName,
+              dataLines.join('\n'),
+              resolveExecutor,
+              allowedCapabilities,
+            );
           }
           boundary = buffer.indexOf('\n\n');
         }

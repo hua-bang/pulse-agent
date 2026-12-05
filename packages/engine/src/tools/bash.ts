@@ -62,6 +62,9 @@ export const BashTool: Tool<
       let killTimer: ReturnType<typeof setTimeout> | null = null;
 
       const collect = (chunk: Buffer, isStderr: boolean): void => {
+        if (context?.onChunk) {
+          context.onChunk(isStderr ? 'stderr' : 'stdout', chunk.toString('utf-8'));
+        }
         // Keep reading (draining the pipe) even past the cap so the child never
         // blocks on a full stdout/stderr buffer; just stop accumulating. Buffers
         // are concatenated and decoded once at the end so a multi-byte UTF-8

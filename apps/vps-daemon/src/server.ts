@@ -151,6 +151,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
     workDir,
     workspaceDirs,
     chatRoomHub,
+    capabilityRelay,
     authenticateToken: (tok) => shareStore.authenticateToken(tok, options.token),
     onMutation: () => broadcaster.wake(),
   });
@@ -168,7 +169,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
         !corsRestricted || allowedCorsOrigins.has('*') ? '*' : origin,
       );
       res.setHeader('Vary', 'Origin, Access-Control-Request-Private-Network');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, Accept');
       res.setHeader('Access-Control-Allow-Private-Network', 'true');
       res.setHeader('Access-Control-Max-Age', '600');
@@ -244,6 +245,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
           'presence',
           'chat-room',
           'agent-loop',
+          'scheduled',
           'nodes',
         ],
       });
@@ -254,7 +256,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
       return;
     }
 
-    if (url.pathname.startsWith('/v1/agent/')) {
+    if (url.pathname.startsWith('/v1/agent/') || url.pathname.startsWith('/v1/scheduled/')) {
       if (await agentController.handleRequest(req, res, url, principal)) {
         return;
       }

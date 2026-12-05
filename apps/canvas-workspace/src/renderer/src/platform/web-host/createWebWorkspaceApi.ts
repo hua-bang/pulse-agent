@@ -16,6 +16,7 @@ import {
 import type { WebHostAuthSession } from './types';
 import { webModelStatus } from './modelSettings';
 import { createWebAgentRuntime } from './webAgentClient';
+import { createWebDaemonAdminApis } from './webDaemonAdminApi';
 import { createWebPtyClient } from './webPtyClient';
 import { createWebSessionClient } from './webSessionClient';
 import { createWebVpsFsHandlers } from './webVpsFsClient';
@@ -430,6 +431,8 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
     },
   });
 
+  const daemonAdmin = createWebDaemonAdminApis(session, () => currentWorkspaceId);
+
   return {
     version: session.version ?? 'web',
     runtimeConfig: {
@@ -447,9 +450,7 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
     file,
     dialog: createNoopNamespace<CanvasWorkspaceApi['dialog']>(),
     skills: createNoopNamespace<CanvasWorkspaceApi['skills']>(),
-    canvasSkills: createNoopNamespace<CanvasWorkspaceApi['canvasSkills']>({
-      list: async () => ({ ok: true, skills: [] }),
-    }),
+    canvasSkills: daemonAdmin.canvasSkills,
     canvasMcp: createNoopNamespace<CanvasWorkspaceApi['canvasMcp']>({
       list: async () => ({ ok: true, servers: [] }),
     }),
@@ -461,11 +462,9 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
     builtInTools: createNoopNamespace<CanvasWorkspaceApi['builtInTools']>(),
     model: createNoopNamespace<CanvasWorkspaceApi['model']>({ status: async () => webModelStatus() }),
     memoryReport: createNoopNamespace<CanvasWorkspaceApi['memoryReport']>(),
-    scheduled: createNoopNamespace<CanvasWorkspaceApi['scheduled']>({
-      list: async () => ({ ok: true, tasks: [] }),
-    }),
+    scheduled: daemonAdmin.scheduled,
     artifactCapabilities: createNoopNamespace<CanvasWorkspaceApi['artifactCapabilities']>(),
-    promptProfile: createNoopNamespace<CanvasWorkspaceApi['promptProfile']>(),
+    promptProfile: daemonAdmin.promptProfile,
     agent,
     agentRoles: createNoopNamespace<CanvasWorkspaceApi['agentRoles']>({
       list: async () => ({ ok: true, roles: [] }),

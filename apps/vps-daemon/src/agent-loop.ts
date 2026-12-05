@@ -1,8 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { join } from 'node:path';
+import type { AgentCapabilityPort } from '@pulse-coder/canvas-agent-tools';
 import type { PulseStorage } from '@pulse-coder/storage';
 import { Engine, type Context } from 'pulse-coder-engine';
-import { builtInToolSearchPlugin, createMcpPlugin } from 'pulse-coder-engine/built-in';
+import {
+  builtInToolSearchPlugin,
+  createMcpPlugin,
+  createToolOffloadPlugin,
+} from 'pulse-coder-engine/built-in';
 import { readJsonBody, resolveRemoteFilePath, sendJson } from './auth.js';
 import {
   appendConversationMessages,
@@ -27,10 +33,23 @@ import {
   saveAgentLlmConfigToEnvFile,
   type AgentLlmOverride,
 } from './agent-llm.js';
-import { buildVpsMemoryPromptSection, buildVpsPromptProfileSection } from './agent-memory.js';
+import {
+  buildVpsMemoryPromptSection,
+  buildVpsPromptProfileSection,
+  forgetVpsMemory,
+  listVpsMemory,
+  readVpsPromptProfile,
+  resetVpsPromptProfile,
+  saveVpsMemory,
+  saveVpsPromptProfile,
+  type VpsMemoryKind,
+  type VpsMemoryScope,
+  type VpsPromptProfile,
+} from './agent-memory.js';
 import { createVpsScheduledController } from './agent-scheduled.js';
 import { listVpsSkills } from './agent-skills.js';
 import { resolveVpsMcpConfigPaths } from './agent-web-tools.js';
+import type { CapabilityRelay } from './capability-relay.js';
 import { sanitizeToolPreviews, type ChatRoomHub } from './chat-room.js';
 import {
   DelegationSessionMap,
@@ -78,10 +97,45 @@ export function createVpsAgentController(options: {
   /** Each workspace's run folder, shared with the terminal hub. */
   workspaceDirs: WorkspaceDirRegistry;
   chatRoomHub: ChatRoomHub;
+  /** Optional desktop capability relay for invoking connected Mac browser/dock capabilities. */
+  capabilityRelay?: CapabilityRelay;
   authenticateToken?: (token: string) => AuthPrincipal | null;
   onMutation?: () => void;
 }): VpsAgentController {
-  const { storage, dataDir, workDir, workspaceDirs, chatRoomHub, authenticateToken, onMutation } = options;
+  const {
+    storage,
+    dataDir,
+    workDir,
+    workspaceDirs,
+    chatRoomHub,
+    capabilityRelay,
+    authenticateToken,
+    onMutation,
+  } = options;
+  const relayCapabilityPort: AgentCapabilityPort | undefined = capabilityRelay
+    ? {
+        call: async (name, input, callCtx) => {
+          const res = await capabilityRelay.callCapability({
+            workspaceId: callCtx.workspaceId,
+            name,
+            input,
+          });
+          if (res.ok) return { ok: true, value: res.value };
+          const rawCode = res.error?.code || 'capability_unavailable';
+          const code = rawCode === 'runtime_unreachable' ? 'capability_unavailable' : rawCode;
+          return {
+            ok: false,
+            error: {
+              code,
+              message:
+                res.error?.message ||
+                `Capability "${name}" requires a connected Desktop client for workspace "${callCtx.workspaceId}".`,
+              ...(res.error?.details !== undefined ? { details: res.error.details } : {}),
+            },
+          };
+        },
+      }
+    : undefined;
   const runs = new AgentRunHub({
     onSessionChange: (workspaceId, sessionId, active, queued) => {
       chatRoomHub.setRun(workspaceId, sessionId, active, queued);
@@ -218,7 +272,7 @@ export function createVpsAgentController(options: {
     const allowedWorkspaceId = turnInput.principal?.kind === 'share' ? turnInput.principal.share.workspaceId : undefined;
     const federatedWorkspaces = isGlobalScope ? (turnInput.federatedWorkspaces ?? []) : [];
     const [skills, canvasSummary, remoteNodes, memorySection, promptProfileSection] = await Promise.all([
-      listVpsSkills(runDir, isAdmin),
+      listVpsSkills(runDir, isAdmin, dataDir),
       summarizeCanvasForPrompt(storage, logicalWorkspaceId, allowedWorkspaceId, federatedWorkspaces),
       isGlobalScope && !allowedWorkspaceId ? probeNodesTopology(dataDir) : Promise.resolve([]),
       buildVpsMemoryPromptSection(dataDir, logicalWorkspaceId, isAdmin),
@@ -479,14 +533,14 @@ export function createVpsAgentController(options: {
       engine = new Engine({
         disableBuiltInPlugins: true,
         builtInTools: {},
-        ...(mcpConfigPaths.length > 0
-          ? {
-              plugins: [
-                builtInToolSearchPlugin,
-                createMcpPlugin({ configPaths: mcpConfigPaths }),
-              ],
-            }
-          : {}),
+        enginePlugins: {
+          plugins: [
+            builtInToolSearchPlugin,
+            ...(mcpConfigPaths.length > 0 ? [createMcpPlugin({ configPaths: mcpConfigPaths })] : []),
+            createToolOffloadPlugin({ dir: join(dataDir, 'offload') }),
+          ],
+          scan: false,
+        },
         tools: createVpsEngineTools({
           storage,
           dataDir,
@@ -496,6 +550,7 @@ export function createVpsAgentController(options: {
           isAdmin,
           canEditMemory,
           scheduled,
+          capabilityPort: relayCapabilityPort,
           onMutation,
           requestClarification: ctx.requestClarification,
           delegateTask,
@@ -790,10 +845,10 @@ export function createVpsAgentController(options: {
     handleRequest: async (req, res, url, principal) => {
       if (req.method === 'GET' && url.pathname === '/v1/agent/status') {
         const cfg = resolveAgentLlmConfig();
-        const skills = await listVpsSkills(workDir);
         const requestedWs = url.searchParams.get('workspaceId')?.trim() || '';
         const targetWs = tokenWorkspace(principal) || (isSafeWorkspaceId(requestedWs) ? requestedWs : '');
         const cwd = targetWs ? await workspaceDirs.resolve(targetWs, undefined, principal) : undefined;
+        const skills = await listVpsSkills(cwd ?? workDir, principal.kind === 'admin', dataDir);
         sendJson(res, 200, {
           ok: true,
           configured: Boolean(cfg),
@@ -877,9 +932,79 @@ export function createVpsAgentController(options: {
       }
 
       if (req.method === 'GET' && url.pathname === '/v1/agent/skills') {
-        const skills = await listVpsSkills(workDir);
-        sendJson(res, 200, { ok: true, skills });
+        const requestedWs = url.searchParams.get('workspaceId')?.trim() || '';
+        const targetWs = tokenWorkspace(principal) || (isSafeWorkspaceId(requestedWs) ? requestedWs : '');
+        const cwd = targetWs ? await workspaceDirs.resolve(targetWs, undefined, principal) : workDir;
+        const includeUserSkills = principal.kind === 'admin';
+        const skills = await listVpsSkills(cwd, includeUserSkills, dataDir, true);
+        sendJson(res, 200, { ok: true, dir: join(cwd, '.pulse-coder', 'skills'), skills });
         return true;
+      }
+
+      if (url.pathname === '/v1/agent/prompt-profile') {
+        if (principal.kind !== 'admin') {
+          sendJson(res, 403, { ok: false, error: 'Admin access required for prompt profile.' });
+          return true;
+        }
+        if (req.method === 'GET') {
+          sendJson(res, 200, { ok: true, profile: await readVpsPromptProfile(dataDir) });
+          return true;
+        }
+        if (req.method === 'PUT' || req.method === 'POST') {
+          try {
+            const body = await readJsonBody<Partial<VpsPromptProfile>>(req);
+            sendJson(res, 200, { ok: true, profile: await saveVpsPromptProfile(dataDir, body) });
+          } catch (err) {
+            sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+          }
+          return true;
+        }
+        if (req.method === 'DELETE') {
+          sendJson(res, 200, { ok: true, profile: await resetVpsPromptProfile(dataDir) });
+          return true;
+        }
+      }
+
+      if (url.pathname === '/v1/agent/memory') {
+        const requestedScope = url.searchParams.get('scope')?.trim() || 'workspace';
+        const requestedWs = url.searchParams.get('workspaceId')?.trim() || '';
+        const scopedWs = tokenWorkspace(principal);
+        if (requestedScope === 'global' && principal.kind !== 'admin') {
+          sendJson(res, 403, { ok: false, error: 'Admin access required for global memory.' });
+          return true;
+        }
+        const targetWs = scopedWs || requestedWs;
+        if (requestedScope !== 'global' && !isSafeWorkspaceId(targetWs)) {
+          sendJson(res, 400, { ok: false, error: 'Valid workspaceId is required for workspace memory.' });
+          return true;
+        }
+        const memScope: VpsMemoryScope =
+          requestedScope === 'global' ? { kind: 'global' } : { kind: 'workspace', workspaceId: targetWs };
+        if (req.method === 'GET') {
+          sendJson(res, 200, { ok: true, entries: await listVpsMemory(dataDir, memScope) });
+          return true;
+        }
+        const canEdit = principal.kind === 'admin' || principal.share.role !== 'viewer';
+        if (!canEdit) {
+          sendJson(res, 403, { ok: false, error: 'Read-only role cannot modify memory.' });
+          return true;
+        }
+        if (req.method === 'POST') {
+          try {
+            const body = await readJsonBody<{ content?: string; kind?: VpsMemoryKind }>(req);
+            const saved = await saveVpsMemory(dataDir, memScope, body.content ?? '', body.kind ?? 'note');
+            sendJson(res, 200, { ok: true, ...saved });
+          } catch (err) {
+            sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
+          }
+          return true;
+        }
+        if (req.method === 'DELETE') {
+          const query = url.searchParams.get('id')?.trim() || url.searchParams.get('query')?.trim() || '';
+          const result = await forgetVpsMemory(dataDir, memScope, query);
+          sendJson(res, 200, { ok: true, ...result });
+          return true;
+        }
       }
 
       if (req.method === 'GET' && url.pathname.startsWith('/v1/agent/runs')) {

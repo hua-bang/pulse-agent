@@ -1,28 +1,13 @@
+import {
+  unavailableCapabilityPort,
+  type AgentCapabilityCallResult,
+  type AgentCapabilityPort,
+} from '@pulse-coder/canvas-agent-tools';
 import type { CanvasToolExecutionContext } from './tools/types';
 
-export type AgentCapabilityCallResult =
-  | { ok: true; value: unknown }
-  | { ok: false; error: { code: string; message: string; details?: unknown } };
+export type { AgentCapabilityCallResult, AgentCapabilityPort };
 
-export interface AgentCapabilityPort {
-  call: (
-    name: string,
-    input: unknown,
-    context: {
-      workspaceId: string;
-      actor: { kind: 'canvas-agent' };
-      abortSignal?: AbortSignal;
-    },
-  ) => Promise<AgentCapabilityCallResult>;
-}
-
-const unavailablePort: AgentCapabilityPort = {
-  call: async (name) => ({
-    ok: false,
-    error: { code: 'capability_unavailable', message: `Capability runtime unavailable: ${name}` },
-  }),
-};
-let capabilityPort = unavailablePort;
+let capabilityPort: AgentCapabilityPort = unavailableCapabilityPort;
 
 export function setAgentCapabilityPort(port: AgentCapabilityPort): void {
   capabilityPort = port;

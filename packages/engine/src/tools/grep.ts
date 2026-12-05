@@ -37,26 +37,29 @@ export const GrepTool: Tool<
     offset: z.number().optional().default(0).describe('Skip first N lines/entries before applying head_limit'),
     multiline: z.boolean().optional().default(false).describe('Enable multiline mode where patterns can span lines'),
   }),
-  execute: async ({
-    pattern,
-    path = '.',
-    glob,
-    type,
-    outputMode = 'files_with_matches',
-    context,
-    caseInsensitive = false,
-    headLimit = 0,
-    offset = 0,
-    multiline = false,
-  }) => {
+  execute: async (
+    {
+      pattern,
+      path = '.',
+      glob,
+      type,
+      outputMode = 'files_with_matches',
+      context,
+      caseInsensitive = false,
+      headLimit = 0,
+      offset = 0,
+      multiline = false,
+    },
+    toolContext,
+  ) => {
     // Build the ripgrep argument list. Arguments are passed directly to `rg`
     // via execFile (no shell), so pattern/glob/path cannot inject shell
     // commands, and the call is non-blocking (engine may run on a GUI main
     // thread — see root AGENTS.md §6).
     const args: string[] = [];
 
-    // Pattern
-    args.push(pattern);
+    // Pattern (-e prevents patterns starting with `-` from being parsed as rg flags).
+    args.push('-e', pattern);
 
     // Case sensitivity
     if (caseInsensitive) {
@@ -98,12 +101,15 @@ export const GrepTool: Tool<
       args.push(path);
     }
 
+    const execOptions = {
+      encoding: 'utf-8' as const,
+      maxBuffer: 1024 * 1024 * 10, // 10MB
+      signal: toolContext?.abortSignal,
+    };
+
     let stdout: string;
     try {
-      const result = await execFileAsync('rg', args, {
-        encoding: 'utf-8',
-        maxBuffer: 1024 * 1024 * 10, // 10MB
-      });
+      const result = await execFileAsync('rg', args, execOptions);
       stdout = result.stdout;
     } catch (error: any) {
       // rg exit code 1 means no matches found (not an error).
@@ -113,7 +119,31 @@ export const GrepTool: Tool<
           matches: 0,
         };
       }
-      throw new Error(`grep failed: ${error?.stderr || error?.message}`);
+      if (error?.code === 'ENOENT') {
+        // Minimal hosts without ripgrep: fall back to GNU grep.
+        const grepArgs = [
+          outputMode === 'files_with_matches' ? '-rl' : outputMode === 'count' ? '-rc' : '-rn',
+          ...(caseInsensitive ? ['-i'] : []),
+          '-E',
+          '--',
+          pattern,
+          path || '.',
+        ];
+        try {
+          const fallback = await execFileAsync('grep', grepArgs, execOptions);
+          stdout = fallback.stdout;
+        } catch (grepErr: any) {
+          if (grepErr?.code === 1) {
+            return {
+              output: '(no matches found)',
+              matches: 0,
+            };
+          }
+          throw new Error(`grep failed: ${grepErr?.stderr || grepErr?.message}`);
+        }
+      } else {
+        throw new Error(`grep failed: ${error?.stderr || error?.message}`);
+      }
     }
 
     // Apply offset/limit in-process (previously shell `tail`/`head` pipes).

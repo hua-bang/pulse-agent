@@ -74,6 +74,8 @@ export interface ClarificationRequest {
 export interface ToolExecutionContext {
   onClarificationRequest?: (request: ClarificationRequest) => Promise<string>;
   abortSignal?: AbortSignal;
+  /** Optional real-time stream hook for shell/command tools (e.g. SSE streaming on VPS). */
+  onChunk?: (stream: 'stdout' | 'stderr', text: string) => void;
   runContext?: Record<string, any>;
   /**
    * The AI SDK's id for this specific tool call. Forwarded from

@@ -1,4 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import {
+  createDesktopCapabilityTools,
+  type AgentCapabilityPort,
+} from '@pulse-coder/canvas-agent-tools';
 import type { PulseStorage } from '@pulse-coder/storage';
 import type { Tool } from 'pulse-coder-engine';
 import { z } from 'zod';
@@ -27,6 +31,7 @@ export interface VpsEngineToolsContext {
   isAdmin?: boolean;
   canEditMemory?: boolean;
   scheduled?: VpsScheduledController;
+  capabilityPort?: AgentCapabilityPort;
   onMutation?: () => void;
   requestClarification?: (request: AgentRunClarificationRequest) => Promise<string>;
   delegateTask?: (request: DelegationRequest) => Promise<DelegationResult>;
@@ -35,7 +40,18 @@ export interface VpsEngineToolsContext {
 }
 
 export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string, Tool> {
-  const { storage, dataDir, workspaceId, workDir, signal, scheduled, onMutation, allowedWorkspaceId, federatedWorkspaces } = ctx;
+  const {
+    storage,
+    dataDir,
+    workspaceId,
+    workDir,
+    signal,
+    scheduled,
+    capabilityPort,
+    onMutation,
+    allowedWorkspaceId,
+    federatedWorkspaces,
+  } = ctx;
   const isAdmin = ctx.isAdmin ?? !allowedWorkspaceId;
   const canEditMemory = ctx.canEditMemory ?? isAdmin;
   const isGlobalScope = !workspaceId || workspaceId === GLOBAL_CHAT_SCOPE_ID;
@@ -209,34 +225,46 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
       execute: runCanvas('canvas_arrange_nodes'),
     },
     ...(ctx.requestClarification
-      ? {
-          clarify: {
-            name: 'clarify',
-            description:
-              'Ask the user a focused clarifying question or request explicit confirmation before making a high-impact or ambiguous change. Pauses until the user replies.',
-            inputSchema: z.object({
-              question: z.string().describe('Clear, concise question for the user.'),
-              context: z.string().optional().describe('Optional brief context explaining why this input is needed.'),
-              kind: z.enum(['clarification', 'approval']).optional().describe('Use approval for explicit yes/no confirmation.'),
-              defaultAnswer: z.string().optional().describe('Fallback answer if the user skips or times out.'),
-            }),
-            execute: async (input: {
-              question: string;
-              context?: string;
-              kind?: 'clarification' | 'approval';
-              defaultAnswer?: string;
-            }) => {
-              const answer = await ctx.requestClarification!({
-                id: `clarify-${randomUUID().slice(0, 8)}`,
-                question: input.question,
-                ...(input.context ? { context: input.context } : {}),
-                kind: input.kind ?? 'clarification',
-                ...(input.defaultAnswer ? { defaultAnswer: input.defaultAnswer } : {}),
-              });
-              return { ok: true, answer };
+      ? (() => {
+          const clarifyInputSchema = z.object({
+            question: z.string().describe('Clear, concise question for the user.'),
+            context: z.string().optional().describe('Optional brief context explaining why this input is needed.'),
+            kind: z.enum(['clarification', 'approval']).optional().describe('Use approval for explicit yes/no confirmation.'),
+            defaultAnswer: z.string().optional().describe('Fallback answer if the user skips or times out.'),
+          });
+          const executeClarify = async (input: {
+            question: string;
+            context?: string;
+            kind?: 'clarification' | 'approval';
+            defaultAnswer?: string;
+          }) => {
+            const answer = await ctx.requestClarification!({
+              id: `clarify-${randomUUID().slice(0, 8)}`,
+              question: input.question,
+              ...(input.context ? { context: input.context } : {}),
+              kind: input.kind ?? 'clarification',
+              ...(input.defaultAnswer ? { defaultAnswer: input.defaultAnswer } : {}),
+            });
+            return { ok: true, answer };
+          };
+          return {
+            clarify: {
+              name: 'clarify',
+              description:
+                'Ask the user a focused clarifying question or request explicit confirmation before making a high-impact or ambiguous change. Pauses until the user replies.',
+              inputSchema: clarifyInputSchema,
+              execute: executeClarify,
             },
-          },
-        }
+            // One-release compatibility alias for prompts referencing desktop `user_ask`.
+            user_ask: {
+              name: 'user_ask',
+              defer_loading: true,
+              description: 'Deprecated alias of `clarify`. Ask the user a clarifying question and wait for their reply.',
+              inputSchema: clarifyInputSchema,
+              execute: executeClarify,
+            },
+          };
+        })()
       : {}),
     ...(ctx.delegateTask
       ? {
@@ -412,6 +440,7 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
       : {}),
     web_search: {
       name: 'web_search',
+      defer_loading: true,
       description:
         'Search the live web for up-to-date information, documentation, news, or answers. Returns titles, URLs, and snippets.',
       inputSchema: z.object({
@@ -423,6 +452,7 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
     },
     web_fetch: {
       name: 'web_fetch',
+      defer_loading: true,
       description:
         'Fetch and extract readable text from an http:// or https:// web page URL (for summarizing articles, reading docs, or checking links shared by the user).',
       inputSchema: z.object({
@@ -439,11 +469,18 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
         name: z.string().describe('Skill name from the available skills list.'),
       }),
       execute: async (input: { name: string }) => {
-        const detail = await loadVpsSkill(workDir, input.name, isAdmin);
+        const detail = await loadVpsSkill(workDir, input.name, isAdmin, dataDir);
         return detail
           ? { ok: true, name: detail.name, description: detail.description, content: detail.content }
           : { ok: false, error: `Skill not found: ${input.name}` };
       },
     },
+    ...(createDesktopCapabilityTools({
+      workspaceId,
+      allowedWorkspaceId,
+      capabilityPort,
+      includeMutating: isAdmin,
+      signal,
+    }) as Record<string, Tool>),
   };
 }

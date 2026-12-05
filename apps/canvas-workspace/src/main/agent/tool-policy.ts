@@ -19,14 +19,11 @@ export const APPROVAL_TIMEOUT_ANSWER = 'Approval timed out';
  * while file paths and image generation are independently targetable
  * capabilities and Canvas mutations use explicit workspaceId-bearing tools.
  *
- * Scheduled runs deliberately use the narrower list below. In particular,
- * they do not inherit filesystem writes, image generation, or targeted Canvas
- * mutations merely because they share the global scope shape.
- *
- * `bash` remains available in both lists because the useful global/scheduled
- * work (pulling data through `lark-cli`, `ntn`, and friends) is shell work.
- * It is a main-process privilege and is still subject to the existing Ask
- * mode policy; scheduled runs remain unattended by design.
+ * Scheduled runs align with `vps-daemon` unattended workspace permissions
+ * (see `harness/spec/unified-agent-host/README.md` Decision #2): `write`,
+ * `edit`, and `bash` are all permitted inside the bound workspace directory,
+ * while `generate_image` and targeted Canvas mutations remain excluded from
+ * unattended scheduled runs.
  */
 const GLOBAL_BUILTIN_TOOL_NAMES = [
   'read',
@@ -45,6 +42,8 @@ const GLOBAL_BUILTIN_TOOL_NAMES = [
 
 const SCHEDULED_BUILTIN_TOOL_NAMES = [
   'read',
+  'write',
+  'edit',
   'grep',
   'ls',
   'bash',

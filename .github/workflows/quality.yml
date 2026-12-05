@@ -181,6 +181,10 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
 
+      # vps-daemon delegates grep to pulse-coder-engine GrepTool (ripgrep).
+      - name: Install ripgrep
+        run: sudo apt-get update && sudo apt-get install -y ripgrep
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 

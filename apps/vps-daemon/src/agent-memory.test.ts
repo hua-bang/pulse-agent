@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PulseStorage } from '@pulse-coder/storage';
@@ -9,7 +9,13 @@ import {
   buildVpsPromptProfileSection,
   forgetVpsMemory,
   listVpsMemory,
+  mergeVpsMemoryFiles,
+  readVpsPromptProfile,
+  resetVpsPromptProfile,
   saveVpsMemory,
+  saveVpsPromptProfile,
+  vpsMemoryFilePath,
+  type VpsMemoryFile,
 } from './agent-memory.js';
 import { listVpsSkills } from './agent-skills.js';
 import { GLOBAL_CHAT_SCOPE_ID } from './shares.js';
@@ -147,5 +153,54 @@ describe('vps-daemon agent memory, prompt-profile, and role isolation', () => {
     const guestSkills = await listVpsSkills(workDir, false);
     expect(guestSkills.every((s) => s.source === 'workspace')).toBe(true);
     expect(guestSkills.map((s) => s.name)).toContain('proj-skill');
+  });
+
+  it('persists tombstones on forgetVpsMemory so stale peer merges cannot resurrect deleted memories', async () => {
+    const dataDir = await makeTempDir('pulse-vps-tombstone-');
+    const scope = { kind: 'workspace' as const, workspaceId: 'ws-tomb' };
+
+    const { entry } = await saveVpsMemory(dataDir, scope, 'Never deploy on Friday', 'rule');
+    const beforeForget = JSON.parse(await readFile(vpsMemoryFilePath(dataDir, scope), 'utf-8')) as VpsMemoryFile;
+    expect(beforeForget.entries).toHaveLength(1);
+
+    const forgot = await forgetVpsMemory(dataDir, scope, entry.id);
+    expect(forgot.removed).toBe(1);
+
+    const afterForget = JSON.parse(await readFile(vpsMemoryFilePath(dataDir, scope), 'utf-8')) as VpsMemoryFile;
+    expect(afterForget.entries).toHaveLength(0);
+    expect(afterForget.tombstones?.[entry.id]).toBeTypeOf('number');
+
+    // Merging with a stale snapshot that still contains the old entry keeps it deleted.
+    const merged = mergeVpsMemoryFiles(afterForget, beforeForget);
+    expect(merged.entries).toHaveLength(0);
+
+    // Explicit re-save clears the tombstone and persists cleanly.
+    const resaved = await saveVpsMemory(dataDir, scope, 'Never deploy on Friday', 'rule');
+    expect(resaved.updated).toBe(false);
+    expect(await listVpsMemory(dataDir, scope)).toHaveLength(1);
+  });
+
+  it('discovers skills from dataDir/skills and supports prompt-profile CRUD', async () => {
+    const dataDir = await makeTempDir('pulse-vps-datadir-skills-');
+    const workDir = await makeTempDir('pulse-vps-workdir-skills-');
+    const canvasSkillDir = join(dataDir, 'skills', 'daily-digest');
+    await mkdir(canvasSkillDir, { recursive: true });
+    await writeFile(
+      join(canvasSkillDir, 'SKILL.md'),
+      '---\nname: daily-digest\ndescription: Canvas managed skill\n---\nInstructions',
+      'utf-8',
+    );
+
+    const ownerSkills = await listVpsSkills(workDir, true, dataDir);
+    expect(ownerSkills.find((s) => s.name === 'daily-digest')).toMatchObject({
+      source: 'user',
+      sourceName: 'canvas',
+    });
+
+    const saved = await saveVpsPromptProfile(dataDir, { preset: 'detailed', customPrompt: 'Prefer tables' });
+    expect(saved.preset).toBe('detailed');
+    expect((await readVpsPromptProfile(dataDir)).customPrompt).toBe('Prefer tables');
+    const reset = await resetVpsPromptProfile(dataDir);
+    expect(reset).toMatchObject({ preset: 'balanced', customPrompt: '' });
   });
 });
