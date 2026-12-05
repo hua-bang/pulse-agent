@@ -81,7 +81,15 @@ export const useWorkspaces = () => {
         void refresh().catch(() => undefined);
       }
     });
-    return () => { mounted = false; unsubscribe?.(); };
+    const onReloadWorkspaces = () => {
+      void refresh().catch(() => undefined);
+    };
+    window.addEventListener('pulse:reload-workspaces', onReloadWorkspaces);
+    return () => {
+      mounted = false;
+      unsubscribe?.();
+      window.removeEventListener('pulse:reload-workspaces', onReloadWorkspaces);
+    };
   }, []);
 
   const saveManifest = useCallback(

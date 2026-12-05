@@ -341,6 +341,14 @@ export function setupRemoteVpsIpc(deps: RemoteVpsIpcDeps): void {
     return stopLocalHostDaemon();
   });
 
+  ipcMain.handle(
+    'remote-vps:setLocalHostPublicUrl',
+    async (_event, payload: { publicUrl?: string }) => {
+      const { setLocalHostPublicUrl } = await import('./local-host');
+      return setLocalHostPublicUrl(payload?.publicUrl ?? '');
+    },
+  );
+
   ipcMain.handle('remote-vps:listOwnedDevices', async () => {
     try {
       const { listOwnedDevices } = await import('./devices');
@@ -370,9 +378,12 @@ export function setupRemoteVpsIpc(deps: RemoteVpsIpcDeps): void {
 
   ipcMain.handle(
     'remote-vps:addDirectDevice',
-    async (_event, payload: { endpoint: string; token: string; label?: string }) => {
+    async (
+      _event,
+      payload: { endpoint?: string; token?: string; pairingUrl?: string; label?: string },
+    ) => {
       const { addDirectAdminDevice } = await import('./devices');
-      return addDirectAdminDevice(payload);
+      return addDirectAdminDevice(payload ?? {});
     },
   );
 
@@ -390,6 +401,38 @@ export function setupRemoteVpsIpc(deps: RemoteVpsIpcDeps): void {
       } catch (error) {
         return { ok: false, error: error instanceof Error ? error.message : String(error) };
       }
+    },
+  );
+
+  ipcMain.handle(
+    'remote-vps:listDeviceWorkspaces',
+    async (_event, payload: { deviceId?: string }) => {
+      const { listOwnedDeviceWorkspaces } = await import('./devices/mount');
+      return listOwnedDeviceWorkspaces(payload?.deviceId ?? '');
+    },
+  );
+
+  ipcMain.handle(
+    'remote-vps:mountDeviceWorkspace',
+    async (
+      _event,
+      payload: {
+        deviceId: string;
+        remoteWorkspaceId: string;
+        name?: string;
+        rootFolder?: string;
+      },
+    ) => {
+      const { mountOwnedDeviceWorkspace } = await import('./devices/mount');
+      return mountOwnedDeviceWorkspace(payload);
+    },
+  );
+
+  ipcMain.handle(
+    'remote-vps:unmountDeviceWorkspace',
+    async (_event, payload: { localWorkspaceId?: string }) => {
+      const { unmountOwnedDeviceWorkspace } = await import('./devices/mount');
+      return unmountOwnedDeviceWorkspace(payload?.localWorkspaceId ?? '');
     },
   );
 

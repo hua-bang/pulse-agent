@@ -132,4 +132,14 @@ describe('local-host helpers', () => {
     const direct = await resolveRemoteTargetFromConfig('ws-dashboard', staleLanConfig);
     expect(direct.endpoint).toBe('http://127.0.0.1:4799');
   });
+
+  it('normalizes and validates custom external publicUrl while rejecting loopback addresses', async () => {
+    const { normalizePublicUrl } = await import('./power-and-config');
+    expect(normalizePublicUrl('https://mac.tail1234.ts.net:4771/')).toBe('https://mac.tail1234.ts.net:4771');
+    expect(normalizePublicUrl('http://100.82.14.9:4770/')).toBe('http://100.82.14.9:4770');
+    expect(normalizePublicUrl('')).toBeUndefined();
+    expect(normalizePublicUrl('http://127.0.0.1:4770')).toBeUndefined();
+    expect(normalizePublicUrl('http://localhost:4770')).toBeUndefined();
+    expect(normalizePublicUrl('ftp://example.com')).toBeUndefined();
+  });
 });

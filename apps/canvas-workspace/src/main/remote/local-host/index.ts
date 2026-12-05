@@ -18,6 +18,7 @@ import {
   findDefaultRemoteVpsConfig,
   isPreventSleepActive,
   loadOrCreateLocalHostConfig,
+  normalizePublicUrl,
   readExistingLocalHostConfig,
   releasePreventSleepSync,
   updateLocalHostConfig,
@@ -132,11 +133,26 @@ export async function getLocalHostStatus(): Promise<LocalHostStatusResult> {
     lanIp,
     endpoint,
     localUrl,
+    ...(cfg.publicUrl ? { publicUrl: cfg.publicUrl } : {}),
     autoStart: Boolean(cfg.autoStart),
     preventSleepActive: alive && isPreventSleepActive(),
     ...(defaultRemoteVps ? { defaultRemoteVps } : {}),
     ...(alive ? { token, webServed: managed?.webServed ?? Boolean(resolveLocalWebDir()) } : {}),
   };
+}
+
+export async function setLocalHostPublicUrl(rawPublicUrl: string): Promise<LocalHostStatusResult> {
+  const trimmed = rawPublicUrl.trim();
+  if (trimmed && !normalizePublicUrl(trimmed)) {
+    const current = await getLocalHostStatus();
+    return {
+      ...current,
+      ok: false,
+      error: '请输入有效的非本机回环 http:// 或 https:// 访问地址（如 Tailscale IP 或 HTTPS 域名）。',
+    };
+  }
+  updateLocalHostConfig({ publicUrl: trimmed || null });
+  return getLocalHostStatus();
 }
 
 function readLocalWorkspaceRootFolder(workspaceId: string): string | undefined {
@@ -184,7 +200,7 @@ async function finalizeRunningLocalHost(params: {
   localUrl: string;
   webServed: boolean;
 }): Promise<LocalHostStatusResult> {
-  updateLocalHostConfig({ autoStart: true, port: params.port });
+  const updated = updateLocalHostConfig({ autoStart: true, port: params.port });
   const preventSleepActive = await acquirePreventSleep();
   return {
     ok: true,
@@ -193,6 +209,7 @@ async function finalizeRunningLocalHost(params: {
     lanIp: params.lanIp,
     endpoint: params.endpoint,
     localUrl: params.localUrl,
+    ...(updated.publicUrl ? { publicUrl: updated.publicUrl } : {}),
     token: params.token,
     webServed: params.webServed,
     autoStart: true,

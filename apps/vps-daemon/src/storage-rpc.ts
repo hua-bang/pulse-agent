@@ -24,6 +24,7 @@ import {
 import {
   mergeWorkspaceManifestSnapshot,
   readDiskWorkspaceManifest,
+  readRemoteMountedWorkspaceIds,
 } from './workspace-manifest.js';
 
 class ForbiddenRpcError extends Error {
@@ -153,19 +154,46 @@ async function dispatchRpc(
   method: string,
   args: unknown[],
   dataDir?: string,
+  ownDaemonToken?: string,
 ): Promise<unknown> {
   const a = args as any[];
   switch (method) {
     case 'canvas.read': {
       const snap = await storage.canvas.read(a[0]);
       if (a[0] === '__workspaces__' && dataDir) {
-        const disk = await readDiskWorkspaceManifest(dataDir);
-        return mergeWorkspaceManifestSnapshot(snap, disk);
+        const disk = await readDiskWorkspaceManifest(dataDir, ownDaemonToken);
+        const merged = mergeWorkspaceManifestSnapshot(snap, disk);
+        if (merged && principal.kind === 'admin' && Array.isArray(merged.metadata?.workspaces)) {
+          const remoteIds = await readRemoteMountedWorkspaceIds(dataDir, ownDaemonToken);
+          if (remoteIds.size > 0) {
+            return {
+              ...merged,
+              metadata: {
+                ...merged.metadata,
+                workspaces: (merged.metadata.workspaces as Array<{ id?: unknown }>).filter(
+                  (w) => !(typeof w?.id === 'string' && remoteIds.has(w.id.trim())),
+                ),
+              },
+            };
+          }
+        }
+        return merged;
       }
       return snap;
     }
-    case 'canvas.list':
-      return storage.canvas.list(a[0]);
+    case 'canvas.list': {
+      const page = await storage.canvas.list(a[0]);
+      if (dataDir && principal.kind === 'admin' && page && Array.isArray(page.items)) {
+        const remoteIds = await readRemoteMountedWorkspaceIds(dataDir, ownDaemonToken);
+        if (remoteIds.size > 0) {
+          return {
+            ...page,
+            items: page.items.filter((item) => !remoteIds.has(item.workspaceId)),
+          };
+        }
+      }
+      return page;
+    }
     case 'canvas.readNode':
       return storage.canvas.readNode(a[0], a[1]);
     case 'canvas.listNodes':
@@ -322,6 +350,7 @@ export async function handleStorageRpc(
   onMutation?: () => void,
   onManifestWorkspaces?: (entries: ReadonlyArray<{ id: string; rootFolder?: string }>) => Promise<void>,
   dataDir?: string,
+  ownDaemonToken?: string,
 ): Promise<void> {
   try {
     // Workspace import carries whole conversation histories in one call.
@@ -342,7 +371,7 @@ export async function handleStorageRpc(
       });
       return;
     }
-    const result = await dispatchRpc(storage, principal, body.method, body.args, dataDir);
+    const result = await dispatchRpc(storage, principal, body.method, body.args, dataDir, ownDaemonToken);
     if (
       principal.kind === 'admin' &&
       body.method === 'canvas.commit' &&

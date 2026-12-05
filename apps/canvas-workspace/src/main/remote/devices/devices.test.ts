@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { saveRemoteWorkspaceConfig } from '../config';
-import { buildPairingUrls, selectVerifiedRemotePairingUrl } from './pairing';
+import { getRemoteWorkspaceConfig, saveRemoteWorkspaceConfig } from '../config';
+import { mountOwnedDeviceWorkspace, unmountOwnedDeviceWorkspace } from './mount';
+import { buildPairingUrls, parsePairingLink, selectVerifiedRemotePairingUrl } from './pairing';
 import {
   collectOwnedSshEntries,
   readStoredSshDevices,
@@ -158,5 +159,92 @@ describe('owned SSH devices registry', () => {
       probe: async () => ({ reachable: false, webUi: false }),
     });
     expect(unreachable.ok).toBe(false);
+  });
+
+  it('parses direct and hosted universal pairing links', () => {
+    expect(parsePairingLink('https://mac.tail1234.ts.net:4771/?pair=pair_abc12345')).toEqual({
+      endpoint: 'https://mac.tail1234.ts.net:4771',
+      code: 'pair_abc12345',
+    });
+    expect(
+      parsePairingLink(
+        'https://pulse-canvas-web.pages.dev/?pair=pair_xyz98765&endpoint=https%3A%2F%2Fgpu.tail.ts.net',
+      ),
+    ).toEqual({
+      endpoint: 'https://gpu.tail.ts.net',
+      code: 'pair_xyz98765',
+    });
+    expect(parsePairingLink('https://example.com/no-pair')).toBeNull();
+    expect(parsePairingLink('not-a-url')).toBeNull();
+  });
+
+  it('mounts and unmounts workspaces from an owned direct device without clobbering existing local workspaces', () => {
+    const dir = makeTempDir();
+    const devicesPath = join(dir, 'ssh-devices.json');
+
+    saveStoredSshDevice(
+      {
+        id: 'direct:studio',
+        connectionKind: 'direct',
+        label: 'Studio Mac',
+        sshHost: '',
+        remotePort: 4770,
+        endpoint: 'https://studio.tail.ts.net:4771',
+        token: 'studio-admin-tok',
+        addedAt: 1000,
+      },
+      devicesPath,
+    );
+
+    // Seed an existing local workspace with the same ID to verify unique local ID allocation.
+    writeFileSync(
+      join(dir, '__workspaces__.json'),
+      JSON.stringify({
+        activeId: 'ws-main',
+        workspaces: [{ id: 'ws-main', name: 'Local Main' }],
+      }),
+    );
+
+    const mounted = mountOwnedDeviceWorkspace(
+      {
+        deviceId: 'direct:studio',
+        remoteWorkspaceId: 'ws-main',
+        name: 'Studio Main',
+        rootFolder: '/Users/studio/project',
+      },
+      { devicesPath, storeDir: dir },
+    );
+    expect(mounted.ok).toBe(true);
+    expect(mounted.localWorkspaceId).toBeTruthy();
+    expect(mounted.localWorkspaceId).not.toBe('ws-main');
+
+    const localId = mounted.localWorkspaceId!;
+    const remoteCfg = getRemoteWorkspaceConfig(localId, dir);
+    expect(remoteCfg).toMatchObject({
+      kind: 'vps',
+      endpoint: 'https://studio.tail.ts.net:4771',
+      token: 'studio-admin-tok',
+      remoteWorkspaceId: 'ws-main',
+      storage: 'vps',
+      runtime: 'vps',
+      cwd: '/Users/studio/project',
+    });
+
+    // Idempotent re-mount returns the same localWorkspaceId.
+    const remount = mountOwnedDeviceWorkspace(
+      { deviceId: 'direct:studio', remoteWorkspaceId: 'ws-main', name: 'Studio Main' },
+      { devicesPath, storeDir: dir },
+    );
+    expect(remount).toEqual({ ok: true, localWorkspaceId: localId });
+
+    // Unmounting removes only the local reference and keeps Local Main intact.
+    const unmounted = unmountOwnedDeviceWorkspace(localId, { storeDir: dir });
+    expect(unmounted).toEqual({ ok: true });
+    expect(getRemoteWorkspaceConfig(localId, dir)).toBeNull();
+
+    const manifestAfter = JSON.parse(readFileSync(join(dir, '__workspaces__.json'), 'utf8')) as {
+      workspaces: Array<{ id: string }>;
+    };
+    expect(manifestAfter.workspaces.map((w) => w.id)).toEqual(['ws-main']);
   });
 });

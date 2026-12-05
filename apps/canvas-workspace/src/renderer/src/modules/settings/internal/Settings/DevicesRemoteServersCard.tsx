@@ -3,7 +3,7 @@ import type {
   DevicePairingTarget,
   OwnedSshDeviceSummary,
 } from '../../../../../../shared/api/remote-vps';
-import { Button, FieldRow, SectionHeader, TextField } from '../../../../components/ui';
+import { Button, FieldRow, SectionHeader, SegmentedControl, TextField } from '../../../../components/ui';
 import { useI18n } from '../../../../i18n';
 import { devicesCopy } from './devicesCopy';
 
@@ -12,43 +12,68 @@ interface DevicesRemoteServersCardProps {
   sshServers: OwnedSshDeviceSummary[];
   discoveredSshHosts: string[];
   busyHost: string | null;
+  copiedLinkKey: string | null;
   onRefresh: () => void;
   onConnectSsh: (sshHost: string) => void;
   onUpgradeSsh: (sshHost: string) => void;
   onRemoveServer: (server: OwnedSshDeviceSummary) => void;
-  onAddDirectVps: (input: { endpoint: string; token: string; label?: string }) => Promise<boolean>;
+  onAddDirectVps: (input: {
+    endpoint?: string;
+    token?: string;
+    pairingUrl?: string;
+    label?: string;
+  }) => Promise<boolean>;
   onOpenQr: (deviceName: string, target: DevicePairingTarget) => void;
+  onCopyLink: (key: string, target: DevicePairingTarget) => void;
+  onOpenWorkspaces: (deviceId: string, deviceName: string) => void;
 }
+
+type AddDeviceMode = 'link' | 'manual';
 
 export const DevicesRemoteServersCard = ({
   loading,
   sshServers,
   discoveredSshHosts,
   busyHost,
+  copiedLinkKey,
   onRefresh,
   onConnectSsh,
   onUpgradeSsh,
   onRemoveServer,
   onAddDirectVps,
   onOpenQr,
+  onCopyLink,
+  onOpenWorkspaces,
 }: DevicesRemoteServersCardProps) => {
   const { language } = useI18n();
   const copy = devicesCopy(language);
   const [showDirectForm, setShowDirectForm] = useState(false);
+  const [addMode, setAddMode] = useState<AddDeviceMode>('link');
+  const [pairingUrl, setPairingUrl] = useState('');
   const [directEndpoint, setDirectEndpoint] = useState('');
   const [directToken, setDirectToken] = useState('');
   const [directLabel, setDirectLabel] = useState('');
   const [addingDirect, setAddingDirect] = useState(false);
 
+  const canSubmit =
+    addMode === 'link'
+      ? Boolean(pairingUrl.trim())
+      : Boolean(directEndpoint.trim() && directToken.trim());
+
   const handleSubmitDirect = async () => {
     setAddingDirect(true);
     try {
-      const ok = await onAddDirectVps({
-        endpoint: directEndpoint,
-        token: directToken,
-        label: directLabel,
-      });
+      const ok = await onAddDirectVps(
+        addMode === 'link'
+          ? { pairingUrl: pairingUrl.trim(), label: directLabel.trim() || undefined }
+          : {
+              endpoint: directEndpoint.trim(),
+              token: directToken.trim(),
+              label: directLabel.trim() || undefined,
+            },
+      );
       if (ok) {
+        setPairingUrl('');
         setDirectEndpoint('');
         setDirectToken('');
         setDirectLabel('');
@@ -79,21 +104,46 @@ export const DevicesRemoteServersCard = ({
 
       {showDirectForm && (
         <div className="devices-direct-form">
-          <FieldRow label={copy.direct.endpointLabel} hint={copy.direct.endpointHint}>
-            <TextField
-              value={directEndpoint}
-              onChange={(e) => setDirectEndpoint(e.target.value)}
-              placeholder="https://my-vps.tail1234.ts.net"
+          <div className="devices-direct-form__mode">
+            <SegmentedControl
+              value={addMode}
+              onChange={(val) => setAddMode(val as AddDeviceMode)}
+              options={[
+                { id: 'link', label: copy.direct.modeLink },
+                { id: 'manual', label: copy.direct.modeManual },
+              ]}
+              ariaLabel={copy.direct.openBtn}
             />
-          </FieldRow>
-          <FieldRow label={copy.direct.tokenLabel}>
-            <TextField
-              type="password"
-              value={directToken}
-              onChange={(e) => setDirectToken(e.target.value)}
-              placeholder="PULSE_VPS_TOKEN"
-            />
-          </FieldRow>
+          </div>
+
+          {addMode === 'link' ? (
+            <FieldRow label={copy.direct.pairingLabel} hint={copy.direct.pairingHint}>
+              <TextField
+                value={pairingUrl}
+                onChange={(e) => setPairingUrl(e.target.value)}
+                placeholder={copy.direct.pairingPlaceholder}
+              />
+            </FieldRow>
+          ) : (
+            <>
+              <FieldRow label={copy.direct.endpointLabel} hint={copy.direct.endpointHint}>
+                <TextField
+                  value={directEndpoint}
+                  onChange={(e) => setDirectEndpoint(e.target.value)}
+                  placeholder="https://my-vps.tail1234.ts.net"
+                />
+              </FieldRow>
+              <FieldRow label={copy.direct.tokenLabel}>
+                <TextField
+                  type="password"
+                  value={directToken}
+                  onChange={(e) => setDirectToken(e.target.value)}
+                  placeholder="PULSE_VPS_TOKEN"
+                />
+              </FieldRow>
+            </>
+          )}
+
           <FieldRow label={copy.direct.nameLabel}>
             <TextField
               value={directLabel}
@@ -105,7 +155,7 @@ export const DevicesRemoteServersCard = ({
             <Button
               variant="primary"
               size="sm"
-              disabled={!directEndpoint.trim() || !directToken.trim() || addingDirect}
+              disabled={!canSubmit || addingDirect}
               onClick={() => void handleSubmitDirect()}
             >
               {addingDirect ? copy.direct.adding : copy.direct.submitBtn}
@@ -117,9 +167,14 @@ export const DevicesRemoteServersCard = ({
       {sshServers.length > 0 && (
         <div className="devices-list">
           {sshServers.map((server) => {
-            const displayName = server.sshHost || server.label || server.endpoint || server.id;
+            const displayName = server.label || server.sshHost || server.endpoint || server.id;
             const isBusy = busyHost === server.id || busyHost === server.sshHost;
             const inUse = server.workspaceCount > 0;
+            const target: DevicePairingTarget = {
+              kind: server.connectionKind === 'direct' ? 'direct' : 'ssh',
+              ...(server.sshHost ? { sshHost: server.sshHost } : {}),
+              deviceId: server.id,
+            };
             const metaParts = [
               server.tailscaleUrl || server.endpoint || `ssh://${server.sshHost}`,
               server.version ? `v${server.version}` : null,
@@ -163,13 +218,23 @@ export const DevicesRemoteServersCard = ({
                     variant="secondary"
                     size="sm"
                     disabled={!server.online || isBusy}
-                    onClick={() =>
-                      onOpenQr(displayName, {
-                        kind: server.connectionKind === 'direct' ? 'direct' : 'ssh',
-                        ...(server.sshHost ? { sshHost: server.sshHost } : {}),
-                        deviceId: server.id,
-                      })
-                    }
+                    onClick={() => onOpenWorkspaces(server.id, displayName)}
+                  >
+                    {copy.remote.workspacesBtn}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={!server.online || isBusy}
+                    onClick={() => onCopyLink(server.id, target)}
+                  >
+                    {copiedLinkKey === server.id ? copy.remote.copiedLink : copy.remote.copyLinkBtn}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={!server.online || isBusy}
+                    onClick={() => onOpenQr(displayName, target)}
                   >
                     {copy.remote.scanQr}
                   </Button>

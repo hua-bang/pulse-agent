@@ -198,6 +198,17 @@
   border: 1px solid var(--border);
 }
 
+.devices-public-url-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.devices-public-url-row > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
 .devices-direct-form {
   display: flex;
   flex-direction: column;
@@ -206,6 +217,11 @@
   border-radius: var(--radius-md);
   background: var(--surface-subtle);
   border: 1px solid var(--border);
+}
+
+.devices-direct-form__mode {
+  display: flex;
+  align-items: center;
 }
 
 .devices-direct-form__actions {
@@ -223,6 +239,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
   padding: 10px 12px;
   border-radius: var(--radius-md);
@@ -277,6 +294,7 @@
 .devices-row__actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   flex-shrink: 0;
 }

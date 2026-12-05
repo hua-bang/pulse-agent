@@ -3,6 +3,48 @@ import { join } from 'node:path';
 import type { CanvasSnapshot, JsonObject } from '@pulse-coder/storage';
 
 const WORKSPACES_MANIFEST_FILENAME = '__workspaces__.json';
+const REMOTE_WORKSPACES_FILENAME = 'remote-workspaces.json';
+
+/**
+ * Single-hop rule: collect workspace IDs that are mounted from another host
+ * (remote VPS or teammate share) in Desktop's `remote-workspaces.json`, so this
+ * machine never transitively re-exports another machine's workspaces.
+ */
+export async function readRemoteMountedWorkspaceIds(
+  dataDir: string,
+  ownDaemonToken?: string,
+): Promise<Set<string>> {
+  const excluded = new Set<string>();
+  try {
+    const raw = await readFile(join(dataDir, REMOTE_WORKSPACES_FILENAME), 'utf8');
+    const parsed = JSON.parse(raw) as { workspaces?: Record<string, unknown> };
+    const map = parsed?.workspaces;
+    if (!map || typeof map !== 'object') return excluded;
+    const selfToken = ownDaemonToken?.trim() || '';
+    for (const [id, value] of Object.entries(map)) {
+      if (!value || typeof value !== 'object') continue;
+      const cfg = value as {
+        shareRole?: unknown;
+        storage?: unknown;
+        token?: unknown;
+        sshHost?: unknown;
+      };
+      const isSelfLocalHost =
+        Boolean(selfToken) &&
+        typeof cfg.token === 'string' &&
+        cfg.token.trim() === selfToken &&
+        !cfg.shareRole &&
+        !cfg.sshHost;
+      if (isSelfLocalHost) continue;
+      if (cfg.shareRole || (cfg.storage ?? 'vps') === 'vps') {
+        excluded.add(id);
+      }
+    }
+  } catch {
+    // Standalone VPS hosts without Desktop remote-workspaces.json.
+  }
+  return excluded;
+}
 
 export interface DiskWorkspaceEntry {
   id: string;
@@ -83,10 +125,15 @@ function parseFolders(raw: unknown): DiskWorkspaceFolder[] {
  */
 export async function readDiskWorkspaceManifest(
   dataDir: string,
+  ownDaemonToken?: string,
 ): Promise<DiskWorkspaceManifest | null> {
   const manifestPath = join(dataDir, WORKSPACES_MANIFEST_FILENAME);
   try {
-    const [info, raw] = await Promise.all([stat(manifestPath), readFile(manifestPath, 'utf8')]);
+    const [info, raw, remoteIds] = await Promise.all([
+      stat(manifestPath),
+      readFile(manifestPath, 'utf8'),
+      readRemoteMountedWorkspaceIds(dataDir, ownDaemonToken),
+    ]);
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     if (!parsed || typeof parsed !== 'object') return null;
     const rawList = Array.isArray(parsed.workspaces)
@@ -94,7 +141,7 @@ export async function readDiskWorkspaceManifest(
       : Array.isArray(parsed.entries)
         ? parsed.entries
         : [];
-    const workspaces = parseWorkspaceEntries(rawList);
+    const workspaces = parseWorkspaceEntries(rawList).filter((w) => !remoteIds.has(w.id));
     const hasFolders = Array.isArray(parsed.folders);
     const folders = parseFolders(parsed.folders);
     const activeId = optionalText(parsed.activeId);

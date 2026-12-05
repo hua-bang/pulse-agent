@@ -141,11 +141,28 @@ export interface LocalHostStatusResult {
   lanIp: string;
   endpoint: string;
   localUrl: string;
+  publicUrl?: string;
   token?: string;
   webServed?: boolean;
   autoStart?: boolean;
   preventSleepActive?: boolean;
   defaultRemoteVps?: RemoteVpsWorkspaceConfigDto;
+  error?: string;
+}
+
+export interface OwnedDeviceWorkspaceItem {
+  id: string;
+  name: string;
+  folderId?: string;
+  rootFolder?: string;
+  mounted: boolean;
+  localWorkspaceId?: string;
+}
+
+export interface OwnedDeviceWorkspacesResult {
+  ok: boolean;
+  deviceId?: string;
+  workspaces?: OwnedDeviceWorkspaceItem[];
   error?: string;
 }
 
@@ -206,13 +223,15 @@ export interface RemoteVpsApi {
   getLocalHostStatus?: () => Promise<LocalHostStatusResult>;
   startLocalHost?: (options?: { port?: number }) => Promise<LocalHostStatusResult>;
   stopLocalHost?: () => Promise<{ ok: boolean; error?: string }>;
+  setLocalHostPublicUrl?: (publicUrl: string) => Promise<LocalHostStatusResult>;
   listOwnedDevices?: () => Promise<OwnedDevicesSnapshot>;
   connectSshDevice?: (
     sshHost: string,
   ) => Promise<{ ok: boolean; device?: OwnedSshDeviceSummary; error?: string }>;
   addDirectDevice?: (options: {
-    endpoint: string;
-    token: string;
+    endpoint?: string;
+    token?: string;
+    pairingUrl?: string;
     label?: string;
   }) => Promise<{ ok: boolean; device?: OwnedSshDeviceSummary; error?: string }>;
   upgradeSshDevice?: (
@@ -221,6 +240,14 @@ export interface RemoteVpsApi {
   removeSshDevice?: (
     deviceId: string,
   ) => Promise<{ ok: boolean; removed?: boolean; error?: string }>;
+  listDeviceWorkspaces?: (deviceId: string) => Promise<OwnedDeviceWorkspacesResult>;
+  mountDeviceWorkspace?: (options: {
+    deviceId: string;
+    remoteWorkspaceId: string;
+    name?: string;
+    rootFolder?: string;
+  }) => Promise<{ ok: boolean; localWorkspaceId?: string; error?: string }>;
+  unmountDeviceWorkspace?: (localWorkspaceId: string) => Promise<{ ok: boolean; error?: string }>;
   createDevicePairing?: (target: DevicePairingTarget) => Promise<DevicePairingCreateResult>;
   getDevicePairingStatus?: (
     target: DevicePairingTarget,

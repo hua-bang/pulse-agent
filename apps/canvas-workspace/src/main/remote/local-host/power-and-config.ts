@@ -12,6 +12,21 @@ export interface StoredLocalHostConfig {
   token: string;
   port: number;
   autoStart?: boolean;
+  publicUrl?: string;
+}
+
+export function normalizePublicUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined;
+    if (/^(127\.0\.0\.1|localhost|\[::1\]|::1)$/i.test(parsed.hostname)) return undefined;
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return undefined;
+  }
 }
 
 export function resolveLocalHostConfigPath(configPath?: string): string {
@@ -40,10 +55,12 @@ export function readExistingLocalHostConfig(configPath?: string): StoredLocalHos
         ? Math.round(parsed.port)
         : DEFAULT_LOCAL_HOST_PORT;
     if (token.length < 16) return null;
+    const publicUrl = normalizePublicUrl(parsed.publicUrl);
     return {
       token,
       port,
       ...(typeof parsed.autoStart === 'boolean' ? { autoStart: parsed.autoStart } : {}),
+      ...(publicUrl ? { publicUrl } : {}),
     };
   } catch {
     return null;
@@ -65,6 +82,7 @@ export function loadOrCreateLocalHostConfig(
     token,
     port,
     ...(existing?.autoStart !== undefined ? { autoStart: existing.autoStart } : {}),
+    ...(existing?.publicUrl ? { publicUrl: existing.publicUrl } : {}),
   };
 
   if (!existing || existing.token !== token || existing.port !== port) {
@@ -74,7 +92,9 @@ export function loadOrCreateLocalHostConfig(
 }
 
 export function updateLocalHostConfig(
-  patch: Partial<Pick<StoredLocalHostConfig, 'autoStart' | 'port'>>,
+  patch: Partial<Pick<StoredLocalHostConfig, 'autoStart' | 'port'>> & {
+    publicUrl?: string | null;
+  },
   configPath = LOCAL_HOST_CONFIG_PATH,
 ): StoredLocalHostConfig {
   const current = loadOrCreateLocalHostConfig(configPath, patch.port);
@@ -82,6 +102,11 @@ export function updateLocalHostConfig(
     ...current,
     ...(patch.autoStart !== undefined ? { autoStart: patch.autoStart } : {}),
   };
+  if (patch.publicUrl !== undefined) {
+    const normalized = patch.publicUrl ? normalizePublicUrl(patch.publicUrl) : undefined;
+    if (normalized) next.publicUrl = normalized;
+    else delete next.publicUrl;
+  }
   writeConfigAtomic(configPath, next);
   return next;
 }

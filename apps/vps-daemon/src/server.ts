@@ -149,7 +149,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
   const workspaceDirs = new WorkspaceDirRegistry(dataDir, workDir);
   const [sqliteManifest, diskManifest] = await Promise.all([
     storage.canvas.read('__workspaces__').catch(() => null),
-    readDiskWorkspaceManifest(dataDir),
+    readDiskWorkspaceManifest(dataDir, options.token),
   ]);
   const effectiveManifest = mergeWorkspaceManifestSnapshot(sqliteManifest, diskManifest);
   const effectiveWorkspaces = Array.isArray(effectiveManifest?.metadata?.workspaces)
@@ -520,6 +520,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
           }
         },
         dataDir,
+        options.token,
       );
       return;
     }
