@@ -181,6 +181,52 @@ export async function readRemoteWorkspaceDocById(workspaceId: string): Promise<s
   }
 }
 
+/**
+ * Wraps a remote `PulseStorage` handle so cached callers (such as `SessionStore`)
+ * transparently recover when an SSH tunnel restart or wake-from-sleep closes
+ * the underlying pooled connection (`storage_closed`).
+ */
+export function wrapReconnectableStorage(
+  initial: PulseStorage,
+  reopen: () => Promise<PulseStorage | null>,
+): PulseStorage {
+  let active = initial;
+  const wrapRepo = <K extends 'canvas' | 'conversations' | 'conversationScopes'>(repoKey: K): PulseStorage[K] =>
+    new Proxy({} as PulseStorage[K], {
+      get(_target, prop) {
+        return async (...args: unknown[]) => {
+          const invoke = (store: PulseStorage) => {
+            const repo = store[repoKey] as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+            const fn = repo[String(prop)];
+            if (typeof fn !== 'function') {
+              throw new TypeError(`Storage repository ${repoKey}.${String(prop)} is not callable`);
+            }
+            return fn.apply(repo, args);
+          };
+          try {
+            return await invoke(active);
+          } catch (error) {
+            if (!isStorageError(error) || error.code !== 'storage_closed') throw error;
+            const fresh = await reopen();
+            if (!fresh) throw error;
+            active = fresh;
+            return await invoke(active);
+          }
+        };
+      },
+    });
+
+  return new Proxy(initial, {
+    get(_target, prop, receiver) {
+      if (prop === 'canvas' || prop === 'conversations' || prop === 'conversationScopes') {
+        return wrapRepo(prop);
+      }
+      const value = Reflect.get(active, prop, receiver);
+      return typeof value === 'function' ? value.bind(active) : value;
+    },
+  });
+}
+
 export async function getRemoteConversationStorage(workspaceId: string): Promise<{
   storage: PulseStorage;
   scopeId: string;
@@ -190,7 +236,7 @@ export async function getRemoteConversationStorage(workspaceId: string): Promise
   const resolved = await getRemoteCanvasBackend(workspaceId);
   if (!resolved) return null;
   return {
-    storage: resolved.storage,
+    storage: wrapReconnectableStorage(resolved.storage, async () => (await getRemoteCanvasBackend(workspaceId))?.storage ?? null),
     scopeId: resolved.target.remoteWorkspaceId,
   };
 }
