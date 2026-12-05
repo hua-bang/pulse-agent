@@ -31,6 +31,7 @@ import { handleStaticWebRequest } from './static-web.js';
 import { ChangeBroadcaster, handleFileRequest, handleStorageRpc } from './storage-rpc.js';
 import { WebMountStore } from './web-mounts.js';
 import { handleToolExecRequest } from './tools-rpc.js';
+import { readDiskWorkspaceManifest } from './workspace-manifest.js';
 import { rejectUpgrade } from './ws-frame.js';
 
 const execFileAsync = promisify(execFile);
@@ -142,6 +143,15 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
   await broadcaster.start();
   // Terminals and agent runs share one record of each workspace's folder.
   const workspaceDirs = new WorkspaceDirRegistry(dataDir, workDir);
+  const diskManifest = await readDiskWorkspaceManifest(dataDir);
+  if (diskManifest) {
+    const adminPrincipal: AuthPrincipal = { kind: 'admin' };
+    for (const entry of diskManifest.workspaces) {
+      if (entry.rootFolder) {
+        await workspaceDirs.resolve(entry.id, entry.rootFolder, adminPrincipal).catch(() => undefined);
+      }
+    }
+  }
   const ptyHub = new PtyHub(workDir, options.ptySpawner, dataDir, workspaceDirs);
   const capabilityRelay = new CapabilityRelay();
   const pairingStore = new PairingStore();
@@ -496,6 +506,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
             }
           }
         },
+        dataDir,
       );
       return;
     }

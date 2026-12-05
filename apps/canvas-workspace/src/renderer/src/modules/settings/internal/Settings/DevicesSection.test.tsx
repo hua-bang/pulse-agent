@@ -34,13 +34,6 @@ describe('DevicesSection', () => {
       token: 'tok-local',
       autoStart: true,
       preventSleepActive: true,
-      tailscale: {
-        state: 'serving',
-        dnsName: 'my-mac.tail.ts.net',
-        httpsPort: 4771,
-        httpsUrl: 'https://my-mac.tail.ts.net:4771',
-        directIpUrl: 'http://100.64.0.2:4770',
-      },
     });
     const connectSshDevice = vi.fn().mockResolvedValue({ ok: true });
     const createDevicePairing = vi.fn().mockResolvedValue({
@@ -48,8 +41,7 @@ describe('DevicesSection', () => {
       code: 'pair_test12345678',
       expiresAt: Date.now() + 300_000,
       ttlMs: 300_000,
-      qrUrl: 'https://my-mac.tail.ts.net:4771/?pair=pair_test12345678',
-      tailscaleUrl: 'https://my-mac.tail.ts.net:4771/?pair=pair_test12345678',
+      qrUrl: 'http://192.168.1.42:4770/?pair=pair_test12345678',
       lanUrl: 'http://192.168.1.42:4770/?pair=pair_test12345678',
     });
     const listOwnedDevices = vi.fn().mockResolvedValue({
@@ -107,7 +99,8 @@ describe('DevicesSection', () => {
       onBtn!.click();
     });
     expect(startLocalHost).toHaveBeenCalledOnce();
-    expect(host.textContent).toContain('https://my-mac.tail.ts.net:4771');
+    expect(host.textContent).toContain('http://192.168.1.42:4770');
+    expect(host.textContent).toContain('tailscale serve --bg --https=4771 http://127.0.0.1:4770');
 
     // Click Connect on discovered SSH host.
     const connectBtn = Array.from(host.querySelectorAll('button')).find(

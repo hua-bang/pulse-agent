@@ -21,6 +21,10 @@ import {
   resolveStorageScopeId,
   type AuthPrincipal,
 } from './shares.js';
+import {
+  mergeWorkspaceManifestSnapshot,
+  readDiskWorkspaceManifest,
+} from './workspace-manifest.js';
 
 class ForbiddenRpcError extends Error {
   constructor(message: string) {
@@ -148,19 +152,41 @@ async function dispatchRpc(
   principal: AuthPrincipal,
   method: string,
   args: unknown[],
+  dataDir?: string,
 ): Promise<unknown> {
   const a = args as any[];
   switch (method) {
-    case 'canvas.read':
-      return storage.canvas.read(a[0]);
+    case 'canvas.read': {
+      const snap = await storage.canvas.read(a[0]);
+      if (a[0] === '__workspaces__' && dataDir) {
+        const disk = await readDiskWorkspaceManifest(dataDir);
+        return mergeWorkspaceManifestSnapshot(snap, disk);
+      }
+      return snap;
+    }
     case 'canvas.list':
       return storage.canvas.list(a[0]);
     case 'canvas.readNode':
       return storage.canvas.readNode(a[0], a[1]);
     case 'canvas.listNodes':
       return storage.canvas.listNodes(a[0], a[1]);
-    case 'canvas.commit':
-      return storage.canvas.commit(a[0]);
+    case 'canvas.commit': {
+      const input = a[0];
+      if (
+        input &&
+        typeof input === 'object' &&
+        input.workspaceId === '__workspaces__' &&
+        input.expectedRevision === 0 &&
+        dataDir
+      ) {
+        const existing = await storage.canvas.read('__workspaces__');
+        if (!existing) {
+          const { expectedGeneration: _ignoredGen, ...rest } = input as Record<string, unknown>;
+          return storage.canvas.commit({ ...rest, expectedRevision: null } as typeof input);
+        }
+      }
+      return storage.canvas.commit(input);
+    }
     case 'canvas.remove':
       return storage.canvas.remove(a[0], a[1]);
 
@@ -295,6 +321,7 @@ export async function handleStorageRpc(
   principal: AuthPrincipal,
   onMutation?: () => void,
   onManifestWorkspaces?: (entries: ReadonlyArray<{ id: string; rootFolder?: string }>) => Promise<void>,
+  dataDir?: string,
 ): Promise<void> {
   try {
     // Workspace import carries whole conversation histories in one call.
@@ -315,7 +342,7 @@ export async function handleStorageRpc(
       });
       return;
     }
-    const result = await dispatchRpc(storage, principal, body.method, body.args);
+    const result = await dispatchRpc(storage, principal, body.method, body.args, dataDir);
     if (
       principal.kind === 'admin' &&
       body.method === 'canvas.commit' &&

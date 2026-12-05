@@ -341,11 +341,6 @@ export function setupRemoteVpsIpc(deps: RemoteVpsIpcDeps): void {
     return stopLocalHostDaemon();
   });
 
-  ipcMain.handle('remote-vps:enableLocalTailscaleHttps', async () => {
-    const { enableLocalHostTailscaleHttps } = await import('./local-host');
-    return enableLocalHostTailscaleHttps();
-  });
-
   ipcMain.handle('remote-vps:listOwnedDevices', async () => {
     try {
       const { listOwnedDevices } = await import('./devices');

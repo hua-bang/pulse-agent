@@ -2,10 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
-import type {
-  LocalHostStatusResult,
-  TailscaleHostInfo,
-} from '../../../shared/api/remote-vps';
+import type { LocalHostStatusResult } from '../../../shared/api/remote-vps';
 import { resolveCanvasModel } from '../../models/config';
 import {
   getRemoteWorkspaceConfig,
@@ -25,11 +22,6 @@ import {
   releasePreventSleepSync,
   updateLocalHostConfig,
 } from './power-and-config';
-import {
-  disableTailscaleHttps,
-  enableTailscaleHttps,
-  getTailscaleHostStatus,
-} from './tailscale';
 
 export { detectLanIpv4, findDefaultRemoteVpsConfig, loadOrCreateLocalHostConfig };
 
@@ -123,9 +115,7 @@ function stopLocalHostDaemonSync(): void {
   }
 }
 
-export async function getLocalHostStatus(options?: {
-  includeTailscale?: boolean;
-}): Promise<LocalHostStatusResult> {
+export async function getLocalHostStatus(): Promise<LocalHostStatusResult> {
   const cfg = loadOrCreateLocalHostConfig();
   const lanIp = detectLanIpv4();
   const port = managed?.port ?? cfg.port;
@@ -135,10 +125,6 @@ export async function getLocalHostStatus(options?: {
   const alive =
     Boolean(managed && managed.child.exitCode === null) || (await probeLocalHealth(port, token));
   const defaultRemoteVps = findDefaultRemoteVpsConfig(endpoint);
-  const tailscale =
-    options?.includeTailscale === false
-      ? undefined
-      : await getTailscaleHostStatus(port, cfg.tailscaleHttpsPort).catch(() => undefined);
   return {
     ok: true,
     running: alive,
@@ -148,7 +134,6 @@ export async function getLocalHostStatus(options?: {
     localUrl,
     autoStart: Boolean(cfg.autoStart),
     preventSleepActive: alive && isPreventSleepActive(),
-    ...(tailscale ? { tailscale } : {}),
     ...(defaultRemoteVps ? { defaultRemoteVps } : {}),
     ...(alive ? { token, webServed: managed?.webServed ?? Boolean(resolveLocalWebDir()) } : {}),
   };
@@ -191,31 +176,6 @@ export function getOwnLocalHostLoopbackEndpoint(configPath?: string): string | n
   return port ? `http://127.0.0.1:${port}` : null;
 }
 
-async function ensureAutoTailscaleHttps(
-  localPort: number,
-  preferredHttpsPort?: number,
-): Promise<TailscaleHostInfo | undefined> {
-  try {
-    const status = await getTailscaleHostStatus(localPort, preferredHttpsPort);
-    if (status.state === 'serving') {
-      if (status.httpsPort && status.httpsPort !== preferredHttpsPort) {
-        updateLocalHostConfig({ tailscaleHttpsPort: status.httpsPort });
-      }
-      return status;
-    }
-    if (status.state === 'ready') {
-      const enabled = await enableTailscaleHttps(localPort, preferredHttpsPort);
-      if (enabled.state === 'serving' && enabled.httpsPort) {
-        updateLocalHostConfig({ tailscaleHttpsPort: enabled.httpsPort });
-      }
-      return enabled;
-    }
-    return status;
-  } catch {
-    return undefined;
-  }
-}
-
 async function finalizeRunningLocalHost(params: {
   port: number;
   token: string;
@@ -223,11 +183,9 @@ async function finalizeRunningLocalHost(params: {
   endpoint: string;
   localUrl: string;
   webServed: boolean;
-  preferredTailscalePort?: number;
 }): Promise<LocalHostStatusResult> {
   updateLocalHostConfig({ autoStart: true, port: params.port });
   const preventSleepActive = await acquirePreventSleep();
-  const tailscale = await ensureAutoTailscaleHttps(params.port, params.preferredTailscalePort);
   return {
     ok: true,
     running: true,
@@ -239,7 +197,6 @@ async function finalizeRunningLocalHost(params: {
     webServed: params.webServed,
     autoStart: true,
     preventSleepActive,
-    ...(tailscale ? { tailscale } : {}),
   };
 }
 
@@ -283,7 +240,6 @@ export async function startLocalHostDaemon(options?: {
         endpoint,
         localUrl,
         webServed: managed.webServed,
-        preferredTailscalePort: cfg.tailscaleHttpsPort,
       });
     }
     stopLocalHostDaemonSync();
@@ -297,7 +253,6 @@ export async function startLocalHostDaemon(options?: {
       endpoint,
       localUrl,
       webServed: Boolean(resolveLocalWebDir()),
-      preferredTailscalePort: cfg.tailscaleHttpsPort,
     });
   }
 
@@ -403,7 +358,6 @@ export async function startLocalHostDaemon(options?: {
         endpoint,
         localUrl,
         webServed: Boolean(webDir),
-        preferredTailscalePort: cfg.tailscaleHttpsPort,
       });
     }
     await new Promise((r) => setTimeout(r, 200));
@@ -421,29 +375,9 @@ export async function startLocalHostDaemon(options?: {
   };
 }
 
-export async function enableLocalHostTailscaleHttps(): Promise<LocalHostStatusResult> {
-  const status = await getLocalHostStatus({ includeTailscale: false });
-  if (!status.running) {
-    return startLocalHostDaemon();
-  }
-  const cfg = loadOrCreateLocalHostConfig();
-  const tailscale = await enableTailscaleHttps(status.port, cfg.tailscaleHttpsPort);
-  if (tailscale.state === 'serving' && tailscale.httpsPort) {
-    updateLocalHostConfig({ tailscaleHttpsPort: tailscale.httpsPort });
-  }
-  return {
-    ...status,
-    tailscale,
-  };
-}
-
 export async function stopLocalHostDaemon(): Promise<{ ok: boolean; error?: string }> {
-  const cfg = readExistingLocalHostConfig();
   updateLocalHostConfig({ autoStart: false });
   stopLocalHostDaemonSync();
-  if (cfg?.tailscaleHttpsPort) {
-    await disableTailscaleHttps(cfg.tailscaleHttpsPort).catch(() => false);
-  }
   return { ok: true };
 }
 

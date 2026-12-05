@@ -13,23 +13,13 @@ import './DevicesSection.css';
 
 const QrPairingModal = lazy(() => import('../../components/QrPairingModal'));
 
-const TAILSCALE_DOWNLOAD_URL = 'https://tailscale.com/download';
-
-function openExternalUrl(url: string): void {
-  if (window.canvasWorkspace?.shell?.openExternal) {
-    void window.canvasWorkspace.shell.openExternal(url);
-    return;
-  }
-  window.open(url, '_blank', 'noopener,noreferrer');
-}
-
 const DevicesSection = () => {
   const { language, t } = useI18n();
   const copy = devicesCopy(language);
   const [snapshot, setSnapshot] = useState<OwnedDevicesSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [togglingLocal, setTogglingLocal] = useState(false);
-  const [retryingTailscale, setRetryingTailscale] = useState(false);
+  const [copiedCmd, setCopiedCmd] = useState(false);
   const [busyHost, setBusyHost] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [bannerOk, setBannerOk] = useState<string | null>(null);
@@ -64,7 +54,6 @@ const DevicesSection = () => {
   }, [refresh]);
 
   const localHost: LocalHostStatusResult | null = snapshot?.localHost ?? null;
-  const tailscale = localHost?.tailscale;
 
   const handleToggleLocalRemote = async (enable: boolean) => {
     const api = window.canvasWorkspace?.remoteVps;
@@ -80,11 +69,7 @@ const DevicesSection = () => {
           return;
         }
         setSnapshot((prev) => (prev ? { ...prev, localHost: started } : prev));
-        setBannerOk(
-          started.tailscale?.state === 'serving'
-            ? copy.local.startedHttps
-            : copy.local.startedLan,
-        );
+        setBannerOk(copy.local.startedLan);
       } else {
         const stopped = await api.stopLocalHost?.();
         if (!stopped?.ok) {
@@ -98,22 +83,13 @@ const DevicesSection = () => {
     }
   };
 
-  const handleRetryTailscale = async () => {
-    const api = window.canvasWorkspace?.remoteVps;
-    if (!api?.enableLocalTailscaleHttps) return;
-    setRetryingTailscale(true);
-    setBannerError(null);
-    setBannerOk(null);
+  const handleCopyCommand = async (cmd: string) => {
     try {
-      const next = await api.enableLocalTailscaleHttps();
-      setSnapshot((prev) => (prev ? { ...prev, localHost: next } : prev));
-      if (next.tailscale?.state === 'serving') {
-        setBannerOk(copy.local.startedHttps);
-      } else if (next.tailscale?.error) {
-        setBannerError(next.tailscale.error);
-      }
-    } finally {
-      setRetryingTailscale(false);
+      await navigator.clipboard.writeText(cmd);
+      setCopiedCmd(true);
+      window.setTimeout(() => setCopiedCmd(false), 1_500);
+    } catch {
+      // Clipboard may be unavailable in restricted contexts.
     }
   };
 
@@ -192,18 +168,12 @@ const DevicesSection = () => {
     return true;
   };
 
-  const localStatusTone = !localHost?.running
-    ? 'offline'
-    : tailscale?.state === 'serving'
-      ? 'https'
-      : 'lan';
-
-  const localStatusLabel =
-    localStatusTone === 'https'
-      ? copy.local.statusHttps
-      : localStatusTone === 'lan'
-        ? copy.local.statusLan
-        : copy.local.statusLocalOnly;
+  const localStatusTone = localHost?.running ? 'lan' : 'offline';
+  const localStatusLabel = localHost?.running
+    ? copy.local.statusLan
+    : copy.local.statusLocalOnly;
+  const localPort = localHost?.port ?? 4770;
+  const serveCmd = copy.remoteTip.command(localPort);
 
   return (
     <div className="settings-general-page devices-section">
@@ -252,18 +222,6 @@ const DevicesSection = () => {
         {localHost?.running && (
           <div className="devices-local-active">
             <div className="devices-address-list">
-              {tailscale?.httpsUrl && (
-                <div className="devices-address-row">
-                  <span className="devices-address-tag is-https">{copy.local.httpsTag}</span>
-                  <code className="devices-address-code">{tailscale.httpsUrl}</code>
-                </div>
-              )}
-              {!tailscale?.httpsUrl && tailscale?.directIpUrl && (
-                <div className="devices-address-row">
-                  <span className="devices-address-tag">{copy.local.tailscaleIpTag}</span>
-                  <code className="devices-address-code">{tailscale.directIpUrl}</code>
-                </div>
-              )}
               <div className="devices-address-row">
                 <span className="devices-address-tag">{copy.local.lanTag}</span>
                 <code className="devices-address-code">{localHost.endpoint}</code>
@@ -285,72 +243,22 @@ const DevicesSection = () => {
               </Button>
             </div>
 
-            {tailscale && tailscale.state !== 'serving' && (
-              <div className="devices-tailscale-notice">
-                {tailscale.state === 'not_installed' && (
-                  <>
-                    <span>{copy.tailscale.notInstalled}</span>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => openExternalUrl(TAILSCALE_DOWNLOAD_URL)}
-                    >
-                      {copy.tailscale.installBtn}
-                    </Button>
-                  </>
-                )}
-                {(tailscale.state === 'stopped' || tailscale.state === 'needs_login') && (
-                  <>
-                    <span>{copy.tailscale.needsLogin}</span>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={retryingTailscale}
-                      onClick={() => void handleRetryTailscale()}
-                    >
-                      {copy.tailscale.recheckBtn}
-                    </Button>
-                  </>
-                )}
-                {tailscale.state === 'needs_serve_activation' && (
-                  <>
-                    <span>{copy.tailscale.needsActivation}</span>
-                    <div className="devices-tailscale-actions">
-                      {tailscale.activationUrl && (
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          onClick={() => openExternalUrl(tailscale.activationUrl!)}
-                        >
-                          {copy.tailscale.activateBtn}
-                        </Button>
-                      )}
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        disabled={retryingTailscale}
-                        onClick={() => void handleRetryTailscale()}
-                      >
-                        {copy.tailscale.recheckBtn}
-                      </Button>
-                    </div>
-                  </>
-                )}
-                {tailscale.state === 'ready' && (
-                  <>
-                    <span>{tailscale.error || copy.tailscale.readyHint}</span>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={retryingTailscale}
-                      onClick={() => void handleRetryTailscale()}
-                    >
-                      {retryingTailscale ? copy.tailscale.enabling : copy.tailscale.enableBtn}
-                    </Button>
-                  </>
-                )}
+            <details className="devices-remote-tip">
+              <summary className="devices-remote-tip__summary">{copy.remoteTip.summary}</summary>
+              <div className="devices-remote-tip__body">
+                <p className="devices-remote-tip__text">{copy.remoteTip.body(localPort)}</p>
+                <div className="devices-remote-tip__cmd-row">
+                  <code className="devices-address-code">{serveCmd}</code>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void handleCopyCommand(serveCmd)}
+                  >
+                    {copiedCmd ? copy.remoteTip.copied : copy.remoteTip.copyCmd}
+                  </Button>
+                </div>
               </div>
-            )}
+            </details>
           </div>
         )}
       </div>

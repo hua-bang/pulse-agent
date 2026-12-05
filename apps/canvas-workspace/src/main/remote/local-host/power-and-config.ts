@@ -12,7 +12,6 @@ export interface StoredLocalHostConfig {
   token: string;
   port: number;
   autoStart?: boolean;
-  tailscaleHttpsPort?: number;
 }
 
 export function resolveLocalHostConfigPath(configPath?: string): string {
@@ -45,11 +44,6 @@ export function readExistingLocalHostConfig(configPath?: string): StoredLocalHos
       token,
       port,
       ...(typeof parsed.autoStart === 'boolean' ? { autoStart: parsed.autoStart } : {}),
-      ...(typeof parsed.tailscaleHttpsPort === 'number' &&
-      parsed.tailscaleHttpsPort > 1024 &&
-      parsed.tailscaleHttpsPort < 65535
-        ? { tailscaleHttpsPort: Math.round(parsed.tailscaleHttpsPort) }
-        : {}),
     };
   } catch {
     return null;
@@ -71,9 +65,6 @@ export function loadOrCreateLocalHostConfig(
     token,
     port,
     ...(existing?.autoStart !== undefined ? { autoStart: existing.autoStart } : {}),
-    ...(existing?.tailscaleHttpsPort !== undefined
-      ? { tailscaleHttpsPort: existing.tailscaleHttpsPort }
-      : {}),
   };
 
   if (!existing || existing.token !== token || existing.port !== port) {
@@ -83,16 +74,13 @@ export function loadOrCreateLocalHostConfig(
 }
 
 export function updateLocalHostConfig(
-  patch: Partial<Pick<StoredLocalHostConfig, 'autoStart' | 'tailscaleHttpsPort' | 'port'>>,
+  patch: Partial<Pick<StoredLocalHostConfig, 'autoStart' | 'port'>>,
   configPath = LOCAL_HOST_CONFIG_PATH,
 ): StoredLocalHostConfig {
   const current = loadOrCreateLocalHostConfig(configPath, patch.port);
   const next: StoredLocalHostConfig = {
     ...current,
     ...(patch.autoStart !== undefined ? { autoStart: patch.autoStart } : {}),
-    ...(patch.tailscaleHttpsPort !== undefined
-      ? { tailscaleHttpsPort: patch.tailscaleHttpsPort }
-      : {}),
   };
   writeConfigAtomic(configPath, next);
   return next;

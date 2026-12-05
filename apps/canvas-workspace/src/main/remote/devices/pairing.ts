@@ -164,8 +164,6 @@ async function resolvePairingEndpoint(target: DevicePairingTarget): Promise<
       apiBase: status.localUrl,
       token: status.token,
       webServed: status.webServed,
-      httpsUrl: status.tailscale?.httpsUrl,
-      directIpUrl: status.tailscale?.directIpUrl,
       lanEndpoint: status.endpoint,
     };
   }

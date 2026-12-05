@@ -134,25 +134,6 @@ export interface RemoteVpsChatRoomEvent {
   endedBySelf?: boolean;
 }
 
-export type TailscaleHostState =
-  | 'not_installed'
-  | 'stopped'
-  | 'needs_login'
-  | 'needs_serve_activation'
-  | 'ready'
-  | 'serving';
-
-export interface TailscaleHostInfo {
-  state: TailscaleHostState;
-  dnsName?: string;
-  tailscaleIp?: string;
-  httpsPort?: number;
-  httpsUrl?: string;
-  directIpUrl?: string;
-  activationUrl?: string;
-  error?: string;
-}
-
 export interface LocalHostStatusResult {
   ok: boolean;
   running: boolean;
@@ -164,7 +145,6 @@ export interface LocalHostStatusResult {
   webServed?: boolean;
   autoStart?: boolean;
   preventSleepActive?: boolean;
-  tailscale?: TailscaleHostInfo;
   defaultRemoteVps?: RemoteVpsWorkspaceConfigDto;
   error?: string;
 }
@@ -226,7 +206,6 @@ export interface RemoteVpsApi {
   getLocalHostStatus?: () => Promise<LocalHostStatusResult>;
   startLocalHost?: (options?: { port?: number }) => Promise<LocalHostStatusResult>;
   stopLocalHost?: () => Promise<{ ok: boolean; error?: string }>;
-  enableLocalTailscaleHttps?: () => Promise<LocalHostStatusResult>;
   listOwnedDevices?: () => Promise<OwnedDevicesSnapshot>;
   connectSshDevice?: (
     sshHost: string,

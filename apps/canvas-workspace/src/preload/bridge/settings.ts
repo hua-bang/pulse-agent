@@ -200,7 +200,6 @@ export const createRemoteVpsApi = (ipcRenderer: IpcRenderer): RemoteVpsApi => ({
   getLocalHostStatus: () => ipcRenderer.invoke("remote-vps:localHostStatus"),
   startLocalHost: (options) => ipcRenderer.invoke("remote-vps:startLocalHost", options),
   stopLocalHost: () => ipcRenderer.invoke("remote-vps:stopLocalHost"),
-  enableLocalTailscaleHttps: () => ipcRenderer.invoke("remote-vps:enableLocalTailscaleHttps"),
   listOwnedDevices: () => ipcRenderer.invoke("remote-vps:listOwnedDevices"),
   connectSshDevice: (sshHost) => ipcRenderer.invoke("remote-vps:connectSshDevice", { sshHost }),
   addDirectDevice: (options) => ipcRenderer.invoke("remote-vps:addDirectDevice", options),
