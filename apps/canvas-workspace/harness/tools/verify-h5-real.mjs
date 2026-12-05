@@ -110,10 +110,45 @@ function runCommand(cmd, args, label) {
   }
 }
 
+function latestMtimeMs(targetPath) {
+  if (!fs.existsSync(targetPath)) return 0;
+  const stat = fs.statSync(targetPath);
+  if (!stat.isDirectory()) return stat.mtimeMs;
+  let newest = stat.mtimeMs;
+  for (const entry of fs.readdirSync(targetPath, { withFileTypes: true })) {
+    if (['node_modules', 'dist', '.git', '.harness', 'coverage'].includes(entry.name)) continue;
+    const child = latestMtimeMs(path.join(targetPath, entry.name));
+    if (child > newest) newest = child;
+  }
+  return newest;
+}
+
+function isArtifactStale(artifactPath, sourcePaths) {
+  if (!fs.existsSync(artifactPath)) return true;
+  const artifactMtime = fs.statSync(artifactPath).mtimeMs;
+  return sourcePaths.some((src) => latestMtimeMs(src) > artifactMtime);
+}
+
 function ensureArtifacts({ devMode, ensureBuild }) {
+  const daemonSources = [
+    path.join(REPO_ROOT, 'apps', 'vps-daemon', 'src'),
+    path.join(REPO_ROOT, 'apps', 'vps-daemon', 'package.json'),
+    path.join(REPO_ROOT, 'apps', 'vps-daemon', 'tsup.config.ts'),
+  ];
+  const webSources = [
+    path.join(REPO_ROOT, 'apps', 'canvas-workspace', 'src', 'renderer'),
+    path.join(REPO_ROOT, 'apps', 'canvas-workspace', 'src', 'shared'),
+    path.join(REPO_ROOT, 'apps', 'canvas-workspace', 'vite.web.config.ts'),
+    path.join(REPO_ROOT, 'apps', 'canvas-workspace', 'package.json'),
+  ];
+
   const missingDaemon = !fs.existsSync(DAEMON_ENTRY);
-  const missingWeb = !devMode && !fs.existsSync(path.join(WEB_DIST_DIR, 'index.html'));
-  if (!missingDaemon && !missingWeb) return;
+  const webIndex = path.join(WEB_DIST_DIR, 'index.html');
+  const missingWeb = !devMode && !fs.existsSync(webIndex);
+  const staleDaemon = ensureBuild && isArtifactStale(DAEMON_ENTRY, daemonSources);
+  const staleWeb = ensureBuild && !devMode && isArtifactStale(webIndex, webSources);
+
+  if (!missingDaemon && !missingWeb && !staleDaemon && !staleWeb) return;
 
   if (!ensureBuild) {
     const hints = [];
@@ -124,10 +159,10 @@ function ensureArtifacts({ devMode, ensureBuild }) {
     );
   }
 
-  if (missingDaemon) {
+  if (missingDaemon || staleDaemon) {
     runCommand('pnpm', ['--filter', '@pulse-coder/vps-daemon', 'build'], 'Build vps-daemon');
   }
-  if (missingWeb) {
+  if (missingWeb || staleWeb) {
     runCommand('pnpm', ['--filter', 'canvas-workspace', 'build:web'], 'Build canvas-workspace web bundle');
   }
 }
@@ -646,8 +681,10 @@ async function main() {
 
   const playwright = loadPlaywright();
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pulse-h5-verify-'));
+  const homeDir = path.join(tmpRoot, 'home');
   const dataDir = path.join(tmpRoot, 'data');
   const workDir = path.join(tmpRoot, 'workspace');
+  fs.mkdirSync(homeDir, { recursive: true });
   fs.mkdirSync(dataDir, { recursive: true });
   fs.mkdirSync(workDir, { recursive: true });
   fs.writeFileSync(path.join(workDir, 'README.md'), '# Pulse Mobile Verify\nReal workspace directory fixture.\n');
@@ -656,6 +693,8 @@ async function main() {
   const daemonEndpoint = `http://127.0.0.1:${daemonPort}`;
   const daemonEnv = {
     ...process.env,
+    HOME: homeDir,
+    USERPROFILE: homeDir,
     PULSE_VPS_HOST: '127.0.0.1',
     PULSE_VPS_PORT: String(daemonPort),
     PULSE_VPS_TOKEN: VERIFY_TOKEN,

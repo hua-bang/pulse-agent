@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * PR readiness gate: checks that the current HEAD's CI checks are green AND
- * that no unresolved high-severity review comments (P0/P1 by default; P2 with
+ * PR readiness gate: checks that the current HEAD's CI checks are passing AND
+ * that no unresolved high-severity review threads (P0/P1 by default; P2 with
  * --strict-p2) remain on the PR.
  *
  * Usage:
@@ -11,6 +11,8 @@ import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 const SEVERITY_BADGE_RE = /\b(P[012])\s+Badge\b|\*\*\[(P[012])\]\*\*|\b(P[012])\s*[:：]/i;
+const PASSING_CONCLUSIONS = new Set(['SUCCESS', 'SKIPPED', 'NEUTRAL']);
+const PENDING_STATUSES = new Set(['QUEUED', 'IN_PROGRESS', 'PENDING', 'EXPECTED', 'WAITING', 'REQUESTED']);
 
 export function extractReviewSeverity(body) {
   if (typeof body !== 'string' || !body.trim()) return null;
@@ -27,17 +29,50 @@ function summarizeCommentTitle(body) {
   return firstLine || '(no summary)';
 }
 
+function normalizeThreads({ reviewThreads, reviewComments }) {
+  if (Array.isArray(reviewThreads)) {
+    return reviewThreads.map((thread) => {
+      const comments = Array.isArray(thread.comments?.nodes)
+        ? thread.comments.nodes
+        : Array.isArray(thread.comments)
+          ? thread.comments
+          : [];
+      const root = comments[0] ?? {};
+      return {
+        id: thread.id ?? root.databaseId ?? root.id ?? null,
+        isResolved: Boolean(thread.isResolved),
+        path: thread.path ?? root.path ?? '',
+        line: thread.line ?? thread.originalLine ?? root.line ?? root.original_line ?? null,
+        author: root.author?.login ?? root.user?.login ?? 'unknown',
+        body: root.body ?? '',
+        createdAt: root.createdAt ?? root.created_at ?? '',
+      };
+    });
+  }
+
+  return (reviewComments ?? [])
+    .filter((comment) => !comment.in_reply_to_id)
+    .map((comment) => ({
+      id: comment.id ?? null,
+      isResolved: Boolean(comment.resolved),
+      path: comment.path ?? '',
+      line: comment.line ?? comment.original_line ?? null,
+      author: comment.user?.login ?? comment.author?.login ?? 'unknown',
+      body: comment.body ?? '',
+      createdAt: comment.created_at ?? comment.createdAt ?? '',
+    }));
+}
+
 /**
- * Evaluates PR readiness from structured GitHub PR metadata.
+ * Evaluates PR readiness from structured GitHub PR metadata and review threads.
  *
- * A review comment is treated as addressed if:
- *   - a commit was pushed AFTER the comment was created, OR
- *   - there is a later reply in the same thread (`in_reply_to_id === comment.id`).
+ * A check passes ONLY for explicit passing conclusions (`SUCCESS`, `SKIPPED`,
+ * `NEUTRAL`). Cancelled, stale, failed, or unrecognized conclusions block merge.
+ * A P0/P1 (or P2 under `strictP2`) review finding stays blocking until its
+ * GitHub review thread is explicitly resolved (`isResolved: true`).
  */
-export function evaluatePrReadiness({ pr, reviewComments = [], strictP2 = false }) {
+export function evaluatePrReadiness({ pr, reviewThreads, reviewComments = [], strictP2 = false }) {
   const headOid = pr.headRefOid || pr.commits?.at(-1)?.oid || '';
-  const lastCommitDate =
-    pr.commits?.at(-1)?.committedDate || pr.commits?.at(-1)?.commit?.committer?.date || '';
   const checks = Array.isArray(pr.statusCheckRollup) ? pr.statusCheckRollup : [];
 
   const failedChecks = [];
@@ -48,48 +83,32 @@ export function evaluatePrReadiness({ pr, reviewComments = [], strictP2 = false 
     const name = check.name || check.context || 'unnamed-check';
     const status = String(check.status || '').toUpperCase();
     const conclusion = String(check.conclusion || check.state || '').toUpperCase();
-    if (['FAILURE', 'TIMED_OUT', 'ACTION_REQUIRED', 'ERROR', 'STARTUP_FAILURE'].includes(conclusion)) {
-      failedChecks.push({ name, conclusion });
-    } else if (
-      ['QUEUED', 'IN_PROGRESS', 'PENDING', 'EXPECTED', 'WAITING'].includes(status) ||
-      ['PENDING', ''].includes(conclusion)
-    ) {
-      pendingChecks.push({ name, status: status || conclusion || 'PENDING' });
-    } else {
+    if (PENDING_STATUSES.has(status) || (status !== 'COMPLETED' && conclusion === '')) {
+      pendingChecks.push({ name, status: status || 'PENDING' });
+    } else if (PASSING_CONCLUSIONS.has(conclusion)) {
       passedChecks.push({ name, conclusion });
+    } else {
+      failedChecks.push({ name, conclusion: conclusion || status || 'UNKNOWN' });
     }
   }
 
-  const repliesByRoot = new Map();
-  for (const c of reviewComments) {
-    if (c.in_reply_to_id) {
-      const list = repliesByRoot.get(c.in_reply_to_id) ?? [];
-      list.push(c);
-      repliesByRoot.set(c.in_reply_to_id, list);
-    }
-  }
-
+  const threads = normalizeThreads({ reviewThreads, reviewComments });
   const unresolvedFindings = [];
-  for (const comment of reviewComments) {
-    if (comment.in_reply_to_id) continue;
-    const severity = extractReviewSeverity(comment.body);
+  for (const thread of threads) {
+    const severity = extractReviewSeverity(thread.body);
     if (!severity) continue;
+    if (thread.isResolved) continue;
     const blocking = severity === 'P0' || severity === 'P1' || (strictP2 && severity === 'P2');
-    const createdAt = comment.created_at || '';
-    const hasNewerCommit = Boolean(lastCommitDate && createdAt && lastCommitDate > createdAt);
-    const hasReply = (repliesByRoot.get(comment.id) ?? []).length > 0;
-    if (!hasNewerCommit && !hasReply) {
-      unresolvedFindings.push({
-        id: comment.id,
-        severity,
-        blocking,
-        author: comment.user?.login || 'unknown',
-        path: comment.path || '',
-        line: comment.line ?? comment.original_line ?? null,
-        summary: summarizeCommentTitle(comment.body),
-        createdAt,
-      });
-    }
+    unresolvedFindings.push({
+      id: thread.id,
+      severity,
+      blocking,
+      author: thread.author,
+      path: thread.path,
+      line: thread.line,
+      summary: summarizeCommentTitle(thread.body),
+      createdAt: thread.createdAt,
+    });
   }
 
   const blockingFindings = unresolvedFindings.filter((f) => f.blocking);
@@ -118,6 +137,58 @@ function runGhJson(args) {
     throw new Error(`gh ${args.join(' ')} failed: ${(res.stderr || res.stdout || '').trim()}`);
   }
   return JSON.parse(res.stdout);
+}
+
+function fetchReviewThreads(repoSlug, prNumber) {
+  const [owner, name] = repoSlug.split('/');
+  const threads = [];
+  let cursor = null;
+  for (;;) {
+    const args = [
+      'api',
+      'graphql',
+      '-F',
+      `owner=${owner}`,
+      '-F',
+      `name=${name}`,
+      '-F',
+      `number=${Number(prNumber)}`,
+      ...(cursor ? ['-F', `cursor=${cursor}`] : []),
+      '-f',
+      `query=
+        query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
+          repository(owner: $owner, name: $name) {
+            pullRequest(number: $number) {
+              reviewThreads(first: 100, after: $cursor) {
+                pageInfo { hasNextPage endCursor }
+                nodes {
+                  id
+                  isResolved
+                  path
+                  line
+                  originalLine
+                  comments(first: 1) {
+                    nodes {
+                      databaseId
+                      body
+                      createdAt
+                      author { login }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }`,
+    ];
+    const data = runGhJson(args);
+    const conn = data?.data?.repository?.pullRequest?.reviewThreads;
+    if (!conn) break;
+    threads.push(...(conn.nodes ?? []));
+    if (!conn.pageInfo?.hasNextPage || !conn.pageInfo?.endCursor) break;
+    cursor = conn.pageInfo.endCursor;
+  }
+  return threads;
 }
 
 function parseCliArgs(argv) {
@@ -156,8 +227,8 @@ function main() {
       if (!m) throw new Error('Could not infer owner/repo from PR URL; pass --repo owner/repo.');
       return m[1];
     })();
-  const reviewComments = runGhJson(['api', `repos/${repoSlug}/pulls/${prNumber}/comments`, '--paginate']);
-  const report = evaluatePrReadiness({ pr, reviewComments, strictP2 });
+  const reviewThreads = fetchReviewThreads(repoSlug, prNumber);
+  const report = evaluatePrReadiness({ pr, reviewThreads, strictP2 });
 
   if (json) {
     console.log(JSON.stringify(report, null, 2));

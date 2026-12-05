@@ -19,6 +19,7 @@ const ROOT_MAIN_TESTS = [
   'shell-path.test.ts',
   'test-locality-governance.test.ts',
   'ui-reuse-governance.test.ts',
+  'web-host-governance.test.ts',
 ];
 
 describe('main test locality governance', () => {
