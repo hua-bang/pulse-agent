@@ -31,7 +31,10 @@ import { handleStaticWebRequest } from './static-web.js';
 import { ChangeBroadcaster, handleFileRequest, handleStorageRpc } from './storage-rpc.js';
 import { WebMountStore } from './web-mounts.js';
 import { handleToolExecRequest } from './tools-rpc.js';
-import { readDiskWorkspaceManifest } from './workspace-manifest.js';
+import {
+  mergeWorkspaceManifestSnapshot,
+  readDiskWorkspaceManifest,
+} from './workspace-manifest.js';
 import { rejectUpgrade } from './ws-frame.js';
 
 const execFileAsync = promisify(execFile);
@@ -141,14 +144,24 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
   const files = createLocalWorkspaceFiles();
   const broadcaster = new ChangeBroadcaster(storage, options.pollIntervalMs ?? 1_500);
   await broadcaster.start();
-  // Terminals and agent runs share one record of each workspace's folder.
+  // Terminals and agent runs share one record of each workspace's folder,
+  // derived from the same effective __workspaces__ manifest served to clients.
   const workspaceDirs = new WorkspaceDirRegistry(dataDir, workDir);
-  const diskManifest = await readDiskWorkspaceManifest(dataDir);
-  if (diskManifest) {
+  const [sqliteManifest, diskManifest] = await Promise.all([
+    storage.canvas.read('__workspaces__').catch(() => null),
+    readDiskWorkspaceManifest(dataDir),
+  ]);
+  const effectiveManifest = mergeWorkspaceManifestSnapshot(sqliteManifest, diskManifest);
+  const effectiveWorkspaces = Array.isArray(effectiveManifest?.metadata?.workspaces)
+    ? (effectiveManifest.metadata.workspaces as Array<{ id?: unknown; rootFolder?: unknown }>)
+    : [];
+  if (effectiveWorkspaces.length > 0) {
     const adminPrincipal: AuthPrincipal = { kind: 'admin' };
-    for (const entry of diskManifest.workspaces) {
-      if (entry.rootFolder) {
-        await workspaceDirs.resolve(entry.id, entry.rootFolder, adminPrincipal).catch(() => undefined);
+    for (const entry of effectiveWorkspaces) {
+      const id = typeof entry?.id === 'string' ? entry.id.trim() : '';
+      const rootFolder = typeof entry?.rootFolder === 'string' ? entry.rootFolder.trim() : '';
+      if (id && rootFolder) {
+        await workspaceDirs.resolve(id, rootFolder, adminPrincipal).catch(() => undefined);
       }
     }
   }

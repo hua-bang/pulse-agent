@@ -77,15 +77,18 @@ describe('local desktop __workspaces__.json manifest overlay', () => {
     ]);
     expect(manifest?.metadata?.folders).toEqual([{ id: 'folder-work', name: '工作项目' }]);
 
-    // First mobile commit using revision 0 succeeds and preserves newer mobile edits.
+    // First mobile commit using revision 0 updates rootFolder, clears folderId, and removes folders.
+    const movedDir = join(dataDir, 'moved-project');
+    await mkdir(movedDir, { recursive: true });
     const commitReceipt = await remote.canvas.commit({
       workspaceId: '__workspaces__',
       expectedRevision: manifest!.revision,
       metadata: {
         version: 2,
         workspaces: [
-          { id: 'ws-1001', name: 'AI 研发画布（手机改名）', folderId: 'folder-work' },
+          { id: 'ws-1001', name: 'AI 研发画布（手机改名）', rootFolder: movedDir },
         ],
+        folders: [],
         updatedAt: Date.now() + 5_000,
       },
     });
@@ -95,24 +98,37 @@ describe('local desktop __workspaces__.json manifest overlay', () => {
     const wsList = afterCommit?.metadata?.workspaces as Array<{
       id: string;
       name?: string;
+      folderId?: string;
       rootFolder?: string;
     }>;
-    expect(wsList.find((w) => w.id === 'ws-1001')).toMatchObject({
+    expect(wsList.find((w) => w.id === 'ws-1001')).toEqual({
       id: 'ws-1001',
       name: 'AI 研发画布（手机改名）',
-      rootFolder: projectDir,
+      rootFolder: movedDir,
     });
-    expect(wsList.find((w) => w.id === 'ws-1002')).toMatchObject({
+    expect(wsList.find((w) => w.id === 'ws-1002')).toEqual({
       id: 'ws-1002',
       name: '日常笔记',
     });
+    expect(afterCommit?.metadata?.folders).toEqual([]);
 
-    // Startup also seeded workspaceDirs from __workspaces__.json rootFolder.
-    const statusRes = await fetch(`${daemon.url}/v1/agent/status?workspaceId=ws-1001`, {
+    // Restarting the daemon must keep the newer SQLite rootFolder instead of reverting to stale disk JSON.
+    await daemon.close();
+    daemons.pop();
+    const restarted = await startVpsDaemon({
+      host: '127.0.0.1',
+      port: 0,
+      token: 'test-admin-token-1234',
+      dataDir,
+      workDir: dataDir,
+    });
+    daemons.push(restarted);
+
+    const statusRes = await fetch(`${restarted.url}/v1/agent/status?workspaceId=ws-1001`, {
       headers: { Authorization: 'Bearer test-admin-token-1234' },
     });
     const statusBody = (await statusRes.json()) as { ok: boolean; cwd?: string };
     expect(statusBody.ok).toBe(true);
-    expect(statusBody.cwd).toBe(projectDir);
+    expect(statusBody.cwd).toBe(movedDir);
   });
 });

@@ -23,6 +23,7 @@ export interface DiskWorkspaceFolder {
 export interface DiskWorkspaceManifest {
   workspaces: DiskWorkspaceEntry[];
   folders: DiskWorkspaceFolder[];
+  hasFolders: boolean;
   activeId?: string;
   mtimeMs: number;
 }
@@ -94,12 +95,14 @@ export async function readDiskWorkspaceManifest(
         ? parsed.entries
         : [];
     const workspaces = parseWorkspaceEntries(rawList);
+    const hasFolders = Array.isArray(parsed.folders);
     const folders = parseFolders(parsed.folders);
     const activeId = optionalText(parsed.activeId);
     if (workspaces.length === 0 && folders.length === 0) return null;
     return {
       workspaces,
       folders,
+      hasFolders,
       ...(activeId ? { activeId } : {}),
       mtimeMs: Math.round(info.mtimeMs),
     };
@@ -136,39 +139,36 @@ export function mergeWorkspaceManifestSnapshot(
     const id = optionalText(rawItem.id);
     if (!id) continue;
     const diskEntry = mergedWorkspaces.get(id);
-    if (!diskEntry) {
+    if (!diskEntry || sqliteIsNewer) {
+      // Newer SQLite entry is authoritative so explicit removals of folderId/icon/rootFolder stick.
       mergedWorkspaces.set(id, { ...rawItem, id });
-      continue;
-    }
-    if (sqliteIsNewer) {
-      mergedWorkspaces.set(id, {
-        ...diskEntry,
-        ...rawItem,
-        id,
-      });
-    } else {
-      mergedWorkspaces.set(id, {
-        ...rawItem,
-        ...diskEntry,
-        id,
-      });
     }
   }
 
-  const mergedFolders = new Map<string, Record<string, unknown>>();
-  for (const folder of disk.folders) {
-    mergedFolders.set(folder.id, { ...folder });
-  }
-  const sqliteFolders = Array.isArray(sqliteMeta.folders)
+  const hasSqliteFolders = Array.isArray(sqliteMeta.folders);
+  const sqliteFolders = hasSqliteFolders
     ? (sqliteMeta.folders as Array<Record<string, unknown>>)
     : [];
-  for (const rawFolder of sqliteFolders) {
-    if (!rawFolder || typeof rawFolder !== 'object') continue;
-    const id = optionalText(rawFolder.id);
-    if (!id) continue;
-    const diskFolder = mergedFolders.get(id);
-    if (!diskFolder || sqliteIsNewer) {
-      mergedFolders.set(id, { ...(diskFolder ?? {}), ...rawFolder, id });
+  const mergedFolders = new Map<string, Record<string, unknown>>();
+  const hasAuthoritativeFolders =
+    (sqliteIsNewer && hasSqliteFolders) || (!sqliteIsNewer && disk.hasFolders);
+  if (sqliteIsNewer && hasSqliteFolders) {
+    for (const rawFolder of sqliteFolders) {
+      if (!rawFolder || typeof rawFolder !== 'object') continue;
+      const id = optionalText(rawFolder.id);
+      if (!id) continue;
+      mergedFolders.set(id, { ...rawFolder, id });
+    }
+  } else if (disk.hasFolders) {
+    for (const folder of disk.folders) {
+      mergedFolders.set(folder.id, { ...folder });
+    }
+  } else {
+    for (const rawFolder of sqliteFolders) {
+      if (!rawFolder || typeof rawFolder !== 'object') continue;
+      const id = optionalText(rawFolder.id);
+      if (!id) continue;
+      mergedFolders.set(id, { ...rawFolder, id });
     }
   }
 
@@ -182,7 +182,9 @@ export function mergeWorkspaceManifestSnapshot(
     workspaces: [...mergedWorkspaces.values()] as JsonObject['workspaces'],
     ...(mergedFolders.size > 0
       ? { folders: [...mergedFolders.values()] as JsonObject['folders'] }
-      : {}),
+      : hasAuthoritativeFolders
+        ? { folders: [] }
+        : {}),
     ...(activeId ? { activeId } : {}),
     updatedAt: Math.max(sqliteUpdatedAt, disk.mtimeMs),
   };
