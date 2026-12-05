@@ -381,7 +381,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
         canCreateWorkspace,
         peerCount,
         primaryHostHtml: renderPrimaryHostDrawerHtml(session),
-        onPrimaryHostAction: (action) => handlePrimaryHostDrawerAction(action, showH5Toast),
+        onPrimaryHostAction: (action) => handlePrimaryHostDrawerAction(action, showH5Toast, session),
         onSelectGlobal: () => {
           chatScope = 'global';
           switchTab('chat', true);

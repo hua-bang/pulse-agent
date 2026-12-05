@@ -5,23 +5,14 @@ import type {
   OwnedDevicesSnapshot,
   OwnedSshDeviceSummary,
 } from '../../../../../../shared/api/remote-vps';
-import { Button, SectionHeader, SegmentedControl } from '../../../../components/ui';
+import { Button, FieldRow, SectionHeader, SegmentedControl, TextField } from '../../../../components/ui';
 import { useI18n } from '../../../../i18n';
 import { DevicesRemoteServersCard } from './DevicesRemoteServersCard';
 import { devicesCopy } from './devicesCopy';
 import './DevicesSection.css';
 
 const QrPairingModal = lazy(() => import('../../components/QrPairingModal'));
-
-const TAILSCALE_DOWNLOAD_URL = 'https://tailscale.com/download';
-
-function openExternalUrl(url: string): void {
-  if (window.canvasWorkspace?.shell?.openExternal) {
-    void window.canvasWorkspace.shell.openExternal(url);
-    return;
-  }
-  window.open(url, '_blank', 'noopener,noreferrer');
-}
+const DeviceWorkspacesModal = lazy(() => import('../../components/DeviceWorkspacesModal'));
 
 const DevicesSection = () => {
   const { language, t } = useI18n();
@@ -29,13 +20,20 @@ const DevicesSection = () => {
   const [snapshot, setSnapshot] = useState<OwnedDevicesSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [togglingLocal, setTogglingLocal] = useState(false);
-  const [retryingTailscale, setRetryingTailscale] = useState(false);
+  const [publicUrlInput, setPublicUrlInput] = useState('');
+  const [savingPublicUrl, setSavingPublicUrl] = useState(false);
+  const [copiedCmd, setCopiedCmd] = useState(false);
+  const [copiedLinkKey, setCopiedLinkKey] = useState<string | null>(null);
   const [busyHost, setBusyHost] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [bannerOk, setBannerOk] = useState<string | null>(null);
   const [qrState, setQrState] = useState<{
     deviceName: string;
     target: DevicePairingTarget;
+  } | null>(null);
+  const [workspacesTarget, setWorkspacesTarget] = useState<{
+    deviceId: string;
+    deviceName: string;
   } | null>(null);
 
   const refresh = useCallback(async () => {
@@ -49,6 +47,7 @@ const DevicesSection = () => {
       const next = await api.listOwnedDevices();
       if (next.ok) {
         setSnapshot(next);
+        setPublicUrlInput(next.localHost?.publicUrl ?? '');
       } else if (next.error) {
         setBannerError(next.error);
       }
@@ -64,7 +63,6 @@ const DevicesSection = () => {
   }, [refresh]);
 
   const localHost: LocalHostStatusResult | null = snapshot?.localHost ?? null;
-  const tailscale = localHost?.tailscale;
 
   const handleToggleLocalRemote = async (enable: boolean) => {
     const api = window.canvasWorkspace?.remoteVps;
@@ -80,11 +78,8 @@ const DevicesSection = () => {
           return;
         }
         setSnapshot((prev) => (prev ? { ...prev, localHost: started } : prev));
-        setBannerOk(
-          started.tailscale?.state === 'serving'
-            ? copy.local.startedHttps
-            : copy.local.startedLan,
-        );
+        setPublicUrlInput(started.publicUrl ?? '');
+        setBannerOk(copy.local.startedLan);
       } else {
         const stopped = await api.stopLocalHost?.();
         if (!stopped?.ok) {
@@ -98,22 +93,56 @@ const DevicesSection = () => {
     }
   };
 
-  const handleRetryTailscale = async () => {
+  const handleSavePublicUrl = async () => {
     const api = window.canvasWorkspace?.remoteVps;
-    if (!api?.enableLocalTailscaleHttps) return;
-    setRetryingTailscale(true);
+    if (!api?.setLocalHostPublicUrl) return;
+    setSavingPublicUrl(true);
     setBannerError(null);
     setBannerOk(null);
     try {
-      const next = await api.enableLocalTailscaleHttps();
-      setSnapshot((prev) => (prev ? { ...prev, localHost: next } : prev));
-      if (next.tailscale?.state === 'serving') {
-        setBannerOk(copy.local.startedHttps);
-      } else if (next.tailscale?.error) {
-        setBannerError(next.tailscale.error);
+      const trimmed = publicUrlInput.trim();
+      const res = await api.setLocalHostPublicUrl(trimmed);
+      if (!res.ok) {
+        setBannerError(res.error || copy.remoteTip.savePublicUrlFailed);
+        return;
       }
+      setSnapshot((prev) => (prev ? { ...prev, localHost: res } : prev));
+      setPublicUrlInput(res.publicUrl ?? '');
+      setBannerOk(trimmed ? copy.remoteTip.savedPublicUrl : copy.remoteTip.clearedPublicUrl);
     } finally {
-      setRetryingTailscale(false);
+      setSavingPublicUrl(false);
+    }
+  };
+
+  const handleCopyCommand = async (cmd: string) => {
+    try {
+      await navigator.clipboard.writeText(cmd);
+      setCopiedCmd(true);
+      window.setTimeout(() => setCopiedCmd(false), 1_500);
+    } catch {
+      // Clipboard may be unavailable in restricted contexts.
+    }
+  };
+
+  const handleCopyPairingLink = async (key: string, target: DevicePairingTarget) => {
+    const api = window.canvasWorkspace?.remoteVps;
+    if (!api?.createDevicePairing) return;
+    setBannerError(null);
+    setBannerOk(null);
+    try {
+      const res = await api.createDevicePairing(target);
+      if (!res.ok || !res.qrUrl) {
+        setBannerError(res.error || copy.local.copyLinkFailed);
+        return;
+      }
+      await navigator.clipboard?.writeText?.(res.qrUrl);
+      setCopiedLinkKey(key);
+      setBannerOk(copy.local.copiedLink);
+      window.setTimeout(() => {
+        setCopiedLinkKey((prev) => (prev === key ? null : prev));
+      }, 1_800);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : copy.local.copyLinkFailed);
     }
   };
 
@@ -174,8 +203,9 @@ const DevicesSection = () => {
   };
 
   const handleAddDirectVps = async (input: {
-    endpoint: string;
-    token: string;
+    endpoint?: string;
+    token?: string;
+    pairingUrl?: string;
     label?: string;
   }): Promise<boolean> => {
     const api = window.canvasWorkspace?.remoteVps;
@@ -192,18 +222,15 @@ const DevicesSection = () => {
     return true;
   };
 
-  const localStatusTone = !localHost?.running
-    ? 'offline'
-    : tailscale?.state === 'serving'
-      ? 'https'
-      : 'lan';
-
-  const localStatusLabel =
-    localStatusTone === 'https'
-      ? copy.local.statusHttps
-      : localStatusTone === 'lan'
-        ? copy.local.statusLan
-        : copy.local.statusLocalOnly;
+  const hasPublicUrl = Boolean(localHost?.publicUrl);
+  const localStatusTone = localHost?.running ? (hasPublicUrl ? 'https' : 'lan') : 'offline';
+  const localStatusLabel = localHost?.running
+    ? hasPublicUrl
+      ? copy.local.statusExternal
+      : copy.local.statusLan
+    : copy.local.statusLocalOnly;
+  const localPort = localHost?.port ?? 4770;
+  const serveCmd = copy.remoteTip.command(localPort);
 
   return (
     <div className="settings-general-page devices-section">
@@ -252,16 +279,10 @@ const DevicesSection = () => {
         {localHost?.running && (
           <div className="devices-local-active">
             <div className="devices-address-list">
-              {tailscale?.httpsUrl && (
+              {localHost.publicUrl && (
                 <div className="devices-address-row">
-                  <span className="devices-address-tag is-https">{copy.local.httpsTag}</span>
-                  <code className="devices-address-code">{tailscale.httpsUrl}</code>
-                </div>
-              )}
-              {!tailscale?.httpsUrl && tailscale?.directIpUrl && (
-                <div className="devices-address-row">
-                  <span className="devices-address-tag">{copy.local.tailscaleIpTag}</span>
-                  <code className="devices-address-code">{tailscale.directIpUrl}</code>
+                  <span className="devices-address-tag is-https">{copy.local.publicTag}</span>
+                  <code className="devices-address-code">{localHost.publicUrl}</code>
                 </div>
               )}
               <div className="devices-address-row">
@@ -283,74 +304,50 @@ const DevicesSection = () => {
               >
                 {copy.local.scanQr}
               </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => void handleCopyPairingLink('local', { kind: 'local' })}
+              >
+                {copiedLinkKey === 'local' ? copy.local.copiedLink : copy.local.copyLink}
+              </Button>
             </div>
 
-            {tailscale && tailscale.state !== 'serving' && (
-              <div className="devices-tailscale-notice">
-                {tailscale.state === 'not_installed' && (
-                  <>
-                    <span>{copy.tailscale.notInstalled}</span>
+            <details className="devices-remote-tip" open={hasPublicUrl}>
+              <summary className="devices-remote-tip__summary">{copy.remoteTip.summary}</summary>
+              <div className="devices-remote-tip__body">
+                <FieldRow label={copy.remoteTip.publicUrlLabel} hint={copy.remoteTip.publicUrlHint}>
+                  <div className="devices-public-url-row">
+                    <TextField
+                      value={publicUrlInput}
+                      onChange={(e) => setPublicUrlInput(e.target.value)}
+                      placeholder={copy.remoteTip.publicUrlPlaceholder}
+                    />
                     <Button
                       variant="secondary"
                       size="sm"
-                      onClick={() => openExternalUrl(TAILSCALE_DOWNLOAD_URL)}
+                      disabled={savingPublicUrl}
+                      onClick={() => void handleSavePublicUrl()}
                     >
-                      {copy.tailscale.installBtn}
+                      {savingPublicUrl
+                        ? copy.remoteTip.savingPublicUrl
+                        : copy.remoteTip.savePublicUrl}
                     </Button>
-                  </>
-                )}
-                {(tailscale.state === 'stopped' || tailscale.state === 'needs_login') && (
-                  <>
-                    <span>{copy.tailscale.needsLogin}</span>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={retryingTailscale}
-                      onClick={() => void handleRetryTailscale()}
-                    >
-                      {copy.tailscale.recheckBtn}
-                    </Button>
-                  </>
-                )}
-                {tailscale.state === 'needs_serve_activation' && (
-                  <>
-                    <span>{copy.tailscale.needsActivation}</span>
-                    <div className="devices-tailscale-actions">
-                      {tailscale.activationUrl && (
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          onClick={() => openExternalUrl(tailscale.activationUrl!)}
-                        >
-                          {copy.tailscale.activateBtn}
-                        </Button>
-                      )}
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        disabled={retryingTailscale}
-                        onClick={() => void handleRetryTailscale()}
-                      >
-                        {copy.tailscale.recheckBtn}
-                      </Button>
-                    </div>
-                  </>
-                )}
-                {tailscale.state === 'ready' && (
-                  <>
-                    <span>{tailscale.error || copy.tailscale.readyHint}</span>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={retryingTailscale}
-                      onClick={() => void handleRetryTailscale()}
-                    >
-                      {retryingTailscale ? copy.tailscale.enabling : copy.tailscale.enableBtn}
-                    </Button>
-                  </>
-                )}
+                  </div>
+                </FieldRow>
+                <p className="devices-remote-tip__text">{copy.remoteTip.body(localPort)}</p>
+                <div className="devices-remote-tip__cmd-row">
+                  <code className="devices-address-code">{serveCmd}</code>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void handleCopyCommand(serveCmd)}
+                  >
+                    {copiedCmd ? copy.remoteTip.copied : copy.remoteTip.copyCmd}
+                  </Button>
+                </div>
               </div>
-            )}
+            </details>
           </div>
         )}
       </div>
@@ -360,12 +357,17 @@ const DevicesSection = () => {
         sshServers={snapshot?.sshServers ?? []}
         discoveredSshHosts={snapshot?.discoveredSshHosts ?? []}
         busyHost={busyHost}
+        copiedLinkKey={copiedLinkKey}
         onRefresh={() => void refresh()}
         onConnectSsh={(host) => void handleConnectSsh(host)}
         onUpgradeSsh={(host) => void handleUpgradeSsh(host)}
         onRemoveServer={(server) => void handleRemoveServer(server)}
         onAddDirectVps={handleAddDirectVps}
         onOpenQr={(deviceName, target) => setQrState({ deviceName, target })}
+        onCopyLink={(key, target) => void handleCopyPairingLink(key, target)}
+        onOpenWorkspaces={(deviceId, deviceName) =>
+          setWorkspacesTarget({ deviceId, deviceName })
+        }
       />
 
       {qrState && (
@@ -375,6 +377,18 @@ const DevicesSection = () => {
             deviceName={qrState.deviceName}
             target={qrState.target}
             onClose={() => setQrState(null)}
+          />
+        </Suspense>
+      )}
+
+      {workspacesTarget && (
+        <Suspense fallback={null}>
+          <DeviceWorkspacesModal
+            open={Boolean(workspacesTarget)}
+            deviceId={workspacesTarget.deviceId}
+            deviceName={workspacesTarget.deviceName}
+            onClose={() => setWorkspacesTarget(null)}
+            onChanged={() => void refresh()}
           />
         </Suspense>
       )}

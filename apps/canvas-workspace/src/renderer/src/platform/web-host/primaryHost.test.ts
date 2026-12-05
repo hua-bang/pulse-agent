@@ -108,9 +108,39 @@ describe('primaryHost', () => {
       workspaceId: 'ws-ext',
     });
     expect(html).toContain('data-drawer-return-primary');
+    expect(html).toContain('data-drawer-switch-host');
     expect(html).toContain('primary.example.com');
 
     clearPrimaryHost();
     expect(readPrimaryHost()).toBeNull();
+  });
+
+  it('persists multiple owned hosts, promotes next host on removal, and renders multi-device count', async () => {
+    const { readOwnedHosts, removeOwnedHost, upsertOwnedHost } = await import('./primaryHost');
+    savePrimaryHost({ endpoint: 'https://mac-a.ts.net:4771', token: 'tok-a', label: 'Office Mac' });
+    upsertOwnedHost({ endpoint: 'https://mac-b.ts.net:4771', token: 'tok-b', label: 'Home Studio' });
+
+    expect(readOwnedHosts().map((h) => h.endpoint)).toEqual([
+      'https://mac-b.ts.net:4771',
+      'https://mac-a.ts.net:4771',
+    ]);
+
+    const html = renderPrimaryHostDrawerHtml({
+      endpoint: 'https://mac-a.ts.net:4771',
+      token: 'tok-a',
+      role: 'admin',
+    });
+    expect(html).toContain('Office Mac');
+    expect(html).toContain('2 台');
+    expect(html).toContain('data-drawer-switch-host');
+
+    removeOwnedHost('https://mac-a.ts.net:4771');
+    expect(readOwnedHosts().map((h) => h.endpoint)).toEqual(['https://mac-b.ts.net:4771']);
+    expect(readPrimaryHost()?.endpoint).toBe('https://mac-b.ts.net:4771');
+  });
+
+  it('gates in-app camera QR scanner on secure context and native BarcodeDetector', async () => {
+    const { canUseInAppQrScanner } = await import('./mobile/qrScanner');
+    expect(canUseInAppQrScanner()).toBe(false);
   });
 });

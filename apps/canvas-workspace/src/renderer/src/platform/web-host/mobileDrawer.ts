@@ -146,7 +146,7 @@ export interface MobileDrawerOptions {
   canCreateWorkspace: boolean;
   peerCount: number;
   primaryHostHtml?: string;
-  onPrimaryHostAction?: (action: 'bind' | 'return' | 'unbind') => void;
+  onPrimaryHostAction?: (action: 'bind' | 'return' | 'unbind' | 'switch') => void;
   onSelectGlobal: () => void;
   onSelectWorkspace: (id: string) => void;
   onRemoveWorkspace?: (id: string) => void;
@@ -198,6 +198,7 @@ export function openMobileDrawer(opts: MobileDrawerOptions): void {
   `;
   const close = mountAnimatedBackdrop(backdrop, backdrop.querySelector<HTMLElement>('.pulse-h5-drawer'), 'x');
   backdrop.querySelector('[data-drawer-close]')?.addEventListener('click', close);
+  backdrop.querySelector('[data-drawer-switch-host]')?.addEventListener('click', () => { close(); opts.onPrimaryHostAction?.('switch'); });
   backdrop.querySelector('[data-drawer-bind-primary]')?.addEventListener('click', () => { close(); opts.onPrimaryHostAction?.('bind'); });
   backdrop.querySelector('[data-drawer-return-primary]')?.addEventListener('click', () => { close(); opts.onPrimaryHostAction?.('return'); });
   backdrop.querySelector('[data-drawer-unbind-primary]')?.addEventListener('click', () => { close(); opts.onPrimaryHostAction?.('unbind'); });

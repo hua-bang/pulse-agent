@@ -139,6 +139,29 @@ export async function selectVerifiedRemotePairingUrl(params: {
   };
 }
 
+/**
+ * Parse a universal single-use pairing URL (`https://host:port/?pair=<code>` or
+ * `https://pulse-canvas-web.pages.dev/?pair=<code>&endpoint=<ep>`).
+ */
+export function parsePairingLink(raw: string): { endpoint: string; code: string } | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    const code = parsed.searchParams.get('pair')?.trim() || '';
+    if (!code) return null;
+    const explicitEndpoint = parsed.searchParams.get('endpoint')?.trim();
+    const base = explicitEndpoint
+      ? explicitEndpoint.replace(/\/+$/, '')
+      : `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+    if (!/^https?:\/\//i.test(base)) return null;
+    return { endpoint: base, code };
+  } catch {
+    return null;
+  }
+}
+
 async function resolvePairingEndpoint(target: DevicePairingTarget): Promise<
   | {
       ok: true;
@@ -164,8 +187,7 @@ async function resolvePairingEndpoint(target: DevicePairingTarget): Promise<
       apiBase: status.localUrl,
       token: status.token,
       webServed: status.webServed,
-      httpsUrl: status.tailscale?.httpsUrl,
-      directIpUrl: status.tailscale?.directIpUrl,
+      httpsUrl: status.publicUrl,
       lanEndpoint: status.endpoint,
     };
   }

@@ -21,6 +21,11 @@ import {
   resolveStorageScopeId,
   type AuthPrincipal,
 } from './shares.js';
+import {
+  mergeWorkspaceManifestSnapshot,
+  readDiskWorkspaceManifest,
+  readRemoteMountedWorkspaceIds,
+} from './workspace-manifest.js';
 
 class ForbiddenRpcError extends Error {
   constructor(message: string) {
@@ -148,19 +153,68 @@ async function dispatchRpc(
   principal: AuthPrincipal,
   method: string,
   args: unknown[],
+  dataDir?: string,
+  ownDaemonToken?: string,
 ): Promise<unknown> {
   const a = args as any[];
   switch (method) {
-    case 'canvas.read':
-      return storage.canvas.read(a[0]);
-    case 'canvas.list':
-      return storage.canvas.list(a[0]);
+    case 'canvas.read': {
+      const snap = await storage.canvas.read(a[0]);
+      if (a[0] === '__workspaces__' && dataDir) {
+        const disk = await readDiskWorkspaceManifest(dataDir, ownDaemonToken);
+        const merged = mergeWorkspaceManifestSnapshot(snap, disk);
+        if (merged && principal.kind === 'admin' && Array.isArray(merged.metadata?.workspaces)) {
+          const remoteIds = await readRemoteMountedWorkspaceIds(dataDir, ownDaemonToken);
+          if (remoteIds.size > 0) {
+            return {
+              ...merged,
+              metadata: {
+                ...merged.metadata,
+                workspaces: (merged.metadata.workspaces as Array<{ id?: unknown }>).filter(
+                  (w) => !(typeof w?.id === 'string' && remoteIds.has(w.id.trim())),
+                ),
+              },
+            };
+          }
+        }
+        return merged;
+      }
+      return snap;
+    }
+    case 'canvas.list': {
+      const page = await storage.canvas.list(a[0]);
+      if (dataDir && principal.kind === 'admin' && page && Array.isArray(page.items)) {
+        const remoteIds = await readRemoteMountedWorkspaceIds(dataDir, ownDaemonToken);
+        if (remoteIds.size > 0) {
+          return {
+            ...page,
+            items: page.items.filter((item) => !remoteIds.has(item.workspaceId)),
+          };
+        }
+      }
+      return page;
+    }
     case 'canvas.readNode':
       return storage.canvas.readNode(a[0], a[1]);
     case 'canvas.listNodes':
       return storage.canvas.listNodes(a[0], a[1]);
-    case 'canvas.commit':
-      return storage.canvas.commit(a[0]);
+    case 'canvas.commit': {
+      const input = a[0];
+      if (
+        input &&
+        typeof input === 'object' &&
+        input.workspaceId === '__workspaces__' &&
+        input.expectedRevision === 0 &&
+        dataDir
+      ) {
+        const existing = await storage.canvas.read('__workspaces__');
+        if (!existing) {
+          const { expectedGeneration: _ignoredGen, ...rest } = input as Record<string, unknown>;
+          return storage.canvas.commit({ ...rest, expectedRevision: null } as typeof input);
+        }
+      }
+      return storage.canvas.commit(input);
+    }
     case 'canvas.remove':
       return storage.canvas.remove(a[0], a[1]);
 
@@ -295,6 +349,8 @@ export async function handleStorageRpc(
   principal: AuthPrincipal,
   onMutation?: () => void,
   onManifestWorkspaces?: (entries: ReadonlyArray<{ id: string; rootFolder?: string }>) => Promise<void>,
+  dataDir?: string,
+  ownDaemonToken?: string,
 ): Promise<void> {
   try {
     // Workspace import carries whole conversation histories in one call.
@@ -315,7 +371,7 @@ export async function handleStorageRpc(
       });
       return;
     }
-    const result = await dispatchRpc(storage, principal, body.method, body.args);
+    const result = await dispatchRpc(storage, principal, body.method, body.args, dataDir, ownDaemonToken);
     if (
       principal.kind === 'admin' &&
       body.method === 'canvas.commit' &&

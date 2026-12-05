@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 import type {
   OwnedDevicesSnapshot,
@@ -17,6 +17,7 @@ import {
   computeAcceptedVpsDaemonHashes,
   parseSshConfigHosts,
 } from '../ssh-bootstrap';
+import { parsePairingLink } from './pairing';
 
 const DEFAULT_DEVICES_PATH = join(homedir(), '.pulse-coder', 'ssh-devices.json');
 const DEFAULT_REMOTE_PORT = 4770;
@@ -283,17 +284,59 @@ export async function listOwnedDevices(): Promise<OwnedDevicesSnapshot> {
 }
 
 export async function addDirectAdminDevice(options: {
-  endpoint: string;
-  token: string;
+  endpoint?: string;
+  token?: string;
+  pairingUrl?: string;
   label?: string;
 }): Promise<{ ok: boolean; device?: OwnedSshDeviceSummary; error?: string }> {
-  const endpoint = options.endpoint.trim().replace(/\/+$/, '');
-  const token = options.token.trim();
+  const rawPairing = options.pairingUrl?.trim() || (options.endpoint?.includes('pair=') ? options.endpoint.trim() : '');
+  let endpoint = (options.endpoint ?? '').trim().replace(/\/+$/, '');
+  let token = (options.token ?? '').trim();
+
+  if (rawPairing) {
+    const parsed = parsePairingLink(rawPairing);
+    if (!parsed) {
+      return { ok: false, error: '无法解析配对链接，请复制完整的包含 ?pair= 的设备配对链接。' };
+    }
+    endpoint = options.endpoint && !options.endpoint.includes('pair=')
+      ? options.endpoint.trim().replace(/\/+$/, '')
+      : parsed.endpoint;
+    try {
+      const exchangeRes = await fetch(`${endpoint}/v1/pairing/exchange`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: parsed.code, clientLabel: hostname() || 'Pulse Canvas Desktop' }),
+        signal: AbortSignal.timeout(6_000),
+      });
+      const exchangeBody = (await exchangeRes.json().catch(() => ({}))) as {
+        ok?: boolean;
+        token?: string;
+        role?: string;
+        message?: string;
+      };
+      if (!exchangeRes.ok || !exchangeBody.ok || !exchangeBody.token) {
+        return {
+          ok: false,
+          error: exchangeBody.message || `配对码无效或已过期（HTTP ${exchangeRes.status}）。`,
+        };
+      }
+      if (exchangeBody.role && exchangeBody.role !== 'admin') {
+        return { ok: false, error: '仅支持通过管理员配对链接接入自有设备。' };
+      }
+      token = exchangeBody.token.trim();
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
   if (!/^https?:\/\//i.test(endpoint)) {
-    return { ok: false, error: '请输入以 http:// 或 https:// 开头的 VPS 地址。' };
+    return { ok: false, error: '请输入以 http:// 或 https:// 开头的设备地址，或直接粘贴配对链接。' };
   }
   if (!token) {
-    return { ok: false, error: '请输入 VPS 管理员 Token。' };
+    return { ok: false, error: '请输入管理员 Token，或直接粘贴配对链接。' };
   }
   try {
     const res = await fetch(`${endpoint}/v1/meta`, {

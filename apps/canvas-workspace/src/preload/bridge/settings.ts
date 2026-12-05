@@ -200,12 +200,19 @@ export const createRemoteVpsApi = (ipcRenderer: IpcRenderer): RemoteVpsApi => ({
   getLocalHostStatus: () => ipcRenderer.invoke("remote-vps:localHostStatus"),
   startLocalHost: (options) => ipcRenderer.invoke("remote-vps:startLocalHost", options),
   stopLocalHost: () => ipcRenderer.invoke("remote-vps:stopLocalHost"),
-  enableLocalTailscaleHttps: () => ipcRenderer.invoke("remote-vps:enableLocalTailscaleHttps"),
+  setLocalHostPublicUrl: (publicUrl) =>
+    ipcRenderer.invoke("remote-vps:setLocalHostPublicUrl", { publicUrl }),
   listOwnedDevices: () => ipcRenderer.invoke("remote-vps:listOwnedDevices"),
   connectSshDevice: (sshHost) => ipcRenderer.invoke("remote-vps:connectSshDevice", { sshHost }),
   addDirectDevice: (options) => ipcRenderer.invoke("remote-vps:addDirectDevice", options),
   upgradeSshDevice: (sshHost) => ipcRenderer.invoke("remote-vps:upgradeSshDevice", { sshHost }),
   removeSshDevice: (deviceId) => ipcRenderer.invoke("remote-vps:removeSshDevice", { deviceId }),
+  listDeviceWorkspaces: (deviceId) =>
+    ipcRenderer.invoke("remote-vps:listDeviceWorkspaces", { deviceId }),
+  mountDeviceWorkspace: (options) =>
+    ipcRenderer.invoke("remote-vps:mountDeviceWorkspace", options),
+  unmountDeviceWorkspace: (localWorkspaceId) =>
+    ipcRenderer.invoke("remote-vps:unmountDeviceWorkspace", { localWorkspaceId }),
   createDevicePairing: (target) => ipcRenderer.invoke("remote-vps:createDevicePairing", target),
   getDevicePairingStatus: (target, code) =>
     ipcRenderer.invoke("remote-vps:getDevicePairingStatus", { target, code }),
