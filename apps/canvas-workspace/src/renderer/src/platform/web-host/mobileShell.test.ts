@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
 import { mountMobileWebShell } from './mobileShell';
+import { writePendingWebNav } from './webWorkspaceList';
 import {
   H5_EXIT_GLOBAL_CHAT_EVENT,
   H5_OPEN_GLOBAL_CHAT_EVENT,
@@ -269,6 +270,50 @@ describe('mountMobileWebShell', () => {
       expect(document.documentElement.dataset.pulseH5Keyboard).toBeUndefined();
     } finally {
       Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
+    }
+  });
+
+  it('uses Pulse Agent label for global chat in topbar and drawer', async () => {
+    unmount = mountMobileWebShell(createMockApi(), session);
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(document.querySelector('[data-h5-chat-scope-label]')?.textContent).toBe('Pulse Agent');
+    document.querySelector<HTMLButtonElement>('[data-h5-chat-topbar] [data-h5-action="open-drawer"]')!.click();
+    expect(document.querySelector('[data-drawer-action="global"]')?.textContent).toContain('Pulse Agent');
+  });
+
+  it('restores workspace chat scope once after cross-host reload instead of falling back to global chat', async () => {
+    writePendingWebNav({ workspaceId: 'ws-2', chatScope: 'workspace', tab: 'chat' });
+
+    const events: Array<{ type: string; keepDockOpen?: boolean }> = [];
+    const onOpen = () => events.push({ type: 'open-global' });
+    const onExit = (e: Event) =>
+      events.push({ type: 'exit-global', keepDockOpen: (e as CustomEvent<{ keepDockOpen?: boolean }>).detail?.keepDockOpen });
+    window.addEventListener(H5_OPEN_GLOBAL_CHAT_EVENT, onOpen);
+    window.addEventListener(H5_EXIT_GLOBAL_CHAT_EVENT, onExit);
+    try {
+      unmount = mountMobileWebShell(createMockApi(), session);
+      await new Promise((r) => setTimeout(r, 10));
+
+      expect(document.documentElement.dataset.pulseH5Tab).toBe('chat');
+      expect(document.documentElement.dataset.pulseH5Global).toBeUndefined();
+      expect(document.querySelector('[data-h5-chat-scope-label]')?.textContent).toBe('Second');
+      expect(events.some((ev) => ev.type === 'open-global')).toBe(false);
+      expect(events.some((ev) => ev.type === 'exit-global' && ev.keepDockOpen === true)).toBe(true);
+
+      // Subsequent mount without pending nav defaults back to Pulse Agent global chat.
+      unmount();
+      unmount = null;
+      events.length = 0;
+
+      unmount = mountMobileWebShell(createMockApi(), session);
+      await new Promise((r) => setTimeout(r, 10));
+      expect(document.documentElement.dataset.pulseH5Global).toBe('true');
+      expect(document.querySelector('[data-h5-chat-scope-label]')?.textContent).toBe('Pulse Agent');
+      expect(events.some((ev) => ev.type === 'open-global')).toBe(true);
+    } finally {
+      window.removeEventListener(H5_OPEN_GLOBAL_CHAT_EVENT, onOpen);
+      window.removeEventListener(H5_EXIT_GLOBAL_CHAT_EVENT, onExit);
     }
   });
 });

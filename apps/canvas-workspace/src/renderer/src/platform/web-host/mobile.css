@@ -474,6 +474,25 @@ html[data-pulse-web='true'] .canvas-container {
     border-left: none !important;
   }
 
+  /* Never let a workspace's persisted terminal/browser/split pane hijack the H5 Chat surface */
+  html[data-pulse-web='true'][data-pulse-h5-tab='chat']:not([data-pulse-h5-global='true']) .right-dock__pane--chat,
+  html[data-pulse-web='true'][data-pulse-h5-tab='canvas'][data-pulse-h5-canvas-chat] .right-dock__pane--chat {
+    visibility: visible !important;
+    pointer-events: auto !important;
+    inset: 0 !important;
+    width: auto !important;
+    border-right: none !important;
+    z-index: 2;
+  }
+
+  html[data-pulse-web='true'][data-pulse-h5-tab='chat']:not([data-pulse-h5-global='true']) .right-dock__pane:not(.right-dock__pane--chat),
+  html[data-pulse-web='true'][data-pulse-h5-tab='chat']:not([data-pulse-h5-global='true']) .right-dock__split-divider,
+  html[data-pulse-web='true'][data-pulse-h5-tab='canvas'][data-pulse-h5-canvas-chat] .right-dock__pane:not(.right-dock__pane--chat),
+  html[data-pulse-web='true'][data-pulse-h5-tab='canvas'][data-pulse-h5-canvas-chat] .right-dock__split-divider {
+    visibility: hidden !important;
+    pointer-events: none !important;
+  }
+
   html[data-pulse-web='true'][data-pulse-h5-keyboard='true'] .right-dock[data-expanded='true'],
   html[data-pulse-web='true'][data-pulse-h5-tab='chat']:not([data-pulse-h5-global='true'])[data-pulse-h5-keyboard='true'] .right-dock {
     height: var(--h5-vv-height, 100dvh) !important;

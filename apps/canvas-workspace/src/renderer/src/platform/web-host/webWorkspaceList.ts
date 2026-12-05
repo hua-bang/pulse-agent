@@ -2,9 +2,11 @@ import { saveWebHostCredentials } from './authGate';
 import { deleteMountFromPrimaryHost } from './primaryHost';
 import {
   WEB_HOST_ACTIVE_WS_KEY,
+  WEB_HOST_PENDING_NAV_KEY,
   WEB_HOST_WORKSPACES_KEY,
   normalizeEndpoint,
   type WebHostAuthSession,
+  type WebHostPendingNav,
   type WebHostSavedWorkspace,
   type WebHostStoredCredentials,
 } from './types';
@@ -155,6 +157,30 @@ function writeStoredActiveWorkspace(id: string | undefined): void {
   }
 }
 
+export function writePendingWebNav(nav: WebHostPendingNav): void {
+  try {
+    window.sessionStorage.setItem(WEB_HOST_PENDING_NAV_KEY, JSON.stringify(nav));
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export function consumePendingWebNav(): WebHostPendingNav | null {
+  try {
+    const raw = window.sessionStorage.getItem(WEB_HOST_PENDING_NAV_KEY);
+    if (!raw) return null;
+    window.sessionStorage.removeItem(WEB_HOST_PENDING_NAV_KEY);
+    const parsed = JSON.parse(raw) as Partial<WebHostPendingNav> | null;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const workspaceId = typeof parsed.workspaceId === 'string' ? parsed.workspaceId.trim() : '';
+    if (!workspaceId || parsed.chatScope !== 'workspace') return null;
+    const tab = parsed.tab === 'chat' || parsed.tab === 'cards' || parsed.tab === 'canvas' ? parsed.tab : undefined;
+    return { workspaceId, chatScope: 'workspace', ...(tab ? { tab } : {}) };
+  } catch {
+    return null;
+  }
+}
+
 export function createWebWorkspaceList(
   session: WebHostAuthSession,
   listDaemonEntries: () => Promise<Array<string | DaemonWorkspaceEntry> | DaemonWorkspaceListing>,
@@ -191,6 +217,15 @@ export function createWebWorkspaceList(
       ...(saved.workspaceName ? { workspaceName: saved.workspaceName } : {}),
     });
     writeStoredActiveWorkspace(saved.workspaceId);
+    const currentTab =
+      typeof document !== 'undefined' ? document.documentElement.dataset.pulseH5Tab : undefined;
+    writePendingWebNav({
+      workspaceId: saved.workspaceId,
+      chatScope: 'workspace',
+      ...(currentTab === 'chat' || currentTab === 'cards' || currentTab === 'canvas'
+        ? { tab: currentTab }
+        : {}),
+    });
     if (typeof window !== 'undefined' && typeof window.location?.reload === 'function') {
       window.location.reload();
     }
