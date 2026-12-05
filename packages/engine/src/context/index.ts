@@ -223,7 +223,8 @@ export const maybeCompactContext = async (
 
   const force = Boolean(options?.force);
   const beforeMessageCount = messages.length;
-  const beforeEstimatedTokens = Math.max(estimateTokens(messages), options?.observedTokens ?? 0);
+  const localBeforeTokens = estimateTokens(messages);
+  const beforeEstimatedTokens = Math.max(localBeforeTokens, options?.observedTokens ?? 0);
   if (!force && beforeEstimatedTokens < compactTrigger) {
     return { didCompact: false };
   }
@@ -276,7 +277,7 @@ export const maybeCompactContext = async (
     ...recentMessages,
   ]);
   const afterEstimatedTokens = estimateTokens(newMessages);
-  if (afterEstimatedTokens >= estimateTokens(messages)) {
+  if (afterEstimatedTokens >= localBeforeTokens) {
     return { didCompact: false, reason: 'no-gain' };
   }
   if (strategy === 'summary' && afterEstimatedTokens > compactTarget) {

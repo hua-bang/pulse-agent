@@ -82,7 +82,21 @@ export function observeConversationTurn(options: TurnObserverOptions, hooks: Tur
   let segmentTools: ToolCallStatus[] = [];
   let settled = false;
   let unsubs: Array<() => void> = [];
+  const TOOL_INPUT_DELTA_THROTTLE_MS = 32;
+  let toolInputPublishTimer: number | undefined;
+  let toolInputPublishDirty = false;
+  let lastToolInputPublishAt = 0;
+
+  const cancelToolInputPublish = () => {
+    if (toolInputPublishTimer !== undefined) {
+      window.clearTimeout(toolInputPublishTimer);
+      toolInputPublishTimer = undefined;
+    }
+    toolInputPublishDirty = false;
+  };
+
   const dispose = () => {
+    cancelToolInputPublish();
     const active = unsubs;
     unsubs = [];
     active.forEach(unsubscribe => unsubscribe());
@@ -100,11 +114,33 @@ export function observeConversationTurn(options: TurnObserverOptions, hooks: Tur
   };
 
   const publishTools = () => {
+    cancelToolInputPublish();
     appendConversationToolsAt(key, assistantIndex, segmentTools);
     setConversationStreamingTools(key, [...segmentTools]);
     if (assistantIndex >= 0) {
       const index = assistantIndex;
       hooks.setMessageTools(id, prev => new Map(prev).set(index, [...segmentTools]));
+    }
+  };
+
+  const scheduleToolInputPublish = () => {
+    const now = Date.now();
+    const elapsed = now - lastToolInputPublishAt;
+    if (elapsed >= TOOL_INPUT_DELTA_THROTTLE_MS && toolInputPublishTimer === undefined) {
+      lastToolInputPublishAt = now;
+      publishTools();
+      return;
+    }
+    toolInputPublishDirty = true;
+    if (toolInputPublishTimer === undefined) {
+      const waitMs = Math.max(0, TOOL_INPUT_DELTA_THROTTLE_MS - elapsed);
+      toolInputPublishTimer = window.setTimeout(() => {
+        toolInputPublishTimer = undefined;
+        if (toolInputPublishDirty) {
+          lastToolInputPublishAt = Date.now();
+          publishTools();
+        }
+      }, waitMs);
     }
   };
 
@@ -288,7 +324,7 @@ export function observeConversationTurn(options: TurnObserverOptions, hooks: Tur
         ? segmentTools.find(t => t.toolCallId === data.id)
         : undefined;
       if (tool) tool.partialInput = (tool.partialInput ?? '') + data.delta;
-      publishTools();
+      scheduleToolInputPublish();
     })),
     agent.onToolInputEnd(sessionId, live(data => {
       const tool = data.id

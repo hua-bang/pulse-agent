@@ -187,4 +187,54 @@ describe('builtInPtcPlugin', () => {
 
     expect(Object.keys(result.tools)).toContain('wildcard_tool');
   });
+
+  it('isolates callerSelectors across concurrent runs sharing one Engine', async () => {
+    const plugin = {
+      ...builtInPtcPlugin,
+      version: `${builtInPtcPlugin.version}-test-concurrent`,
+    };
+
+    const engine = new Engine({
+      disableBuiltInPlugins: true,
+      enginePlugins: {
+        plugins: [plugin],
+      },
+      tools: {
+        open_tool: createNoopTool('open_tool'),
+        restricted_tool: createNoopTool('restricted_tool', ['allowed_caller']),
+      },
+    });
+
+    await engine.initialize();
+
+    const beforeRun = (engine as any).pluginManager.getHooks('beforeRun')[0];
+    const beforeLLMCall = (engine as any).pluginManager.getHooks('beforeLLMCall')[0];
+
+    const ctxA = { messages: [] };
+    const ctxB = { messages: [] };
+
+    await beforeRun({
+      context: ctxA,
+      tools: engine.getTools(),
+      runContext: { callerSelectors: ['allowed_caller'] },
+    });
+    // A second concurrent run starts with different callerSelectors.
+    await beforeRun({
+      context: ctxB,
+      tools: engine.getTools(),
+      runContext: { callerSelectors: ['other_caller'] },
+    });
+
+    const resultA = await beforeLLMCall({
+      context: ctxA,
+      tools: engine.getTools(),
+    });
+    const resultB = await beforeLLMCall({
+      context: ctxB,
+      tools: engine.getTools(),
+    });
+
+    expect(Object.keys(resultA.tools)).toContain('restricted_tool');
+    expect(Object.keys(resultB.tools)).not.toContain('restricted_tool');
+  });
 });

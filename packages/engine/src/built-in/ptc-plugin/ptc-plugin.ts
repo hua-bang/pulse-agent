@@ -205,28 +205,48 @@ function buildPromptHint(snapshot: PtcSnapshot, maxTools: number): string {
 }
 
 class PtcService {
-  private callerSelectors: string[] = [];
+  private defaultCallerSelectors: string[] = [];
+  private readonly selectorsByContext = new WeakMap<object, string[]>();
 
-  private snapshot: PtcSnapshot = {
+  private defaultSnapshot: PtcSnapshot = {
     active: false,
     callerSelectors: [],
     exposedToolNames: [],
   };
+  private readonly snapshotsByContext = new WeakMap<object, PtcSnapshot>();
 
-  setCallerSelectors(selectors: string[]): void {
-    this.callerSelectors = selectors;
+  setCallerSelectors(selectors: string[], scope?: object): void {
+    if (scope) {
+      this.selectorsByContext.set(scope, selectors);
+    }
+    this.defaultCallerSelectors = selectors;
   }
 
-  getCallerSelectors(): string[] {
-    return this.callerSelectors;
+  getCallerSelectors(scope?: object): string[] {
+    if (scope) {
+      const scoped = this.selectorsByContext.get(scope);
+      if (scoped !== undefined) {
+        return scoped;
+      }
+    }
+    return this.defaultCallerSelectors;
   }
 
-  setSnapshot(snapshot: PtcSnapshot): void {
-    this.snapshot = snapshot;
+  setSnapshot(snapshot: PtcSnapshot, scope?: object): void {
+    if (scope) {
+      this.snapshotsByContext.set(scope, snapshot);
+    }
+    this.defaultSnapshot = snapshot;
   }
 
-  getSnapshot(): PtcSnapshot {
-    return this.snapshot;
+  getSnapshot(scope?: object): PtcSnapshot {
+    if (scope) {
+      const scoped = this.snapshotsByContext.get(scope);
+      if (scoped !== undefined) {
+        return scoped;
+      }
+    }
+    return this.defaultSnapshot;
   }
 }
 
@@ -243,18 +263,21 @@ export const builtInPtcPlugin: EnginePlugin = {
     const service = new PtcService();
     context.registerService(PTC_SERVICE_NAME, service);
 
-    context.registerHook('beforeRun', ({ runContext }) => {
+    context.registerHook('beforeRun', ({ context: runHistory, runContext }) => {
       const callerSelectors = resolveCallerSelectors(runContext);
-      service.setCallerSelectors(callerSelectors);
+      service.setCallerSelectors(callerSelectors, runHistory);
       service.setSnapshot({
         active: true,
         callerSelectors,
         exposedToolNames: [],
-      });
+      }, runHistory);
     });
 
-    context.registerHook('beforeLLMCall', ({ tools, systemPrompt }) => {
-      const callerSelectors = service.getCallerSelectors();
+    context.registerHook('beforeLLMCall', ({ context: runHistory, tools, systemPrompt, runContext }) => {
+      const directSelectors = resolveCallerSelectors(runContext);
+      const callerSelectors = directSelectors.length > 0
+        ? directSelectors
+        : service.getCallerSelectors(runHistory);
       const nextTools: Record<string, Tool> = {};
       const exposedToolNames: string[] = [];
 
@@ -262,14 +285,13 @@ export const builtInPtcPlugin: EnginePlugin = {
         const tool = originalTool as ToolWithPtc;
         const allowedCallers = resolveAllowedCallers(context, config, toolName, tool);
 
-        if (!allowedCallers || isCallerAllowed(allowedCallers, callerSelectors)) {
+        if (!allowedCallers) {
+          nextTools[toolName] = originalTool;
+          exposedToolNames.push(toolName);
+        } else if (isCallerAllowed(allowedCallers, callerSelectors)) {
           nextTools[toolName] = {
             ...tool,
             execute: async (input: unknown, executionContext?: ToolExecutionContext) => {
-              if (!allowedCallers) {
-                return await tool.execute(input, executionContext);
-              }
-
               const runtimeSelectors = resolveCallerSelectors(executionContext?.runContext);
               const selectors = runtimeSelectors.length > 0 ? runtimeSelectors : callerSelectors;
               if (!isCallerAllowed(allowedCallers, selectors)) {
@@ -287,7 +309,7 @@ export const builtInPtcPlugin: EnginePlugin = {
         callerSelectors,
         exposedToolNames,
       };
-      service.setSnapshot(snapshot);
+      service.setSnapshot(snapshot, runHistory);
 
       if (!config.appendPrompt) {
         return { tools: nextTools };

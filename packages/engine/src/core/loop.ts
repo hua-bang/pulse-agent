@@ -30,6 +30,7 @@ type ActiveToolExecution = {
   name: string;
   startedAt: number;
   inputPreview?: string;
+  rawInput?: unknown;
 };
 
 function getToolCallId(part: unknown): string | undefined {
@@ -254,12 +255,13 @@ export interface LoopOptions {
  * repeat, and a write or edit forgets the path, so re-reading changed content
  * is not flagged either. The seenPaths map lives for one loop() call.
  */
+const READ_TOOL_NAMES = new Set(['read', 'ls']);
+const WRITE_TOOL_NAMES = new Set(['write', 'edit']);
+
 function wrapToolsWithReadDedup(
   tools: Record<string, Tool>,
   seenPaths: Map<string, number>,
 ): Record<string, Tool> {
-  const READ_TOOL_NAMES = new Set(['read', 'ls']);
-  const WRITE_TOOL_NAMES = new Set(['write', 'edit']);
   const accessKey = (name: string, input: any): { path: string; key: string } => {
     const path = String(input?.filePath ?? input?.path ?? name);
     return { path, key: `${path}#${input?.offset ?? ''}:${input?.limit ?? ''}` };
@@ -271,7 +273,9 @@ function wrapToolsWithReadDedup(
   };
 
   const wrapped: Record<string, Tool> = {};
-  for (const [name, t] of Object.entries(tools)) {
+  for (const name in tools) {
+    if (!Object.hasOwn(tools, name)) continue;
+    const t = tools[name];
     if (WRITE_TOOL_NAMES.has(name)) {
       wrapped[name] = {
         ...t,
@@ -318,7 +322,9 @@ function wrapToolsWithHooks(
   errorHooks: Array<EngineHookMap['onToolError']> = [],
 ): Record<string, Tool> {
   const wrapped: Record<string, Tool> = {};
-  for (const [name, t] of Object.entries(tools)) {
+  for (const name in tools) {
+    if (!Object.hasOwn(tools, name)) continue;
+    const t = tools[name];
     if (typeof t.execute !== 'function') {
       wrapped[name] = t;
       continue;
@@ -330,7 +336,7 @@ function wrapToolsWithHooks(
         const executionToken = onToolExecutionStart?.({
           name,
           startedAt: Date.now(),
-          inputPreview: previewToolInput(input),
+          rawInput: input,
         });
         try {
           return await executeToolWithHooks(t, name, input, {
@@ -435,15 +441,31 @@ export async function loop(context: Context, options?: LoopOptions): Promise<str
   // recent exchange) would cost a summarizer call on every step.
   let nextPreLoopFloor = 0;
   let consecutiveOutputCapHits = 0;
+  let lastObservedInputTokens: number | undefined;
+  let lastObservedMessageCount = 0;
   const seenPaths = new Map<string, number>();
 
   const loopHooks = options?.hooks ?? {};
   // Resolve once so streaming and compaction always talk to the same provider.
   const provider = resolveProvider(options?.provider, options?.modelType);
 
+  const getObservedTokens = (): number | undefined => {
+    if (lastObservedInputTokens === undefined) return undefined;
+    if (context.messages.length < lastObservedMessageCount) return undefined;
+    if (context.messages.length === lastObservedMessageCount) return lastObservedInputTokens;
+    return lastObservedInputTokens + estimateTokens(context.messages.slice(lastObservedMessageCount));
+  };
+
   const compact = async (trigger: CompactionEvent['trigger'], force: boolean): Promise<'aborted' | boolean> => {
     if (consecutiveCompactions >= MAX_COMPACTION_ATTEMPTS) return false;
-    if (!force && nextPreLoopFloor > 0 && estimateTokens(context.messages) < nextPreLoopFloor) return false;
+    const observedTokens = getObservedTokens();
+    if (
+      !force
+      && nextPreLoopFloor > 0
+      && Math.max(estimateTokens(context.messages), observedTokens ?? 0) < nextPreLoopFloor
+    ) {
+      return false;
+    }
     let startedAt: number | undefined;
     const { didCompact, reason, newMessages, stats } = await maybeCompactContext(context, {
       force,
@@ -451,6 +473,7 @@ export async function loop(context: Context, options?: LoopOptions): Promise<str
       model: options?.model,
       modelType: options?.modelType,
       contextWindowTokens: options?.contextWindowTokens,
+      observedTokens,
       onStart: (info) => {
         startedAt = Date.now();
         options?.onCompactionStart?.(info);
@@ -463,6 +486,8 @@ export async function loop(context: Context, options?: LoopOptions): Promise<str
 
     consecutiveCompactions++;
     totalCompactions++;
+    lastObservedInputTokens = undefined;
+    lastObservedMessageCount = 0;
     nextPreLoopFloor = Math.ceil((stats?.afterEstimatedTokens ?? estimateTokens(newMessages)) * 1.25);
     const history = context.messages;
     // Snapshot first: a host may rewrite `history` in place inside onCompacted,
@@ -550,7 +575,12 @@ export async function loop(context: Context, options?: LoopOptions): Promise<str
             oldest = tool;
           }
         }
-        return oldest;
+        if (!oldest) return undefined;
+        return {
+          name: oldest.name,
+          startedAt: oldest.startedAt,
+          inputPreview: oldest.inputPreview ?? previewToolInput(oldest.rawInput),
+        };
       };
       const onToolExecutionStart = (tool: ActiveToolExecution): symbol => {
         const token = Symbol(tool.name);
@@ -687,6 +717,15 @@ export async function loop(context: Context, options?: LoopOptions): Promise<str
         }
         const messagesForLLM = context.messages;
 
+        const onText = options?.onText;
+        const onReasoning = options?.onReasoning;
+        const onToolCall = options?.onToolCall;
+        const onToolResult = options?.onToolResult;
+        const onToolInputStart = options?.onToolInputStart;
+        const onToolInputDelta = options?.onToolInputDelta;
+        const onToolInputEnd = options?.onToolInputEnd;
+        const toolCallHooks = loopHooks.onToolCall ?? [];
+
         const result = withLLMRequestTiming(requestTiming, () => streamTextAI(messagesForLLM, tools, {
           abortSignal: llmAbortController.signal,
           toolExecutionContext: {
@@ -710,41 +749,45 @@ export async function loop(context: Context, options?: LoopOptions): Promise<str
               firstChunkAt = chunkAt;
               clearFirstChunkTimeout();
             }
-            if (chunk.type === 'text-delta' && firstTextAt === undefined) {
-              firstTextAt = chunkAt;
-            }
             lastChunkAt = chunkAt;
-            if (chunk.type === 'text-delta') {
-              options?.onText?.(chunk.text);
-            }
-            if (chunk.type === 'reasoning-delta' && typeof (chunk as { text?: unknown }).text === 'string') {
-              const reasoningDelta = (chunk as { text: string }).text;
-              if (reasoningDelta) options?.onReasoning?.(reasoningDelta);
-            }
-            if (chunk.type === 'tool-call') {
-              options?.onToolCall?.(chunk);
-              const toolCallHooks = loopHooks.onToolCall ?? [];
-              if (toolCallHooks.length > 0) {
-                for (const hook of toolCallHooks) {
-                  Promise.resolve(hook({ context, toolCall: chunk })).catch(() => undefined);
+            switch (chunk.type) {
+              case 'text-delta':
+                if (firstTextAt === undefined) {
+                  firstTextAt = chunkAt;
                 }
+                onText?.(chunk.text);
+                break;
+              case 'reasoning-delta': {
+                const reasoningDelta = (chunk as { text?: unknown }).text;
+                if (typeof reasoningDelta === 'string' && reasoningDelta) {
+                  onReasoning?.(reasoningDelta);
+                }
+                break;
               }
-            }
-            if (chunk.type === 'tool-result') {
-              options?.onToolResult?.(chunk);
-            }
-            // Tool-input streaming. AI SDK v6 emits these for every tool the
-            // LLM invokes; we forward them verbatim so the renderer can drive
-            // a progressive preview keyed by `chunk.id` (which matches the
-            // `toolCallId` on the final `tool-call` chunk).
-            if (chunk.type === 'tool-input-start') {
-              options?.onToolInputStart?.({ id: chunk.id, toolName: chunk.toolName });
-            }
-            if (chunk.type === 'tool-input-delta') {
-              options?.onToolInputDelta?.({ id: chunk.id, delta: chunk.delta });
-            }
-            if (chunk.type === 'tool-input-end') {
-              options?.onToolInputEnd?.({ id: chunk.id });
+              case 'tool-call':
+                onToolCall?.(chunk);
+                if (toolCallHooks.length > 0) {
+                  for (const hook of toolCallHooks) {
+                    Promise.resolve(hook({ context, toolCall: chunk })).catch(() => undefined);
+                  }
+                }
+                break;
+              case 'tool-result':
+                onToolResult?.(chunk);
+                break;
+              // Tool-input streaming. AI SDK v6 emits these for every tool the
+              // LLM invokes; we forward them verbatim so the renderer can drive
+              // a progressive preview keyed by `chunk.id` (which matches the
+              // `toolCallId` on the final `tool-call` chunk).
+              case 'tool-input-start':
+                onToolInputStart?.({ id: chunk.id, toolName: chunk.toolName });
+                break;
+              case 'tool-input-delta':
+                onToolInputDelta?.({ id: chunk.id, delta: chunk.delta });
+                break;
+              case 'tool-input-end':
+                onToolInputEnd?.({ id: chunk.id });
+                break;
             }
           },
         }));
@@ -787,6 +830,12 @@ export async function loop(context: Context, options?: LoopOptions): Promise<str
       consecutiveCompactions = 0;
       if (finishReason !== 'length') {
         consecutiveOutputCapHits = 0;
+      }
+
+      const observedInput = (usage as any)?.inputTokens ?? (usage as any)?.input_tokens;
+      if (typeof observedInput === 'number' && Number.isFinite(observedInput) && observedInput > 0) {
+        lastObservedInputTokens = observedInput;
+        lastObservedMessageCount = context.messages.length;
       }
 
       for (const step of steps) {

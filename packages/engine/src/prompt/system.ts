@@ -1,9 +1,21 @@
 import fs from 'fs';
 import path from 'path';
 
-// A function, not a constant: cwd, platform and date must be read per request,
-// not frozen at module load in long-running hosts.
-const buildDefaultPrompt = (): string => `
+let cachedDateStr = '';
+let cachedDateExpiresAt = 0;
+
+function getTodayDateString(): string {
+  const now = Date.now();
+  if (now < cachedDateExpiresAt) {
+    return cachedDateStr;
+  }
+  const date = new Date(now);
+  cachedDateStr = date.toLocaleDateString();
+  cachedDateExpiresAt = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime();
+  return cachedDateStr;
+}
+
+const DEFAULT_PROMPT_PREFIX = `
 You are Pulse Coder, the best coding agent on the planet.
 
 You are an interactive CLI tool that helps users with software engineering tasks. Use the instructions below and the tools available to you to assist the user.
@@ -123,13 +135,17 @@ Example usage: Call clarify with a question, optional context, and optional defa
   * Optionally include line/column (1-based): :line[:column] or #Lline[Ccolumn] (column defaults to 1).
   * Do not use URIs like file://, vscode://, or https://.
   * Do not provide range of lines
-  * Examples: src/app.ts, src/app.ts:42, b/server/index.js#L10, C:\repo\project\main.rs:12:5
+  * Examples: src/app.ts, src/app.ts:42, b/server/index.js#L10, C:\\repo\\project\\main.rs:12:5
 
 Here is some useful information about the environment you are running in:
 <env>
-  Working directory: ${process.cwd()}
+  Working directory: `;
+
+// A function, not a constant: cwd, platform and date must be read per request,
+// not frozen at module load in long-running hosts.
+const buildDefaultPrompt = (): string => `${DEFAULT_PROMPT_PREFIX}${process.cwd()}
   Platform: ${process.platform}
-  Today's date: ${new Date().toLocaleDateString()}
+  Today's date: ${getTodayDateString()}
 </env>
 <files>
 
@@ -138,8 +154,10 @@ Here is some useful information about the environment you are running in:
 const AGENTS_FILE_REGEX = /^agents\.md$/i;
 
 interface AgentsPromptCache {
-  filePath: string;
-  mtimeMs: number;
+  cwd: string;
+  dirMtimeMs: number;
+  filePath: string | null;
+  fileMtimeMs: number;
   content: string | null;
 }
 
@@ -148,11 +166,41 @@ let agentsPromptCache: AgentsPromptCache | null = null;
 const loadAgentsPrompt = () => {
   try {
     const cwd = process.cwd();
+    const dirMtimeMs = fs.statSync(cwd).mtimeMs;
+
+    if (
+      agentsPromptCache
+      && agentsPromptCache.cwd === cwd
+      && agentsPromptCache.dirMtimeMs === dirMtimeMs
+    ) {
+      if (agentsPromptCache.filePath === null) {
+        return null;
+      }
+      try {
+        const stat = fs.statSync(agentsPromptCache.filePath);
+        if (stat.mtimeMs === agentsPromptCache.fileMtimeMs) {
+          return agentsPromptCache.content;
+        }
+        const content = fs.readFileSync(agentsPromptCache.filePath, 'utf8').trim();
+        const result = content.length > 0 ? content : null;
+        agentsPromptCache = {
+          cwd,
+          dirMtimeMs,
+          filePath: agentsPromptCache.filePath,
+          fileMtimeMs: stat.mtimeMs,
+          content: result,
+        };
+        return result;
+      } catch {
+        // File may have been deleted; fall through to re-scan directory.
+      }
+    }
+
     const entries = fs.readdirSync(cwd, { withFileTypes: true });
     const target = entries.find((entry) => entry.isFile() && AGENTS_FILE_REGEX.test(entry.name));
 
     if (!target) {
-      agentsPromptCache = null;
+      agentsPromptCache = { cwd, dirMtimeMs, filePath: null, fileMtimeMs: 0, content: null };
       return null;
     }
 
@@ -161,16 +209,17 @@ const loadAgentsPrompt = () => {
     try {
       const stat = fs.statSync(filePath);
       if (
-        agentsPromptCache &&
-        agentsPromptCache.filePath === filePath &&
-        agentsPromptCache.mtimeMs === stat.mtimeMs
+        agentsPromptCache
+        && agentsPromptCache.filePath === filePath
+        && agentsPromptCache.fileMtimeMs === stat.mtimeMs
       ) {
+        agentsPromptCache = { ...agentsPromptCache, cwd, dirMtimeMs };
         return agentsPromptCache.content;
       }
 
       const content = fs.readFileSync(filePath, 'utf8').trim();
       const result = content.length > 0 ? content : null;
-      agentsPromptCache = { filePath, mtimeMs: stat.mtimeMs, content: result };
+      agentsPromptCache = { cwd, dirMtimeMs, filePath, fileMtimeMs: stat.mtimeMs, content: result };
       return result;
     } catch {
       return null;

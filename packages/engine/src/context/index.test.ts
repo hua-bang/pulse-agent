@@ -89,3 +89,23 @@ describe('maybeCompactContext abort', () => {
     expect(summarizeMessagesMock).not.toHaveBeenCalled();
   });
 });
+
+describe('estimateTokens memoization', () => {
+  it('recomputes when message content or part fields change in place', async () => {
+    const { estimateTokens } = await import('./estimate.js');
+    const stringMsg: any = { role: 'user', content: 'hello' };
+    const part: any = { type: 'text', text: 'short' };
+    const arrayMsg: any = { role: 'assistant', content: [part] };
+
+    const initial = estimateTokens([stringMsg, arrayMsg]);
+    expect(estimateTokens([stringMsg, arrayMsg])).toBe(initial);
+
+    stringMsg.content = 'x'.repeat(400);
+    const afterStringMutation = estimateTokens([stringMsg, arrayMsg]);
+    expect(afterStringMutation).toBeGreaterThan(initial + 80);
+
+    part.text = 'y'.repeat(400);
+    const afterPartMutation = estimateTokens([stringMsg, arrayMsg]);
+    expect(afterPartMutation).toBeGreaterThan(afterStringMutation + 80);
+  });
+});

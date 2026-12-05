@@ -16,6 +16,7 @@ describe('resolveProviderOptions', () => {
     expect(JSON.stringify(claude)).not.toContain('promptCacheKey');
     // Anthropic caching is placed on messages (anthropic-cache.test.ts), not here.
     expect(claude.anthropic).toBeUndefined();
+    expect(claude.openai).toBeUndefined();
   });
 
   it('leaves requests untouched when no key is provided', () => {

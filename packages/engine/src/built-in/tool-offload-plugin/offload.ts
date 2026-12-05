@@ -43,18 +43,26 @@ const DEFAULT_PREVIEW_CHARS = 800;
  * (braces, keys, commas) are ignored so a normal, already-capped tool result
  * isn't offloaded just because of wrapper overhead.
  */
-export function measurePayloadSize(value: unknown, seen = new Set<object>()): number {
+export function measurePayloadSize(value: unknown, seen?: Set<object>): number {
   if (typeof value === 'string') return value.length;
-  if (value && typeof value === 'object') {
-    if (seen.has(value as object)) return 0;
-    seen.add(value as object);
-    let total = 0;
-    for (const inner of Object.values(value as Record<string, unknown>)) {
-      total += measurePayloadSize(inner, seen);
+  if (!value || typeof value !== 'object') return 0;
+  const visited = seen ?? new Set<object>();
+  if (visited.has(value)) return 0;
+  visited.add(value);
+  let total = 0;
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      total += measurePayloadSize(value[i], visited);
     }
     return total;
   }
-  return 0;
+  const record = value as Record<string, unknown>;
+  for (const key in record) {
+    if (Object.hasOwn(record, key)) {
+      total += measurePayloadSize(record[key], visited);
+    }
+  }
+  return total;
 }
 
 /** Finds the top-level own string field with the greatest length, if any. */
