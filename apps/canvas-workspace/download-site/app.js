@@ -351,7 +351,8 @@ function renderComingSoonOption(kind) {
 
 function renderDownloadOptions() {
   if (!downloadOptions) return;
-  downloadOptions.replaceChildren();
+  const others = visibleFiles.filter((file) => file !== primaryFile);
+  downloadOptions.replaceChildren(...others.map(renderDownloadOption));
 }
 
 function renderTitle(parts) {

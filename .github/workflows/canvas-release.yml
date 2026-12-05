@@ -124,11 +124,36 @@ jobs:
 
       - name: Resolve checkout ref and tag mode
         id: tag_check
+        env:
+          PULSE_CANVAS_RELEASE_BASE_URL: ${{ secrets.PULSE_CANVAS_RELEASE_BASE_URL }}
         run: |
           if git ls-remote --exit-code --tags origin "refs/tags/pulse-canvas-v$VERSION" >/dev/null; then
             echo "tag_exists=true" >> "$GITHUB_OUTPUT"
             git fetch origin "refs/tags/pulse-canvas-v$VERSION:refs/tags/pulse-canvas-v$VERSION"
             git checkout "pulse-canvas-v$VERSION"
+            node -e '
+              const fs = require("node:fs");
+              const pkg = JSON.parse(fs.readFileSync("apps/canvas-workspace/package.json", "utf8"));
+              if (!pkg.scripts?.["package:mac:x64"]) {
+                console.error(`Tag pulse-canvas-v${process.env.VERSION} predates Intel macOS (x64) packaging support. Cut a new release version from master with arch=both or arch=x64 instead.`);
+                process.exit(1);
+              }
+            '
+            node -e '
+              (async () => {
+                const base = (process.env.PULSE_CANVAS_RELEASE_BASE_URL || "").replace(/\/+$/, "");
+                const res = await fetch(`${base}/latest.json?t=${Date.now()}`, { cache: "no-store" });
+                if (!res.ok) {
+                  console.error(`Could not fetch live latest.json (HTTP ${res.status}); aborting Intel backfill.`);
+                  process.exit(1);
+                }
+                const live = await res.json();
+                if (live?.version !== process.env.VERSION) {
+                  console.error(`Refusing to backfill Intel for ${process.env.VERSION} while ${live?.version || "unknown"} is live in latest.json (would roll back latest).`);
+                  process.exit(1);
+                }
+              })().catch((err) => { console.error(err); process.exit(1); });
+            '
           else
             echo "tag_exists=false" >> "$GITHUB_OUTPUT"
           fi

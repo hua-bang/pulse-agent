@@ -337,6 +337,25 @@ const mergeReleaseFiles = (existingFiles, nextFiles) => {
   return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
 };
 
+const assertMergeTargetReady = ({ remoteManifest, existingFiles, targetVersion }) => {
+  const liveVersion = typeof remoteManifest?.version === 'string' ? remoteManifest.version.trim() : '';
+  if (!liveVersion) {
+    throw new Error(
+      `--merge-existing-files requires recovering the live latest.json manifest for ${targetVersion}, but it could not be loaded.`,
+    );
+  }
+  if (liveVersion !== targetVersion) {
+    throw new Error(
+      `Refusing to merge ${targetVersion} into latest.json while ${liveVersion} is live (would roll back latest).`,
+    );
+  }
+  if (!Array.isArray(existingFiles) || existingFiles.length === 0) {
+    throw new Error(
+      `--merge-existing-files requires existing files in latest.json for ${targetVersion}, but none were found.`,
+    );
+  }
+};
+
 const collectReleaseFiles = () => {
   if (!existsSync(releaseDir)) {
     throw new Error(`Release directory does not exist: ${releaseDir}`);
@@ -465,6 +484,23 @@ if (hasFlag('--self-test-history')) {
     ).map((file) => file.name),
     ['Pulse-Canvas-0.1.143-arm64.dmg', 'Pulse-Canvas-0.1.143.dmg'],
   );
+  assert.throws(
+    () => assertMergeTargetReady({ remoteManifest: {}, existingFiles: [], targetVersion: '0.1.143' }),
+    /could not be loaded/,
+  );
+  assert.throws(
+    () => assertMergeTargetReady({
+      remoteManifest: { version: '0.1.144', files: [{ name: 'Pulse-Canvas-0.1.144-arm64.dmg' }] },
+      existingFiles: [],
+      targetVersion: '0.1.143',
+    }),
+    /would roll back latest/,
+  );
+  assert.doesNotThrow(() => assertMergeTargetReady({
+    remoteManifest: { version: '0.1.143', files: [{ name: 'Pulse-Canvas-0.1.143-arm64.dmg' }] },
+    existingFiles: [{ name: 'Pulse-Canvas-0.1.143-arm64.dmg' }],
+    targetVersion: '0.1.143',
+  }));
   console.log('release history self-test: ok');
   process.exit(0);
 }
@@ -581,6 +617,13 @@ if (!skipPublish) {
       url: `${releaseBaseUrlFinal}/${encodeFileName(safeName)}`,
     };
   });
+  if (mergeExistingFiles && !manifestOnly && !dryRun) {
+    assertMergeTargetReady({
+      remoteManifest,
+      existingFiles,
+      targetVersion: targetVersionFinal,
+    });
+  }
   const releaseFiles = manifestOnly
     ? existingFiles
     : mergeExistingFiles
