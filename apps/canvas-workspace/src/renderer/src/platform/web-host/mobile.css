@@ -363,8 +363,8 @@ html[data-pulse-web='true'] .canvas-container {
     height: var(--h5-vv-height, 100dvh) !important;
   }
 
-  /* Replace desktop workspace-tabs bar with unified floating mobile topbar on Canvas tab */
-  html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .workspace-tabs {
+  /* Replace desktop workspace-tabs bar with unified floating mobile topbar across all H5 tabs */
+  html[data-pulse-web='true'] .workspace-tabs {
     display: none !important;
   }
 

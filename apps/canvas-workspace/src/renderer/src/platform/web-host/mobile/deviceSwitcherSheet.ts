@@ -29,7 +29,7 @@ export function openDeviceSwitcherSheet(deps: DeviceSwitcherSheetDeps): void {
   const sheet = document.createElement('div');
   sheet.className = 'pulse-h5-sheet is-open';
   sheet.setAttribute('role', 'dialog');
-  sheet.setAttribute('aria-label', '切换我的设备');
+  sheet.setAttribute('aria-label', '主主机管理');
 
   const handle = document.createElement('div');
   handle.className = 'pulse-h5-sheet-handle';
@@ -38,7 +38,7 @@ export function openDeviceSwitcherSheet(deps: DeviceSwitcherSheetDeps): void {
   head.className = 'pulse-h5-sheet-head';
   const title = document.createElement('span');
   title.className = 'pulse-h5-sheet-title';
-  title.textContent = '我的设备';
+  title.textContent = '主主机管理';
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
   closeBtn.className = 'pulse-h5-sheet-close';
@@ -81,13 +81,13 @@ export function openDeviceSwitcherSheet(deps: DeviceSwitcherSheetDeps): void {
       if (isActive) {
         const badge = document.createElement('span');
         badge.className = 'pulse-h5-primary-sync';
-        badge.textContent = '当前';
+        badge.textContent = '主主机';
         nameEl.append(badge);
       }
 
       const hostEl = document.createElement('span');
       hostEl.className = 'pulse-h5-device-item__host';
-      hostEl.textContent = deps.formatLabel(host.endpoint);
+      hostEl.textContent = isActive ? deps.formatLabel(host.endpoint) : `${deps.formatLabel(host.endpoint)} · 点击设为主机`;
 
       selectBtn.append(nameEl, hostEl);
       selectBtn.addEventListener('click', () => {
@@ -120,7 +120,7 @@ export function openDeviceSwitcherSheet(deps: DeviceSwitcherSheetDeps): void {
   const addBtn = document.createElement('button');
   addBtn.type = 'button';
   addBtn.className = 'pulse-h5-bind-submit';
-  addBtn.textContent = '+ 添加设备（扫码 / 粘贴链接）';
+  addBtn.textContent = '更换主机器（扫码 / 粘贴配对链接）';
   addBtn.addEventListener('click', () => {
     close();
     deps.onAddDevice();

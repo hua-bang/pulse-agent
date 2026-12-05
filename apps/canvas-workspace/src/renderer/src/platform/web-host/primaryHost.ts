@@ -236,7 +236,7 @@ export function deleteMountFromPrimaryHost(workspaceId: string): void {
   }).catch(() => undefined);
 }
 
-/** Render the compact single-row device switcher bar for the mobile H5 drawer. */
+/** Render the compact Single Primary Host status bar for the mobile H5 drawer. */
 export function renderPrimaryHostDrawerHtml(
   session: Pick<WebHostAuthSession, 'endpoint' | 'token' | 'role' | 'workspaceId'>,
 ): string {
@@ -244,24 +244,22 @@ export function renderPrimaryHostDrawerHtml(
   const owned = readOwnedHosts();
   if (primary) {
     const activeOwned =
-      owned.find((item) => isSameCredential(item, session)) ??
       owned.find((item) => isSameCredential(item, primary)) ??
+      owned.find((item) => isSameCredential(item, session)) ??
       primary;
     const hostLabel =
       ('label' in activeOwned && activeOwned.label) || formatPrimaryHostLabel(activeOwned.endpoint);
     const onPrimaryAdmin =
       session.role === 'admin' && !session.workspaceId && isSameCredential(session, primary);
-    const countBadge = owned.length > 1 ? `<span>${owned.length} 台</span>` : '';
     return `
       <div class="pulse-h5-device-bar">
-        <button type="button" class="pulse-h5-device-pill" data-drawer-switch-host aria-label="切换设备">
+        <button type="button" class="pulse-h5-device-pill" data-drawer-switch-host aria-label="管理主主机">
           <span class="pulse-h5-device-pill__main">
             <span class="pulse-h5-dot"></span>
-            <span class="pulse-h5-device-pill__label">${escapeHtml(hostLabel)}</span>
+            <span class="pulse-h5-device-pill__label">主主机 · ${escapeHtml(hostLabel)}</span>
           </span>
-          <span class="pulse-h5-device-pill__meta">${countBadge}<span>▾</span></span>
+          <span class="pulse-h5-device-pill__meta"><span>管理</span></span>
         </button>
-        <button type="button" class="pulse-h5-device-add-btn" data-drawer-bind-primary aria-label="添加设备">+</button>
       </div>
       ${
         !onPrimaryAdmin

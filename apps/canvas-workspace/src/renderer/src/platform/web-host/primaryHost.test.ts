@@ -130,8 +130,8 @@ describe('primaryHost', () => {
       token: 'tok-a',
       role: 'admin',
     });
-    expect(html).toContain('Office Mac');
-    expect(html).toContain('2 台');
+    expect(html).toContain('主主机 · Office Mac');
+    expect(html).toContain('管理');
     expect(html).toContain('data-drawer-switch-host');
 
     removeOwnedHost('https://mac-a.ts.net:4771');
@@ -142,5 +142,32 @@ describe('primaryHost', () => {
   it('gates in-app camera QR scanner on secure context and native BarcodeDetector', async () => {
     const { canUseInAppQrScanner } = await import('./mobile/qrScanner');
     expect(canUseInAppQrScanner()).toBe(false);
+  });
+
+  it('groups imported device and shared workspaces separately from primary host workspaces', async () => {
+    const { renderDrawerWorkspaceRows } = await import('./mobileCardsRender');
+    const html = renderDrawerWorkspaceRows({
+      workspaces: [
+        { id: 'ws-ai', name: 'AI 实践化', folderId: 'f-ai' },
+        { id: 'ws-mac', name: 'Pulse Canvas(MAC)' },
+        { id: 'ws-shared', name: 'Q2 设计评审' },
+      ],
+      folders: [{ id: 'f-ai', name: 'AI' }],
+      activeWorkspaceId: 'ws-ai',
+      isGlobalActive: false,
+      canRemove: true,
+      currentEndpoint: 'https://vps.example.com',
+      savedWorkspaces: [
+        { workspaceId: 'ws-ai', endpoint: 'https://vps.example.com' },
+        { workspaceId: 'ws-mac', endpoint: 'https://mac.tail.ts.net:4771' },
+        { workspaceId: 'ws-shared', endpoint: 'https://peer.example.com', shareLabel: 'Alex' },
+      ],
+    });
+    expect(html).toContain('AI');
+    expect(html).toContain('来自 mac.tail.ts.net:4771');
+    expect(html).toContain('共享给我');
+    expect(html.indexOf('AI 实践化')).toBeLessThan(html.indexOf('来自 mac.tail.ts.net:4771'));
+    expect(html.indexOf('来自 mac.tail.ts.net:4771')).toBeLessThan(html.indexOf('Pulse Canvas(MAC)'));
+    expect(html.indexOf('共享给我')).toBeLessThan(html.indexOf('Q2 设计评审'));
   });
 });
