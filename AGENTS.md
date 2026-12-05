@@ -27,6 +27,7 @@ Read `harness/README.md`, the affected workspace AGENTS, and local validation. F
 | Canvas CLI / storage concurrency | `packages/canvas-cli/AGENTS.md` |
 | Shared storage contracts, SQLite adapter, storage migration phases | `packages/storage/AGENTS.md`; roadmap `harness/spec/unified-storage/README.md` |
 | Remote adapters, dispatcher, internal routes | `apps/remote-server/AGENTS.md` |
+| VPS daemon, remote storage/PTY RPC, web mounts, workspace metadata SSOT | `apps/vps-daemon/AGENTS.md`; spec `harness/spec/workspace-metadata-ssot/README.md` |
 | Usage telemetry: Canvas client or gateway Worker | `apps/telemetry-gateway/AGENTS.md` |
 | Team coordination / ACP / plugin infrastructure | `packages/agent-teams/AGENTS.md`, `packages/acp/AGENTS.md`, or `packages/plugin-kit/AGENTS.md`, according to the changed package |
 | Canvas capability shared by Tool + CLI | `harness/skills/add-canvas-capability/SKILL.md` |
@@ -53,7 +54,7 @@ Before code/review: owning AGENTS + local validation. Before contract changes: a
 
 After creating or entering a linked git worktree, run `pnpm bootstrap:worktree` before build/test. It keeps each worktree's `node_modules` layout local while reusing the shared pnpm store, and refuses dependency links that resolve into another checkout.
 
-Performance, harness-integrity, and quality CI are defined. Quality runs repo-wide Biome lint, core package tests, and Canvas typecheck, harness tool typechecks, dead-code check, renderer structure check, contract snapshot, build, tests with coverage, Feishu replay, and Linux UI showcase visual checks on every PR; other bound workspace acceptance still runs manually, and the integrity workflow only checks harness code/data and plans commands. See `harness/validate/README.md`. Qualify further enforcement before enabling it.
+Performance, harness-integrity, and quality CI are defined. Quality runs repo-wide Biome lint, core package tests, `vps-daemon` typecheck/test/build, real-daemon Web/H5 E2E verification (Chromium + WebKit), and Canvas typecheck, harness tool typechecks, dead-code check, renderer structure check, contract snapshot, build, tests with coverage, Feishu replay, and Linux UI showcase visual checks on every PR; other bound workspace acceptance still runs manually, and the integrity workflow only checks harness code/data and plans commands. See `harness/validate/README.md`. Qualify further enforcement before enabling it.
 
 Repo protocols live in harness/skills; product skills in .pulse-coder/skills. Use existing protocols; add one only for stable recurring work.
 
@@ -65,7 +66,7 @@ Include Canvas explicitly when affected: root core build/test excludes it. Full-
 
 Harness edits must pass `node scripts/harness/check-harness.mjs` with `harnessGaps: 0`. Report executed checks, results, and unverified scope; dry-run/structural success is not full acceptance.
 
-Creating or updating a PR/MR is not completion. After each push, inspect the CI run for the current HEAD; do not report success while required checks are running or failing. Read the exact failing job output, reproduce it where practical, fix the root cause, push, and inspect the replacement run. Detailed procedure belongs in the affected workspace validation skill.
+Creating or updating a PR/MR is not completion. After each push, run `node scripts/harness/check-pr-ready.mjs <pr-number>` to inspect the CI run and automated review comments (P0/P1 findings block merge) for the current HEAD; do not report success while required checks are running or failing or while P0/P1 findings remain unresolved. Read the exact failing job output or review line, reproduce it where practical, fix the root cause, push, and inspect the replacement run. Detailed procedure belongs in the affected workspace validation skill.
 
 ## 6. Failure capture (named failure -> guard)
 
@@ -80,6 +81,7 @@ Before changing a failure-sensitive boundary, read its existing guards:
 | Hidden webview capture / guest lifetime | `apps/canvas-workspace/harness/knowledge/dock-browser.md` |
 | CLI write locks / app-versus-CLI arbitration | `packages/canvas-cli/harness/knowledge/storage-concurrency.md` |
 | Menu, registry, and terminal shortcut ownership | `apps/canvas-workspace/harness/knowledge/keyboard-shortcuts.md` |
+| Remote VPS, Local LAN packaging, Web/H5 host shell | `apps/canvas-workspace/harness/knowledge/remote-and-web-host.md` |
 
 Preserve guards; new history cleanup needs a regression test. Cross-check tests against their script before claiming no coverage. Debug with `git log -- <file>` and focused tests, not TODO searches.
 

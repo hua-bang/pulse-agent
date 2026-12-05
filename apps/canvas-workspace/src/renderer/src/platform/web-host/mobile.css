@@ -148,8 +148,9 @@ html[data-pulse-web='true'] .canvas-container {
   touch-action: none;
 }
 
-/* Hide mobile H5 shell completely on PC Web (> 768px) */
-.pulse-h5-shell {
+/* Hide mobile H5 shell and injected mobile handles completely on PC Web (> 768px) */
+.pulse-h5-shell,
+.pulse-h5-canvas-chat-handle {
   display: none;
 }
 
@@ -331,12 +332,12 @@ html[data-pulse-web='true'] .canvas-container {
     display: none !important;
   }
 
-  /* On H5 Canvas dock overlays, hide desktop-only tab controls (Pulse Agent duplicate, Reading expand, Split compare) */
+  /* On H5 Canvas dock overlays, hide desktop-only tab controls (Pulse Agent duplicate, Reading expand, Split compare, VS Code) */
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .right-dock__tab--chat,
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .right-dock__reading-toggle,
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .right-dock__split-toggle,
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .right-dock__tooltip-wrapper:has(.right-dock__split-toggle),
-  html[data-pulse-web='true'] .folder-browser__header > .ui-btn--secondary {
+  html[data-pulse-web='true'] .folder-browser__toolbar > .ui-btn--secondary {
     display: none !important;
   }
 

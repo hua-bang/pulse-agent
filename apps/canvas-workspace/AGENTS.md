@@ -20,6 +20,7 @@ A matching trigger requires reading its owner before changing code. Keep detaile
 | Renderer conventions / module architecture | `harness/knowledge/conventions/frontend.md`, `harness/spec/renderer-modules/README.md`, `harness/skills/check-renderer-structure/SKILL.md` |
 | Main conventions / domain and entry map | `harness/knowledge/conventions/backend.md`, `harness/knowledge/main-domain-modules.md` |
 | Full-app routes, shell, Library, dock placement | `harness/knowledge/renderer-surfaces.md` |
+| Remote VPS, Local LAN Share, Web/H5 host shell | `harness/knowledge/remote-and-web-host.md`, `apps/vps-daemon/AGENTS.md` |
 | Child-process PATH, bundled CLI/skills, install/repair queue | `harness/knowledge/packaged-tooling.md` |
 | Chat runtime/queue/stop, sessions/loading, approvals, attachments, rail, dock chat and widths | `harness/knowledge/chat-sessions.md` |
 | Multi-role chat, external drivers, relay, stopped-versus-failed behavior | `harness/knowledge/agent-roles.md` |

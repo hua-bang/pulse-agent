@@ -1035,10 +1035,18 @@ describe('remote VPS workspace client', () => {
           throw new StorageError('storage_closed', 'Remote storage connection is closed');
         },
       },
+      workspaces: {
+        listTrashed: async () => {
+          throw new StorageError('storage_closed', 'Remote storage connection is closed');
+        },
+      },
     } as unknown as import('@pulse-coder/storage').PulseStorage;
     const freshStore = {
       conversations: {
         read: async (scopeId: string, sessionId: string) => ({ scopeId, sessionId, messages: [] }),
+      },
+      workspaces: {
+        listTrashed: async () => ({ items: [] }),
       },
     } as unknown as import('@pulse-coder/storage').PulseStorage;
     let reopens = 0;
@@ -1049,8 +1057,10 @@ describe('remote VPS workspace client', () => {
 
     const first = await wrapped.conversations.read('ws-1', 'sess-1');
     const second = await wrapped.conversations.read('ws-1', 'sess-1');
+    const trashed = await wrapped.workspaces.listTrashed();
     expect(first).toEqual({ scopeId: 'ws-1', sessionId: 'sess-1', messages: [] });
     expect(second).toEqual({ scopeId: 'ws-1', sessionId: 'sess-1', messages: [] });
+    expect(trashed).toEqual({ items: [] });
     expect(reopens).toBe(1);
   });
 });

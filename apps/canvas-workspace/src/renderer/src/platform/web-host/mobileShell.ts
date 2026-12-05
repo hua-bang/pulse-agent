@@ -181,11 +181,11 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     () => activeTab === 'canvas',
   );
 
-  function switchTab(next: MobileTab): void {
+  function switchTab(next: MobileTab, preserveScope = false): void {
     const wasCanvasDrawerOpen = canvasChatDrawer.isOpen();
     if (wasCanvasDrawerOpen) {
       canvasChatDrawer.close();
-      if (next === 'chat') chatScope = 'workspace';
+      if (next === 'chat' && !preserveScope) chatScope = 'workspace';
     }
     activeTab = next;
     syncTabVisibility();
@@ -384,7 +384,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
         onPrimaryHostAction: (action) => handlePrimaryHostDrawerAction(action, showH5Toast),
         onSelectGlobal: () => {
           chatScope = 'global';
-          switchTab('chat');
+          switchTab('chat', true);
         },
         onSelectWorkspace: (id) => {
           selectWorkspaceById(id);

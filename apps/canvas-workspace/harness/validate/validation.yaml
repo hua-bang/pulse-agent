@@ -19,7 +19,7 @@ pathRules:
       - knip.json
     quick:
       - pnpm --filter canvas-workspace typecheck
-      - pnpm --filter canvas-workspace exec vitest run src/main/__tests__/ui-reuse-governance.test.ts src/main/__tests__/file-size-governance.test.ts src/main/__tests__/test-locality-governance.test.ts src/main/__tests__/shared-contract-governance.test.ts
+      - pnpm --filter canvas-workspace exec vitest run src/main/__tests__/ui-reuse-governance.test.ts src/main/__tests__/web-host-governance.test.ts src/main/__tests__/file-size-governance.test.ts src/main/__tests__/test-locality-governance.test.ts src/main/__tests__/shared-contract-governance.test.ts
     required:
       - pnpm --filter canvas-workspace typecheck
       - pnpm --filter canvas-workspace deadcode
@@ -376,18 +376,35 @@ pathRules:
       - pnpm --filter canvas-workspace exec vitest run harness/tools/feishu-replay/replay.test.ts
       - node apps/canvas-workspace/harness/tools/feishu-replay/preview.mjs
 
-  # Mobile H5 web-host shell and touch gestures. Unit tests run automatically;
-  # visual and interaction changes also require real-app mobile viewport
-  # verification via verify-h5-real.mjs (never synthetic HTML mock screenshots).
+  # Mobile H5 + PC Web host shell, touch gestures, and real-daemon E2E parity.
+  # Required runs real vps-daemon + dist/web Playwright verification; CI and
+  # manual release checks also run WebKit (--browser both).
   - name: web-h5-mobile
     paths:
       - src/renderer/src/platform/web-host/**
       - harness/tools/verify-h5-real.mjs
     quick:
       - pnpm --filter canvas-workspace typecheck
-      - pnpm --filter canvas-workspace exec vitest run src/renderer/src/platform/web-host
+      - pnpm --filter canvas-workspace exec vitest run src/main/__tests__/web-host-governance.test.ts src/renderer/src/platform/web-host
     required:
       - pnpm --filter canvas-workspace typecheck
-      - pnpm --filter canvas-workspace exec vitest run src/renderer/src/platform/web-host
+      - pnpm --filter canvas-workspace exec vitest run src/main/__tests__/web-host-governance.test.ts src/renderer/src/platform/web-host
+      - node apps/canvas-workspace/harness/tools/verify-h5-real.mjs --ensure-build
     manual:
-      - node apps/canvas-workspace/harness/tools/verify-h5-real.mjs
+      - node apps/canvas-workspace/harness/tools/verify-h5-real.mjs --browser both --ensure-build
+
+  # Local LAN host spawning, app.asar native module resolution, and SSH bootstrap.
+  - name: local-host-packaging
+    paths:
+      - src/main/remote/local-host/**
+      - src/main/remote/ssh-bootstrap.ts
+      - src/main/remote/ssh-bootstrap.test.ts
+    quick:
+      - pnpm --filter canvas-workspace typecheck
+      - pnpm --filter canvas-workspace exec vitest run src/main/remote/local-host src/main/remote/ssh-bootstrap.test.ts src/main/remote/remote.test.ts
+    required:
+      - pnpm --filter canvas-workspace typecheck
+      - pnpm --filter canvas-workspace exec vitest run src/main/remote/local-host src/main/remote/ssh-bootstrap.test.ts src/main/remote/remote.test.ts
+    manual:
+      - pnpm --filter canvas-workspace package:mac:arm64 && node apps/canvas-workspace/harness/tools/smoke-packaged-agent-tooling.mjs
+
