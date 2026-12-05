@@ -225,5 +225,17 @@ describe('DevicesSection', () => {
       name: 'Alpha Project',
       rootFolder: '/Users/dev/alpha',
     });
+
+    // Open overflow menu on Studio Mac and verify secondary actions live inside Popover.
+    const moreBtn = host.querySelector<HTMLButtonElement>('button[aria-label="More actions: Studio Mac"]');
+    expect(moreBtn).toBeTruthy();
+    await act(async () => {
+      moreBtn!.click();
+    });
+    const menu = document.body.querySelector('.devices-row-menu');
+    expect(menu).toBeTruthy();
+    expect(menu?.textContent).toContain('Connect via QR');
+    expect(menu?.textContent).toContain('Copy Pairing Link');
+    expect(menu?.textContent).toContain('Remove Device');
   });
 });
