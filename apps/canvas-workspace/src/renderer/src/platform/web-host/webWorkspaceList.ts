@@ -129,10 +129,11 @@ interface ManifestEntry {
   name?: string;
   folderId?: string;
   icon?: unknown;
+  rootFolder?: string;
 }
 
 export interface WebWorkspaceManifest {
-  workspaces: Array<{ id: string; name: string; folderId?: string; icon?: unknown }>;
+  workspaces: Array<{ id: string; name: string; folderId?: string; icon?: unknown; rootFolder?: string }>;
   folders?: WebWorkspaceFolder[];
   activeId: string;
 }
@@ -158,7 +159,7 @@ export function createWebWorkspaceList(
   session: WebHostAuthSession,
   listDaemonEntries: () => Promise<Array<string | DaemonWorkspaceEntry> | DaemonWorkspaceListing>,
   persistManifest?: (
-    entries: Array<{ id: string; name: string; folderId?: string; icon?: unknown }>,
+    entries: Array<{ id: string; name: string; folderId?: string; icon?: unknown; rootFolder?: string }>,
     folders?: WebWorkspaceFolder[],
   ) => Promise<void>,
 ) {
@@ -166,7 +167,7 @@ export function createWebWorkspaceList(
   const isAdmin = session.role === 'admin' && !session.workspaceId;
   let switchingSession = false;
   let ownIds = new Set<string>(session.workspaceId ? [session.workspaceId] : []);
-  const daemonMeta = new Map<string, { name?: string; folderId?: string; icon?: unknown }>();
+  const daemonMeta = new Map<string, { name?: string; folderId?: string; icon?: unknown; rootFolder?: string }>();
   let daemonFolders: WebWorkspaceFolder[] = [];
   const createdIds = new Set<string>();
 
@@ -197,21 +198,26 @@ export function createWebWorkspaceList(
 
   function rememberWorkspaceMetadata(entries: ManifestEntry[], folders?: WebWorkspaceFolder[]): void {
     const savedById = new Map(readSavedWebWorkspaces().map((item) => [item.workspaceId, item]));
-    const ownEntries: Array<{ id: string; name: string; folderId?: string; icon?: unknown }> = [];
+    const ownEntries: Array<{ id: string; name: string; folderId?: string; icon?: unknown; rootFolder?: string }> = [];
     for (const entry of entries) {
       if (!entry.id || otherSignIn(entry.id)) continue;
       const name = entry.name?.trim() || entry.id;
       const folderId = typeof entry.folderId === 'string' && entry.folderId.trim() ? entry.folderId.trim() : undefined;
+      const rootFolder =
+        (typeof entry.rootFolder === 'string' && entry.rootFolder.trim() ? entry.rootFolder.trim() : undefined) ??
+        daemonMeta.get(entry.id)?.rootFolder;
       ownEntries.push({
         id: entry.id,
         name,
         ...(folderId ? { folderId } : {}),
         ...(entry.icon !== undefined ? { icon: entry.icon } : {}),
+        ...(rootFolder ? { rootFolder } : {}),
       });
       daemonMeta.set(entry.id, {
         ...(name !== entry.id ? { name } : {}),
         ...(folderId ? { folderId } : {}),
         ...(entry.icon !== undefined ? { icon: entry.icon } : {}),
+        ...(rootFolder ? { rootFolder } : {}),
       });
       if (name !== entry.id && savedById.get(entry.id)?.workspaceName !== name) {
         upsertSavedWebWorkspace({
@@ -246,6 +252,7 @@ export function createWebWorkspaceList(
           ...(name && name !== id ? { name } : {}),
           ...(item.folderId ? { folderId: item.folderId } : {}),
           ...(item.icon !== undefined ? { icon: item.icon } : {}),
+          ...(item.rootFolder ? { rootFolder: item.rootFolder } : {}),
         });
       }
     }
@@ -281,6 +288,7 @@ export function createWebWorkspaceList(
         name,
         ...(remote?.folderId ? { folderId: remote.folderId } : {}),
         ...(remote?.icon !== undefined ? { icon: remote.icon } : {}),
+        ...(remote?.rootFolder ? { rootFolder: remote.rootFolder } : {}),
       };
     });
     const storedActive = readStoredActiveWorkspace();

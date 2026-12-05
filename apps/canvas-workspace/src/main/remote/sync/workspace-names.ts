@@ -11,6 +11,7 @@ interface ManifestWorkspaceEntry {
   name: string;
   folderId?: string;
   icon?: unknown;
+  rootFolder?: string;
 }
 
 interface ManifestFolderEntry {
@@ -45,16 +46,19 @@ function parseManifest(manifestData: unknown): {
   if (Array.isArray(obj.workspaces)) {
     for (const item of obj.workspaces) {
       if (!item || typeof item !== 'object') continue;
-      const rec = item as { id?: unknown; name?: unknown; folderId?: unknown; icon?: unknown };
+      const rec = item as { id?: unknown; name?: unknown; folderId?: unknown; icon?: unknown; rootFolder?: unknown };
       const id = typeof rec.id === 'string' ? rec.id.trim() : '';
       const name = typeof rec.name === 'string' ? rec.name.trim() : '';
       const folderId = typeof rec.folderId === 'string' && rec.folderId.trim() ? rec.folderId.trim() : undefined;
-      if (!id || (!name && !folderId && !rec.icon)) continue;
+      const rawRoot = typeof rec.rootFolder === 'string' ? rec.rootFolder.trim() : '';
+      const rootFolder = rawRoot && !rawRoot.startsWith('/Users/') ? rawRoot : undefined;
+      if (!id || (!name && !folderId && !rec.icon && !rootFolder)) continue;
       workspaces.push({
         id,
         name: name && name !== id ? name : id,
         ...(folderId ? { folderId } : {}),
         ...(rec.icon !== undefined ? { icon: rec.icon } : {}),
+        ...(rootFolder ? { rootFolder } : {}),
       });
     }
   }
@@ -79,8 +83,8 @@ function parseManifest(manifestData: unknown): {
 }
 
 /**
- * Mirrors desktop workspace display names, icons, and folder hierarchy into each
- * connected VPS daemon's `__workspaces__` manifest metadata so Web/H5 stays aligned.
+ * Mirrors desktop workspace display names, icons, bound VPS directories, and
+ * folder hierarchy into each connected VPS daemon's `__workspaces__` metadata.
  */
 export async function syncRemoteWorkspaceNames(
   manifestData: unknown,
@@ -96,9 +100,12 @@ export async function syncRemoteWorkspaceNames(
   const foldersById = new Map(folders.map((f) => [f.id, f]));
   const byPool = new Map<string, { sampleLocalId: string; entries: Map<string, ManifestWorkspaceEntry> }>();
   for (const entry of workspaces) {
-    if (entry.name === entry.id && !entry.folderId && entry.icon === undefined) continue;
     const cfg = getConfig(entry.id);
     if (!cfg || !isRemoteStorageEnabled(cfg) || cfg.shareRole === 'viewer') continue;
+    const remoteCwd = typeof cfg.cwd === 'string' && cfg.cwd.trim() && !cfg.cwd.trim().startsWith('/Users/')
+      ? cfg.cwd.trim()
+      : entry.rootFolder;
+    if (entry.name === entry.id && !entry.folderId && entry.icon === undefined && !remoteCwd) continue;
     const target = await resolveTarget(entry.id).catch(() => null);
     if (!target || !target.endpoint || !target.token) continue;
     const poolKey = `${target.endpoint}::${target.token}`;
@@ -107,7 +114,11 @@ export async function syncRemoteWorkspaceNames(
       group = { sampleLocalId: entry.id, entries: new Map() };
       byPool.set(poolKey, group);
     }
-    group.entries.set(target.remoteWorkspaceId, { ...entry, id: target.remoteWorkspaceId });
+    group.entries.set(target.remoteWorkspaceId, {
+      ...entry,
+      id: target.remoteWorkspaceId,
+      ...(remoteCwd ? { rootFolder: remoteCwd } : {}),
+    });
   }
 
   for (const [poolKey, group] of byPool) {
@@ -151,6 +162,8 @@ export async function syncRemoteWorkspaceNames(
         else delete nextItem.folderId;
         if (entry.icon !== undefined) nextItem.icon = entry.icon;
         else delete nextItem.icon;
+        if (entry.rootFolder) nextItem.rootFolder = entry.rootFolder;
+        else delete nextItem.rootFolder;
 
         if (JSON.stringify(current ?? null) !== JSON.stringify(nextItem)) {
           mergedById.set(entry.id, nextItem);

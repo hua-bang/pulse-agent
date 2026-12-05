@@ -143,12 +143,32 @@ export function createWebRemoteVpsApi(session: WebHostAuthSession): RemoteVpsApi
     }
   }
 
-  const buildVirtualConfig = (workspaceId: string): RemoteVpsWorkspaceConfigDto => ({
+  const cwdCache = new Map<string, string>();
+  const resolveWorkspaceCwd = async (workspaceId: string): Promise<string | undefined> => {
+    const cached = cwdCache.get(workspaceId);
+    if (cached !== undefined) return cached || undefined;
+    try {
+      const res = await fetch(
+        `${endpoint}/v1/agent/status?workspaceId=${encodeURIComponent(workspaceId)}`,
+        { headers: authHeader, signal: AbortSignal.timeout(4_000) },
+      );
+      if (!res.ok) return undefined;
+      const body = (await res.json()) as { cwd?: unknown };
+      const cwd = typeof body.cwd === 'string' && body.cwd.trim() ? body.cwd.trim() : '';
+      cwdCache.set(workspaceId, cwd);
+      return cwd || undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const buildVirtualConfig = (workspaceId: string, cwd?: string): RemoteVpsWorkspaceConfigDto => ({
     kind: 'vps',
     endpoint,
     remoteWorkspaceId: workspaceId,
     storage: 'vps',
     runtime: 'vps',
+    ...(cwd ? { cwd } : {}),
     ...(role !== 'admin' ? { shareRole: role as RemoteVpsShareRole } : {}),
     ...(session.shareLabel ? { shareLabel: session.shareLabel } : {}),
   });
@@ -157,7 +177,7 @@ export function createWebRemoteVpsApi(session: WebHostAuthSession): RemoteVpsApi
     listSshHosts: async () => ({ ok: true, hosts: [] }),
     getConfig: async (workspaceId) => ({
       ok: true,
-      config: buildVirtualConfig(workspaceId),
+      config: buildVirtualConfig(workspaceId, await resolveWorkspaceCwd(workspaceId)),
     }),
     getStatus: async (workspaceId) => {
       try {

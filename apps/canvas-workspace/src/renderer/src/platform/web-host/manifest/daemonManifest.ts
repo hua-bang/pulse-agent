@@ -13,6 +13,7 @@ export interface DaemonWorkspaceEntry {
   name?: string;
   folderId?: string;
   icon?: unknown;
+  rootFolder?: string;
 }
 
 export interface DaemonWorkspaceListing {
@@ -44,7 +45,7 @@ export function parseFolders(raw: unknown): WebWorkspaceFolder[] {
 
 /**
  * Discover all workspaces on the VPS along with stored human-readable names,
- * icons, and folder hierarchy from `__workspaces__` manifest metadata,
+ * icons, rootFolder, and folder hierarchy from `__workspaces__` manifest metadata,
  * per-canvas metadata, and `/v1/shares` labels.
  */
 export async function listDaemonWorkspaces(
@@ -52,7 +53,7 @@ export async function listDaemonWorkspaces(
   session: Pick<WebHostAuthSession, 'endpoint' | 'token' | 'role' | 'workspaceId'>,
 ): Promise<DaemonWorkspaceListing> {
   const storage = await getStorage();
-  const metaById = new Map<string, { name?: string; folderId?: string; icon?: unknown }>();
+  const metaById = new Map<string, { name?: string; folderId?: string; icon?: unknown; rootFolder?: string }>();
   let folders: WebWorkspaceFolder[] = [];
   const ids: string[] = [];
 
@@ -62,15 +63,17 @@ export async function listDaemonWorkspaces(
     if (Array.isArray(rawList)) {
       for (const entry of rawList) {
         if (!entry || typeof entry !== 'object') continue;
-        const rec = entry as { id?: unknown; name?: unknown; folderId?: unknown; icon?: unknown };
+        const rec = entry as { id?: unknown; name?: unknown; folderId?: unknown; icon?: unknown; rootFolder?: unknown };
         const id = typeof rec.id === 'string' ? rec.id.trim() : '';
         if (!id) continue;
         const name = typeof rec.name === 'string' ? rec.name.trim() : '';
         const folderId = typeof rec.folderId === 'string' && rec.folderId.trim() ? rec.folderId.trim() : undefined;
+        const rootFolder = typeof rec.rootFolder === 'string' && rec.rootFolder.trim() ? rec.rootFolder.trim() : undefined;
         metaById.set(id, {
           ...(name && name !== id ? { name } : {}),
           ...(folderId ? { folderId } : {}),
           ...(rec.icon !== undefined ? { icon: rec.icon } : {}),
+          ...(rootFolder ? { rootFolder } : {}),
         });
       }
     }
@@ -128,16 +131,17 @@ export async function listDaemonWorkspaces(
         ...(m?.name ? { name: m.name } : {}),
         ...(m?.folderId ? { folderId: m.folderId } : {}),
         ...(m?.icon !== undefined ? { icon: m.icon } : {}),
+        ...(m?.rootFolder ? { rootFolder: m.rootFolder } : {}),
       };
     }),
     ...(folders.length > 0 ? { folders } : {}),
   };
 }
 
-/** Persist admin-owned workspace names, icons, and folders to VPS `__workspaces__` so all browsers stay synced. */
+/** Persist admin-owned workspace names, icons, rootFolder, and folders to VPS `__workspaces__` so all browsers stay synced. */
 export async function persistDaemonWorkspaceNames(
   getStorage: () => Promise<DaemonCanvasStorage>,
-  entries: ReadonlyArray<{ id: string; name: string; folderId?: string; icon?: unknown }>,
+  entries: ReadonlyArray<{ id: string; name: string; folderId?: string; icon?: unknown; rootFolder?: string }>,
   folders?: readonly WebWorkspaceFolder[],
 ): Promise<void> {
   if (entries.length === 0 && !folders) return;
@@ -167,6 +171,8 @@ export async function persistDaemonWorkspaceNames(
       else delete next.folderId;
       if (entry.icon !== undefined) next.icon = entry.icon;
       else delete next.icon;
+      if (entry.rootFolder) next.rootFolder = entry.rootFolder;
+      else if (prev?.rootFolder) next.rootFolder = prev.rootFolder;
       if (JSON.stringify(prev ?? null) !== JSON.stringify(next)) {
         byId.set(entry.id, next);
         changed = true;
