@@ -335,8 +335,27 @@ html[data-pulse-web='true'] .canvas-container {
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .right-dock__tab--chat,
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .right-dock__reading-toggle,
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .right-dock__split-toggle,
-  html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .right-dock__tooltip-wrapper:has(.right-dock__split-toggle) {
+  html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .right-dock__tooltip-wrapper:has(.right-dock__split-toggle),
+  html[data-pulse-web='true'] .folder-browser__header > .ui-btn--secondary {
     display: none !important;
+  }
+
+  /* On mobile H5, float the folder browser file tree as a right drawer so preview keeps full width */
+  html[data-pulse-web='true'] .folder-browser__body {
+    position: relative;
+  }
+
+  html[data-pulse-web='true'] .folder-browser__tree {
+    position: absolute !important;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(260px, 78vw) !important;
+    max-width: 78vw !important;
+    background: var(--bg) !important;
+    border-left: 1px solid var(--border) !important;
+    box-shadow: var(--shadow-float) !important;
+    z-index: 2;
   }
 
   html[data-pulse-web='true'][data-pulse-h5-tab='chat'][data-pulse-h5-keyboard='true'] .chat-page {
