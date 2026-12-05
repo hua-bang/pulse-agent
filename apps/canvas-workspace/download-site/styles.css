@@ -290,6 +290,13 @@ h1 span {
 }
 
 .download-options {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+  max-width: 440px;
+}
+
+.download-options:empty {
   display: none;
 }
 
@@ -651,10 +658,6 @@ h1 span {
 
   .hero-copy {
     max-width: 660px;
-  }
-
-  .download-options {
-    display: none;
   }
 
   .product-preview {
