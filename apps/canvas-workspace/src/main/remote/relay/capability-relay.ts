@@ -12,14 +12,10 @@ import { getRemoteCapabilityExecutor, type RemoteCapabilityExecutor } from './ca
 export const ALLOWED_REMOTE_RELAY_CAPABILITIES = new Set<string>([
   'browser.page.read',
   'browser.page.selection',
-  'browser.page.dom-selection',
   'browser.tabs.list',
-  'browser.tabs.read',
-  'browser.history.search',
   'browser.plugin-pages.list',
   'canvas.nodes.read',
   'canvas.nodes.search',
-  'screen.capture',
 ]);
 
 const NEVER_RELAYABLE_CAPABILITIES = new Set<string>([

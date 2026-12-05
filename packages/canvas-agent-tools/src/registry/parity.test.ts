@@ -48,8 +48,11 @@ describe('shared agent tool catalog parity (derived from requires + provides, ze
     expect(desktop.available).toHaveLength(SHARED_TOOL_CATALOG.length);
 
     const cloudOffline = deriveHostToolAvailability(CLOUD_HOST_BASE_PROVIDES);
-    const expectedDesktopOnly = DESKTOP_CAPABILITY_CATALOG_ENTRIES.map((e) => e.name);
+    const expectedDesktopOnly = SHARED_TOOL_CATALOG.filter((e) =>
+      e.requires.some((cap) => cap.startsWith('desktop.')),
+    ).map((e) => e.name);
     expect(cloudOffline.unavailable).toEqual(expectedDesktopOnly);
+    expect(DESKTOP_CAPABILITY_CATALOG_ENTRIES.every((e) => Boolean(e.capabilityName))).toBe(true);
     expect(cloudOffline.available).toContain('bash');
     expect(cloudOffline.available).toContain('canvas_create_node');
     expect(cloudOffline.available).toContain('clarify');
@@ -97,5 +100,31 @@ describe('shared agent tool catalog parity (derived from requires + provides, ze
     };
     expect(relayedRes).toEqual({ ok: true, title: 'Pulse Docs', text: 'Relayed from Mac' });
     expect(calls).toEqual([{ name: 'browser.page.read', workspaceId: 'ws-1' }]);
+  });
+
+  it('rejects cross-workspace relay overrides when allowedWorkspaceId is set', async () => {
+    const calls: Array<{ name: string; workspaceId: string }> = [];
+    const scopedTools = createDesktopCapabilityTools({
+      workspaceId: 'ws-a',
+      allowedWorkspaceId: 'ws-a',
+      capabilityPort: {
+        call: async (name, _input, ctx) => {
+          calls.push({ name, workspaceId: ctx.workspaceId });
+          return { ok: true, value: { ok: true } };
+        },
+      },
+    });
+
+    const denied = (await scopedTools.browser_read_page.execute({ workspaceId: 'ws-b' })) as {
+      ok: boolean;
+      code: string;
+    };
+    expect(denied.ok).toBe(false);
+    expect(denied.code).toBe('capability_forbidden');
+    expect(calls).toEqual([]);
+
+    const allowed = (await scopedTools.browser_read_page.execute({ workspaceId: 'ws-a' })) as { ok: boolean };
+    expect(allowed.ok).toBe(true);
+    expect(calls).toEqual([{ name: 'browser.page.read', workspaceId: 'ws-a' }]);
   });
 });

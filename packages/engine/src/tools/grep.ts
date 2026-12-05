@@ -58,8 +58,8 @@ export const GrepTool: Tool<
     // thread — see root AGENTS.md §6).
     const args: string[] = [];
 
-    // Pattern
-    args.push(pattern);
+    // Pattern (-e prevents patterns starting with `-` from being parsed as rg flags).
+    args.push('-e', pattern);
 
     // Case sensitivity
     if (caseInsensitive) {

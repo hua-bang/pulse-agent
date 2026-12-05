@@ -10,6 +10,7 @@ export interface VpsSkillSummary {
   source: 'workspace' | 'user';
   sourceName: VpsSkillSourceName;
   filePath: string;
+  body?: string;
 }
 
 export interface VpsSkillDetail extends VpsSkillSummary {
@@ -45,6 +46,7 @@ async function scanSkillsDir(
   source: 'workspace' | 'user',
   sourceName: VpsSkillSourceName,
   out: Map<string, VpsSkillSummary>,
+  includeBody: boolean,
 ): Promise<void> {
   let entries;
   try {
@@ -66,6 +68,7 @@ async function scanSkillsDir(
         source,
         sourceName,
         filePath: skillFile,
+        ...(includeBody ? { body: parsed.body.slice(0, 24_000) } : {}),
       });
     } catch {
       // Ignore folders without readable SKILL.md.
@@ -82,6 +85,7 @@ export async function listVpsSkills(
   workDir: string,
   includeUserSkills = true,
   dataDir?: string,
+  includeBody = false,
 ): Promise<VpsSkillSummary[]> {
   const skills = new Map<string, VpsSkillSummary>();
   const home = homedir();
@@ -100,7 +104,7 @@ export async function listVpsSkills(
       : []),
   ];
   for (const item of searchDirs) {
-    await scanSkillsDir(item.dir, item.source, item.sourceName, skills);
+    await scanSkillsDir(item.dir, item.source, item.sourceName, skills, includeBody);
   }
   return Array.from(skills.values()).sort((a, b) => a.name.localeCompare(b.name));
 }

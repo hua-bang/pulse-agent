@@ -69,6 +69,7 @@ describe('createWebDaemonAdminApis', () => {
                 source: 'workspace',
                 sourceName: 'pulse-coder',
                 filePath: '/work/.pulse-coder/skills/deploy/SKILL.md',
+                body: '# Deploy\nRun pnpm build.',
               },
               {
                 name: 'global-note',
@@ -76,6 +77,7 @@ describe('createWebDaemonAdminApis', () => {
                 source: 'user',
                 sourceName: 'claude',
                 filePath: '/home/u/.claude/skills/global-note/SKILL.md',
+                body: 'Always summarize findings.',
               },
             ],
           }),
@@ -85,7 +87,7 @@ describe('createWebDaemonAdminApis', () => {
       return new Response(JSON.stringify({ ok: false }), { status: 404 });
     });
 
-    const apis = createWebDaemonAdminApis(SESSION, () => 'ws-1');
+    const apis = createWebDaemonAdminApis(SESSION, () => 'ws-1', { scheduledPollIntervalMs: 60_000 });
     const changed = vi.fn();
     const unsub = apis.scheduled.onChanged(changed);
 
@@ -107,14 +109,51 @@ describe('createWebDaemonAdminApis', () => {
     const wsSkills = await apis.canvasSkills.list({ level: 'workspace', workspaceId: 'ws-1' });
     expect(wsSkills.ok).toBe(true);
     expect(wsSkills.status?.skills).toHaveLength(1);
-    expect(wsSkills.status?.skills[0]).toMatchObject({ name: 'deploy', source: 'pulse-coder' });
+    expect(wsSkills.status?.skills[0]).toMatchObject({
+      name: 'deploy',
+      source: 'pulse-coder',
+      body: '# Deploy\nRun pnpm build.',
+    });
 
     const globalSkills = await apis.canvasSkills.list({ level: 'global' });
     expect(globalSkills.ok).toBe(true);
     expect(globalSkills.status?.skills).toHaveLength(1);
-    expect(globalSkills.status?.skills[0]).toMatchObject({ name: 'global-note', source: 'claude' });
+    expect(globalSkills.status?.skills[0]).toMatchObject({
+      name: 'global-note',
+      source: 'claude',
+      body: 'Always summarize findings.',
+    });
 
     expect(calls.some((c) => c.url.endsWith('/v1/scheduled/tasks') && c.method === 'POST')).toBe(true);
     expect(calls.some((c) => c.url.endsWith('/v1/agent/prompt-profile') && c.method === 'PUT')).toBe(true);
+  });
+
+  it('polls daemon-side scheduled task changes while onChanged has active subscribers', async () => {
+    let runCount = 0;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      runCount += 1;
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          tasks: [{ id: 'sched-bg', title: 'Auto Run', runCount }],
+        }),
+        { status: 200 },
+      );
+    });
+
+    const apis = createWebDaemonAdminApis(SESSION, () => 'ws-1', { scheduledPollIntervalMs: 25 });
+    const received: Array<Array<{ id: string; runCount?: number }>> = [];
+    const unsub = apis.scheduled.onChanged((tasks) => {
+      received.push(tasks as Array<{ id: string; runCount?: number }>);
+    });
+
+    await new Promise((r) => setTimeout(r, 90));
+    unsub();
+    const countAfterUnsub = fetchSpy.mock.calls.length;
+    await new Promise((r) => setTimeout(r, 60));
+
+    expect(received.length).toBeGreaterThanOrEqual(2);
+    expect(received[received.length - 1][0].runCount).toBeGreaterThan(received[0][0].runCount ?? 0);
+    expect(fetchSpy.mock.calls.length).toBe(countAfterUnsub);
   });
 });

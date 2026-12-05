@@ -37,7 +37,10 @@ interface DaemonSkillDto {
   source: 'workspace' | 'user';
   sourceName?: CanvasSkillSourceName;
   filePath: string;
+  body?: string;
 }
+
+const DEFAULT_SCHEDULED_POLL_MS = 15_000;
 
 /**
  * Wires `scheduled`, `promptProfile`, and `canvasSkills` namespaces of
@@ -47,18 +50,55 @@ interface DaemonSkillDto {
 export function createWebDaemonAdminApis(
   session: WebHostAuthSession,
   getCurrentWorkspaceId: () => string | undefined,
+  options: { scheduledPollIntervalMs?: number } = {},
 ): {
   scheduled: CanvasWorkspaceApi['scheduled'];
   promptProfile: CanvasWorkspaceApi['promptProfile'];
   canvasSkills: CanvasWorkspaceApi['canvasSkills'];
 } {
+  const pollIntervalMs = options.scheduledPollIntervalMs ?? DEFAULT_SCHEDULED_POLL_MS;
   const scheduledListeners = new Set<(tasks: ScheduledTask[]) => void>();
-  const notifyScheduled = async (): Promise<void> => {
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let lastTasksSnapshot: string | null = null;
+  let visibilityHandler: (() => void) | null = null;
+
+  const notifyScheduled = async (force = false): Promise<void> => {
     if (scheduledListeners.size === 0) return;
+    const prevSnapshot = lastTasksSnapshot;
     const listed = await scheduled.list();
-    if (listed.ok && listed.tasks) {
-      for (const cb of scheduledListeners) cb(listed.tasks);
+    if (!listed.ok || !listed.tasks) return;
+    const snapshot = JSON.stringify(listed.tasks);
+    if (!force && snapshot === prevSnapshot) return;
+    lastTasksSnapshot = snapshot;
+    for (const cb of scheduledListeners) cb(listed.tasks);
+  };
+
+  const ensureScheduledPolling = (): void => {
+    if (pollTimer !== null || scheduledListeners.size === 0) return;
+    pollTimer = setInterval(() => {
+      void notifyScheduled(false);
+    }, pollIntervalMs);
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      visibilityHandler = () => {
+        if (document.visibilityState === 'visible') {
+          void notifyScheduled(false);
+        }
+      };
+      document.addEventListener('visibilitychange', visibilityHandler);
     }
+  };
+
+  const stopScheduledPollingIfIdle = (): void => {
+    if (scheduledListeners.size > 0) return;
+    if (pollTimer !== null) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    if (visibilityHandler && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', visibilityHandler);
+      visibilityHandler = null;
+    }
+    lastTasksSnapshot = null;
   };
 
   const scheduled: CanvasWorkspaceApi['scheduled'] = createNoopNamespace<CanvasWorkspaceApi['scheduled']>({
@@ -71,7 +111,9 @@ export function createWebDaemonAdminApis(
         if (!ok || body.ok === false) {
           return { ok: false, tasks: [], error: body.error || body.message || `HTTP ${status}` };
         }
-        return { ok: true, tasks: Array.isArray(body.tasks) ? body.tasks : [] };
+        const tasks = Array.isArray(body.tasks) ? body.tasks : [];
+        lastTasksSnapshot = JSON.stringify(tasks);
+        return { ok: true, tasks };
       } catch (err) {
         return { ok: false, tasks: [], error: err instanceof Error ? err.message : String(err) };
       }
@@ -86,7 +128,7 @@ export function createWebDaemonAdminApis(
         if (!ok || !body.ok || !body.task) {
           return { ok: false, error: body.error || body.message || `HTTP ${status}` };
         }
-        void notifyScheduled();
+        void notifyScheduled(true);
         return { ok: true, task: body.task };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -102,7 +144,7 @@ export function createWebDaemonAdminApis(
         if (!ok || !body.ok || !body.task) {
           return { ok: false, error: body.error || body.message || `HTTP ${status}` };
         }
-        void notifyScheduled();
+        void notifyScheduled(true);
         return { ok: true, task: body.task };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -118,7 +160,7 @@ export function createWebDaemonAdminApis(
         if (!ok || body.ok === false) {
           return { ok: false, error: body.error || body.message || `HTTP ${status}` };
         }
-        void notifyScheduled();
+        void notifyScheduled(true);
         return { ok: true };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -136,7 +178,7 @@ export function createWebDaemonAdminApis(
         if (!ok || body.ok === false) {
           return { ok: false, error: body.error || body.message || `HTTP ${status}` };
         }
-        void notifyScheduled();
+        void notifyScheduled(true);
         return { ok: true, ...(body.task ? { task: body.task } : {}), ...(body.sessionId ? { sessionId: body.sessionId } : {}) };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -144,8 +186,10 @@ export function createWebDaemonAdminApis(
     },
     onChanged: (callback) => {
       scheduledListeners.add(callback);
+      ensureScheduledPolling();
       return () => {
         scheduledListeners.delete(callback);
+        stopScheduledPollingIfIdle();
       };
     },
   });
@@ -216,7 +260,7 @@ export function createWebDaemonAdminApis(
           .map((item) => ({
             name: item.name,
             description: item.description,
-            body: '',
+            body: typeof item.body === 'string' ? item.body : '',
             scope: scope.level,
             path: item.filePath,
             source: item.sourceName ?? (item.source === 'workspace' ? 'pulse-coder' : 'canvas'),

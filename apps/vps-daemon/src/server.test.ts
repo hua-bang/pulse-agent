@@ -373,7 +373,10 @@ describe('vps-daemon end-to-end', () => {
       return { status: res.status, body: (await res.json()) as { ok: boolean; result?: any; error?: string } };
     };
 
-    const writeRes = await callTool(adminHeaders, 'write', { filePath: 'hello.txt', content: 'hello world\nsecond line\n' });
+    const writeRes = await callTool(adminHeaders, 'write', {
+      filePath: 'hello.txt',
+      content: 'hello world\n--flag-needle=1\n',
+    });
     expect(writeRes.status).toBe(200);
     expect(writeRes.body.result).toMatchObject({ success: true, created: true });
 
@@ -392,6 +395,10 @@ describe('vps-daemon end-to-end', () => {
     const grepRes = await callTool(adminHeaders, 'grep', { pattern: 'hello vps', outputMode: 'content' });
     expect(grepRes.status).toBe(200);
     expect(grepRes.body.result.output).toContain('hello vps');
+
+    const dashGrepRes = await callTool(adminHeaders, 'grep', { pattern: '--flag-needle', outputMode: 'content' });
+    expect(dashGrepRes.status).toBe(200);
+    expect(dashGrepRes.body.result.output).toContain('--flag-needle=1');
 
     const bashRes = await callTool(adminHeaders, 'bash', { command: 'pwd && cat hello.txt' });
     expect(bashRes.status).toBe(200);

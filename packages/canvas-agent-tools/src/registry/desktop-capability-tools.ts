@@ -102,12 +102,15 @@ export const DESKTOP_CAPABILITY_CATALOG_ENTRIES: readonly ToolCatalogEntry[] = S
  */
 export function createDesktopCapabilityTools(options: {
   workspaceId: string;
+  /** When set (e.g. share token), reject any workspaceId override outside this workspace. */
+  allowedWorkspaceId?: string;
   capabilityPort?: AgentCapabilityPort;
   includeMutating?: boolean;
   signal?: AbortSignal;
 }): Record<string, DesktopCapabilityToolDef> {
   const port = options.capabilityPort ?? unavailableCapabilityPort;
   const includeMutating = options.includeMutating ?? true;
+  const allowedWorkspaceId = options.allowedWorkspaceId?.trim() || undefined;
   const tools: Record<string, DesktopCapabilityToolDef> = {};
 
   for (const entry of DESKTOP_CAPABILITY_CATALOG_ENTRIES) {
@@ -124,7 +127,17 @@ export function createDesktopCapabilityTools(options: {
           typeof input.workspaceId === 'string' && input.workspaceId.trim()
             ? input.workspaceId.trim()
             : options.workspaceId;
-        const result = await port.call(capabilityName, input, {
+        if (allowedWorkspaceId && targetWorkspaceId !== allowedWorkspaceId) {
+          return {
+            ok: false,
+            code: 'capability_forbidden',
+            error: `Access denied: this token is scoped to workspace "${allowedWorkspaceId}".`,
+          };
+        }
+        const scopedInput = allowedWorkspaceId
+          ? { ...input, workspaceId: allowedWorkspaceId }
+          : input;
+        const result = await port.call(capabilityName, scopedInput, {
           workspaceId: targetWorkspaceId,
           actor: { kind: 'canvas-agent' },
           abortSignal: context?.abortSignal ?? options.signal,

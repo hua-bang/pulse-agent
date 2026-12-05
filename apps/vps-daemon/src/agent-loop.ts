@@ -936,7 +936,7 @@ export function createVpsAgentController(options: {
         const targetWs = tokenWorkspace(principal) || (isSafeWorkspaceId(requestedWs) ? requestedWs : '');
         const cwd = targetWs ? await workspaceDirs.resolve(targetWs, undefined, principal) : workDir;
         const includeUserSkills = principal.kind === 'admin';
-        const skills = await listVpsSkills(cwd, includeUserSkills, dataDir);
+        const skills = await listVpsSkills(cwd, includeUserSkills, dataDir, true);
         sendJson(res, 200, { ok: true, dir: join(cwd, '.pulse-coder', 'skills'), skills });
         return true;
       }

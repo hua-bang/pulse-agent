@@ -10,12 +10,13 @@ describe('remote desktop capability relay allowlist', () => {
     vi.restoreAllMocks();
   });
 
-  it('includes the expanded read-only browser, dock, canvas, and screen capabilities by default', () => {
+  it('includes the registered read-only browser, dock, and canvas capabilities by default', () => {
     expect(ALLOWED_REMOTE_RELAY_CAPABILITIES.has('browser.page.read')).toBe(true);
-    expect(ALLOWED_REMOTE_RELAY_CAPABILITIES.has('browser.page.dom-selection')).toBe(true);
-    expect(ALLOWED_REMOTE_RELAY_CAPABILITIES.has('browser.tabs.read')).toBe(true);
-    expect(ALLOWED_REMOTE_RELAY_CAPABILITIES.has('browser.history.search')).toBe(true);
-    expect(ALLOWED_REMOTE_RELAY_CAPABILITIES.has('screen.capture')).toBe(true);
+    expect(ALLOWED_REMOTE_RELAY_CAPABILITIES.has('browser.page.selection')).toBe(true);
+    expect(ALLOWED_REMOTE_RELAY_CAPABILITIES.has('browser.tabs.list')).toBe(true);
+    expect(ALLOWED_REMOTE_RELAY_CAPABILITIES.has('browser.plugin-pages.list')).toBe(true);
+    expect(ALLOWED_REMOTE_RELAY_CAPABILITIES.has('canvas.nodes.read')).toBe(true);
+    expect(ALLOWED_REMOTE_RELAY_CAPABILITIES.has('canvas.nodes.search')).toBe(true);
     expect(ALLOWED_REMOTE_RELAY_CAPABILITIES.has('host.renderer.eval')).toBe(false);
     expect(ALLOWED_REMOTE_RELAY_CAPABILITIES.has('plugins.install')).toBe(false);
   });

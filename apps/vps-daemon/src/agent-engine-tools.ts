@@ -477,6 +477,7 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
     },
     ...(createDesktopCapabilityTools({
       workspaceId,
+      allowedWorkspaceId,
       capabilityPort,
       includeMutating: isAdmin,
       signal,
