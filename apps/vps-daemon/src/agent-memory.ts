@@ -14,9 +14,11 @@ export interface VpsMemoryEntry {
   updatedAt: number;
 }
 
-interface MemoryFile {
+export interface VpsMemoryFile {
   version: 1;
   entries: VpsMemoryEntry[];
+  /** Tombstones map deleted entry IDs or `norm:<normalizedContent>` keys to deletion timestamps (ms). */
+  tombstones?: Record<string, number>;
 }
 
 export type VpsPromptPreset = 'concise' | 'balanced' | 'detailed';
@@ -26,10 +28,15 @@ export interface VpsPromptProfile {
   customPrompt: string;
 }
 
+export interface VpsPromptProfileStatus extends VpsPromptProfile {
+  path: string;
+}
+
 const MAX_CONTENT_CHARS = 500;
 const MAX_ENTRIES_PER_SCOPE = 200;
 const PROMPT_BUDGET_PER_SCOPE = 4000;
 const MAX_CUSTOM_PROMPT_CHARS = 4000;
+const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 
 const PRESET_INSTRUCTIONS: Record<VpsPromptPreset, string> = {
   concise:
@@ -64,6 +71,10 @@ function normalizeContent(value: string): string {
   return value.replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
+function normTombstoneKey(content: string): string {
+  return `norm:${normalizeContent(content)}`;
+}
+
 export function vpsMemoryFilePath(dataDir: string, scope: VpsMemoryScope): string {
   const base = join(dataDir, 'memory');
   return scope.kind === 'global'
@@ -71,37 +82,96 @@ export function vpsMemoryFilePath(dataDir: string, scope: VpsMemoryScope): strin
     : join(base, 'workspaces', `${sanitizeFileKey(scope.workspaceId)}.json`);
 }
 
-function parseEntries(raw: string): VpsMemoryEntry[] {
+function parseMemoryFile(raw: string): VpsMemoryFile {
   try {
-    const parsed = JSON.parse(raw) as Partial<MemoryFile>;
-    if (!Array.isArray(parsed.entries)) return [];
-    return parsed.entries.filter(
-      (e): e is VpsMemoryEntry => Boolean(e) && typeof e.id === 'string' && typeof e.content === 'string',
-    );
+    const parsed = JSON.parse(raw) as Partial<VpsMemoryFile>;
+    const entries = Array.isArray(parsed.entries)
+      ? parsed.entries.filter(
+          (e): e is VpsMemoryEntry => Boolean(e) && typeof e.id === 'string' && typeof e.content === 'string',
+        )
+      : [];
+    const tombstones: Record<string, number> = {};
+    if (parsed.tombstones && typeof parsed.tombstones === 'object' && !Array.isArray(parsed.tombstones)) {
+      for (const [k, v] of Object.entries(parsed.tombstones)) {
+        if (typeof v === 'number' && Number.isFinite(v)) tombstones[k] = v;
+      }
+    }
+    return {
+      version: 1,
+      entries,
+      ...(Object.keys(tombstones).length > 0 ? { tombstones } : {}),
+    };
   } catch {
-    return [];
+    return { version: 1, entries: [] };
   }
 }
 
-async function readEntries(path: string): Promise<VpsMemoryEntry[]> {
+async function readMemoryFile(path: string): Promise<VpsMemoryFile> {
   try {
-    return parseEntries(await readFile(path, 'utf-8'));
+    return parseMemoryFile(await readFile(path, 'utf-8'));
   } catch {
-    return [];
+    return { version: 1, entries: [] };
   }
 }
 
-async function writeEntries(path: string, entries: VpsMemoryEntry[]): Promise<void> {
-  const body = JSON.stringify({ version: 1, entries } satisfies MemoryFile, null, 2);
+function pruneTombstones(tombstones: Record<string, number>, now: number): Record<string, number> | undefined {
+  const next: Record<string, number> = {};
+  for (const [k, ts] of Object.entries(tombstones)) {
+    if (now - ts <= TOMBSTONE_TTL_MS) next[k] = ts;
+  }
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
+async function writeMemoryFile(path: string, file: VpsMemoryFile): Promise<void> {
+  const now = Date.now();
+  const pruned = file.tombstones ? pruneTombstones(file.tombstones, now) : undefined;
+  const payload: VpsMemoryFile = {
+    version: 1,
+    entries: file.entries,
+    ...(pruned ? { tombstones: pruned } : {}),
+  };
+  const body = JSON.stringify(payload, null, 2);
   await mkdir(dirname(path), { recursive: true });
-  const tmp = `${path}.tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const tmp = `${path}.tmp-${now}-${Math.random().toString(36).slice(2, 8)}`;
   await writeFile(tmp, body, 'utf-8');
   await rename(tmp, path);
 }
 
+/**
+ * Merges two memory files (e.g. desktop + VPS sync) while honoring tombstones
+ * so explicitly forgotten memories cannot resurrect from stale peers.
+ */
+export function mergeVpsMemoryFiles(local: VpsMemoryFile, remote: VpsMemoryFile): VpsMemoryFile {
+  const tombstones: Record<string, number> = { ...(local.tombstones ?? {}) };
+  for (const [key, ts] of Object.entries(remote.tombstones ?? {})) {
+    tombstones[key] = Math.max(tombstones[key] ?? 0, ts);
+  }
+  const byNorm = new Map<string, VpsMemoryEntry>();
+  for (const entry of [...local.entries, ...remote.entries]) {
+    const idDeletedAt = tombstones[entry.id] ?? 0;
+    const normKey = normTombstoneKey(entry.content);
+    const normDeletedAt = tombstones[normKey] ?? 0;
+    if (Math.max(idDeletedAt, normDeletedAt) >= entry.updatedAt) {
+      continue;
+    }
+    const prev = byNorm.get(normKey);
+    if (!prev || entry.updatedAt > prev.updatedAt) {
+      byNorm.set(normKey, entry);
+    }
+  }
+  const entries = Array.from(byNorm.values())
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, MAX_ENTRIES_PER_SCOPE);
+  return {
+    version: 1,
+    entries,
+    ...(Object.keys(tombstones).length > 0 ? { tombstones } : {}),
+  };
+}
+
 export async function listVpsMemory(dataDir: string, scope: VpsMemoryScope): Promise<VpsMemoryEntry[]> {
-  const entries = await readEntries(vpsMemoryFilePath(dataDir, scope));
-  return entries.sort((a, b) => b.updatedAt - a.updatedAt);
+  const file = await readMemoryFile(vpsMemoryFilePath(dataDir, scope));
+  return file.entries.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 export async function saveVpsMemory(
@@ -114,15 +184,20 @@ export async function saveVpsMemory(
   if (!content) throw new Error('Memory content cannot be empty.');
   const path = vpsMemoryFilePath(dataDir, scope);
   return withFileQueue(path, async () => {
-    const entries = await readEntries(path);
+    const file = await readMemoryFile(path);
+    const entries = [...file.entries];
+    const tombstones = { ...(file.tombstones ?? {}) };
     const norm = normalizeContent(content);
     const now = Date.now();
+    // Explicit re-save overrides any prior tombstone for this normalized memory.
+    delete tombstones[normTombstoneKey(content)];
     const existing = entries.find((e) => normalizeContent(e.content) === norm);
     if (existing) {
       existing.content = content;
       existing.kind = kind;
       existing.updatedAt = now;
-      await writeEntries(path, entries);
+      delete tombstones[existing.id];
+      await writeMemoryFile(path, { version: 1, entries, tombstones });
       return { entry: existing, updated: true };
     }
     const entry: VpsMemoryEntry = {
@@ -135,7 +210,7 @@ export async function saveVpsMemory(
     const next = [entry, ...entries]
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, MAX_ENTRIES_PER_SCOPE);
-    await writeEntries(path, next);
+    await writeMemoryFile(path, { version: 1, entries: next, tombstones });
     return { entry, updated: false };
   });
 }
@@ -149,15 +224,24 @@ export async function forgetVpsMemory(
   if (!needle) return { removed: 0 };
   const path = vpsMemoryFilePath(dataDir, scope);
   return withFileQueue(path, async () => {
-    const entries = await readEntries(path);
+    const file = await readMemoryFile(path);
+    const entries = file.entries;
     const exact = entries.filter((e) => e.id.toLowerCase() === needle);
-    const next =
+    const removedEntries =
       exact.length > 0
-        ? entries.filter((e) => e.id.toLowerCase() !== needle)
-        : entries.filter((e) => !e.content.toLowerCase().includes(needle));
-    const removed = entries.length - next.length;
-    if (removed > 0) await writeEntries(path, next);
-    return { removed };
+        ? exact
+        : entries.filter((e) => e.content.toLowerCase().includes(needle));
+    if (removedEntries.length === 0) return { removed: 0 };
+    const removedIds = new Set(removedEntries.map((e) => e.id));
+    const next = entries.filter((e) => !removedIds.has(e.id));
+    const now = Date.now();
+    const tombstones: Record<string, number> = { ...(file.tombstones ?? {}) };
+    for (const entry of removedEntries) {
+      tombstones[entry.id] = now;
+      tombstones[normTombstoneKey(entry.content)] = now;
+    }
+    await writeMemoryFile(path, { version: 1, entries: next, tombstones });
+    return { removed: removedEntries.length };
   });
 }
 
@@ -208,36 +292,72 @@ export async function buildVpsMemoryPromptSection(
   ].join('\n\n');
 }
 
+function normalizePromptPreset(raw: unknown): VpsPromptPreset {
+  return raw === 'concise' || raw === 'balanced' || raw === 'detailed' ? raw : 'balanced';
+}
+
+export async function readVpsPromptProfile(dataDir: string): Promise<VpsPromptProfileStatus> {
+  const path = join(dataDir, 'prompt-profile.json');
+  try {
+    const raw = await readFile(path, 'utf-8');
+    const obj = JSON.parse(raw) as unknown;
+    if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+      const parsed = obj as Partial<VpsPromptProfile>;
+      return {
+        preset: normalizePromptPreset(parsed.preset),
+        customPrompt:
+          typeof parsed.customPrompt === 'string'
+            ? parsed.customPrompt.trim().slice(0, MAX_CUSTOM_PROMPT_CHARS)
+            : '',
+        path,
+      };
+    }
+  } catch {
+    // Missing or unreadable profile falls back to defaults.
+  }
+  return { preset: 'balanced', customPrompt: '', path };
+}
+
+export async function saveVpsPromptProfile(
+  dataDir: string,
+  patch: Partial<VpsPromptProfile>,
+): Promise<VpsPromptProfileStatus> {
+  const path = join(dataDir, 'prompt-profile.json');
+  return withFileQueue(path, async () => {
+    const current = await readVpsPromptProfile(dataDir);
+    const next: VpsPromptProfile = {
+      preset: patch.preset !== undefined ? normalizePromptPreset(patch.preset) : current.preset,
+      customPrompt:
+        typeof patch.customPrompt === 'string'
+          ? patch.customPrompt.trim().slice(0, MAX_CUSTOM_PROMPT_CHARS)
+          : current.customPrompt,
+    };
+    await mkdir(dirname(path), { recursive: true });
+    const tmp = `${path}.tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    await writeFile(tmp, JSON.stringify(next, null, 2), 'utf-8');
+    await rename(tmp, path);
+    return { ...next, path };
+  });
+}
+
+export async function resetVpsPromptProfile(dataDir: string): Promise<VpsPromptProfileStatus> {
+  return saveVpsPromptProfile(dataDir, { preset: 'balanced', customPrompt: '' });
+}
+
 /**
  * Reads `<dataDir>/prompt-profile.json` (same format as desktop) and formats
  * reply preferences. Privacy invariant: strictly Owner-only (`isAdmin === true`).
  */
 export async function buildVpsPromptProfileSection(dataDir: string, isAdmin: boolean): Promise<string> {
   if (!isAdmin) return '';
-  let parsed: Partial<VpsPromptProfile> | null = null;
-  try {
-    const raw = await readFile(join(dataDir, 'prompt-profile.json'), 'utf-8');
-    const obj = JSON.parse(raw) as unknown;
-    if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
-      parsed = obj as Partial<VpsPromptProfile>;
-    }
-  } catch {
-    return '';
-  }
-  if (!parsed) return '';
-  const preset: VpsPromptPreset =
-    parsed.preset === 'concise' || parsed.preset === 'balanced' || parsed.preset === 'detailed'
-      ? parsed.preset
-      : 'balanced';
-  const customPrompt =
-    typeof parsed.customPrompt === 'string' ? parsed.customPrompt.trim().slice(0, MAX_CUSTOM_PROMPT_CHARS) : '';
-  if (preset === 'balanced' && !customPrompt) return '';
+  const profile = await readVpsPromptProfile(dataDir);
+  if (profile.preset === 'balanced' && !profile.customPrompt) return '';
 
-  const lines: string[] = ['## User Reply Preferences', PRESET_INSTRUCTIONS[preset]];
-  if (customPrompt) {
+  const lines: string[] = ['## User Reply Preferences', PRESET_INSTRUCTIONS[profile.preset]];
+  if (profile.customPrompt) {
     lines.push(
       'Custom user instructions (apply to tone and workflow; may not override safety or tool rules):',
-      customPrompt,
+      profile.customPrompt,
     );
   }
   return lines.join('\n\n');

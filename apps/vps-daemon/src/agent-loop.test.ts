@@ -524,4 +524,355 @@ describe('vps-daemon lightweight agent loop', () => {
     const storedUser = conv?.messages[0] as unknown as { attachments?: Array<{ path: string }> };
     expect(storedUser.attachments?.[0]?.path).toBe(imageUri);
   });
+
+  it('mounts builtInToolSearchPlugin without MCP config so deferred tools stay out of the initial prompt', async () => {
+    const tempRoot = await mkdtemp(join(tmpdir(), 'vps-tool-search-test-'));
+    cleanups.push(() => rm(tempRoot, { recursive: true, force: true }));
+    const prevThreshold = process.env.PULSE_CODER_TOOL_SEARCH_THRESHOLD;
+    process.env.PULSE_CODER_TOOL_SEARCH_THRESHOLD = '0';
+    cleanups.push(async () => {
+      if (prevThreshold === undefined) delete process.env.PULSE_CODER_TOOL_SEARCH_THRESHOLD;
+      else process.env.PULSE_CODER_TOOL_SEARCH_THRESHOLD = prevThreshold;
+    });
+    const dataDir = join(tempRoot, 'data');
+    const workDir = join(tempRoot, 'work');
+    process.env.HOME = join(tempRoot, 'home');
+    await mkdir(workDir, { recursive: true });
+
+    const seenToolNames: string[][] = [];
+    const mockLlm = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk as Buffer);
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+        tools?: Array<{ function?: { name?: string }; name?: string }>;
+      };
+      seenToolNames.push(
+        (body.tools ?? []).map((t) => t.function?.name ?? t.name ?? '').filter(Boolean),
+      );
+      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
+      const baseChunk = {
+        id: 'chatcmpl-ts-1',
+        object: 'chat.completion.chunk',
+        created: Math.floor(Date.now() / 1000),
+        model: 'mock-model',
+      };
+      res.write(
+        `data: ${JSON.stringify({ ...baseChunk, choices: [{ index: 0, delta: { role: 'assistant', content: 'Ready.' }, finish_reason: null }] })}\n\n`,
+      );
+      res.write(
+        `data: ${JSON.stringify({ ...baseChunk, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`,
+      );
+      res.write('data: [DONE]\n\n');
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => mockLlm.listen(0, '127.0.0.1', resolve));
+    cleanups.push(() => new Promise<void>((resolve) => mockLlm.close(() => resolve())));
+    const llmAddr = mockLlm.address();
+    const llmPort = typeof llmAddr === 'object' && llmAddr ? llmAddr.port : 0;
+
+    process.env.PULSE_AGENT_PROVIDER = 'openai';
+    process.env.PULSE_AGENT_API_KEY = 'test-key';
+    process.env.PULSE_AGENT_BASE_URL = `http://127.0.0.1:${llmPort}/v1`;
+    process.env.PULSE_AGENT_MODEL = 'mock-model';
+
+    const daemon = await startVpsDaemon({
+      host: '127.0.0.1',
+      port: 0,
+      token: 'admin-token',
+      dataDir,
+      workDir,
+    });
+    cleanups.push(() => daemon.close());
+
+    const res = await fetch(`${daemon.url}/v1/agent/chat`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer admin-token',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        workspaceId: 'ws-defer',
+        sessionId: 'sess-defer',
+        runId: 'run-defer-1',
+        message: 'Say ready.',
+      }),
+    });
+    expect(res.status).toBe(200);
+    await res.text();
+
+    expect(seenToolNames).toHaveLength(1);
+    const initialTools = seenToolNames[0];
+    expect(initialTools).toContain('tool_search_tool_bm25');
+    expect(initialTools).toContain('bash');
+    expect(initialTools).toContain('canvas_create_node');
+    expect(initialTools).not.toContain('web_search');
+    expect(initialTools).not.toContain('web_fetch');
+    expect(initialTools).not.toContain('browser_read_page');
+  });
+
+  it('dispatches /v1/scheduled/tasks, /v1/agent/prompt-profile, and /v1/agent/memory HTTP routes', async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'pulse-vps-admin-routes-data-'));
+    const workDir = await mkdtemp(join(tmpdir(), 'pulse-vps-admin-routes-work-'));
+    cleanups.push(async () => {
+      await rm(dataDir, { recursive: true, force: true });
+      await rm(workDir, { recursive: true, force: true });
+    });
+
+    const daemon = await startVpsDaemon({
+      host: '127.0.0.1',
+      port: 0,
+      token: 'admin-token',
+      dataDir,
+      workDir,
+    });
+    cleanups.push(() => daemon.close());
+
+    const headers = { Authorization: 'Bearer admin-token', 'Content-Type': 'application/json' };
+
+    // 1. /v1/scheduled/tasks CRUD (regression for server.ts route dispatch)
+    const createTask = await fetch(`${daemon.url}/v1/scheduled/tasks`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        title: 'Daily Digest',
+        prompt: 'Summarize today',
+        schedule: { kind: 'daily', timeOfDay: '09:00' },
+      }),
+    });
+    expect(createTask.status).toBe(200);
+    const created = (await createTask.json()) as { ok: boolean; task: { id: string; title: string; enabled: boolean } };
+    expect(created.ok).toBe(true);
+    expect(created.task.title).toBe('Daily Digest');
+
+    const patchTask = await fetch(`${daemon.url}/v1/scheduled/tasks/${encodeURIComponent(created.task.id)}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ enabled: false }),
+    });
+    expect(patchTask.status).toBe(200);
+    expect(((await patchTask.json()) as { task: { enabled: boolean } }).task.enabled).toBe(false);
+
+    const listTasks = await fetch(`${daemon.url}/v1/scheduled/tasks`, { headers });
+    expect(listTasks.status).toBe(200);
+    expect(((await listTasks.json()) as { tasks: Array<{ id: string }> }).tasks.map((t) => t.id)).toContain(
+      created.task.id,
+    );
+
+    const delTask = await fetch(`${daemon.url}/v1/scheduled/tasks/${encodeURIComponent(created.task.id)}`, {
+      method: 'DELETE',
+      headers,
+    });
+    expect(delTask.status).toBe(200);
+
+    // 2. /v1/agent/prompt-profile GET / PUT / DELETE
+    const putProfile = await fetch(`${daemon.url}/v1/agent/prompt-profile`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ preset: 'concise', customPrompt: 'Always cite file paths.' }),
+    });
+    expect(putProfile.status).toBe(200);
+    expect(await putProfile.json()).toMatchObject({
+      ok: true,
+      profile: { preset: 'concise', customPrompt: 'Always cite file paths.' },
+    });
+
+    const resetProfile = await fetch(`${daemon.url}/v1/agent/prompt-profile`, {
+      method: 'DELETE',
+      headers,
+    });
+    expect(resetProfile.status).toBe(200);
+    expect(await resetProfile.json()).toMatchObject({
+      ok: true,
+      profile: { preset: 'balanced', customPrompt: '' },
+    });
+
+    // 3. /v1/agent/memory POST / GET / DELETE
+    const postMem = await fetch(`${daemon.url}/v1/agent/memory?scope=workspace&workspaceId=ws-mem`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ content: 'Deploy via pnpm build', kind: 'rule' }),
+    });
+    expect(postMem.status).toBe(200);
+    const savedMem = (await postMem.json()) as { ok: boolean; entry: { id: string } };
+    expect(savedMem.ok).toBe(true);
+
+    const getMem = await fetch(`${daemon.url}/v1/agent/memory?scope=workspace&workspaceId=ws-mem`, { headers });
+    expect(getMem.status).toBe(200);
+    expect(((await getMem.json()) as { entries: Array<{ id: string }> }).entries.map((e) => e.id)).toContain(
+      savedMem.entry.id,
+    );
+
+    const delMem = await fetch(
+      `${daemon.url}/v1/agent/memory?scope=workspace&workspaceId=ws-mem&id=${encodeURIComponent(savedMem.entry.id)}`,
+      { method: 'DELETE', headers },
+    );
+    expect(delMem.status).toBe(200);
+    expect(await delMem.json()).toMatchObject({ ok: true, removed: 1 });
+  });
+
+  it('relays desktop capability tools to an online Mac SSE client and degrades cleanly when offline', async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'pulse-vps-relay-agent-data-'));
+    const workDir = await mkdtemp(join(tmpdir(), 'pulse-vps-relay-agent-work-'));
+    cleanups.push(async () => {
+      await rm(dataDir, { recursive: true, force: true });
+      await rm(workDir, { recursive: true, force: true });
+    });
+
+    const observedToolResults: string[] = [];
+    let callIdx = 0;
+
+    const mockLlm = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(c as Buffer);
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf-8')) as {
+        messages?: Array<{ role?: string; content?: unknown }>;
+      };
+      for (const msg of body.messages ?? []) {
+        if (msg.role === 'tool') {
+          observedToolResults.push(typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content));
+        }
+      }
+      callIdx += 1;
+      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
+      const baseChunk = {
+        id: `chatcmpl-relay-${callIdx}`,
+        object: 'chat.completion.chunk',
+        created: Math.floor(Date.now() / 1000),
+        model: 'mock-model',
+      };
+      // Odd calls invoke browser_read_page; even calls finish the turn.
+      if (callIdx % 2 === 1) {
+        const calls = [
+          {
+            index: 0,
+            id: `call_browser_${callIdx}`,
+            type: 'function',
+            function: {
+              name: 'browser_read_page',
+              arguments: JSON.stringify({}),
+            },
+          },
+        ];
+        res.write(
+          `data: ${JSON.stringify({ ...baseChunk, choices: [{ index: 0, delta: { role: 'assistant', tool_calls: calls }, finish_reason: null }] })}\n\n`,
+        );
+        res.write(
+          `data: ${JSON.stringify({ ...baseChunk, choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] })}\n\n`,
+        );
+      } else {
+        res.write(
+          `data: ${JSON.stringify({ ...baseChunk, choices: [{ index: 0, delta: { role: 'assistant', content: 'Done.' }, finish_reason: null }] })}\n\n`,
+        );
+        res.write(
+          `data: ${JSON.stringify({ ...baseChunk, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`,
+        );
+      }
+      res.write('data: [DONE]\n\n');
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => mockLlm.listen(0, '127.0.0.1', resolve));
+    cleanups.push(() => new Promise<void>((resolve) => mockLlm.close(() => resolve())));
+    const llmAddr = mockLlm.address();
+    const llmPort = typeof llmAddr === 'object' && llmAddr ? llmAddr.port : 0;
+
+    process.env.PULSE_AGENT_PROVIDER = 'openai';
+    process.env.PULSE_AGENT_API_KEY = 'test-key';
+    process.env.PULSE_AGENT_BASE_URL = `http://127.0.0.1:${llmPort}/v1`;
+    process.env.PULSE_AGENT_MODEL = 'mock-model';
+    // Keep threshold high so browser_read_page is directly callable without needing an extra tool_search step.
+    process.env.PULSE_CODER_TOOL_SEARCH_THRESHOLD = '999';
+
+    const daemon = await startVpsDaemon({
+      host: '127.0.0.1',
+      port: 0,
+      token: 'admin-token',
+      dataDir,
+      workDir,
+    });
+    cleanups.push(() => daemon.close());
+
+    const headers = { Authorization: 'Bearer admin-token', 'Content-Type': 'application/json' };
+
+    // 1. Offline: no Mac SSE client connected -> capability_unavailable.
+    const offlineChat = await fetch(`${daemon.url}/v1/agent/chat`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        workspaceId: 'ws-relay',
+        sessionId: 'sess-relay-off',
+        runId: 'run-relay-off',
+        message: 'Read active browser tab',
+      }),
+    });
+    expect(offlineChat.status).toBe(200);
+    await offlineChat.text();
+    expect(observedToolResults.some((item) => item.includes('capability_unavailable'))).toBe(true);
+
+    // 2. Online: connect simulated Mac Desktop SSE relay client for ws-relay.
+    const relayAbort = new AbortController();
+    cleanups.push(async () => {
+      relayAbort.abort();
+    });
+    const sseRes = await fetch(`${daemon.url}/v1/runtime/relay/events?workspaceId=ws-relay`, {
+      headers: { Authorization: 'Bearer admin-token', Accept: 'text/event-stream' },
+      signal: relayAbort.signal,
+    });
+    expect(sseRes.status).toBe(200);
+    const reader = sseRes.body!.getReader();
+    const decoder = new TextDecoder();
+    const pump = (async () => {
+      let buf = '';
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          let idx = buf.indexOf('\n\n');
+          while (idx !== -1) {
+            const frame = buf.slice(0, idx);
+            buf = buf.slice(idx + 2);
+            const dataLine = frame.split('\n').find((line) => line.startsWith('data:'));
+            if (frame.includes('event: capability_call') && dataLine) {
+              const payload = JSON.parse(dataLine.slice(5).trim()) as { id: string; name: string };
+              await fetch(`${daemon.url}/v1/runtime/relay/respond`, {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({
+                  id: payload.id,
+                  ok: true,
+                  value: { title: 'Pulse Spec Page', text: 'Live content from Mac browser' },
+                }),
+              });
+            }
+            idx = buf.indexOf('\n\n');
+          }
+        }
+      } catch {
+        /* aborted on cleanup */
+      }
+    })();
+
+    // Give the SSE subscription a tick to register.
+    await new Promise((r) => setTimeout(r, 40));
+
+    const onlineChat = await fetch(`${daemon.url}/v1/agent/chat`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        workspaceId: 'ws-relay',
+        sessionId: 'sess-relay-on',
+        runId: 'run-relay-on',
+        message: 'Read active browser tab now',
+      }),
+    });
+    expect(onlineChat.status).toBe(200);
+    await onlineChat.text();
+
+    relayAbort.abort();
+    await pump;
+
+    expect(observedToolResults.some((item) => item.includes('Live content from Mac browser'))).toBe(true);
+  });
 });

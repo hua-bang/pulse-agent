@@ -2,10 +2,13 @@ import { readdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
+export type VpsSkillSourceName = 'canvas' | 'pulse-coder' | 'agents' | 'coder' | 'claude' | 'codex';
+
 export interface VpsSkillSummary {
   name: string;
   description: string;
   source: 'workspace' | 'user';
+  sourceName: VpsSkillSourceName;
   filePath: string;
 }
 
@@ -40,6 +43,7 @@ function parseFrontmatter(raw: string): { name?: string; description?: string; b
 async function scanSkillsDir(
   dir: string,
   source: 'workspace' | 'user',
+  sourceName: VpsSkillSourceName,
   out: Map<string, VpsSkillSummary>,
 ): Promise<void> {
   let entries;
@@ -60,6 +64,7 @@ async function scanSkillsDir(
         name,
         description: parsed.description || `Skill loaded from ${entry.name}`,
         source,
+        sourceName,
         filePath: skillFile,
       });
     } catch {
@@ -69,24 +74,33 @@ async function scanSkillsDir(
 }
 
 /**
- * Discover skills in workspace and user directories (.pulse-coder/skills first,
- * preserving .coder/skills compatibility).
+ * Discover skills across workspace, daemon dataDir, and all 5 desktop-aligned
+ * home skill directories (`.pulse-coder` first, preserving `.coder` and
+ * `~/.agents`, `~/.claude`, `~/.codex` compatibility).
  */
-export async function listVpsSkills(workDir: string, includeUserSkills = true): Promise<VpsSkillSummary[]> {
+export async function listVpsSkills(
+  workDir: string,
+  includeUserSkills = true,
+  dataDir?: string,
+): Promise<VpsSkillSummary[]> {
   const skills = new Map<string, VpsSkillSummary>();
   const home = homedir();
-  const searchDirs: Array<{ dir: string; source: 'workspace' | 'user' }> = [
-    { dir: join(workDir, '.pulse-coder', 'skills'), source: 'workspace' },
-    { dir: join(workDir, '.coder', 'skills'), source: 'workspace' },
+  const searchDirs: Array<{ dir: string; source: 'workspace' | 'user'; sourceName: VpsSkillSourceName }> = [
+    { dir: join(workDir, '.pulse-coder', 'skills'), source: 'workspace', sourceName: 'pulse-coder' },
+    { dir: join(workDir, '.coder', 'skills'), source: 'workspace', sourceName: 'coder' },
     ...(includeUserSkills
       ? [
-          { dir: join(home, '.pulse-coder', 'skills'), source: 'user' as const },
-          { dir: join(home, '.coder', 'skills'), source: 'user' as const },
+          ...(dataDir ? [{ dir: join(dataDir, 'skills'), source: 'user' as const, sourceName: 'canvas' as const }] : []),
+          { dir: join(home, '.pulse-coder', 'skills'), source: 'user' as const, sourceName: 'pulse-coder' as const },
+          { dir: join(home, '.agents', 'skills'), source: 'user' as const, sourceName: 'agents' as const },
+          { dir: join(home, '.coder', 'skills'), source: 'user' as const, sourceName: 'coder' as const },
+          { dir: join(home, '.claude', 'skills'), source: 'user' as const, sourceName: 'claude' as const },
+          { dir: join(home, '.codex', 'skills'), source: 'user' as const, sourceName: 'codex' as const },
         ]
       : []),
   ];
   for (const item of searchDirs) {
-    await scanSkillsDir(item.dir, item.source, skills);
+    await scanSkillsDir(item.dir, item.source, item.sourceName, skills);
   }
   return Array.from(skills.values()).sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -95,10 +109,11 @@ export async function loadVpsSkill(
   workDir: string,
   name: string,
   includeUserSkills = true,
+  dataDir?: string,
 ): Promise<VpsSkillDetail | null> {
   const normalized = name.trim();
   if (!normalized) return null;
-  const all = await listVpsSkills(workDir, includeUserSkills);
+  const all = await listVpsSkills(workDir, includeUserSkills, dataDir);
   const found = all.find((s) => s.name === normalized || s.name.toLowerCase() === normalized.toLowerCase());
   if (!found) return null;
   try {

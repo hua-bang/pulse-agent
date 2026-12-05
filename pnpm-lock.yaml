@@ -38,6 +38,9 @@ importers:
       '@lezer/highlight':
         specifier: ^1.2.3
         version: 1.2.3
+      '@pulse-coder/canvas-agent-tools':
+        specifier: workspace:*
+        version: link:../../packages/canvas-agent-tools
       '@pulse-coder/storage':
         specifier: workspace:*
         version: link:../../packages/storage
@@ -322,6 +325,9 @@ importers:
       '@ai-sdk/openai':
         specifier: ^3.0.21
         version: 3.0.21(zod@4.3.6)
+      '@pulse-coder/canvas-agent-tools':
+        specifier: workspace:*
+        version: link:../../packages/canvas-agent-tools
       '@pulse-coder/storage':
         specifier: workspace:*
         version: link:../../packages/storage
@@ -378,6 +384,28 @@ importers:
       pulse-coder-engine:
         specifier: workspace:*
         version: link:../engine
+      zod:
+        specifier: ^4.3.6
+        version: 4.3.6
+    devDependencies:
+      '@types/node':
+        specifier: ^25.0.10
+        version: 25.0.10
+      tsup:
+        specifier: ^8.0.0
+        version: 8.5.1(jiti@2.6.1)(postcss@8.5.6)(tsx@4.21.0)(typescript@5.9.3)(yaml@2.9.0)
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.7
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@25.0.10)(happy-dom@20.10.6)(sass@1.51.0)(terser@5.49.0)
+
+  packages/canvas-agent-tools:
+    dependencies:
+      '@pulse-coder/storage':
+        specifier: workspace:*
+        version: link:../storage
       zod:
         specifier: ^4.3.6
         version: 4.3.6

@@ -26,6 +26,7 @@ Read `harness/README.md`, the affected workspace AGENTS, and local validation. F
 | Canvas app, renderer, shortcuts, embedded browser | `apps/canvas-workspace/AGENTS.md` |
 | Canvas CLI / storage concurrency | `packages/canvas-cli/AGENTS.md` |
 | Shared storage contracts, SQLite adapter, storage migration phases | `packages/storage/AGENTS.md`; roadmap `harness/spec/unified-storage/README.md` |
+| Shared Canvas Agent tool catalog, capability ports, Mac/Web parity tests | `packages/canvas-agent-tools/AGENTS.md`; spec `harness/spec/unified-agent-host/README.md` |
 | Remote adapters, dispatcher, internal routes | `apps/remote-server/AGENTS.md` |
 | VPS daemon, remote storage/PTY RPC, web mounts, workspace metadata SSOT | `apps/vps-daemon/AGENTS.md`; spec `harness/spec/workspace-metadata-ssot/README.md` |
 | Usage telemetry: Canvas client or gateway Worker | `apps/telemetry-gateway/AGENTS.md` |

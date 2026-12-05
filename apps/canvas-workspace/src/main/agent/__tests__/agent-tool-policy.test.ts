@@ -52,15 +52,16 @@ describe('Canvas Agent tool policy', () => {
     expect(finalNames).toContain('write');
   });
 
-  it('keeps scheduled runs on the narrower shell/read allowlist', () => {
+  it('aligns scheduled runs with workspace write/edit/bash while keeping image and canvas mutations excluded', () => {
     const policy = createCanvasAgentToolPolicy({ kind: 'scheduled', taskId: 'memory-report' });
 
-    // Scheduled runs keep shell access for existing automation, but do not
-    // inherit interactive Global's file/image or Canvas mutation surface.
+    // Per unified-agent-host Decision #2, scheduled runs permit write/edit/bash
+    // (consistent with vps-daemon) while keeping generate_image and targeted
+    // Canvas mutations excluded from unattended runs.
     expect(Object.keys(policy.builtInTools ?? {})).toContain('bash');
-    expect(Object.keys(policy.builtInTools ?? {})).not.toContain('edit');
+    expect(Object.keys(policy.builtInTools ?? {})).toContain('write');
+    expect(Object.keys(policy.builtInTools ?? {})).toContain('edit');
     expect(Object.keys(policy.builtInTools ?? {})).not.toContain('generate_image');
-    expect(Object.keys(policy.builtInTools ?? {})).not.toContain('write');
     expect(Object.keys(policy.canvasTools ?? {})).not.toContain('canvas_create_node');
   });
 
