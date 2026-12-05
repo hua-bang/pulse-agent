@@ -30,6 +30,7 @@
     "package": "pnpm run prepare:package && electron-vite build && electron-builder",
     "package:mac": "pnpm run prepare:package && electron-vite build && electron-builder --mac",
     "package:mac:arm64": "pnpm run prepare:package && electron-vite build && electron-builder --mac --arm64",
+    "package:mac:x64": "pnpm run prepare:package && electron-vite build && electron-builder --mac --x64",
     "package:win": "pnpm run prepare:package && electron-vite build && electron-builder --win",
     "package:linux": "pnpm run prepare:package && electron-vite build && electron-builder --linux",
     "perf:bundle": "node scripts/perf/bundle-report.mjs",
