@@ -1,12 +1,9 @@
 name: Canvas Release
 
-# Manual Pulse Canvas release on an Apple Silicon runner. It runs the same
-# script as a local release (apps/canvas-workspace/harness/skills/
-# pulse-canvas-release): bump the app version, package the macOS arm64 DMG,
-# upload to R2, update latest.json, deploy the download page. It then commits
-# the version bump on the runner and pushes only the pulse-canvas-v<version>
-# tag. No branch and no PR: the tag keeps the release commit reachable, and
-# master keeps its old package.json version.
+# Manual Pulse Canvas release on GitHub-hosted macOS runners.
+# Defaults to Apple Silicon (`arm64` on `macos-15`) to keep regular releases fast.
+# Pass `arch: both` or `arch: x64` on demand to also package an Intel Mac (`x64`)
+# DMG on `macos-15-intel` and merge it alongside `arm64` in `latest.json`.
 #
 # Required repository secrets: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID,
 # PULSE_CANVAS_R2_BUCKET, PULSE_CANVAS_RELEASE_BASE_URL,
@@ -16,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version, for example 0.1.80'
+        description: 'Version, for example 0.1.143'
         required: true
       notes_zh:
         description: 'Chinese release notes'
@@ -24,6 +21,15 @@ on:
       notes_en:
         description: 'English release notes'
         required: true
+      arch:
+        description: 'Target macOS architecture (default: arm64; pick both or x64 on demand)'
+        required: false
+        default: 'arm64'
+        type: choice
+        options:
+          - arm64
+          - both
+          - x64
 
 permissions:
   contents: write
@@ -34,6 +40,7 @@ concurrency:
 
 jobs:
   release:
+    if: ${{ inputs.arch != 'x64' }}
     runs-on: macos-15
     timeout-minutes: 60
     env:
@@ -70,8 +77,6 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # A global CLI for the runner, not a workspace dependency; npm's global
-      # bin is already on PATH after setup-node.
       - name: Install Wrangler
         run: npm install -g wrangler@4
 
@@ -80,9 +85,7 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
 
-      # Notes come in through env, never shell interpolation of inputs.
-      # --commit-tag commits the version bump and tags it on the runner only.
-      - name: Package, upload, deploy and tag
+      - name: Package, upload, deploy and tag (arm64)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -94,7 +97,80 @@ jobs:
           PULSE_CANVAS_RELEASE_NOTES_EN: ${{ inputs.notes_en }}
         run: |
           node apps/canvas-workspace/harness/skills/pulse-canvas-release/scripts/release-pulse-canvas.mjs \
-            --version "$VERSION" --commit-tag
+            --version "$VERSION" --arch arm64 --commit-tag
 
       - name: Push release tag
+        run: git push origin "pulse-canvas-v$VERSION"
+
+  release-intel:
+    needs: [release]
+    if: ${{ !cancelled() && (inputs.arch == 'x64' || (inputs.arch == 'both' && needs.release.result == 'success')) }}
+    runs-on: macos-15-intel
+    timeout-minutes: 75
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Check version
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Version must be X.Y.Z, got: $VERSION" >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+
+      - name: Resolve checkout ref and tag mode
+        id: tag_check
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/pulse-canvas-v$VERSION" >/dev/null; then
+            echo "tag_exists=true" >> "$GITHUB_OUTPUT"
+            git fetch origin "refs/tags/pulse-canvas-v$VERSION:refs/tags/pulse-canvas-v$VERSION"
+            git checkout "pulse-canvas-v$VERSION"
+          else
+            echo "tag_exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Wrangler
+        run: npm install -g wrangler@4
+
+      - name: Set git identity
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+      - name: Package, upload and merge into download site (x64)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PULSE_CANVAS_R2_BUCKET: ${{ secrets.PULSE_CANVAS_R2_BUCKET }}
+          PULSE_CANVAS_RELEASE_BASE_URL: ${{ secrets.PULSE_CANVAS_RELEASE_BASE_URL }}
+          PULSE_CANVAS_DOWNLOAD_URL: ${{ secrets.PULSE_CANVAS_DOWNLOAD_URL }}
+          PULSE_CANVAS_PAGES_PROJECT: ${{ secrets.PULSE_CANVAS_PAGES_PROJECT }}
+          PULSE_CANVAS_RELEASE_NOTES_ZH: ${{ inputs.notes_zh }}
+          PULSE_CANVAS_RELEASE_NOTES_EN: ${{ inputs.notes_en }}
+        run: |
+          EXTRA_FLAGS="--merge-existing-files"
+          if [ "${{ steps.tag_check.outputs.tag_exists }}" = "false" ]; then
+            EXTRA_FLAGS="--commit-tag"
+          fi
+          node apps/canvas-workspace/harness/skills/pulse-canvas-release/scripts/release-pulse-canvas.mjs \
+            --version "$VERSION" --arch x64 $EXTRA_FLAGS
+
+      - name: Push release tag (standalone x64 only)
+        if: ${{ steps.tag_check.outputs.tag_exists == 'false' }}
         run: git push origin "pulse-canvas-v$VERSION"

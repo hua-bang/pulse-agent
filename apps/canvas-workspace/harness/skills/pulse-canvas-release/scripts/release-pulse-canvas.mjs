@@ -34,6 +34,7 @@ const downloadUrl = readArg('--download-url') || process.env.PULSE_CANVAS_DOWNLO
 const projectName = readArg('--project-name') || process.env.PULSE_CANVAS_PAGES_PROJECT;
 const branch = readArg('--branch') || process.env.PULSE_CANVAS_PAGES_BRANCH || 'main';
 const arch = readArg('--arch') || 'arm64';
+const mergeExistingFiles = hasFlag('--merge-existing-files');
 const skipBuild = hasFlag('--no-build');
 const skipPublish = hasFlag('--no-publish');
 const skipDeploy = hasFlag('--no-deploy');
@@ -308,6 +309,34 @@ const writePackageVersion = (nextVersion) => {
   writeFileSync(appPackagePath, `${JSON.stringify({ ...appPackage, version: nextVersion }, null, 2)}\n`);
 };
 
+const matchesArchArtifact = (name, targetArch) => {
+  if (!targetArch) return true;
+  const lower = name.toLowerCase();
+  if (targetArch === 'arm64') return lower.includes('-arm64') || lower.includes('.arm64.');
+  if (targetArch === 'x64') {
+    if (lower.includes('-x64') || lower.includes('.x64.')) return true;
+    // electron-builder's default Intel macOS DMG/ZIP omits `-x64` in the filename.
+    return (
+      !lower.includes('arm64')
+      && !lower.includes('aarch64')
+      && !lower.includes('universal')
+      && (lower.endsWith('.dmg') || lower.endsWith('.dmg.blockmap') || lower.endsWith('.zip') || lower.endsWith('.zip.blockmap'))
+    );
+  }
+  return lower.includes(`-${targetArch}`) || lower.includes(`.${targetArch}.`);
+};
+
+const mergeReleaseFiles = (existingFiles, nextFiles) => {
+  const byName = new Map();
+  for (const file of existingFiles) {
+    if (file?.name) byName.set(file.name, file);
+  }
+  for (const file of nextFiles) {
+    if (file?.name) byName.set(file.name, file);
+  }
+  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+};
+
 const collectReleaseFiles = () => {
   if (!existsSync(releaseDir)) {
     throw new Error(`Release directory does not exist: ${releaseDir}`);
@@ -322,11 +351,7 @@ const collectReleaseFiles = () => {
       if (/^latest.*\.yml$/i.test(name)) return true;
       return name.includes(targetVersion);
     })
-    .filter(({ name }) => {
-      if (!arch) return true;
-      if (arch === 'arm64') return name.includes('-arm64');
-      return name.includes(`-${arch}`) || name.includes(`.${arch}.`);
-    })
+    .filter(({ name }) => matchesArchArtifact(name, arch))
     .sort((a, b) => a.name.localeCompare(b.name));
 
   if (all.length === 0) {
@@ -428,6 +453,18 @@ if (hasFlag('--self-test-history')) {
     mergeReleaseHistory([historicalManifest, currentManifest], current).map((release) => release.version),
     ['0.1.52', '0.1.51', '0.1.50', '0.1.49', '0.1.48', '0.1.47', '0.1.46', '0.1.45', '0.1.44', '0.1.43', '0.1.42', '0.1.41'],
   );
+  assert.equal(matchesArchArtifact('Pulse Canvas-0.1.143-arm64.dmg', 'arm64'), true);
+  assert.equal(matchesArchArtifact('Pulse Canvas-0.1.143.dmg', 'arm64'), false);
+  assert.equal(matchesArchArtifact('Pulse Canvas-0.1.143.dmg', 'x64'), true);
+  assert.equal(matchesArchArtifact('Pulse Canvas-0.1.143-x64.dmg', 'x64'), true);
+  assert.equal(matchesArchArtifact('Pulse Canvas-0.1.143-arm64.dmg', 'x64'), false);
+  assert.deepEqual(
+    mergeReleaseFiles(
+      [{ name: 'Pulse-Canvas-0.1.143-arm64.dmg', size: 100 }],
+      [{ name: 'Pulse-Canvas-0.1.143.dmg', size: 110 }],
+    ).map((file) => file.name),
+    ['Pulse-Canvas-0.1.143-arm64.dmg', 'Pulse-Canvas-0.1.143.dmg'],
+  );
   console.log('release history self-test: ok');
   process.exit(0);
 }
@@ -517,7 +554,8 @@ if (version) {
 }
 
 if (!skipBuild) {
-  run('pnpm', ['package:mac:arm64']);
+  const packageScript = arch === 'x64' ? 'package:mac:x64' : 'package:mac:arm64';
+  run('pnpm', [packageScript]);
 }
 
 if (!skipPublish) {
@@ -534,17 +572,20 @@ if (!skipPublish) {
     [currentRecoveryManifest, remoteManifest, localManifest, recoveryManifest],
     targetVersionFinal,
   );
+  const builtFiles = files.map((file) => {
+    const size = statSync(file.path).size;
+    const safeName = file.name.replace(/\s+/g, '-');
+    return {
+      name: safeName,
+      size,
+      url: `${releaseBaseUrlFinal}/${encodeFileName(safeName)}`,
+    };
+  });
   const releaseFiles = manifestOnly
     ? existingFiles
-    : files.map((file) => {
-        const size = statSync(file.path).size;
-        const safeName = file.name.replace(/\s+/g, '-');
-        return {
-          name: safeName,
-          size,
-          url: `${releaseBaseUrlFinal}/${encodeFileName(safeName)}`,
-        };
-      });
+    : mergeExistingFiles
+      ? mergeReleaseFiles(existingFiles, builtFiles)
+      : builtFiles;
   if (manifestOnly && releaseFiles.length === 0) {
     throw new Error('Manifest-only repair could not recover the current release files from local or remote latest.json.');
   }
