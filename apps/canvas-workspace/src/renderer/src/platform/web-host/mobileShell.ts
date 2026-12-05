@@ -14,6 +14,7 @@ import {
   resolveCardFilterClick,
   resolveMindmapZoomAction,
 } from './mobileCardsRender';
+import { createCanvasChatDrawer } from './mobile/canvasChatDrawer';
 import { bindMobileChatUx, syncMobileModeDataset, type MobileTab } from './mobileChatUx';
 import {
   bindMobileViewport,
@@ -175,19 +176,24 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     setReaderOpen(activeTab === 'cards' && Boolean(selectedNodeId));
   }
 
+  const canvasChatDrawer = createCanvasChatDrawer(
+    () => activeWorkspaceId,
+    () => activeTab === 'canvas',
+  );
+
   function switchTab(next: MobileTab): void {
+    const wasCanvasDrawerOpen = canvasChatDrawer.isOpen();
+    if (wasCanvasDrawerOpen) {
+      canvasChatDrawer.close();
+      if (next === 'chat') chatScope = 'workspace';
+    }
     activeTab = next;
     syncTabVisibility();
     renderWorkspaceOptions();
     if (next === 'chat' && chatScope === 'global') {
       window.dispatchEvent(new CustomEvent(H5_OPEN_GLOBAL_CHAT_EVENT));
     } else if (next === 'chat') {
-      window.dispatchEvent(new CustomEvent(H5_EXIT_GLOBAL_CHAT_EVENT, { detail: { keepDockOpen: true } }));
-      const dock = document.querySelector<HTMLElement>('.right-dock');
-      if (dock && dock.dataset.expanded !== 'true') document.querySelector<HTMLButtonElement>('.chat-floating-button')?.click();
-      if (dock && !dock.querySelector('.right-dock__pane--chat.right-dock__pane--active')) {
-        dock.querySelector<HTMLButtonElement>('.right-dock__tab--chat')?.click();
-      }
+      canvasChatDrawer.ensureDockChatOpen();
     } else {
       window.dispatchEvent(new CustomEvent(H5_EXIT_GLOBAL_CHAT_EVENT));
     }
@@ -406,16 +412,10 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   bindChatTopbarActions(host);
   runningPillEl.addEventListener('click', () => switchTab('chat'));
 
-  const jumpToWorkspaceChat = () => {
-    window.setTimeout(() => { chatScope = 'workspace'; switchTab('chat'); }, 60);
-  };
-
   const onCanvasNodeClick = (event: MouseEvent) => {
     if (activeTab !== 'canvas' || window.innerWidth > 768 || wasRecentCanvasGesture()) return;
     const target = event.target as Element | null;
-    if (!target) return;
-    if (target.closest('.node-add-to-chat')) { jumpToWorkspaceChat(); return; }
-    if (target.closest('button, a, input, textarea, [contenteditable="true"]')) return;
+    if (!target || target.closest('button, a, input, textarea, [contenteditable="true"]')) return;
     const nodeId = target.closest('.node-header')?.closest<HTMLElement>('.canvas-node[data-node-id]')?.dataset.nodeId;
     if (!nodeId || !activeWorkspaceId) return;
     const node = (canvasData?.nodes ?? []).find((n) => n.id === nodeId);
@@ -433,8 +433,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
         if (node.type === 'terminal') void loadTerminalOutput(node.id);
       },
       onAskAgent: () => {
-        chatScope = 'workspace';
-        switchTab('chat');
+        canvasChatDrawer.open('half');
         prefillChatComposer(`请帮我分析一下「${node.title || '当前节点'}」：`);
       },
       onDelete: () => {
@@ -447,13 +446,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
       },
     });
   };
-  const onNodeAskSubmit = (event: Event) => {
-    if (activeTab === 'canvas' && window.innerWidth <= 768 && (event.target as Element | null)?.matches('form.node-ask-bar')) {
-      jumpToWorkspaceChat();
-    }
-  };
   document.addEventListener('click', onCanvasNodeClick);
-  document.addEventListener('submit', onNodeAskSubmit);
 
   const refreshRunningTasks = async () => {
     runningCount = await countRunningMobileTasks(api.agent, usesGlobalChat, activeWorkspaceId);
@@ -461,7 +454,10 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   };
   const unbindRunning = bindRunningTasksPolling(refreshRunningTasks);
 
-  searchInput.addEventListener('input', () => { searchQuery = searchInput.value; renderCardsGrid(false); });
+  searchInput.addEventListener('input', () => {
+    searchQuery = searchInput.value;
+    renderCardsGrid(false);
+  });
 
   const unbindViewport = bindMobileViewport();
   const unbindChatUx = bindMobileChatUx(host, () => activeTab);
@@ -490,7 +486,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   return () => {
     unbindRunning();
     document.removeEventListener('click', onCanvasNodeClick);
-    document.removeEventListener('submit', onNodeAskSubmit);
+    canvasChatDrawer.destroy();
     unbindViewport();
     unbindChatUx();
     window.removeEventListener(H5_WORKSPACE_CREATED_EVENT, onWorkspaceCreated);

@@ -12,6 +12,12 @@
   overflow: visible;
 }
 
+/* Keep the frame body's internal z-index: 1 children trapped inside the frame's
+ * own stacking context on WebKit/iOS Safari so they never cover child nodes. */
+.canvas-node--frame:not(.canvas-node--frame-title-overlay) {
+  isolation: isolate;
+}
+
 /* Only the root frame is a surface. Nested frames are regions on it:
  * transparent, with a hairline that stays ~1 screen pixel at any zoom, so
  * hierarchy comes from the outline, the outside label and spacing. Stacking
