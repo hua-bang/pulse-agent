@@ -55,7 +55,7 @@ async function resolveChatRoomTarget(
   ]);
   const configured = await resolveRemoteWorkspaceTarget(workspaceId, 'storage');
   if (configured) return configured;
-  const local = getRunningLocalHostTarget();
+  const local = await getRunningLocalHostTarget();
   if (!local) return null;
   return { endpoint: local.endpoint, token: local.token, remoteWorkspaceId: workspaceId };
 }
