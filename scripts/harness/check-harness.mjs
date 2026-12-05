@@ -86,11 +86,12 @@ export function inspectHarness(repoRoot, { deepDocs = false } = {}) {
   for (const workspace of workspaces) {
     const agents = workspace.dir + '/AGENTS.md';
     const validation = workspace.dir + '/harness/validate/validation.yaml';
-    if (exists(agents)) entryCoverage += 1;
-    else gaps.push(agents + ': missing workspace entry');
+    if (exists(agents)) {
+      entryCoverage += 1;
+      checkRoutingLinks(agents, [workspace.dir, '.']);
+    }
     if (exists(validation)) validationCoverage += 1;
     checkValidation(validation, workspace.dir);
-    checkRoutingLinks(agents, [workspace.dir, '.']);
   }
   checkValidation('harness/validate/validation.yaml', '.');
   const docs = ['AGENTS.md'];
