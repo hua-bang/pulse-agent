@@ -69,12 +69,18 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
     };
     const syncMobileGlobalChat = () => {
       if (
-        window.innerWidth <= 768 &&
         document.documentElement.dataset.pulseH5Global === 'true' &&
         document.documentElement.dataset.pulseH5Tab === 'chat'
       ) {
         openGlobal();
       }
+    };
+    let wasMobile = window.innerWidth <= 768;
+    const onViewportChange = () => {
+      const isMobile = window.innerWidth <= 768;
+      const enteredMobile = isMobile && !wasMobile;
+      wasMobile = isMobile;
+      if (enteredMobile) syncMobileGlobalChat();
     };
     window.addEventListener(H5_CREATE_WORKSPACE_EVENT, onCreate);
     window.addEventListener(H5_SELECT_WORKSPACE_EVENT, onSelect);
@@ -83,9 +89,9 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
     window.addEventListener(H5_EXIT_GLOBAL_CHAT_EVENT, onExitGlobalChat);
     window.addEventListener(H5_FOCUS_NODE_EVENT, onFocusNode);
     const mobileQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 768px)') : null;
-    mobileQuery?.addEventListener?.('change', syncMobileGlobalChat);
-    window.addEventListener('resize', syncMobileGlobalChat);
-    syncMobileGlobalChat();
+    mobileQuery?.addEventListener?.('change', onViewportChange);
+    window.addEventListener('resize', onViewportChange);
+    if (wasMobile) syncMobileGlobalChat();
     return () => {
       window.removeEventListener(H5_CREATE_WORKSPACE_EVENT, onCreate);
       window.removeEventListener(H5_SELECT_WORKSPACE_EVENT, onSelect);
@@ -93,8 +99,8 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
       window.removeEventListener(H5_OPEN_GLOBAL_CHAT_EVENT, onOpenGlobalChat);
       window.removeEventListener(H5_EXIT_GLOBAL_CHAT_EVENT, onExitGlobalChat);
       window.removeEventListener(H5_FOCUS_NODE_EVENT, onFocusNode);
-      mobileQuery?.removeEventListener?.('change', syncMobileGlobalChat);
-      window.removeEventListener('resize', syncMobileGlobalChat);
+      mobileQuery?.removeEventListener?.('change', onViewportChange);
+      window.removeEventListener('resize', onViewportChange);
     };
   }, []);
 }

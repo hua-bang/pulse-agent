@@ -187,9 +187,14 @@ export function isLocalHostDaemonRunning(): boolean {
 }
 
 /** Loopback endpoint + admin token of the running whole-machine local-host daemon, if active. */
-export function getRunningLocalHostTarget(): { endpoint: string; token: string } | null {
-  if (!managed || managed.child.exitCode !== null) return null;
-  return { endpoint: `http://127.0.0.1:${managed.port}`, token: managed.token };
+export async function getRunningLocalHostTarget(): Promise<{ endpoint: string; token: string } | null> {
+  if (managed && managed.child.exitCode === null) {
+    return { endpoint: `http://127.0.0.1:${managed.port}`, token: managed.token };
+  }
+  const cfg = readExistingLocalHostConfig();
+  if (!cfg?.port || !cfg.token) return null;
+  if (!(await probeLocalHealth(cfg.port, cfg.token))) return null;
+  return { endpoint: `http://127.0.0.1:${cfg.port}`, token: cfg.token };
 }
 
 /** Loopback URL for this desktop's own Local LAN Share daemon (immune to Wi-Fi IP changes). */
