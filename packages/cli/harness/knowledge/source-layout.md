@@ -75,6 +75,7 @@ them, keep the context field list in sync with what the body references.
 - `src/print/print-mode.ts`: `-p` one-shot runner; stdout carries only the answer, console logging is redirected to stderr.
 - `src/terminal/markdown.ts`, `src/session/history-store.ts`: markdown-to-ANSI renderer and persisted prompt history.
 - `src/shared/log-sink.ts`: console capture for the engine log layer (file + ring buffer + subscriber policy).
+- `src/shared/host-log-policy.ts`: per-entry log render policy (verbose passthrough, deduped warnings, startup issue counts) and startup-failure formatting, shared by the Ink and readline hosts.
 - `src/session/session.ts`, `src/commands/session-commands.ts`: session storage and slash-command behavior.
 - `src/commands/acp-commands.ts`: `/acp` state commands, platform key resolution, session listing, and session close.
 - `src/commands/team-commands.ts`: `/team`, `/teams`, and `/solo` command surface.

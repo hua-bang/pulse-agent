@@ -3,7 +3,7 @@
 This package owns host-neutral persistence contracts and local adapters shared
 by Canvas, its CLI, and other hosts. Read the root AGENTS and harness/README.md.
 Before planning storage work beyond a local fix, read the target and phase order
-in `harness/spec/unified-storage/README.md`.
+in the repo-root spec `harness/spec/unified-storage/README.md`.
 
 ## Boundaries
 
@@ -20,7 +20,13 @@ in `harness/spec/unified-storage/README.md`.
   hidden and writes reject; restore must invalidate all pre-deletion revisions.
 - Markdown and attachments remain files. Persisted content snapshots and indexes
   are not independent editable copies of their source files.
-- Preserve unknown node and plugin payload fields during migration and round trips.
+- Preserve unknown node and plugin payload fields during migration and round trips; startup migrates divergent v1 node copies rather than aborting (`src/local.ts`).
+- Workspace file IO is version-addressed through `src/workspace-files.ts` (local
+  adapter `src/local-workspace-files.ts`); every write takes an
+  `expectedVersion` condition and rejects with `revision_conflict`.
+- Remote storage (`src/remote.ts`, HTTP adapter for the VPS daemon) implements
+  the same domain contracts and cursor semantics; never add behavior only the
+  local adapter honors.
 - Tests use temporary databases and fixture files, never user runtime directories.
 - Keep schema migration, integrity checks, and consistent backups in the adapter;
   hosts own when a legacy store is imported and switched over.

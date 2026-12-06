@@ -38,7 +38,7 @@ It should stay host-agnostic. CLI, remote server, canvas, ACP, and teams-specifi
 ## Local Constraints
 
 - Prefer plugin, hook, tool, or service extension points over engine-loop hardcoding.
-- Preserve tool merge order: built-in tools, then plugin tools, then `EngineOptions.tools` as the highest-priority override layer.
+- Preserve tool merge order: built-in tools, then plugin tools, then `EngineOptions.tools`, then per-run `LoopOptions.tools` (merged in `Engine.run`) as the highest-priority override layer.
 - Built-in plugins are loaded automatically unless `disableBuiltInPlugins` is set; adding, removing, or reordering them can affect CLI, remote server, canvas, and agent teams consumers. remote-server and canvas disable the defaults and hand-assemble their own ordered lists — new default plugins do NOT propagate to them automatically.
 - Keep source imports ESM-style and follow package-local TypeScript strictness.
 - Public exports, `EngineOptions`, hook signatures, service names, built-in tool schemas, and built-in plugin behavior are contracts; read `harness/knowledge/contracts.md` before changing them.
