@@ -89,4 +89,61 @@ describe('useCanvasImagePaste text and URL clipboard', () => {
     const [desiredX] = resolveSlot.mock.calls[0];
     expect(addNode).toHaveBeenCalledWith('text', desiredX + 500, expect.any(Number), expect.anything());
   });
+
+  it('pastes a screenshot image onto empty canvas even when a stale selection sits in a blurred chat composer', async () => {
+    const saveImage = vi.fn(async () => ({ ok: true, filePath: '/tmp/pasted.png', fileName: 'pasted.png' }));
+    (window as unknown as { canvasWorkspace?: unknown }).canvasWorkspace = { file: { saveImage } };
+
+    // Simulate user previously typing in a contenteditable chat composer, then clicking empty canvas
+    // (activeElement moved to document.body, while Chromium left Selection.anchorNode inside the composer).
+    const composer = document.createElement('div');
+    composer.setAttribute('contenteditable', 'true');
+    composer.textContent = 'hello';
+    document.body.appendChild(composer);
+    const range = document.createRange();
+    range.setStart(composer.firstChild!, 5);
+    range.collapse(true);
+    const sel = document.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+    expect(document.activeElement).toBe(document.body);
+
+    const pngBlob = new File([new Uint8Array([137, 80, 78, 71])], 'screenshot.png', { type: 'image/png' });
+    const event = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(event, 'clipboardData', {
+      value: {
+        items: [{ type: 'image/png', getAsFile: () => pngBlob }],
+        files: [pngBlob],
+        getData: () => '',
+      },
+    });
+    act(() => {
+      document.body.dispatchEvent(event);
+    });
+
+    await vi.waitFor(() => expect(saveImage).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(addNode).toHaveBeenCalledWith('image', expect.any(Number), expect.any(Number), expect.anything()));
+    composer.remove();
+  });
+
+  it('pastes an image exposed via clipboardData.files when clipboardData.items has no image entry', async () => {
+    const saveImage = vi.fn(async () => ({ ok: true, filePath: '/tmp/from-files.png', fileName: 'from-files.png' }));
+    (window as unknown as { canvasWorkspace?: unknown }).canvasWorkspace = { file: { saveImage } };
+
+    const pngBlob = new File([new Uint8Array([137, 80, 78, 71])], 'screenshot.png', { type: 'image/png' });
+    const event = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(event, 'clipboardData', {
+      value: {
+        items: [],
+        files: [pngBlob],
+        getData: () => '',
+      },
+    });
+    act(() => {
+      document.body.dispatchEvent(event);
+    });
+
+    await vi.waitFor(() => expect(saveImage).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(addNode).toHaveBeenCalledWith('image', expect.any(Number), expect.any(Number), expect.anything()));
+  });
 });

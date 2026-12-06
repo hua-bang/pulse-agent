@@ -387,6 +387,10 @@ export const useCanvasMouseHandlers = ({
       if (!(active instanceof HTMLElement) || active === document.body) return;
       if (container.contains(active) && target.closest(CANVAS_FOCUS_KEEPERS)) return;
       active.blur();
+      const selection = document.getSelection();
+      if (selection && selection.rangeCount > 0 && active.contains(selection.anchorNode)) {
+        selection.removeAllRanges();
+      }
     };
     document.addEventListener('mousedown', onMouseDown, true);
     return () => document.removeEventListener('mousedown', onMouseDown, true);
