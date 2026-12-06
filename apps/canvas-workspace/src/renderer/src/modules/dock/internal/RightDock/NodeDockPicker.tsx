@@ -68,7 +68,7 @@ export const NodeDockPicker = ({ workspaces, onSelect, onClose }: Props) => {
       <div id="dock-node-picker-results" ref={listRef} className="node-dock-picker__results" role="listbox">
         {loading ? (
           <div className="node-dock-picker__empty">{t('rightDock.loadingNodes')}</div>
-        ) : error ? (
+        ) : error && nodes.length === 0 ? (
           <div className="node-dock-picker__empty">{t('rightDock.loadNodesFailed')}</div>
         ) : results.length === 0 ? (
           <div className="node-dock-picker__empty">{t('rightDock.noNodesFound')}</div>

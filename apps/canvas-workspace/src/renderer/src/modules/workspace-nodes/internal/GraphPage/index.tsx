@@ -230,7 +230,7 @@ export const GraphPage = ({
 
       {error && <div className="workspace-graph-state workspace-graph-state--error">{error}</div>}
       {loading && <div className="workspace-graph-state">{t('workspaceGraph.loading')}</div>}
-      {!loading && visibleNodes.length === 0 && (
+      {!loading && visibleNodes.length === 0 && !error && (
         <div className="workspace-graph-empty">
           <h2>{t('workspaceGraph.emptyTitle')}</h2>
           <p>{t('workspaceGraph.emptyDescription')}</p>

@@ -1597,6 +1597,7 @@ export const zhMessages: MessageCatalog = {
   'workspaceNodes.createTagFailed': '无法创建标签。',
   'workspaceNodes.loadNodesFailed': '无法加载节点。',
   'workspaceNodes.loadWorkspaceNodesFailed': '无法加载 {workspaceName} 的节点。',
+  'workspaceNodes.loadSomeWorkspacesFailed': '部分工作区未能加载：{details}',
   'workspaceNodes.loadNodeFailed': '无法加载节点。',
   'workspaceNodes.loadTagsFailed': '无法加载标签。',
   'workspaceNodes.untitled': '未命名',

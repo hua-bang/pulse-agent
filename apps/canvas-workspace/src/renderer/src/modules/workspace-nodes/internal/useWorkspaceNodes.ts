@@ -79,32 +79,63 @@ export function useAllWorkspaceNodeList(workspaces: WorkspaceEntry[]) {
     if (!background) setLoading(true);
     setError(null);
     try {
-      const results = await Promise.all(
+      const settled = await Promise.all(
         workspaces.map(async (workspace) => {
-          const result = await api.list(workspace.id);
-          if (!result.ok) {
-            throw new Error(result.error ?? t('workspaceNodes.loadWorkspaceNodesFailed', { workspaceName: workspace.name }));
+          try {
+            const result = await api.list(workspace.id);
+            if (!result.ok) {
+              return {
+                ok: false as const,
+                workspace,
+                message: result.error ?? t('workspaceNodes.loadWorkspaceNodesFailed', { workspaceName: workspace.name }),
+              };
+            }
+            return { ok: true as const, workspace, result };
+          } catch (err) {
+            return {
+              ok: false as const,
+              workspace,
+              message: err instanceof Error ? err.message : String(err),
+            };
           }
-          return { workspace, result };
         }),
       );
       if (seq !== requestSeqRef.current) return;
       const tagMap = new Map<string, KnowledgeTagDefinition>();
       const nextNodes: WorkspaceNodeListItem[] = [];
-      for (const { workspace, result } of results) {
-        for (const tag of result.tags ?? []) tagMap.set(tag.id, tag);
-        for (const node of result.nodes ?? []) {
+      const failures: Array<{ workspace: WorkspaceEntry; message: string }> = [];
+      let succeededCount = 0;
+      for (const entry of settled) {
+        if (!entry.ok) {
+          failures.push({ workspace: entry.workspace, message: entry.message });
+          continue;
+        }
+        succeededCount += 1;
+        for (const tag of entry.result.tags ?? []) tagMap.set(tag.id, tag);
+        for (const node of entry.result.nodes ?? []) {
           if (!isKnowledgeNodeType(node.type)) continue;
           nextNodes.push({
             ...node,
-            workspaceId: workspace.id,
-            workspaceName: workspace.name,
+            workspaceId: entry.workspace.id,
+            workspaceName: entry.workspace.name,
           });
         }
       }
       nextNodes.sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || (a.title ?? a.id).localeCompare(b.title ?? b.id));
       setNodes(nextNodes);
       setTags(Array.from(tagMap.values()).sort((a, b) => a.name.localeCompare(b.name)));
+      if (failures.length > 0) {
+        const shown = failures
+          .slice(0, 3)
+          .map((failure) => `${failure.workspace.name}: ${failure.message}`)
+          .join('; ');
+        const details = failures.length > 3 ? `${shown} (+${failures.length - 3})` : shown;
+        setError(
+          succeededCount === 0 && failures.length === 1
+            ? details
+            : t('workspaceNodes.loadSomeWorkspacesFailed', { details }),
+        );
+      }
     } catch (err) {
       if (seq !== requestSeqRef.current) return;
       setError(err instanceof Error ? err.message : String(err));

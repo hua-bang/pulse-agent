@@ -211,6 +211,10 @@ export async function listWorkspaceNodes(
   workspaceId: string,
   root: string = STORE_DIR,
 ): Promise<WorkspaceNodeRecord[]> {
+  const resolved = await resolveCanvasBackend(workspaceId, root);
+  if (resolved) {
+    return (await resolved.backend.listNodes(resolved.workspaceId)) as unknown as WorkspaceNodeRecord[];
+  }
   const ids = await listWorkspaceNodeIds(workspaceId, root);
   const out: WorkspaceNodeRecord[] = [];
   for (const id of ids) {
