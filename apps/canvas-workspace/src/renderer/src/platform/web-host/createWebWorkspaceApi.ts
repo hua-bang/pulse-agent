@@ -33,7 +33,6 @@ import {
   listDaemonWorkspaces,
   persistDaemonWorkspaceNames,
 } from './webWorkspaceList';
-import { setMcpAppSandboxUrlResolver } from '../../modules/mcp-apps/sandboxUrl';
 import { setWebFileUrlResolver } from '../../utils/fileUrl';
 
 const MANIFEST_ID = '__workspaces__';
@@ -397,9 +396,8 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
     }),
   });
 
-  setMcpAppSandboxUrlResolver(
-    (csp) => `${session.endpoint}/v1/mcp-app-sandbox?csp=${encodeURIComponent(csp)}`,
-  );
+  (globalThis as Record<string, unknown>).__pulseMcpAppSandboxUrlResolver__ = (csp: string) =>
+    `${session.endpoint}/v1/mcp-app-sandbox?csp=${encodeURIComponent(csp)}`;
 
   const agent = createNoopNamespace<CanvasWorkspaceApi['agent']>({
     mcpApps: createWebMcpAppsClient(session, () => currentWorkspaceId),

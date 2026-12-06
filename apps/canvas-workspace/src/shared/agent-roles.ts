@@ -57,17 +57,6 @@ export interface AgentRoleExternalDriver {
   cwd?: string;
 }
 
-export const normalizeAgentRoleExternal = (value: unknown): AgentRoleExternalDriver | undefined => {
-  const raw = value as Partial<AgentRoleExternalDriver> | null | undefined;
-  if (!raw || typeof raw !== 'object') return undefined;
-  const family = AGENT_ROLE_EXTERNAL_FAMILIES.includes(raw.family as AgentRoleExternalFamily)
-    ? (raw.family as AgentRoleExternalFamily)
-    : undefined;
-  if (!family) return undefined;
-  const cwd = typeof raw.cwd === 'string' ? raw.cwd.trim() : '';
-  return cwd ? { family, cwd } : { family };
-};
-
 export type AgentRolesResult<T> = ({ ok: true } & T) | { ok: false; error: string };
 
 /**
@@ -107,14 +96,6 @@ export interface AgentRolesApi {
 
 export const AGENT_ROLE_NAME_MAX_LENGTH = 20;
 export const AGENT_ROLE_PROMPT_MAX_LENGTH = 4000;
-
-/** Default swatch palette — mirrors the app's node accent colors. */
-export const AGENT_ROLE_COLORS = [
-  '#d9730d', '#2383e2', '#0f7b6c', '#a594e0', '#c14b42', '#b08800',
-] as const;
-
-export const isValidAgentRoleColor = (value: string): boolean =>
-  /^#[0-9a-fA-F]{6}$/.test(value);
 
 /**
  * Role names travel inside `@[role:<id>|<name>]` markers, so the marker
