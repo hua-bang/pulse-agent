@@ -176,4 +176,46 @@ describe('agent session activation', () => {
     });
     await act(async () => { root.unmount(); });
   });
+
+  it('rebinds with attachOnly when a peer launches a new live sessionId while already in running view', async () => {
+    const onActivate = vi.fn();
+    const pty = { getCwd: vi.fn().mockResolvedValue({ ok: true, cwd: '/Users/colepol/project/Coder' }) };
+    const data: AgentNodeData = {
+      agentType: 'claude-code',
+      sessionId: 'agent-peer-new',
+      cliSessionId: '47a73c9c-d7c5-4140-99eb-4fc3e43c1ca2',
+      status: 'running',
+      viewMode: 'running',
+      cwd: '/Users/colepol/project/Coder',
+    };
+    const Harness = () => {
+      useAgentSessionActivation({
+        data,
+        viewMode: 'running',
+        disabled: false,
+        teamManaged: false,
+        workspaceId: 'workspace-shared',
+        rootFolder: '/Users/colepol/project/Coder',
+        pty,
+        getActiveSessionId: () => 'agent-old-exited',
+        onActivate,
+      });
+      return null;
+    };
+    const root = createRoot(document.createElement('div'));
+    await act(async () => { root.render(<Harness />); });
+    await act(async () => { await Promise.resolve(); });
+    expect(pty.getCwd).toHaveBeenCalledWith('agent-peer-new', 'workspace-shared');
+    expect(onActivate).toHaveBeenCalledTimes(1);
+    expect(onActivate).toHaveBeenCalledWith({
+      agentType: 'claude-code',
+      cwd: '/Users/colepol/project/Coder',
+      prompt: '',
+      resume: false,
+      mintSession: false,
+      attachOnly: true,
+      rebind: true,
+    });
+    await act(async () => { root.unmount(); });
+  });
 });

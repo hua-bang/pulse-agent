@@ -14,6 +14,7 @@ import { mountOwnerTerminal, mountReadonlyTerminal, readLiveAgentOutput } from '
 import {
   mintCodingAgentSessionId,
   normalizeAgentType,
+  resolveAgentNodeData,
   resolveAutoResumeSession,
   useAgentSessionActivation,
   type AgentSessionActivationIntent,
@@ -40,19 +41,8 @@ export const useAgentNodeController = ({
   readOnly = false,
   terminalMode = 'owner',
   forceTeamWarmup = false,
-  isRemoteVps = false,
 }: AgentNodeBodyProps & { isRemoteVps?: boolean }) => {
-  const rawData = node.data as AgentNodeData;
-  const data = forceTeamWarmup && rawData.agentTeamId
-    ? {
-      ...rawData,
-      status: 'running' as const,
-      viewMode: 'running' as const,
-      inlinePrompt: '',
-      promptFile: '',
-      agentTeamWarmup: true,
-    }
-    : rawData;
+  const data = resolveAgentNodeData(node.data as AgentNodeData, forceTeamWarmup);
   const isMirrorTerminal = terminalMode === 'mirror';
   const isTeamManagedAgent = !!data.agentTeamId;
   const defaultCwd = data.cwd || (isTeamManagedAgent ? rootFolder || '' : '');
@@ -67,6 +57,7 @@ export const useAgentNodeController = ({
   const [viewMode, setViewMode] = useState<ViewMode>(() =>
     resolveInitialCodingAgentView(data, { isMirrorTerminal, shouldResumeOnMount, isTeamManagedAgent }),
   );
+  const [rebindSeq, setRebindSeq] = useState(0);
   const [fromRestart, setFromRestart] = useState(false);
   const [loading, setLoading] = useState(false);
   const [launchErrorCommand, setLaunchErrorCommand] = useState<string | null>(null);
@@ -77,6 +68,7 @@ export const useAgentNodeController = ({
   const pendingResumeRef = useRef(shouldResumeOnMount);
   const pendingAttachOnlyRef = useRef(false);
   const needsAutoMintRef = useRef(shouldResumeOnMount);
+  const mountedSessionIdRef = useRef<string | undefined>(undefined);
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   // Double-Escape is the only keyboard way out of a focused terminal; the
@@ -96,6 +88,7 @@ export const useAgentNodeController = ({
   onUpdateRef.current = onUpdate;
   const getAllNodesRef = useRef(getAllNodes);
   getAllNodesRef.current = getAllNodes;
+  const getActiveSessionId = useCallback(() => mountedSessionIdRef.current, []);
 
   const handleSessionActivation = useCallback((intent: AgentSessionActivationIntent) => {
     pendingAgentRef.current = intent.agentType;
@@ -109,6 +102,7 @@ export const useAgentNodeController = ({
       dataRef.current = intent.nextData;
       onUpdateRef.current(nodeIdRef.current, { data: intent.nextData });
     }
+    if (intent.rebind) setRebindSeq((n) => n + 1);
     setViewMode('running');
   }, []);
   const { pending: teamAutoResumePending } = useAgentSessionActivation({
@@ -116,10 +110,10 @@ export const useAgentNodeController = ({
     viewMode,
     disabled: readOnly || isMirrorTerminal,
     teamManaged: isTeamManagedAgent,
-    isRemoteVps,
     workspaceId,
     rootFolder,
     api: window.canvasWorkspace?.agentTeams,
+    getActiveSessionId,
     onActivate: handleSessionActivation,
   });
   const handleCodexSessionRecovered = useCallback((codexSessionId: string) => {
@@ -211,6 +205,7 @@ export const useAgentNodeController = ({
         return;
       }
       spawnedRef.current = true;
+      mountedSessionIdRef.current = sessionId;
       const mount = mountOwnerTerminal({
         container: containerRef.current,
         request: {
@@ -295,11 +290,12 @@ export const useAgentNodeController = ({
       termRef.current = null;
       fitRef.current = null;
       spawnedRef.current = false;
+      mountedSessionIdRef.current = undefined;
       cleanupRef.current = null;
       setLoading(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewMode, mirrorSessionId, isMirrorTerminal]);
+  }, [viewMode, mirrorSessionId, isMirrorTerminal, rebindSeq]);
 
   useEffect(() => {
     if (!fitRef.current) return;

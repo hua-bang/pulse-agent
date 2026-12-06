@@ -251,7 +251,8 @@ export const setupPtyIpc = () => {
           canvasEnv.PULSE_CANVAS_WORKSPACE_ID = workspaceId;
         }
         const hasRemoteCfg = existsSync(process.env.PULSE_CANVAS_REMOTE_CONFIG?.trim() || join(homedir(), ".pulse-coder", "canvas", "remote-workspaces.json"));
-        const remoteSpawn = workspaceId && hasRemoteCfg
+        const hasLocalHost = !hasRemoteCfg && existsSync(join(homedir(), ".pulse-coder", "local-host.json"));
+        const remoteSpawn = workspaceId && (hasRemoteCfg || hasLocalHost)
           ? await (await import("../remote/pty-bridge")).trySpawnRemotePty({ id, cols, rows, cwd, workspaceId, env: canvasEnv })
           : null;
         let proc: pty.IPty | RemotePtyAdapter;
@@ -352,7 +353,10 @@ export const setupPtyIpc = () => {
   ipcMain.on("pty:kill", (_event, payload: { id: string; leaseId?: string }) => {
     if (!sessionLeases.release(payload.id, payload.leaseId)) return;
     const proc = sessions.get(payload.id);
-    try { proc?.kill(); } catch { /* process already exited */ }
+    try {
+      if (proc && isRemotePty(proc) && payload.leaseId) proc.detach();
+      else proc?.kill();
+    } catch { /* process already exited */ }
     sessions.delete(payload.id);
     sessionInfos.delete(payload.id);
   });

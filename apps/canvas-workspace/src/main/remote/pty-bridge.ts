@@ -1,4 +1,5 @@
-import { resolveRemoteWorkspaceTarget } from './client';
+import { resolveRemoteWorkspaceTarget, type ResolvedRemoteTarget } from './client';
+import { getRunningLocalHostTarget } from './local-host';
 import { connectRemotePty, type RemotePtyHandle } from './runtime-client';
 
 export interface RemotePtyAdapter {
@@ -13,9 +14,27 @@ export interface RemotePtyAdapter {
   onExit(listener: (event: { exitCode: number }) => void): { dispose(): void };
 }
 
+async function resolvePtyTarget(
+  workspaceId: string,
+  capability: 'runtime' | 'any',
+  requestedCwd?: string,
+): Promise<ResolvedRemoteTarget | null> {
+  const configured = await resolveRemoteWorkspaceTarget(workspaceId, capability);
+  if (configured) return configured;
+  const local = await getRunningLocalHostTarget();
+  if (!local) return null;
+  return {
+    workspaceId,
+    remoteWorkspaceId: workspaceId,
+    endpoint: local.endpoint,
+    token: local.token,
+    ...(requestedCwd?.trim() ? { cwd: requestedCwd.trim() } : {}),
+  };
+}
+
 /**
- * Try to spawn or attach a PTY on the VPS bound to `workspaceId`.
- * Returns `null` when the workspace is local.
+ * Try to spawn or attach a PTY on the VPS or running local-host daemon bound to `workspaceId`.
+ * Returns `null` when the workspace is purely local with no active local-host daemon.
  */
 export async function trySpawnRemotePty(payload: {
   id: string;
@@ -29,7 +48,7 @@ export async function trySpawnRemotePty(payload: {
 > {
   const { workspaceId } = payload;
   if (!workspaceId) return null;
-  const target = await resolveRemoteWorkspaceTarget(workspaceId, 'runtime');
+  const target = await resolvePtyTarget(workspaceId, 'runtime', payload.cwd);
   if (!target) return null;
 
   const dataListeners = new Set<(data: string) => void>();
@@ -52,7 +71,7 @@ export async function trySpawnRemotePty(payload: {
         for (const fn of exitListeners) fn({ exitCode });
       },
     },
-    () => resolveRemoteWorkspaceTarget(workspaceId, 'runtime'),
+    () => resolvePtyTarget(workspaceId, 'runtime', payload.cwd),
   );
 
   if (!result.ok) return result;
@@ -88,12 +107,12 @@ export async function trySpawnRemotePty(payload: {
 }
 
 /**
- * Query the live cwd of a remote VPS PTY session even when this desktop client
- * did not spawn it locally (for example, a Coding Agent launched from Web/H5).
+ * Query the live cwd of a remote VPS or local-host PTY session even when this desktop client
+ * did not spawn it locally (for example, a Coding Agent launched from Web/H5 or another Mac).
  */
 export async function tryGetRemotePtyCwd(workspaceId: string, sessionId: string): Promise<string | null> {
   try {
-    const target = await resolveRemoteWorkspaceTarget(workspaceId, 'any');
+    const target = await resolvePtyTarget(workspaceId, 'any');
     if (!target) return null;
     const res = await fetch(`${target.endpoint}/v1/pty/${encodeURIComponent(sessionId)}/cwd`, {
       headers: { Authorization: `Bearer ${target.token}` },
