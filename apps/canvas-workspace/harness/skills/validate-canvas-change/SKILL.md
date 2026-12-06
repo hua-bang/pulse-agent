@@ -53,6 +53,23 @@ or `mobile.css`) require real-app end-to-end verification before claiming comple
    or physical multi-touch inertia. Touch-gesture or iOS keyboard changes still
    require a quick physical-device check over Local LAN Share.
 
+## Real-App Multi-Client Collaboration Verification
+
+Changes affecting multi-device sync (`src/main/remote/`, `src/main/terminal/pty-manager.ts`,
+`src/renderer/src/modules/coding-agent/`, `src/renderer/src/platform/web-host/webPtyClient.ts`,
+or `apps/vps-daemon/` chat-room / PTY / storage sync) can and should be verified locally on
+Linux with a real daemon and multiple real browser contexts:
+
+- Run `node apps/canvas-workspace/harness/tools/verify-collab-real.mjs --ensure-build`
+  (or `--suite canvas|chat|pty` while iterating). It launches one ephemeral
+  `@pulse-coder/vps-daemon` serving `dist/web`, opens PC Web (`1280x800`, two clients)
+  and Mobile H5 (`390x844`) Chromium contexts, and verifies live Canvas node sync,
+  live Chat-room `contentBlocks` streaming sync across PC Web and H5, bidirectional
+  PTY sync, reload detach without `SIGHUP` / `Resume previous session`, scrollback
+  replay, and automatic rebind when a peer commits a new `sessionId`.
+- Also run `pnpm --dir apps/canvas-workspace exec vitest run src/main/remote/multi-client-pty.test.ts`
+  for Desktop (`connectRemotePty`) + Web (`createWebPtyClient`) protocol-level sync.
+
 ## Pre-Push Governance and Bundle Budget
 
 Before pushing renderer or main changes, check these fast-fail gates locally:
