@@ -539,6 +539,135 @@ describe('useSharedChatRoom streaming deduplication', () => {
       root.unmount();
     });
   });
+
+  it('activates chat-room sync when local-host starts after initial mount and window regains focus', async () => {
+    const remoteVps = (window as any).canvasWorkspace.remoteVps;
+    remoteVps.getConfig = vi.fn().mockResolvedValue({ ok: true, config: undefined });
+    let running = false;
+    remoteVps.getLocalHostStatus = vi.fn().mockImplementation(async () => ({ ok: true, running }));
+    const root = createRoot(host);
+
+    await act(async () => {
+      root.render(createElement(I18nProvider, null, createElement(Harness, { messages: [], loading: false })));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(latest?.chatRoomActive).toBe(false);
+
+    running = true;
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(latest?.chatRoomActive).toBe(true);
+    expect(remoteVps.subscribeChatRoom).toHaveBeenCalledWith('ws-1');
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('holds peer streaming bubble until turnEnded reload resolves and reconciles missed turnEnded on focus', async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveReload: (() => void) | null = null;
+      const reloadSession = vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveReload = resolve;
+          }),
+      );
+      const remoteVps = (window as any).canvasWorkspace.remoteVps;
+      const root = createRoot(host);
+
+      await act(async () => {
+        root.render(
+          createElement(I18nProvider, null, createElement(Harness, { messages: [], loading: false, reloadSession })),
+        );
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      // Peer starts streaming.
+      await act(async () => {
+        emitEvent?.({
+          workspaceId: 'ws-1',
+          conversationId: 'sess-1',
+          activeTurn: {
+            clientId: 'peer-1',
+            senderName: 'Peer',
+            conversationId: 'sess-1',
+            prompt: 'hi',
+            text: 'streaming answer',
+            startedAt: 1,
+            updatedAt: 2,
+            self: false,
+          },
+          queue: [],
+        });
+      });
+      expect(latest?.displayMessages.some((m) => m.content === 'streaming answer')).toBe(true);
+
+      // turnEnded arrives while reloadSession is still pending: bubble must remain visible.
+      await act(async () => {
+        emitEvent?.({
+          workspaceId: 'ws-1',
+          conversationId: 'sess-1',
+          activeTurn: null,
+          queue: [],
+          turnEnded: true,
+          endedBySelf: false,
+        });
+      });
+      expect(reloadSession).toHaveBeenCalledTimes(1);
+      expect(latest?.displayMessages.some((m) => m.content === 'streaming answer')).toBe(true);
+
+      // Once reloadSession resolves, activeTurn clears, and 600ms settle reload fires.
+      await act(async () => {
+        resolveReload?.();
+        await Promise.resolve();
+      });
+      expect(latest?.activeTurn).toBeNull();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(650);
+      });
+      expect(reloadSession).toHaveBeenCalledTimes(2);
+
+      // Simulate a peer turn whose turnEnded was missed while asleep, then window focuses.
+      await act(async () => {
+        emitEvent?.({
+          workspaceId: 'ws-1',
+          conversationId: 'sess-1',
+          activeTurn: {
+            clientId: 'peer-2',
+            senderName: 'Peer',
+            conversationId: 'sess-1',
+            prompt: 'q2',
+            text: 'partial',
+            startedAt: 10,
+            updatedAt: 20,
+            self: false,
+          },
+          queue: [],
+        });
+      });
+      remoteVps.getChatRoomState = vi.fn().mockResolvedValue({ ok: true, activeTurn: null, queue: [] });
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(latest?.activeTurn).toBeNull();
+      expect(reloadSession).toHaveBeenCalledTimes(3);
+
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 
