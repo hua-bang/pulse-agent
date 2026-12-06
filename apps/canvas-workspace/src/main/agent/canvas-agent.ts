@@ -427,44 +427,38 @@ export class CanvasAgent {
     }
     const { targetSession, runMessages, runStoreMessages, appendRunMessages, replaceRunMessages } = runContext;
 
-    // For any other canvases the user @-mentioned, we only inject the
-    // `{ id, name }` pair into the system prompt — the agent is expected to
-    // call `canvas_read_context({ workspaceId })` on demand if it actually
-    // needs that canvas's content.
-    let mentionedCanvases: Array<{ id: string; name: string }> = [];
-    if (mentionedWorkspaceIds && mentionedWorkspaceIds.length > 0) {
-      const unique = Array.from(new Set(mentionedWorkspaceIds)).filter(
-        id => id && id !== workspaceId,
-      );
-      mentionedCanvases = await resolveWorkspaceNames(unique);
-    }
+    const uniqueMentionedIds = mentionedWorkspaceIds && mentionedWorkspaceIds.length > 0
+      ? Array.from(new Set(mentionedWorkspaceIds)).filter(id => id && id !== workspaceId)
+      : [];
 
-    let promptProfileSection = '';
-    try {
-      const profile = await getPromptProfile();
-      promptProfileSection = formatPromptProfileForSystem(profile);
-    } catch (err) {
-      console.warn('[canvas-agent] Failed to load prompt profile, using defaults:', err);
-    }
+    const [
+      mentionedCanvases,
+      promptProfileSection,
+      workspaceEnv,
+      memorySection,
+      activeRoles,
+      resolvedModelConfig,
+    ] = await Promise.all([
+      uniqueMentionedIds.length > 0 ? resolveWorkspaceNames(uniqueMentionedIds) : Promise.resolve([]),
+      getPromptProfile()
+        .then(profile => formatPromptProfileForSystem(profile))
+        .catch(err => {
+          console.warn('[canvas-agent] Failed to load prompt profile, using defaults:', err);
+          return '';
+        }),
+      workspaceId
+        ? loadWorkspaceEnvironmentContext(workspaceId).catch(err => {
+            console.warn(`[canvas-agent] Failed to load workspace environment / ${WORKSPACE_DOC_FILENAME}:`, err);
+            return { rootFolder: undefined as string | undefined, section: '' };
+          })
+        : Promise.resolve({ rootFolder: undefined as string | undefined, section: '' }),
+      buildMemoryPromptSection(workspaceId),
+      resolveActiveRoles(message),
+      modelConfigOverride ? Promise.resolve(modelConfigOverride) : resolveCanvasModel(),
+    ]);
+    const workspaceRootFolder = workspaceEnv.rootFolder;
+    const workspaceDocSection = workspaceEnv.section;
 
-    let workspaceDocSection = '';
-    let workspaceRootFolder: string | undefined;
-    if (workspaceId) {
-      try {
-        const env = await loadWorkspaceEnvironmentContext(workspaceId);
-        workspaceRootFolder = env.rootFolder;
-        workspaceDocSection = env.section;
-      } catch (err) {
-        console.warn(`[canvas-agent] Failed to load workspace environment / ${WORKSPACE_DOC_FILENAME}:`, err);
-      }
-    }
-
-    // Long-term memory (global + workspace entries); never throws.
-    const memorySection = await buildMemoryPromptSection(workspaceId);
-
-    // Multi-role chat: role markers pick speakers (none → default assistant;
-    // several → RELAY segments against the shared history).
-    const activeRoles = await resolveActiveRoles(message);
     const hasLabeledRoleHistory = activeRoles.length === 0
       && (targetSession.messages.some(m => !!m.speakerRoleName) ?? false);
 
@@ -551,7 +545,7 @@ export class CanvasAgent {
 
     try {
       if (abortController.signal.aborted) return finishStoppedBeforeSegment();
-      const modelConfig = modelConfigOverride ?? await resolveCanvasModel();
+      const modelConfig = resolvedModelConfig;
       for (let index = 0; index < segments.length; index++) {
         if (!shouldRunRelaySegment(index, { aborted: abortController.signal.aborted, stopRequested: runState.relayStop.stopped })) {
           if (abortController.signal.aborted) return finishStoppedBeforeSegment();

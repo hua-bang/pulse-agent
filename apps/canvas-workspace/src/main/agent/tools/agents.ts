@@ -7,12 +7,42 @@ import type { CanvasNode, CanvasTool } from './types';
 import { loadCanvas, saveCanvas } from './_shared/canvas-io';
 import { broadcastUpdate } from './_shared/broadcast';
 import { CANVAS_NODE_DEFAULTS } from '../../../shared/canvas-node-defaults';
+import { getRemoteWorkspaceConfig, isRemoteRuntimeEnabled } from '../../remote/config';
 import {
   INLINE_PROMPT_THRESHOLD,
   placementIntentSchema,
   resolvePlacement,
   type PlacementIntent,
 } from './_shared/layout/placement';
+
+/**
+ * Prepare inline vs file-backed prompt for a new agent node.
+ * On remote/shared workspaces `cwd` belongs to the remote host (e.g. another
+ * Mac's `/Users/...`), so never create local directories or fail with EACCES;
+ * fall back cleanly to `inlinePrompt` instead.
+ */
+export async function prepareAgentNodePrompt(
+  workspaceId: string,
+  cwd: string,
+  prompt: string,
+): Promise<{ inlinePrompt: string; promptFile: string }> {
+  if (!prompt) return { inlinePrompt: '', promptFile: '' };
+  if (!cwd || prompt.length <= INLINE_PROMPT_THRESHOLD) {
+    return { inlinePrompt: prompt, promptFile: '' };
+  }
+  const remoteConfig = getRemoteWorkspaceConfig(workspaceId);
+  if (remoteConfig && isRemoteRuntimeEnabled(remoteConfig)) {
+    return { inlinePrompt: prompt, promptFile: '' };
+  }
+  try {
+    const promptFile = '.canvas-agent-task.md';
+    await fs.mkdir(cwd, { recursive: true });
+    await fs.writeFile(join(cwd, promptFile), prompt, 'utf-8');
+    return { inlinePrompt: '', promptFile };
+  } catch {
+    return { inlinePrompt: prompt, promptFile: '' };
+  }
+}
 
 export function createAgentTools(workspaceId: string): Record<string, CanvasTool> {
   return {
@@ -54,18 +84,7 @@ export function createAgentTools(workspaceId: string): Record<string, CanvasTool
         const autoLaunch = input.autoLaunch ?? !!prompt;
         const title = (input.title as string) ?? CANVAS_NODE_DEFAULTS.agent.title;
 
-        // Short prompt → inline CLI arg; long prompt → file
-        let inlinePrompt = '';
-        let promptFile = '';
-        if (prompt && cwd) {
-          if (prompt.length <= INLINE_PROMPT_THRESHOLD) {
-            inlinePrompt = prompt;
-          } else {
-            promptFile = '.canvas-agent-task.md';
-            await fs.mkdir(cwd, { recursive: true });
-            await fs.writeFile(join(cwd, promptFile), prompt, 'utf-8');
-          }
-        }
+        const { inlinePrompt, promptFile } = await prepareAgentNodePrompt(workspaceId, cwd, prompt);
 
         const nodeId = `node-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         const def = CANVAS_NODE_DEFAULTS.agent;

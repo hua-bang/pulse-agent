@@ -24,11 +24,13 @@ export const engineTurnBackend: AgentRuntime = {
   },
   async runSegment(request: TurnSegmentRequest): Promise<TurnSegmentResult> {
     const mcpApps = request.engine.getService?.<MCPAppsManager>('mcp:__apps__');
+    const model = request.configuredModel ?? request.modelConfig.model;
     const resultText = await request.engine.run(request.context, {
       provider: request.modelConfig.provider,
-      model: request.configuredModel ?? request.modelConfig.model,
+      model,
       modelType: request.modelConfig.modelType,
       contextWindowTokens: request.modelConfig.contextWindowTokens,
+      promptCacheKey: `${request.modelConfig.providerId ?? request.modelConfig.providerType}:${model}:${request.chatSessionId}`,
       systemPrompt: request.systemPrompt,
       maxSteps: CANVAS_AGENT_MAX_STEPS,
       errorMode: 'throw',

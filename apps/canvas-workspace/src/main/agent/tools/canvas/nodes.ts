@@ -8,7 +8,6 @@ import { STORE_DIR, loadCanvas, saveCanvas } from '../_shared/canvas-io';
 import { broadcastUpdate } from '../_shared/broadcast';
 import { CANVAS_NODE_DEFAULTS } from '../../../../shared/canvas-node-defaults';
 import {
-  INLINE_PROMPT_THRESHOLD,
   placementIntentSchema,
   resolvePlacement,
   type PlacementIntent,
@@ -153,18 +152,8 @@ export function createNodeTools(workspaceId: string): Record<string, CanvasTool>
             const prompt = (extraData.prompt as string) ?? '';
             const agentArgs = (extraData.agentArgs as string) ?? '';
 
-            // Short prompt → inline CLI arg; long prompt → file
-            let inlinePrompt = '';
-            let promptFile = '';
-            if (prompt && agentCwd) {
-              if (prompt.length <= INLINE_PROMPT_THRESHOLD) {
-                inlinePrompt = prompt;
-              } else {
-                promptFile = '.canvas-agent-task.md';
-                await fs.mkdir(agentCwd, { recursive: true });
-                await fs.writeFile(join(agentCwd, promptFile), prompt, 'utf-8');
-              }
-            }
+            const { prepareAgentNodePrompt } = await import('../agents');
+            const { inlinePrompt, promptFile } = await prepareAgentNodePrompt(workspaceId, agentCwd, prompt);
 
             nodeData = {
               sessionId: '',

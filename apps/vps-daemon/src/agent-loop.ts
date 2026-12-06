@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import type { AgentCapabilityPort } from '@pulse-coder/canvas-agent-tools';
@@ -191,6 +192,49 @@ export function createVpsAgentController(options: {
     principal.kind === 'share' ? principal.share.workspaceId : ''
   );
 
+  const warmEngines = new Map<string, { sig: string; enginePromise: Promise<Engine> }>();
+
+  function getWarmEngine(mcpConfigPaths: string[]): Promise<Engine> {
+    const key = mcpConfigPaths.join('|');
+    const sig = mcpConfigPaths
+      .map((p) => {
+        try {
+          return `${p}:${statSync(p).mtimeMs}`;
+        } catch {
+          return `${p}:missing`;
+        }
+      })
+      .join('|');
+    const existing = warmEngines.get(key);
+    if (existing && existing.sig === sig) {
+      return existing.enginePromise;
+    }
+    if (existing) {
+      void existing.enginePromise.then((old) => old.dispose()).catch(() => undefined);
+    }
+    const engine = new Engine({
+      disableBuiltInPlugins: true,
+      builtInTools: {},
+      enginePlugins: {
+        plugins: [
+          builtInToolSearchPlugin,
+          ...(mcpConfigPaths.length > 0 ? [createMcpPlugin({ configPaths: mcpConfigPaths })] : []),
+          createToolOffloadPlugin({ dir: join(dataDir, 'offload') }),
+        ],
+        scan: false,
+      },
+    });
+    const enginePromise = engine.initialize().then(() => engine).catch((err) => {
+      if (warmEngines.get(key)?.enginePromise === enginePromise) {
+        warmEngines.delete(key);
+      }
+      void engine.dispose().catch(() => undefined);
+      throw err;
+    });
+    warmEngines.set(key, { sig, enginePromise });
+    return enginePromise;
+  }
+
   interface ExecuteRunInput {
     requestContext?: VpsTurnRequestContext;
     mentionedWorkspaceIds?: string[];
@@ -289,14 +333,12 @@ export function createVpsAgentController(options: {
       'You are Pulse Canvas Agent running on the host workspace node.',
       `Workspace ID: ${logicalWorkspaceId}`,
       `Working directory: ${runDir}`,
-      canvasSummary,
       ...(memorySection ? [memorySection] : []),
-      ...(nodesSection ? [nodesSection] : []),
       skillsSection,
       isGlobalScope
         ? 'You are the Global Personal Assistant & Router Agent. Use fast-path canvas_* tools directly for simple lookups or quick notes. For multi-step workspace work (running tests, editing code, deep investigations), call delegate_to_workspace to dispatch a Worker Agent session (which reuses the same session on follow-ups). By default (wait=false), delegation dispatches asynchronously in the background without blocking so you can reply immediately and the user can open the worker session anytime; pass wait=true only when the user explicitly needs the worker result synthesized right here. If the target workspace or VPS node is ambiguous, call clarify first.'
         : 'Use environment tools (bash, read, write, edit, ls, grep) to inspect or run code in the workspace, canvas_* tools to read or organize the Pulse Canvas, and clarify when you need user input or confirmation.',
-      'Per-message selection, mentions, or quick actions may appear inside a `<turn_context>` block at the start of the latest user message.',
+      'Per-message canvas summary, remote node topology, selection, mentions, or quick actions may appear inside a `<turn_context>` block at the start of the latest user message.',
       'Be concise, direct, and reply in the user’s language.',
       ...(promptProfileSection ? [promptProfileSection] : []),
     ].join('\n\n');
@@ -306,6 +348,7 @@ export function createVpsAgentController(options: {
       turnInput.requestContext,
       turnInput.mentionedWorkspaceIds,
       resolvedAttachments,
+      [canvasSummary, nodesSection],
     );
     const context: Context = {
       messages: [
@@ -528,41 +571,29 @@ export function createVpsAgentController(options: {
       isAdmin,
       shareRole,
     });
-    let engine: Engine | null = null;
     try {
-      engine = new Engine({
-        disableBuiltInPlugins: true,
-        builtInTools: {},
-        enginePlugins: {
-          plugins: [
-            builtInToolSearchPlugin,
-            ...(mcpConfigPaths.length > 0 ? [createMcpPlugin({ configPaths: mcpConfigPaths })] : []),
-            createToolOffloadPlugin({ dir: join(dataDir, 'offload') }),
-          ],
-          scan: false,
-        },
-        tools: createVpsEngineTools({
-          storage,
-          dataDir,
-          workspaceId: logicalWorkspaceId,
-          workDir: runDir,
-          signal: ctx.signal,
-          isAdmin,
-          canEditMemory,
-          scheduled,
-          capabilityPort: relayCapabilityPort,
-          onMutation,
-          requestClarification: ctx.requestClarification,
-          delegateTask,
-          allowedWorkspaceId,
-          federatedWorkspaces,
-        }),
+      const engine = await getWarmEngine(mcpConfigPaths);
+      const turnTools = createVpsEngineTools({
+        storage,
+        dataDir,
+        workspaceId: logicalWorkspaceId,
+        workDir: runDir,
+        signal: ctx.signal,
+        isAdmin,
+        canEditMemory,
+        scheduled,
+        capabilityPort: relayCapabilityPort,
+        onMutation,
+        requestClarification: ctx.requestClarification,
+        delegateTask,
+        allowedWorkspaceId,
+        federatedWorkspaces,
       });
-      await engine.initialize();
       const engineText = await engine.run(context, {
         provider: buildVpsLlmProvider(llmConfig),
         model: llmConfig.model,
         systemPrompt,
+        tools: turnTools,
         abortSignal: ctx.signal,
         errorMode: 'throw',
         promptCacheKey: `${llmConfig.provider}:${llmConfig.model}:${sessionId}`,
@@ -649,8 +680,6 @@ export function createVpsAgentController(options: {
       // Keep the partial reply; losing it is worse than a failed marker.
       await persistReply(stopped ? 'stopped' : 'failed', stopped ? undefined : message).catch(() => undefined);
       return { ok: false, stopped, response: fullAssistantText, error: stopped ? 'Aborted' : message };
-    } finally {
-      await engine?.dispose().catch(() => undefined);
     }
   }
 
@@ -1090,6 +1119,10 @@ export function createVpsAgentController(options: {
     close: () => {
       scheduled.close();
       runs.close();
+      for (const entry of warmEngines.values()) {
+        void entry.enginePromise.then((engine) => engine.dispose()).catch(() => undefined);
+      }
+      warmEngines.clear();
     },
   };
 }
