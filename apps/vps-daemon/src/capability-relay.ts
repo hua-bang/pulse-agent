@@ -90,13 +90,13 @@ export class CapabilityRelay {
       const set = this.clientsByWorkspace.get(workspaceId);
       if (!set || set.size === 0) return null;
       for (const client of set) {
-        if (!client.writableEnded) return client;
+        if (!client.writableEnded && !client.destroyed) return client;
       }
       return null;
     }
     for (const set of this.clientsByWorkspace.values()) {
       for (const client of set) {
-        if (!client.writableEnded) return client;
+        if (!client.writableEnded && !client.destroyed) return client;
       }
     }
     return null;

@@ -70,7 +70,7 @@ const handlersOf = (ctx: TurnRunnerContext): VpsRunHandlers => ({
   onToolInputDelta: (chunk) => ctx.onToolInputDelta?.(chunk),
   onToolInputEnd: (chunk) => ctx.onToolInputEnd?.(chunk),
   onClarifyRequest: (req) => {
-    void ctx.onClarifyRequest?.(req).catch(() => undefined);
+    void ctx.onClarificationRequest?.(req);
   },
 });
 
@@ -196,13 +196,19 @@ export async function abortRemoteRun(deps: VpsRunnerDeps, sessionId: string, run
 /** Answer a pending daemon clarification prompt from Desktop. */
 export async function answerRemoteClarification(
   deps: VpsRunnerDeps,
+  sessionId: string,
   requestId: string,
   answer: string,
 ): Promise<boolean> {
   const target = await deps.resolveTarget().catch(() => null);
   if (!target) return false;
-  return await answerVpsClarification(target.endpoint, target.token, requestId, answer, deps.fetchImpl)
-    .catch(() => false);
+  const res = await answerVpsClarification(
+    target.endpoint,
+    target.token,
+    { workspaceId: target.remoteWorkspaceId, sessionId, requestId, answer },
+    deps.fetchImpl,
+  ).catch(() => ({ ok: false }));
+  return res.ok;
 }
 
 /**

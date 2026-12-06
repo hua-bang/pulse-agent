@@ -50,8 +50,30 @@ interface FileSession {
   refreshAfterWrite: boolean;
 }
 
-const hasDraft = (data: FileNodeData): boolean => Boolean(
-  data.modified || ((data.fileWriteIntentId || data.fileWriteStatus) && data.fileWriteStatus !== 'applied'),
+const LOCAL_NOTE_DIRTY_PREFIX = 'pulse-canvas:note-dirty:';
+
+export const markLocalNoteDirty = (nodeId: string, content: string | null): void => {
+  try {
+    if (content !== null) window.localStorage?.setItem(`${LOCAL_NOTE_DIRTY_PREFIX}${nodeId}`, content);
+    else window.localStorage?.removeItem(`${LOCAL_NOTE_DIRTY_PREFIX}${nodeId}`);
+  } catch {
+    // Ignore storage errors.
+  }
+};
+
+const hasLocalNoteDirty = (nodeId: string, content?: string): boolean => {
+  try {
+    const stored = window.localStorage?.getItem(`${LOCAL_NOTE_DIRTY_PREFIX}${nodeId}`);
+    return stored !== null && stored === (content ?? '');
+  } catch {
+    return false;
+  }
+};
+
+const hasDraft = (nodeId: string, data: FileNodeData): boolean => Boolean(
+  data.modified
+  || hasLocalNoteDirty(nodeId, data.content)
+  || ((data.fileWriteIntentId || data.fileWriteStatus) && data.fileWriteStatus !== 'applied'),
 );
 
 const isMissingFileError = (error?: string): boolean =>
@@ -71,13 +93,13 @@ export function useFilePersistence(options: Options) {
     holder.current = {
       nodeId: options.nodeId, filePath: options.data.filePath,
       initialContent: materializingDraft ? previous.initialContent : options.data.content ?? '',
-      active: true, dirty: hasDraft(options.data) || materializingDraft, conflict: false, versioned: false, missing: false,
+      active: true, dirty: hasDraft(options.nodeId, options.data) || materializingDraft, conflict: false, versioned: false, missing: false,
       editSequence: materializingDraft ? previous.editSequence : 0, saveSequence: 0, readSequence: 0,
       queue: Promise.resolve(), queued: 0, writing: false, refreshAfterWrite: false,
     };
   }
   const session = holder.current;
-  if (hasDraft(options.data)) session.dirty = true;
+  if (hasDraft(options.nodeId, options.data)) session.dirty = true;
   const current = useCallback(() => session.active && holder.current === session, [session]);
 
   const fail = useCallback((conflict = false) => {
@@ -143,6 +165,7 @@ export function useFilePersistence(options: Options) {
             latest.current.onReload(result.content);
           }
           session.dirty = false;
+          markLocalNoteDirty(session.nodeId, null);
           latest.current.setModified(false);
         }
         session.baseline = { content: result.content, version: result.version };
@@ -169,6 +192,7 @@ export function useFilePersistence(options: Options) {
     if (!api?.write) { fail(); return; }
     const force = writeOptions?.force === true;
     session.dirty = true;
+    markLocalNoteDirty(session.nodeId, markdown);
     const saveSequence = ++session.saveSequence;
     const editSequence = session.editSequence;
     session.queued += 1;
@@ -205,6 +229,7 @@ export function useFilePersistence(options: Options) {
         if (!current() || saveSequence !== session.saveSequence || editSequence !== session.editSequence) return;
         latest.current.onReload(markdown);
         session.dirty = false;
+        markLocalNoteDirty(session.nodeId, null);
         latest.current.setModified(false);
         latest.current.onStatus('saved');
       } catch {

@@ -338,7 +338,12 @@ export function setupConversationRuntimeIpc(loadService: () => Promise<CanvasAge
       if (runtime.answerClarification(payload.scope, payload.sessionId, payload.requestId, payload.answer)) {
         return { ok: true };
       }
-      const remoteOk = await runtime.answerRemoteClarification(payload.scope, payload.requestId, payload.answer);
+      const remoteOk = await runtime.answerRemoteClarification(
+        payload.scope,
+        payload.sessionId,
+        payload.requestId,
+        payload.answer,
+      );
       return { ok: remoteOk };
     },
   );

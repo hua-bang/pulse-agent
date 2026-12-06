@@ -76,7 +76,7 @@ export function registerPulseCanvasProtocol(writeLog: WriteLog): void {
         const remoteRes = await (await import("../../remote/workspace-files")).tryServeRemoteProtocolFile(remoteUri);
         if (remoteRes) return remoteRes;
         // Host Mac whole-machine local-host: serve directly from local canvas store.
-        const { STORE_DIR } = await import("../../canvas/store");
+        const { STORE_DIR } = await import("../../canvas/persistence/paths");
         const storeRoot = normalize(STORE_DIR);
         const localPath = normalize(join(storeRoot, ...decodedParts));
         if (!localPath.startsWith(`${storeRoot}${sep}`)) {

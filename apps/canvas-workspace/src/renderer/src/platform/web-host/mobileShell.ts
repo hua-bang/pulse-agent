@@ -204,19 +204,17 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     syncModeDataset();
   }
 
+  let canvasLoadSeq = 0;
   async function refreshCanvas(): Promise<void> {
-    if (!activeWorkspaceId) {
-      renderCardsGrid();
-      return;
-    }
-    const [loaded, presence] = await Promise.all([
-      api.store.load(activeWorkspaceId),
-      api.remoteVps.getPresence?.(activeWorkspaceId).catch(() => null),
-    ]);
+    const targetWs = activeWorkspaceId;
+    if (!targetWs) { renderCardsGrid(); return; }
+    const seq = ++canvasLoadSeq;
+    const [loaded, presence] = await Promise.all([api.store.load(targetWs), api.remoteVps.getPresence?.(targetWs).catch(() => null)]);
+    if (seq !== canvasLoadSeq || activeWorkspaceId !== targetWs) return;
     if (loaded.ok) canvasData = loaded.data ?? null;
     if (presence?.ok) peerCount = Math.max(1, presence.peers.length);
     renderCardsGrid();
-    if (selectedNodeId) renderReader();
+    if (selectedNodeId && !editingReader) renderReader();
   }
 
   async function refreshWorkspaces(): Promise<void> {

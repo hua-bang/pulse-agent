@@ -7,6 +7,7 @@ import { useCanvasKeyboard } from '../../../runtime/useCanvasKeyboard';
 import { useCanvasSearch } from '../../../runtime/useCanvasSearch';
 import { useCanvasImagePaste } from '../../../runtime/useCanvasImagePaste';
 import { useTemporaryHandTool } from '../../../runtime/useTemporaryHandTool';
+import { useWorkspaceViewerReadOnly } from '../../../../../shared/remotePresence';
 import { useCanvasZoomControls } from '../../../runtime/useCanvasZoomControls';
 import { useCanvasFocusMode } from './hooks/useCanvasFocusMode';
 import { useChatDockReveal } from './useChatDockReveal';
@@ -85,6 +86,7 @@ export const useCanvasController = ({
   const [activeTool, setActiveTool] = useState('select');
   const [searchOpen, setSearchOpen] = useState(false);
   const ownsKeyboard = keyboardActive ?? isActive;
+  const viewerReadOnly = useWorkspaceViewerReadOnly(canvasId);
   const keyboardLocked = !ownsKeyboard || isOverlayOpen;
   const temporaryHandTool = useTemporaryHandTool(!keyboardLocked);
   const effectiveActiveTool = temporaryHandTool ? 'hand' : activeTool;
@@ -328,7 +330,7 @@ export const useCanvasController = ({
   });
 
   useCanvasImagePaste({
-    canvasId, active: ownsKeyboard, containerRef, screenToCanvas,
+    canvasId, active: ownsKeyboard && !viewerReadOnly, containerRef, screenToCanvas,
     addNode,
     onCreated: (node) => setSelectedNodeIds([node.id]),
     onPasteUrl: creation.createUrlNode,
@@ -337,7 +339,7 @@ export const useCanvasController = ({
   });
 
   useCanvasFileDrop({
-    canvasId, containerRef, loaded, screenToCanvas, addNode, nodesRef, setSelectedNodeIds,
+    canvasId, containerRef, loaded: loaded && !viewerReadOnly, screenToCanvas, addNode, nodesRef, setSelectedNodeIds,
     createUrlNode: creation.createUrlNode,
   });
 

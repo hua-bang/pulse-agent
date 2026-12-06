@@ -17,6 +17,7 @@ import { useCanvasContentCommands } from './useCanvasContentCommands';
 import { useCanvasCoreCommands } from './useCanvasCoreCommands';
 import { useMindmapTransfers } from './useMindmapTransfers';
 import { CanvasDocumentPersistence } from './CanvasDocumentPersistence';
+import { readLocalViewportTransform, writeLocalViewportTransform } from './localViewport';
 import { copyDocument } from './revisionMerge';
 export type { AddNodeOptions } from './useCanvasContentCommands';
 
@@ -134,11 +135,7 @@ export const useCanvasDocument = (
   const setTransformForSave = useCallback(
     (t: CanvasTransform) => {
       transformRef.current = t;
-      try {
-        window.localStorage?.setItem(`pulse-canvas:viewport:${canvasId}`, JSON.stringify(t));
-      } catch {
-        // Ignore storage quota or private-mode errors.
-      }
+      writeLocalViewportTransform(canvasId, t);
     },
     [canvasId]
   );
@@ -393,26 +390,7 @@ export const useCanvasDocument = (
         const loadedNodes = Array.isArray(saved.nodes) ? saved.nodes : [];
         const loadedEdges = Array.isArray(saved.edges) ? saved.edges : [];
         resetState({ nodes: loadedNodes, edges: loadedEdges });
-        let restoredTransform = saved.transform;
-        try {
-          const rawLocal = window.localStorage?.getItem(`pulse-canvas:viewport:${canvasId}`);
-          if (rawLocal) {
-            const parsed = JSON.parse(rawLocal) as Partial<CanvasTransform>;
-            if (
-              typeof parsed.x === 'number'
-              && typeof parsed.y === 'number'
-              && typeof parsed.scale === 'number'
-              && Number.isFinite(parsed.x)
-              && Number.isFinite(parsed.y)
-              && Number.isFinite(parsed.scale)
-              && parsed.scale > 0
-            ) {
-              restoredTransform = { x: parsed.x, y: parsed.y, scale: parsed.scale };
-            }
-          }
-        } catch {
-          // Ignore malformed localStorage viewport entries.
-        }
+        const restoredTransform = readLocalViewportTransform(canvasId) ?? saved.transform;
         // Keep the persisted viewport as the save baseline even when the
         // caller intentionally renders a local-only viewport (for example,
         // the AI Chat dock editor). A later node-only save must not replace

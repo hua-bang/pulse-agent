@@ -302,9 +302,14 @@ export class ConversationRuntimeService {
   }
 
   /** Answer a pending clarification prompt on a daemon run. */
-  async answerRemoteClarification(scope: AgentScope, requestId: string, answer: string): Promise<boolean> {
+  async answerRemoteClarification(
+    scope: AgentScope,
+    sessionId: string,
+    requestId: string,
+    answer: string,
+  ): Promise<boolean> {
     const vps = this.vpsChat.get(scopeKey(scope));
-    return vps ? answerRemoteClarification(vps, requestId, answer) : false;
+    return vps ? answerRemoteClarification(vps, sessionId, requestId, answer) : false;
   }
 
   /** Dispose all runtimes (app shutdown). */

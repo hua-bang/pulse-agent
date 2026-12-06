@@ -133,6 +133,9 @@ export const useFileNodeEditor = ({
     }
     prevContentRef.current = markdown;
     setModified(true);
+    if (fp) {
+      try { window.localStorage?.setItem(`pulse-canvas:note-dirty:${nodeIdRef.current}`, markdown); } catch { /* ignore */ }
+    }
     onCommitState?.('saving');
     // Keep `modified` local to this editor session; writing `modified: true`
     // into shared CanvasNode.data causes passive peers to mark themselves dirty
