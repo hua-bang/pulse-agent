@@ -11,6 +11,8 @@ export default defineConfig({
     'local-conversations': 'src/local-conversations.ts',
     remote: 'src/remote.ts',
     artifacts: 'src/artifacts.ts',
+    references: 'src/references.ts',
+    'workspace-manifest': 'src/workspace-manifest.ts',
   },
   format: ['esm', 'cjs'],
   dts: true,

@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { createArtifactStore } from '@pulse-coder/storage/artifacts';
 import { createLocalWorkspaceFiles } from '@pulse-coder/storage/local-workspace-files';
+import { createReferenceStore } from '@pulse-coder/storage/references';
 import { openSqliteStorage, type SqliteStorage } from '@pulse-coder/storage/sqlite';
 import { handleArtifactRequest } from './artifacts-http.js';
 import { isPathWithin, readJsonBody, sendJson } from './auth.js';
@@ -18,6 +19,7 @@ import { handleNodesRequest } from './nodes-registry.js';
 import { PairingStore } from './pairing.js';
 import { PresenceHub, type PresenceViewport } from './presence.js';
 import { PtyHub, type PtySpawner } from './pty-hub.js';
+import { handleReferencesRequest } from './references-http.js';
 import {
   canUseRuntime,
   canWriteWorkspace,
@@ -158,6 +160,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
       });
     },
   });
+  const referenceStore = createReferenceStore({ rootDir: dataDir });
   // Terminals and agent runs share one record of each workspace's folder,
   // derived from the same effective __workspaces__ manifest served to clients.
   const workspaceDirs = new WorkspaceDirRegistry(dataDir, workDir);
@@ -592,6 +595,10 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
     }
 
     if (await handleArtifactRequest(req, res, url, principal, artifactStore)) {
+      return;
+    }
+
+    if (await handleReferencesRequest(req, res, url, principal, referenceStore)) {
       return;
     }
 

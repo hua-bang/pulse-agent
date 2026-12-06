@@ -18,6 +18,7 @@ import { webModelStatus } from './modelSettings';
 import { createWebAgentRuntime } from './webAgentClient';
 import { createWebArtifactsClient } from './clients/webArtifactsClient';
 import { createWebMcpAppsClient } from './clients/webMcpAppsClient';
+import { createWebReferencesClient } from './clients/webReferencesClient';
 import { createWebDaemonAdminApis } from './webDaemonAdminApi';
 import { createWebPtyClient } from './webPtyClient';
 import { createWebSessionClient } from './webSessionClient';
@@ -481,9 +482,7 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
     iframe: createNoopNamespace<CanvasWorkspaceApi['iframe']>(),
     llm: createNoopNamespace<CanvasWorkspaceApi['llm']>(),
     artifacts: webArtifacts.artifacts,
-    references: createNoopNamespace<CanvasWorkspaceApi['references']>({
-      list: async () => ({ ok: true, items: [] }),
-    }),
+    references: createWebReferencesClient(session, () => currentWorkspaceId),
     shell,
     link: createNoopNamespace<CanvasWorkspaceApi['link']>(),
     defaultBrowser: createNoopNamespace<CanvasWorkspaceApi['defaultBrowser']>(),
