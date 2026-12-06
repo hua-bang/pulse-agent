@@ -32,9 +32,9 @@ interface CanvasEdgeRecord {
   [key: string]: unknown;
 }
 
-export type CanvasAgentToolName = CoreCanvasToolName;
+export type CanvasAgentToolName = CoreCanvasToolName | 'canvas_create_agent_node';
 
-export const CANVAS_AGENT_TOOL_NAMES = new Set<string>(CORE_CANVAS_TOOL_NAMES);
+export const CANVAS_AGENT_TOOL_NAMES = new Set<string>([...CORE_CANVAS_TOOL_NAMES, 'canvas_create_agent_node']);
 
 const GLOBAL_CHAT_SCOPE_ID = '__global_chat__';
 
@@ -92,6 +92,21 @@ function buildNodeData(type: string, input: Record<string, unknown>, title: stri
       return {
         ...(typeof input.cwd === 'string' && input.cwd.trim() ? { cwd: input.cwd.trim() } : {}),
       };
+    case 'agent': {
+      const prompt = typeof input.prompt === 'string' ? input.prompt : '';
+      const autoLaunch = input.autoLaunch !== undefined ? Boolean(input.autoLaunch) : Boolean(prompt);
+      const agentType =
+        input.agentType === 'codex' || input.agentType === 'pi' ? input.agentType : 'claude-code';
+      return {
+        sessionId: '',
+        cwd: typeof input.cwd === 'string' ? input.cwd.trim() : '',
+        agentType,
+        status: autoLaunch ? 'running' : 'idle',
+        agentArgs: typeof input.agentArgs === 'string' ? input.agentArgs : '',
+        inlinePrompt: prompt,
+        promptFile: '',
+      };
+    }
     default:
       return typeof input.content === 'string' ? { content: input.content } : {};
   }
@@ -105,6 +120,8 @@ function defaultSizeForType(type: string): { width: number; height: number } {
       return { width: 560, height: 380 };
     case 'terminal':
       return { width: 520, height: 340 };
+    case 'agent':
+      return { width: 560, height: 480 };
     case 'url':
     case 'iframe':
       return { width: 480, height: 360 };
@@ -343,6 +360,33 @@ export async function executeCanvasAgentTool(
       const found = nodes.find((n) => n.id === nodeId);
       if (!found) return { ok: false, error: `Node not found: ${nodeId}` };
       return { ok: true, node: found };
+    }
+
+    case 'canvas_create_agent_node': {
+      const pos = pickNextPosition(nodes);
+      const size = defaultSizeForType('agent');
+      const title = typeof input.title === 'string' && input.title.trim() ? input.title.trim() : 'Agent';
+      const id = `node-${randomUUID().slice(0, 8)}`;
+      const data = buildNodeData('agent', input, title);
+      const node: CanvasNodeRecord = {
+        id,
+        type: 'agent',
+        x: typeof input.x === 'number' ? input.x : pos.x,
+        y: typeof input.y === 'number' ? input.y : pos.y,
+        width: typeof input.width === 'number' ? input.width : size.width,
+        height: typeof input.height === 'number' ? input.height : size.height,
+        title,
+        data,
+      };
+      nodes.push(node);
+      await writeCanvasGuarded({
+        storage,
+        workspaceId: targetWorkspaceId,
+        canvas: { ...existing, nodes, edges } as LegacyCanvas,
+        changedNodeIds: [id],
+        broadcast,
+      });
+      return { ok: true, node };
     }
 
     case 'canvas_create_node': {

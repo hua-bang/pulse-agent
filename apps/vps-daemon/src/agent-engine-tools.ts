@@ -173,6 +173,28 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
       }),
       execute: runCanvas('canvas_create_node'),
     },
+    canvas_create_agent_node: {
+      name: 'canvas_create_agent_node',
+      defer_loading: true,
+      description:
+        'Create and optionally auto-launch an AI coding agent node (Claude Code, Codex, or Pi) on the Pulse Canvas with a task prompt.',
+      inputSchema: z.object({
+        workspaceId: z.string().optional().describe('Target workspace ID (required when in global scope).'),
+        title: z.string().optional().describe('Node title, e.g. "Claude: Weekly commit review".'),
+        agentType: z.enum(['claude-code', 'codex', 'pi']).optional().describe('Agent CLI type (default: claude-code).'),
+        cwd: z.string().optional().describe('Working directory on the host (defaults to workspace working directory).'),
+        prompt: z.string().optional().describe('Initial task prompt piped to the agent.'),
+        autoLaunch: z.boolean().optional().describe('Launch immediately (default: true when prompt is provided).'),
+        agentArgs: z.string().optional().describe('Optional extra CLI arguments.'),
+        x: z.number().optional().describe('Optional x coordinate.'),
+        y: z.number().optional().describe('Optional y coordinate.'),
+      }),
+      execute: async (input: Record<string, unknown>) =>
+        runCanvas('canvas_create_agent_node')({
+          ...input,
+          cwd: typeof input.cwd === 'string' && input.cwd.trim() ? input.cwd.trim() : workDir,
+        }),
+    },
     canvas_update_node: {
       name: 'canvas_update_node',
       description: 'Update an existing canvas node title, markdown content, color, or geometry.',
