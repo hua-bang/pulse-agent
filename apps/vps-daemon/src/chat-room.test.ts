@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { ChatRoomHub, sanitizeToolPreviews } from './chat-room.js';
+import { ChatRoomHub, sanitizeContentBlocks, sanitizeToolPreviews } from './chat-room.js';
 
 describe('ChatRoomHub tool previews and concurrent turn serialization', () => {
-  it('sanitizes and preserves full tool previews with contentOffset on updateStream', () => {
+  it('sanitizes and preserves full tool previews and contentBlocks on updateStream', () => {
     const hub = new ChatRoomHub();
     const first = hub.enqueue('ws-1', 'conv-1', {
       clientId: 'admin:mac-1',
@@ -15,12 +15,18 @@ describe('ChatRoomHub tool previews and concurrent turn serialization', () => {
       { id: 1, name: 'canvas_read_node', status: 'succeeded', args: { nodeId: 'node-1', nested: { drop: true } }, startedAt: 101, finishedAt: 105 },
       { id: 2, name: 'image_analyze', status: 'running', startedAt: 106 },
     ]);
+    const contentBlocks = sanitizeContentBlocks([
+      { type: 'thinking', text: '先检查仓库结构', startedAt: 100, finishedAt: 102 },
+      { type: 'text', text: '这次重点看产品定位' },
+      { type: 'tool', toolId: 2 },
+    ]);
     const updated = hub.updateStream('ws-1', 'conv-1', {
       clientId: 'admin:mac-1',
       senderName: 'Mac',
       text: '这次重点看产品定位',
       toolName: 'image_analyze',
       tools,
+      contentBlocks,
       leaseEpoch: first.leaseEpoch,
     }, 110);
 
@@ -28,6 +34,11 @@ describe('ChatRoomHub tool previews and concurrent turn serialization', () => {
     expect(updated.snapshot.activeTurn?.tools).toEqual([
       { id: 1, name: 'canvas_read_node', status: 'succeeded', args: { nodeId: 'node-1' }, startedAt: 101, finishedAt: 105 },
       { id: 2, name: 'image_analyze', status: 'running', startedAt: 106 },
+    ]);
+    expect(updated.snapshot.activeTurn?.contentBlocks).toEqual([
+      { type: 'thinking', text: '先检查仓库结构', startedAt: 100, finishedAt: 102 },
+      { type: 'text', text: '这次重点看产品定位' },
+      { type: 'tool', toolId: 2 },
     ]);
   });
 

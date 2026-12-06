@@ -3,6 +3,7 @@ import type {
   RemoteVpsChatRoomQueuedItem,
   RemoteVpsChatRoomToolPreview,
 } from '../../../../../../../shared/api/remote-vps';
+import type { AgentChatContentBlock } from '../../../../../../../shared/agent-chat';
 import type { AgentChatMessage, ToolCallStatus } from '../../../../../types';
 
 export function findRunningToolName(tools?: readonly ToolCallStatus[]): string | undefined {
@@ -43,6 +44,26 @@ export function toToolPreviews(tools?: readonly ToolCallStatus[]): RemoteVpsChat
   });
 }
 
+export function toContentBlockPreviews(blocks?: readonly AgentChatContentBlock[]): AgentChatContentBlock[] | undefined {
+  if (!blocks || blocks.length === 0) return undefined;
+  return blocks.slice(-60).map((block) => {
+    if (block.type === 'text') return { type: 'text', text: block.text.slice(-4000) };
+    if (block.type === 'thinking') {
+      return {
+        type: 'thinking',
+        text: block.text.slice(-4000),
+        ...(block.startedAt !== undefined ? { startedAt: block.startedAt } : {}),
+        ...(block.finishedAt !== undefined ? { finishedAt: block.finishedAt } : {}),
+      };
+    }
+    return {
+      type: 'tool',
+      toolId: block.toolId,
+      ...(block.toolCallId ? { toolCallId: block.toolCallId } : {}),
+    };
+  });
+}
+
 export function buildSharedDisplayMessages(
   messages: readonly AgentChatMessage[],
   activeTurn: RemoteVpsChatRoomActiveTurn | null,
@@ -57,6 +78,9 @@ export function buildSharedDisplayMessages(
     const last = next[next.length - 1];
     const prev = next.length >= 2 ? next[next.length - 2] : undefined;
     const streamedTools = activeTurn.tools && activeTurn.tools.length > 0 ? activeTurn.tools : null;
+    const streamedBlocks = activeTurn.contentBlocks && activeTurn.contentBlocks.length > 0
+      ? activeTurn.contentBlocks
+      : undefined;
     const liveTool = !streamedTools && activeTurn.toolName
       ? { id: (last?.toolCalls?.length ?? 0) + 1, name: activeTurn.toolName, status: 'running' as const, startedAt: activeTurn.updatedAt }
       : null;
@@ -65,6 +89,7 @@ export function buildSharedDisplayMessages(
       role: 'assistant',
       content: activeTurn.text || '',
       ...(peerTools ? { toolCalls: peerTools } : {}),
+      ...(streamedBlocks ? { contentBlocks: streamedBlocks } : {}),
       timestamp: activeTurn.updatedAt,
     };
     const lastPrefix = (last?.content ?? '').trim().slice(0, 40);
@@ -81,11 +106,21 @@ export function buildSharedDisplayMessages(
           ? [...existingTools, liveTool]
           : existingTools
       );
-      const { failureKind: _droppedFailureKind, ...restLast } = last;
+      const {
+        failureKind: _droppedFailureKind,
+        turnStatus: _droppedTurnStatus,
+        errorDetails: _droppedErrorDetails,
+        retryable: _droppedRetryable,
+        contentBlocks: existingBlocks,
+        ...restLast
+      } = last;
+      const nextContent = (activeTurn.text?.length ?? 0) >= last.content.length ? (activeTurn.text || '') : last.content;
+      const resolvedBlocks = streamedBlocks ?? (nextContent === last.content ? existingBlocks : undefined);
       next[next.length - 1] = {
         ...restLast,
-        content: (activeTurn.text?.length ?? 0) >= last.content.length ? (activeTurn.text || '') : last.content,
+        content: nextContent,
         ...(mergedTools.length > 0 ? { toolCalls: mergedTools } : {}),
+        ...(resolvedBlocks ? { contentBlocks: resolvedBlocks } : {}),
         timestamp: activeTurn.updatedAt,
       };
     } else {
@@ -97,7 +132,7 @@ export function buildSharedDisplayMessages(
           timestamp: activeTurn.startedAt,
         });
       }
-      if (activeTurn.text || activeTurn.toolName || streamedTools || queue.length === 0) {
+      if (activeTurn.text || activeTurn.toolName || streamedTools || streamedBlocks || queue.length === 0) {
         next.push(peerAssistant);
       }
     }

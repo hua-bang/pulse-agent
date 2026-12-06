@@ -114,4 +114,37 @@ describe('followVpsRun', () => {
     const result = await followVpsRun({ endpoint: 'http://vps', token: 't', start, fetchImpl, signal: controller.signal });
     expect(result).toMatchObject({ ok: false, stopped: true, error: 'Detached' });
   });
+
+  it('reconnects instead of immediately failing after a mobile sleep wall-clock jump past reconnectWindowMs', async () => {
+    let now = 1_000;
+    const origNow = Date.now;
+    Date.now = () => now;
+    try {
+      let attempt = 0;
+      const fetchImpl = (async () => {
+        attempt += 1;
+        if (attempt === 1) {
+          // Simulate phone sleeping for 5 minutes (> reconnectWindowMs) before SSE throws.
+          now += 300_000;
+          throw new Error('network suspended');
+        }
+        return sse([
+          frame(2, 'text_delta', { delta: 'recovered' }),
+          frame(3, 'complete', { ok: true, runId: 'r1', response: 'recovered' }),
+        ]);
+      }) as unknown as typeof fetch;
+
+      const result = await followVpsRun({
+        endpoint: 'http://vps',
+        token: 't',
+        start: { kind: 'follow', runId: 'r1' },
+        fetchImpl,
+        reconnectWindowMs: 120_000,
+      });
+      expect(attempt).toBe(2);
+      expect(result).toMatchObject({ ok: true, runId: 'r1', response: 'recovered' });
+    } finally {
+      Date.now = origNow;
+    }
+  });
 });

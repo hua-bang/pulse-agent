@@ -10,7 +10,8 @@ import { setSelfSenderName } from '../../../../../shared/remotePresence';
 import { useI18n } from '../../../../../i18n';
 import { isImeComposing } from '../../../../../utils/ime';
 import { requestConversationAttach } from '../../../runtime/conversationAttachRequest';
-import { buildSharedDisplayMessages, findRunningToolName, toToolPreviews } from './sharedChatRoomHelpers';
+import { buildSharedDisplayMessages, findRunningToolName, toContentBlockPreviews, toToolPreviews } from './sharedChatRoomHelpers';
+import type { AgentChatContentBlock } from '../../../../../../../shared/agent-chat';
 
 interface UseSharedChatRoomOptions {
   workspaceId: string;
@@ -73,15 +74,18 @@ export function useSharedChatRoom({
   const heldTurnRef = useRef(false);
   const claimedConvIdRef = useRef<string | null>(null);
 
-  const lastAssistant = messages.length > 0 && messages[messages.length - 1].role === 'assistant'
-    ? messages[messages.length - 1].content
-    : '';
+  const lastAssistantMsg = messages.length > 0 && messages[messages.length - 1].role === 'assistant'
+    ? messages[messages.length - 1]
+    : null;
+  const lastAssistant = lastAssistantMsg?.content ?? '';
   const latestTextRef = useRef(lastAssistant);
   latestTextRef.current = lastAssistant;
   const latestToolRef = useRef<string | undefined>(undefined);
   latestToolRef.current = findRunningToolName(streamingTools);
   const latestToolsRef = useRef<RemoteVpsChatRoomToolPreview[] | undefined>(undefined);
   latestToolsRef.current = toToolPreviews(streamingTools);
+  const latestBlocksRef = useRef<AgentChatContentBlock[] | undefined>(undefined);
+  latestBlocksRef.current = toContentBlockPreviews(lastAssistantMsg?.contentBlocks);
 
   useEffect(() => {
     const api = window.canvasWorkspace?.remoteVps;
@@ -245,20 +249,31 @@ export function useSharedChatRoom({
     let lastSent = '';
     let lastTool: string | undefined;
     let lastToolsSig = '';
+    let lastBlocksSig = '';
     let lastPushAt = 0;
 
     const push = (force = false) => {
       const preview = latestTextRef.current.slice(-4000);
       const toolName = latestToolRef.current;
       const tools = latestToolsRef.current;
+      const contentBlocks = latestBlocksRef.current;
       const toolsSig = tools ? JSON.stringify(tools) : '';
+      const blocksSig = contentBlocks ? JSON.stringify(contentBlocks) : '';
       const now = Date.now();
-      if (!force && preview === lastSent && toolName === lastTool && toolsSig === lastToolsSig && now - lastPushAt < 8_000) return;
+      if (
+        !force
+        && preview === lastSent
+        && toolName === lastTool
+        && toolsSig === lastToolsSig
+        && blocksSig === lastBlocksSig
+        && now - lastPushAt < 8_000
+      ) return;
       lastSent = preview;
       lastTool = toolName;
       lastToolsSig = toolsSig;
+      lastBlocksSig = blocksSig;
       lastPushAt = now;
-      void api.streamChatRoom?.(workspaceId, conversationId, preview, toolName, tools).catch(() => undefined);
+      void api.streamChatRoom?.(workspaceId, conversationId, preview, toolName, tools, contentBlocks).catch(() => undefined);
     };
 
     push(true);

@@ -478,6 +478,67 @@ describe('useSharedChatRoom streaming deduplication', () => {
       root.unmount();
     });
   });
+
+  it('preserves contentBlocks order and clears stale turnStatus/errorDetails when merging a live peer turn', async () => {
+    const root = createRoot(host);
+    const initialMessages = [
+      { role: 'user' as const, content: '直接拉', timestamp: 10 },
+      {
+        role: 'assistant' as const,
+        content: '明白，直接拉。',
+        timestamp: 20,
+        turnStatus: 'failed' as const,
+        failureKind: 'interrupted' as const,
+        errorDetails: 'Lost the connection to the VPS run.',
+        retryable: true,
+      },
+    ];
+
+    await act(async () => {
+      root.render(
+        createElement(I18nProvider, null, createElement(Harness, { messages: initialMessages, loading: false })),
+      );
+      await Promise.resolve();
+    });
+
+    const blocks = [
+      { type: 'thinking' as const, text: '先建备份分支', startedAt: 11, finishedAt: 15 },
+      { type: 'text' as const, text: '明白，直接拉。然后 fast-forward：' },
+      { type: 'tool' as const, toolId: 1 },
+    ];
+    act(() => {
+      emitEvent?.({
+        workspaceId: 'ws-1',
+        conversationId: 'sess-1',
+        activeTurn: {
+          clientId: 'peer-mac',
+          senderName: 'Mac',
+          conversationId: 'sess-1',
+          prompt: '直接拉',
+          text: '明白，直接拉。然后 fast-forward：',
+          toolName: 'bash',
+          tools: [{ id: 1, name: 'bash', status: 'running', startedAt: 16 }],
+          contentBlocks: blocks,
+          startedAt: 10,
+          updatedAt: 30,
+          self: false,
+        },
+        queue: [],
+      });
+    });
+
+    expect(latest?.displayMessages).toHaveLength(2);
+    const merged = latest!.displayMessages[1];
+    expect(merged.contentBlocks).toEqual(blocks);
+    expect(merged.turnStatus).toBeUndefined();
+    expect(merged.failureKind).toBeUndefined();
+    expect(merged.errorDetails).toBeUndefined();
+    expect(merged.retryable).toBeUndefined();
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
 });
 
 

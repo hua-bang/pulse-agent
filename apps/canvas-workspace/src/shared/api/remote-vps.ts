@@ -110,6 +110,7 @@ export interface RemoteVpsChatRoomActiveTurn {
   text: string;
   toolName?: string;
   tools?: RemoteVpsChatRoomToolPreview[];
+  contentBlocks?: import('./agent-chat').AgentChatContentBlock[];
   startedAt: number;
   updatedAt: number;
   self?: boolean;
@@ -373,6 +374,7 @@ export interface RemoteVpsApi {
     text: string,
     toolName?: string,
     tools?: RemoteVpsChatRoomToolPreview[],
+    contentBlocks?: import('./agent-chat').AgentChatContentBlock[],
   ) => Promise<{ ok: boolean }>;
   releaseChatRoom?: (workspaceId: string, conversationId: string) => Promise<{ ok: boolean }>;
   cancelChatRoomQueued?: (
