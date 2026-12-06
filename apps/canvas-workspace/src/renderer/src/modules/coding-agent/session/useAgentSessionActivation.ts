@@ -18,6 +18,22 @@ const hasQueuedLaunchPrompt = (data: AgentNodeData): boolean =>
 const hasTeamWarmupLaunch = (data: AgentNodeData): boolean =>
   !!data.agentTeamId && data.agentTeamWarmup === true;
 
+export const resolveAgentNodeData = (
+  rawData: AgentNodeData,
+  forceTeamWarmup: boolean,
+): AgentNodeData => (
+  forceTeamWarmup && rawData.agentTeamId
+    ? {
+      ...rawData,
+      status: 'running' as const,
+      viewMode: 'running' as const,
+      inlinePrompt: '',
+      promptFile: '',
+      agentTeamWarmup: true,
+    }
+    : rawData
+);
+
 export interface AgentSessionActivationIntent {
   agentType: string;
   cwd: string;
@@ -25,6 +41,7 @@ export interface AgentSessionActivationIntent {
   resume: boolean;
   mintSession: boolean;
   attachOnly?: boolean;
+  rebind?: boolean;
   nextData?: AgentNodeData;
 }
 
@@ -72,6 +89,7 @@ interface UseAgentSessionActivationOptions {
   rootFolder?: string;
   api?: Pick<AgentTeamsApi, 'prepareAgentAutoResume'>;
   pty?: { getCwd?: (id: string, workspaceId?: string) => Promise<{ ok: boolean; cwd?: string | null }> };
+  getActiveSessionId?: () => string | undefined;
   onActivate: (intent: AgentSessionActivationIntent) => void;
 }
 
@@ -84,17 +102,27 @@ export const useAgentSessionActivation = ({
   rootFolder,
   api,
   pty,
+  getActiveSessionId,
   onActivate,
 }: UseAgentSessionActivationOptions): { pending: boolean } => {
   const [pending, setPending] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
-    if (disabled || viewMode === 'running') return;
+    if (disabled) return;
     if (data.viewMode !== 'running' && data.status !== 'running') return;
+    const activeSessionId = getActiveSessionId?.();
+    const isPeerSessionSwitch =
+      viewMode === 'running'
+      && !teamManaged
+      && Boolean(data.sessionId)
+      && Boolean(activeSessionId)
+      && data.sessionId !== activeSessionId;
+    if (viewMode === 'running' && !isPeerSessionSwitch) return;
+
     const hasPrompt = hasQueuedLaunchPrompt(data);
     const hasWarmup = hasTeamWarmupLaunch(data);
-    if (hasPrompt || hasWarmup) {
+    if (!isPeerSessionSwitch && (hasPrompt || hasWarmup)) {
       onActivate({
         agentType: normalizeAgentType(data.agentType),
         cwd: data.cwd || rootFolder || '',
@@ -131,10 +159,11 @@ export const useAgentSessionActivation = ({
           resume: false,
           mintSession: false,
           attachOnly: true,
+          ...(isPeerSessionSwitch ? { rebind: true } : {}),
         });
         return;
       }
-      if (!canResume) return;
+      if (isPeerSessionSwitch || !canResume) return;
       onActivate({
         agentType: normalizeAgentType(data.agentType),
         cwd: data.cwd || rootFolder || '',
@@ -159,6 +188,7 @@ export const useAgentSessionActivation = ({
     data.status,
     data.viewMode,
     disabled,
+    getActiveSessionId,
     onActivate,
     pty,
     rootFolder,

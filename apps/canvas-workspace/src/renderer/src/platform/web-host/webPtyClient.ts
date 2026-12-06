@@ -11,6 +11,8 @@ export function createWebPtyClient(
   const exitListeners = new Map<string, Set<(exitCode: number) => void>>();
   const streamControllers = new Map<string, AbortController>();
   const snapshots = new Map<string, string>();
+  const activeLeases = new Map<string, string>();
+  let leaseSeq = 0;
 
   const authHeaders = () => ({
     Authorization: `Bearer ${session.token}`,
@@ -289,8 +291,10 @@ export function createWebPtyClient(
         if (!res.ok || !body.ok) {
           return { ok: false, error: body.error || `PTY spawn failed (HTTP ${res.status})` };
         }
+        const leaseId = `web-${id}-${++leaseSeq}`;
+        activeLeases.set(id, leaseId);
         startStream(id, true);
-        return { ok: true, pid: body.pid, reused: body.reused };
+        return { ok: true, pid: body.pid, reused: body.reused, leaseId };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
@@ -327,8 +331,9 @@ export function createWebPtyClient(
         body: JSON.stringify({ cols, rows }),
       }).catch(() => undefined);
     },
-    kill: (id) => {
-      exitedSessions.add(id);
+    kill: (id, leaseId) => {
+      if (leaseId && activeLeases.get(id) && activeLeases.get(id) !== leaseId) return;
+      activeLeases.delete(id);
       lastOffsets.delete(id);
       pendingWrites.delete(id);
       pendingResizes.delete(id);
@@ -346,7 +351,10 @@ export function createWebPtyClient(
         ctrl.abort();
         streamControllers.delete(id);
       }
-      if (session.role === 'viewer') return;
+      // Lease release (component unmount / tab switch) only detaches the local
+      // stream so the daemon PTY stays alive for other clients and reloads.
+      if (leaseId || session.role === 'viewer') return;
+      exitedSessions.add(id);
       void fetch(`${session.endpoint}/v1/pty/${encodeURIComponent(id)}/kill`, {
         method: 'POST',
         headers: authHeaders(),

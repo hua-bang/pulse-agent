@@ -296,10 +296,24 @@ describe('createWebWorkspaceApi', () => {
     api.pty.onData('term-1', (d) => chunks.push(d));
 
     const spawned = await api.pty.spawn('term-1', 80, 24);
-    expect(spawned).toEqual({ ok: true, pid: 1234, reused: false });
+    expect(spawned).toEqual({ ok: true, pid: 1234, reused: false, leaseId: expect.any(String) });
     const exitCode = await exitPromise;
     expect(exitCode).toBe(0);
     expect(chunks.join('')).toContain('$ ls');
+
+    // Lease release (unmount/refresh) detaches locally without killing the daemon PTY.
+    api.pty.kill('term-1', spawned.leaseId);
+    const killUrlsAfterDetach = fetchMock.mock.calls
+      .map(([u]) => (typeof u === 'string' ? u : u.toString()))
+      .filter((u) => u.endsWith('/v1/pty/term-1/kill'));
+    expect(killUrlsAfterDetach).toHaveLength(0);
+
+    // Explicit kill (no leaseId) terminates the remote PTY.
+    api.pty.kill('term-1');
+    const killUrlsAfterExplicit = fetchMock.mock.calls
+      .map(([u]) => (typeof u === 'string' ? u : u.toString()))
+      .filter((u) => u.endsWith('/v1/pty/term-1/kill'));
+    expect(killUrlsAfterExplicit).toHaveLength(1);
   });
 
   it('reads and writes UTF-8 remote files without Node Buffer and maps write conflicts', async () => {
