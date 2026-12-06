@@ -309,10 +309,13 @@ describe('vps-daemon lightweight agent loop', () => {
     expect(turn2.status).toBe(200);
     await turn2.text();
 
-    // Model only received the edited user message (prior turn was truncated).
+    // Model only received the edited user message (prior turn was truncated),
+    // with per-turn canvas summary in <turn_context> so systemPrompt stays cache-stable.
     const turn2Users = llmBodies[1].messages.filter((m) => m.role === 'user');
     expect(turn2Users).toHaveLength(1);
-    expect(turn2Users[0].content).toBe('Edited first question');
+    expect(String(turn2Users[0].content)).toContain('Edited first question');
+    expect(String(turn2Users[0].content)).not.toContain('Summarize this');
+    expect(llmBodies[1].messages[0].content).toBe(llmBodies[0].messages[0].content);
 
     const convAfter2 = await daemon.storage.conversations.read('ws-ctx', 'sess-ctx');
     expect(convAfter2?.messages).toHaveLength(2);

@@ -133,10 +133,23 @@ async function probeSingleNode(node: RemoteNodeRecord): Promise<RemoteNodeStatus
   }
 }
 
-export async function probeNodesTopology(dataDir: string): Promise<RemoteNodeStatus[]> {
+const TOPOLOGY_CACHE_TTL_MS = 30_000;
+const topologyCache = new Map<string, { expiresAt: number; value: RemoteNodeStatus[] }>();
+
+export async function probeNodesTopology(dataDir: string, options?: { fresh?: boolean }): Promise<RemoteNodeStatus[]> {
   const nodes = readNodeRegistry(dataDir);
-  if (nodes.length === 0) return [];
-  return Promise.all(nodes.map(probeSingleNode));
+  if (nodes.length === 0) {
+    topologyCache.delete(dataDir);
+    return [];
+  }
+  const now = Date.now();
+  const cached = topologyCache.get(dataDir);
+  if (!options?.fresh && cached && cached.expiresAt > now && cached.value.length === nodes.length) {
+    return cached.value;
+  }
+  const value = await Promise.all(nodes.map(probeSingleNode));
+  topologyCache.set(dataDir, { expiresAt: Date.now() + TOPOLOGY_CACHE_TTL_MS, value });
+  return value;
 }
 
 export function formatNodesTopologyForPrompt(nodes: RemoteNodeStatus[]): string {

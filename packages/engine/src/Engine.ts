@@ -307,7 +307,7 @@ export class Engine {
    */
   async run(context: Context, options?: LoopOptions): Promise<string> {
     let systemPrompt = options?.systemPrompt ?? this.options.systemPrompt;
-    let tools = { ...this.tools };
+    let tools = options?.tools ? { ...this.tools, ...options.tools } : { ...this.tools };
     let resultText = '';
     let runFailed = false;
     let runError: unknown;

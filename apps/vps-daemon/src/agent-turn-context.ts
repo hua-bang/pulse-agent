@@ -40,8 +40,14 @@ export function buildVpsTurnUserMessage(
   requestContext?: VpsTurnRequestContext,
   mentionedWorkspaceIds?: string[],
   resolvedAttachments: VpsResolvedAttachment[] = [],
+  dynamicSections: string[] = [],
 ): string {
   const sections: string[] = [];
+
+  for (const raw of dynamicSections) {
+    const trimmed = typeof raw === 'string' ? raw.trim() : '';
+    if (trimmed) sections.push(trimmed);
+  }
 
   const selectedNodes = Array.isArray(requestContext?.selectedNodes) ? requestContext.selectedNodes : [];
   if (selectedNodes.length > 0) {
