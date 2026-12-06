@@ -4,8 +4,10 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { createArtifactStore } from '@pulse-coder/storage/artifacts';
 import { createLocalWorkspaceFiles } from '@pulse-coder/storage/local-workspace-files';
 import { openSqliteStorage, type SqliteStorage } from '@pulse-coder/storage/sqlite';
+import { handleArtifactRequest } from './artifacts-http.js';
 import { isPathWithin, readJsonBody, sendJson } from './auth.js';
 import { CapabilityRelay, type RelayResponsePayload } from './capability-relay.js';
 import { ChatRoomHub, handleChatRoomRequest } from './chat-room.js';
@@ -144,6 +146,17 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
   const files = createLocalWorkspaceFiles();
   const broadcaster = new ChangeBroadcaster(storage, options.pollIntervalMs ?? 1_500);
   await broadcaster.start();
+  const artifactStore = createArtifactStore({
+    rootDir: dataDir,
+    onChange: (event) => {
+      broadcaster.emitCustom(event.workspaceId, {
+        domain: 'artifact',
+        workspaceId: event.workspaceId,
+        artifactId: event.artifactId,
+        kind: event.kind,
+      });
+    },
+  });
   // Terminals and agent runs share one record of each workspace's folder,
   // derived from the same effective __workspaces__ manifest served to clients.
   const workspaceDirs = new WorkspaceDirRegistry(dataDir, workDir);
@@ -569,6 +582,10 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
       await handleFileRequest(req, res, url, dataDir, files, principal, (scopeId, uri, relPath, version) => {
         broadcaster.emitCustom(scopeId, { domain: 'file', scopeId, uri, relPath, version });
       });
+      return;
+    }
+
+    if (await handleArtifactRequest(req, res, url, principal, artifactStore)) {
       return;
     }
 

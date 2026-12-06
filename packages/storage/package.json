@@ -45,6 +45,11 @@
       "types": "./dist/remote.d.ts",
       "import": "./dist/remote.js",
       "require": "./dist/remote.cjs"
+    },
+    "./artifacts": {
+      "types": "./dist/artifacts.d.ts",
+      "import": "./dist/artifacts.js",
+      "require": "./dist/artifacts.cjs"
     }
   },
   "files": [

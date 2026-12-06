@@ -14,12 +14,13 @@ import {
   resolveCardFilterClick,
   resolveMindmapZoomAction,
 } from './mobileCardsRender';
+import { createMobileArtifactCache, resolveArtifactPreviewForNode } from './mobile/artifactPreview';
 import { createCanvasChatDrawer } from './mobile/canvasChatDrawer';
+import { bindCanvasNodeClick } from './mobile/canvasNodeClick';
 import { bindMobileChatUx, syncMobileModeDataset, type MobileTab } from './mobileChatUx';
 import {
   bindMobileViewport,
   countRunningMobileTasks,
-  openCanvasNodeSheet,
   openMobileDrawer,
   renderMobileShellHtml,
   showH5Toast,
@@ -36,7 +37,6 @@ import {
 } from './mobileQuickActions';
 import { handlePrimaryHostDrawerAction, renderPrimaryHostDrawerHtml } from './primaryHost';
 import { consumePendingWebNav, readSavedWebWorkspaces } from './webWorkspaceList';
-import { wasRecentCanvasGesture } from './touchBridge';
 import {
   H5_CREATE_WORKSPACE_EVENT,
   H5_EXIT_GLOBAL_CHAT_EVENT,
@@ -141,6 +141,8 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     readerOverlay.setAttribute('aria-hidden', open ? 'false' : 'true');
   }
 
+  const artifactCache = createMobileArtifactCache(api);
+
   function renderReader(): void {
     if (!selectedNodeId) {
       setReaderOpen(false);
@@ -157,9 +159,12 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
       editToggleBtn.textContent = editingReader ? '取消' : '编辑';
       editToggleBtn.hidden = node.type === 'terminal' || node.type === 'mindmap';
     }
+    const artifactState = editingReader
+      ? undefined
+      : resolveArtifactPreviewForNode(artifactCache, activeWorkspaceId, node, renderReader);
     readerBodyEl.innerHTML = editingReader
       ? renderReaderEditorHtml(node)
-      : renderReaderHtml(node, activeWorkspaceId, terminalOutput, mindmapZoom);
+      : renderReaderHtml(node, activeWorkspaceId, terminalOutput, mindmapZoom, artifactState);
     setReaderOpen(activeTab === 'cards');
   }
 
@@ -413,41 +418,33 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   bindChatTopbarActions(host);
   runningPillEl.addEventListener('click', () => switchTab('chat'));
 
-  const onCanvasNodeClick = (event: MouseEvent) => {
-    if (activeTab !== 'canvas' || window.innerWidth > 768 || wasRecentCanvasGesture()) return;
-    const target = event.target as Element | null;
-    if (!target || target.closest('button, a, input, textarea, [contenteditable="true"]')) return;
-    const nodeId = target.closest('.node-header')?.closest<HTMLElement>('.canvas-node[data-node-id]')?.dataset.nodeId;
-    if (!nodeId || !activeWorkspaceId) return;
-    const node = (canvasData?.nodes ?? []).find((n) => n.id === nodeId);
-    if (!node) return;
-    openCanvasNodeSheet({
-      node,
-      canEdit,
-      onOpenReader: () => {
-        selectedNodeId = node.id;
-        editingReader = false;
-        mindmapZoom = 1;
-        switchTab('cards');
-        renderReader();
-        syncTabVisibility();
-        if (node.type === 'terminal') void loadTerminalOutput(node.id);
-      },
-      onAskAgent: () => {
-        canvasChatDrawer.open('half');
-        prefillChatComposer(`请帮我分析一下「${node.title || '当前节点'}」：`);
-      },
-      onDelete: () => {
-        void deleteMobileNode(api, activeWorkspaceId, node.id).then(async (ok) => {
-          if (ok) {
-            await refreshCanvas();
-            showH5Toast('已删除节点');
-          }
-        });
-      },
-    });
-  };
-  document.addEventListener('click', onCanvasNodeClick);
+  const unbindCanvasNodeClick = bindCanvasNodeClick({
+    isCanvasTab: () => activeTab === 'canvas',
+    getActiveWorkspaceId: () => activeWorkspaceId,
+    findNode: (id) => (canvasData?.nodes ?? []).find((n) => n.id === id),
+    canEdit,
+    onOpenReader: (node) => {
+      selectedNodeId = node.id;
+      editingReader = false;
+      mindmapZoom = 1;
+      switchTab('cards');
+      renderReader();
+      syncTabVisibility();
+      if (node.type === 'terminal') void loadTerminalOutput(node.id);
+    },
+    onAskAgent: (node) => {
+      canvasChatDrawer.open('half');
+      prefillChatComposer(`请帮我分析一下「${node.title || '当前节点'}」：`);
+    },
+    onDelete: (node) => {
+      void deleteMobileNode(api, activeWorkspaceId, node.id).then(async (ok) => {
+        if (ok) {
+          await refreshCanvas();
+          showH5Toast('已删除节点');
+        }
+      });
+    },
+  });
 
   const refreshRunningTasks = async () => {
     runningCount = await countRunningMobileTasks(api.agent, usesGlobalChat, activeWorkspaceId);
@@ -487,7 +484,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
 
   return () => {
     unbindRunning();
-    document.removeEventListener('click', onCanvasNodeClick);
+    unbindCanvasNodeClick();
     canvasChatDrawer.destroy();
     unbindViewport();
     unbindChatUx();

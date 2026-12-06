@@ -10,6 +10,7 @@ export default defineConfig({
     'local-workspace-files': 'src/local-workspace-files.ts',
     'local-conversations': 'src/local-conversations.ts',
     remote: 'src/remote.ts',
+    artifacts: 'src/artifacts.ts',
   },
   format: ['esm', 'cjs'],
   dts: true,

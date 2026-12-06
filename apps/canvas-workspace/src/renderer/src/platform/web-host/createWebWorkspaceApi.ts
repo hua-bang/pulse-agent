@@ -16,6 +16,7 @@ import {
 import type { WebHostAuthSession } from './types';
 import { webModelStatus } from './modelSettings';
 import { createWebAgentRuntime } from './webAgentClient';
+import { createWebArtifactsClient } from './clients/webArtifactsClient';
 import { createWebDaemonAdminApis } from './webDaemonAdminApi';
 import { createWebPtyClient } from './webPtyClient';
 import { createWebSessionClient } from './webSessionClient';
@@ -85,6 +86,7 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
     const stop = subscribeRemoteChanges(
       { ...remoteOptions, scopeId: workspaceId },
       (change) => {
+        if (webArtifacts.handleSseEvent(change)) return;
         const fileEv = change as unknown as { domain?: string; uri?: string };
         if (fileEv.domain === 'file' && fileEv.uri) {
           for (const listener of fileChangeListeners) {
@@ -432,6 +434,7 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
   });
 
   const daemonAdmin = createWebDaemonAdminApis(session, () => currentWorkspaceId);
+  const webArtifacts = createWebArtifactsClient(session, () => currentWorkspaceId);
 
   return {
     version: session.version ?? 'web',
@@ -473,7 +476,7 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
     agentTeams: createNoopNamespace<CanvasWorkspaceApi['agentTeams']>(),
     iframe: createNoopNamespace<CanvasWorkspaceApi['iframe']>(),
     llm: createNoopNamespace<CanvasWorkspaceApi['llm']>(),
-    artifacts: createNoopNamespace<CanvasWorkspaceApi['artifacts']>(),
+    artifacts: webArtifacts.artifacts,
     references: createNoopNamespace<CanvasWorkspaceApi['references']>({
       list: async () => ({ ok: true, items: [] }),
     }),

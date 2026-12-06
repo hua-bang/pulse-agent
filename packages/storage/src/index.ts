@@ -21,3 +21,7 @@ export type {
   WorkspaceConversationState, WorkspaceBundle, WorkspaceBundleImport, WorkspaceBundleReceipt, WorkspaceRepository,
   WorkspaceTrashRecord, TrashWorkspaceInput,
 } from './workspace-contracts.js';
+export type {
+  ArtifactType, ArtifactVersion, ArtifactSummary, Artifact, ArtifactChangeEvent,
+  CreateArtifactInput, ArtifactStoreOptions, ArtifactStore,
+} from './artifacts.js';
