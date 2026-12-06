@@ -15,6 +15,21 @@
       "types": "./dist/mcp-apps.d.ts",
       "import": "./dist/mcp-apps.js",
       "require": "./dist/mcp-apps.cjs"
+    },
+    "./pty-locale": {
+      "types": "./dist/pty-locale.d.ts",
+      "import": "./dist/pty-locale.js",
+      "require": "./dist/pty-locale.cjs"
+    },
+    "./codex-sessions": {
+      "types": "./dist/codex-sessions.d.ts",
+      "import": "./dist/codex-sessions.js",
+      "require": "./dist/codex-sessions.cjs"
+    },
+    "./agent-roles": {
+      "types": "./dist/agent-roles.d.ts",
+      "import": "./dist/agent-roles.js",
+      "require": "./dist/agent-roles.cjs"
     }
   },
   "files": [

@@ -20,6 +20,7 @@ import { PairingStore } from './pairing.js';
 import { PresenceHub, type PresenceViewport } from './presence.js';
 import { PtyHub, type PtySpawner } from './pty-hub.js';
 import { handleReferencesRequest } from './references-http.js';
+import { createRolesAndCodexHandler } from './roles-and-codex-http.js';
 import {
   canUseRuntime,
   canWriteWorkspace,
@@ -198,6 +199,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
     onMutation: () => broadcaster.wake(),
   });
   const mcpAppsHandler = createVpsMcpAppsHandler({ dataDir, workDir, workspaceDirs });
+  const rolesAndCodexHandler = createRolesAndCodexHandler(dataDir);
 
   const activeShareClosers = new Map<string, Set<() => void>>();
   const trackShareStream = (
@@ -603,6 +605,10 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
     }
 
     if (await mcpAppsHandler.handleRequest(req, res, url, principal)) {
+      return;
+    }
+
+    if (await rolesAndCodexHandler.handleRequest(req, res, url, principal)) {
       return;
     }
 

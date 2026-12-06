@@ -1,6 +1,6 @@
+import type { AgentScope } from '../../../../../shared/agent-chat';
 import type { AgentApi } from '../../../../../shared/api/agent-chat';
 import type {
-  AgentScope,
   McpAppEntrypointListing,
   McpAppEntrypointOpenResult,
   McpAppToolCallResponse,
@@ -30,7 +30,8 @@ function scopeWorkspaceId(
   session: WebHostAuthSession,
 ): string {
   if (scope.kind === 'global') return '__global_chat__';
-  return scope.workspaceId?.trim() || getCurrentWorkspaceId() || session.workspaceId || '';
+  if (scope.kind === 'workspace' && scope.workspaceId?.trim()) return scope.workspaceId.trim();
+  return getCurrentWorkspaceId() || session.workspaceId || '';
 }
 
 /**
@@ -136,8 +137,8 @@ export function createWebMcpAppsClient(
       }
     },
 
-    reportNodeContext: async () => ({ ok: true }),
-    clearNodeContext: async () => ({ ok: true }),
-    onNodeContextAction: () => () => {},
+    openNodeContext: async () => ({ ok: false, error: 'Node context is not supported in Web mode' }),
+    updateNodeContext: async () => ({ ok: true }),
+    closeNodeContext: async () => ({ ok: true }),
   };
 }

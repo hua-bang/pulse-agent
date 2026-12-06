@@ -16,9 +16,14 @@ import {
 import type { WebHostAuthSession } from './types';
 import { webModelStatus } from './modelSettings';
 import { createWebAgentRuntime } from './webAgentClient';
+import { createNoopNamespace } from './clients/noopNamespace';
 import { createWebArtifactsClient } from './clients/webArtifactsClient';
 import { createWebMcpAppsClient } from './clients/webMcpAppsClient';
 import { createWebReferencesClient } from './clients/webReferencesClient';
+import {
+  createWebAgentRolesClient,
+  createWebCodexSessionsClient,
+} from './clients/webRolesAndCodexClient';
 import { createWebDaemonAdminApis } from './webDaemonAdminApi';
 import { createWebPtyClient } from './webPtyClient';
 import { createWebSessionClient } from './webSessionClient';
@@ -34,20 +39,6 @@ import { setWebFileUrlResolver } from '../../utils/fileUrl';
 const MANIFEST_ID = '__workspaces__';
 
 type ExternalUpdateEvent = Parameters<Parameters<CanvasWorkspaceApi['store']['onExternalUpdate']>[0]>[0];
-
-function createNoopNamespace<T extends object>(overrides: Partial<T> = {}): T {
-  return new Proxy(overrides as Record<string, unknown>, {
-    get(target, prop) {
-      if (prop in target) return target[prop as string];
-      const name = String(prop);
-      if (name === 'then') return undefined;
-      if (name.startsWith('on')) {
-        return () => () => {};
-      }
-      return async () => ({ ok: false, error: `Not available in Web mode (${name})` });
-    },
-  }) as T;
-}
 
 export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorkspaceApi {
   const remoteOptions = {
@@ -474,10 +465,8 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
     artifactCapabilities: createNoopNamespace<CanvasWorkspaceApi['artifactCapabilities']>(),
     promptProfile: daemonAdmin.promptProfile,
     agent,
-    agentRoles: createNoopNamespace<CanvasWorkspaceApi['agentRoles']>({
-      list: async () => ({ ok: true, roles: [] }),
-    }),
-    codexSessions: createNoopNamespace<CanvasWorkspaceApi['codexSessions']>(),
+    agentRoles: createWebAgentRolesClient(session),
+    codexSessions: createWebCodexSessionsClient(session),
     agentTeams: createNoopNamespace<CanvasWorkspaceApi['agentTeams']>(),
     iframe: createNoopNamespace<CanvasWorkspaceApi['iframe']>(),
     llm: createNoopNamespace<CanvasWorkspaceApi['llm']>(),
