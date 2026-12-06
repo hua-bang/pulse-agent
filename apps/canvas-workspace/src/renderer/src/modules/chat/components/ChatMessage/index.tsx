@@ -278,7 +278,7 @@ const ChatMessageView = ({
       ) : (
         <MarkdownContent imagePreview bodyRef={bodyRef} html={userHtml} />
       )}
-      {message.role === 'assistant' && !(hideStoppedOutcome && message.turnStatus === 'stopped') && (
+      {message.role === 'assistant' && !isStreaming && !(hideStoppedOutcome && message.turnStatus === 'stopped') && (
         <ChatTurnOutcome
           status={message.turnStatus}
           errorDetails={message.errorDetails}

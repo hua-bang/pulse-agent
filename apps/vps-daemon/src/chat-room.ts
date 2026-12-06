@@ -17,6 +17,11 @@ export interface ChatRoomToolPreview {
   finishedAt?: number;
 }
 
+export type ChatRoomContentBlock =
+  | { type: 'text'; text: string }
+  | { type: 'thinking'; text: string; startedAt?: number; finishedAt?: number }
+  | { type: 'tool'; toolCallId?: string; toolId: number };
+
 export interface ChatRoomActiveTurn {
   clientId: string;
   senderName: string;
@@ -29,6 +34,7 @@ export interface ChatRoomActiveTurn {
   text: string;
   toolName?: string;
   tools?: ChatRoomToolPreview[];
+  contentBlocks?: ChatRoomContentBlock[];
   startedAt: number;
   updatedAt: number;
 }
@@ -118,6 +124,38 @@ export function sanitizeToolPreviews(raw: unknown): ChatRoomToolPreview[] | unde
     };
     out.push(preview);
     if (out.length >= MAX_TOOL_PREVIEWS) break;
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+const MAX_CONTENT_BLOCKS = 60;
+const MAX_BLOCK_TEXT_CHARS = 4_000;
+
+export function sanitizeContentBlocks(raw: unknown): ChatRoomContentBlock[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: ChatRoomContentBlock[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    if (rec.type === 'text' && typeof rec.text === 'string') {
+      out.push({ type: 'text', text: rec.text.slice(-MAX_BLOCK_TEXT_CHARS) });
+    } else if (rec.type === 'thinking' && typeof rec.text === 'string') {
+      out.push({
+        type: 'thinking',
+        text: rec.text.slice(-MAX_BLOCK_TEXT_CHARS),
+        ...(typeof rec.startedAt === 'number' && Number.isFinite(rec.startedAt) ? { startedAt: rec.startedAt } : {}),
+        ...(typeof rec.finishedAt === 'number' && Number.isFinite(rec.finishedAt) ? { finishedAt: rec.finishedAt } : {}),
+      });
+    } else if (rec.type === 'tool' && typeof rec.toolId === 'number' && Number.isFinite(rec.toolId)) {
+      out.push({
+        type: 'tool',
+        toolId: rec.toolId,
+        ...(typeof rec.toolCallId === 'string' && rec.toolCallId ? { toolCallId: rec.toolCallId.slice(0, 128) } : {}),
+      });
+    } else {
+      continue;
+    }
+    if (out.length >= MAX_CONTENT_BLOCKS) break;
   }
   return out.length > 0 ? out : undefined;
 }
@@ -286,6 +324,7 @@ export class ChatRoomHub {
       prompt?: string;
       toolName?: string;
       tools?: ChatRoomToolPreview[];
+      contentBlocks?: ChatRoomContentBlock[];
       leaseEpoch?: number;
     },
     now = Date.now(),
@@ -303,6 +342,7 @@ export class ChatRoomHub {
     const leaseEpoch = room.activeTurn?.leaseEpoch ?? ++room.epochSeq;
     const prompt = room.activeTurn?.prompt ?? (input.prompt ? input.prompt.slice(0, MAX_MESSAGE_CHARS) : undefined);
     const tools = input.tools && input.tools.length > 0 ? input.tools : undefined;
+    const contentBlocks = input.contentBlocks && input.contentBlocks.length > 0 ? input.contentBlocks : undefined;
     room.activeTurn = {
       clientId: input.clientId,
       senderName: input.senderName,
@@ -313,6 +353,7 @@ export class ChatRoomHub {
       text: input.text.slice(-MAX_STREAM_PREVIEW_CHARS),
       ...(input.toolName ? { toolName: input.toolName.slice(0, 128) } : {}),
       ...(tools ? { tools } : {}),
+      ...(contentBlocks ? { contentBlocks } : {}),
       startedAt: room.activeTurn?.startedAt ?? now,
       updatedAt: now,
     };
@@ -556,6 +597,7 @@ export async function handleChatRoomRequest(
       text?: string;
       toolName?: string;
       tools?: unknown;
+      contentBlocks?: unknown;
       leaseEpoch?: number;
       popNext?: boolean;
       itemId?: string;
@@ -600,7 +642,8 @@ export async function handleChatRoomRequest(
       const text = typeof body.text === 'string' ? body.text : '';
       const toolName = typeof body.toolName === 'string' ? body.toolName : undefined;
       const tools = sanitizeToolPreviews(body.tools);
-      const result = hub.updateStream(wsId, convId, { clientId, senderName, text, toolName, tools, leaseEpoch });
+      const contentBlocks = sanitizeContentBlocks(body.contentBlocks);
+      const result = hub.updateStream(wsId, convId, { clientId, senderName, text, toolName, tools, contentBlocks, leaseEpoch });
       if (result.stale) {
         sendJson(res, 409, { ok: false, code: 'stale_lease', snapshot: result.snapshot });
         return true;

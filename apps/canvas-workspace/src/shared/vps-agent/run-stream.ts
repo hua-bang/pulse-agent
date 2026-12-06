@@ -227,9 +227,26 @@ export async function followVpsRun(options: FollowVpsRunOptions): Promise<VpsRun
   // treats a known runId as a re-attach, so the run never starts twice.
   let confirmed = options.start.kind === 'follow';
   let first = true; // onAccepted fires once
-  let lastProgressAt = Date.now();
+  let disconnectedAt: number | null = null;
+  let consecutiveFailures = 0;
   let delayMs = 500;
   const detached = (): VpsRunResult => ({ ok: false, runId, stopped: true, response: state.text, error: 'Detached' });
+
+  const waitUntilVisible = (): Promise<void> => {
+    if (typeof document === 'undefined' || document.visibilityState !== 'hidden') return Promise.resolve();
+    return new Promise((resolve) => {
+      const done = () => {
+        document.removeEventListener('visibilitychange', onVisibility);
+        options.signal?.removeEventListener('abort', done);
+        resolve();
+      };
+      const onVisibility = () => {
+        if (document.visibilityState !== 'hidden') done();
+      };
+      document.addEventListener('visibilitychange', onVisibility);
+      options.signal?.addEventListener('abort', done, { once: true });
+    });
+  };
 
   while (!state.complete) {
     if (options.signal?.aborted) return detached();
@@ -269,6 +286,8 @@ export async function followVpsRun(options: FollowVpsRunOptions): Promise<VpsRun
       }
       if (!res.ok || !res.body) throw new Error(`VPS run stream HTTP ${res.status}`);
       confirmed = true;
+      disconnectedAt = null;
+      consecutiveFailures = 0;
       if (first) {
         first = false;
         options.handlers?.onAccepted?.();
@@ -297,7 +316,8 @@ export async function followVpsRun(options: FollowVpsRunOptions): Promise<VpsRun
           } catch {
             continue;
           }
-          lastProgressAt = Date.now();
+          disconnectedAt = null;
+          consecutiveFailures = 0;
           delayMs = 500;
           applyVpsRunEvent(state, runId, parsed.event, payload, options.handlers);
         }
@@ -305,14 +325,25 @@ export async function followVpsRun(options: FollowVpsRunOptions): Promise<VpsRun
       reader.cancel().catch(() => undefined);
     } catch (err) {
       if (err instanceof VpsRunStartError) throw err;
-      // Network drop, tunnel restart, or idle watchdog: resume below.
+      // Network drop, tunnel restart, mobile screen-lock, or idle watchdog: resume below.
     } finally {
       if (idle) clearTimeout(idle);
       options.signal?.removeEventListener('abort', onOuterAbort);
     }
     if (state.complete) break;
     if (options.signal?.aborted) return detached();
-    if (Date.now() - lastProgressAt > reconnectWindowMs) {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      await waitUntilVisible();
+      if (options.signal?.aborted) return detached();
+      disconnectedAt = Date.now();
+      consecutiveFailures = 0;
+      delayMs = 500;
+      continue;
+    }
+    const now = Date.now();
+    if (disconnectedAt === null) disconnectedAt = now;
+    consecutiveFailures += 1;
+    if (consecutiveFailures >= 3 && now - disconnectedAt > reconnectWindowMs) {
       return { ok: false, runId, stopped: false, response: state.text, code: 'vps_unreachable', error: 'Lost the connection to the VPS run.' };
     }
     await new Promise((resolve) => setTimeout(resolve, delayMs));
