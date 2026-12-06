@@ -80,7 +80,6 @@ export const useAgentSessionActivation = ({
   viewMode,
   disabled,
   teamManaged,
-  isRemoteVps = false,
   workspaceId,
   rootFolder,
   api,
@@ -94,15 +93,59 @@ export const useAgentSessionActivation = ({
     if (disabled || viewMode === 'running') return;
     if (data.viewMode !== 'running' && data.status !== 'running') return;
     const hasPrompt = hasQueuedLaunchPrompt(data);
-    const resume = !teamManaged && !hasPrompt && getCodingAgentResumeBinding(data).canResume;
-    if (!hasPrompt && !hasTeamWarmupLaunch(data) && !resume) return;
-    onActivate({
-      agentType: normalizeAgentType(data.agentType),
-      cwd: data.cwd || rootFolder || '',
-      prompt: data.inlinePrompt || '',
-      resume,
-      mintSession: hasTeamWarmupLaunch(data),
+    const hasWarmup = hasTeamWarmupLaunch(data);
+    if (hasPrompt || hasWarmup) {
+      onActivate({
+        agentType: normalizeAgentType(data.agentType),
+        cwd: data.cwd || rootFolder || '',
+        prompt: data.inlinePrompt || '',
+        resume: false,
+        mintSession: hasWarmup,
+      });
+      return;
+    }
+    if (teamManaged) return;
+    const canResume = getCodingAgentResumeBinding(data).canResume;
+    if (!data.sessionId && !canResume) return;
+
+    if (!data.sessionId) {
+      onActivate({
+        agentType: normalizeAgentType(data.agentType),
+        cwd: data.cwd || rootFolder || '',
+        prompt: '',
+        resume: true,
+        mintSession: false,
+      });
+      return;
+    }
+
+    const targetPty = pty ?? (typeof window !== 'undefined' ? window.canvasWorkspace?.pty : undefined);
+    let cancelled = false;
+    void isLivePtySession(targetPty, data.sessionId, workspaceId).then((liveCwd) => {
+      if (cancelled) return;
+      if (liveCwd) {
+        onActivate({
+          agentType: normalizeAgentType(data.agentType),
+          cwd: data.cwd || liveCwd || rootFolder || '',
+          prompt: '',
+          resume: false,
+          mintSession: false,
+          attachOnly: true,
+        });
+        return;
+      }
+      if (!canResume) return;
+      onActivate({
+        agentType: normalizeAgentType(data.agentType),
+        cwd: data.cwd || rootFolder || '',
+        prompt: '',
+        resume: true,
+        mintSession: true,
+      });
     });
+    return () => {
+      cancelled = true;
+    };
   }, [
     data.agentTeamWarmup,
     data.agentType,
@@ -112,44 +155,10 @@ export const useAgentSessionActivation = ({
     data.inlinePrompt,
     data.piSessionKey,
     data.promptFile,
-    data.status,
-    data.viewMode,
-    disabled,
-    onActivate,
-    rootFolder,
-    teamManaged,
-    viewMode,
-  ]);
-
-  // Attach to an already-running remote/peer PTY when another client launched this node.
-  useEffect(() => {
-    if (disabled || teamManaged || !isRemoteVps || viewMode === 'running') return;
-    if (data.viewMode !== 'running' && data.status !== 'running') return;
-    if (!data.sessionId) return;
-    const targetPty = pty ?? (typeof window !== 'undefined' ? window.canvasWorkspace?.pty : undefined);
-    let cancelled = false;
-    void isLivePtySession(targetPty, data.sessionId, workspaceId).then((liveCwd) => {
-      if (cancelled || !liveCwd) return;
-      onActivate({
-        agentType: normalizeAgentType(data.agentType),
-        cwd: data.cwd || liveCwd || rootFolder || '',
-        prompt: '',
-        resume: false,
-        mintSession: false,
-        attachOnly: true,
-      });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    data.agentType,
-    data.cwd,
     data.sessionId,
     data.status,
     data.viewMode,
     disabled,
-    isRemoteVps,
     onActivate,
     pty,
     rootFolder,

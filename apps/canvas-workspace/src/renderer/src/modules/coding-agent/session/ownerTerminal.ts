@@ -398,7 +398,7 @@ export const mountOwnerTerminal = ({
     }
     term.onData((data) => api.write(request.sessionId, data));
     term.onResize(({ cols, rows }) => api.resize(request.sessionId, cols, rows));
-    if (!request.attachOnly) {
+    if (!request.attachOnly || !reusedSession) {
       state.update((current) => ({
         ...current,
         agentType: request.agentType,

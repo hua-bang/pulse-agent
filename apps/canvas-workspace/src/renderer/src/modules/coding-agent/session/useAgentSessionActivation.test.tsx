@@ -97,4 +97,83 @@ describe('agent session activation', () => {
     expect(dead).toEqual({ sessionId: 'pty-fresh', attachOnly: false });
     expect(kill).toHaveBeenCalledWith('pty-dead');
   });
+
+  it('prefers attachOnly over --resume for a live peer Claude session even when isRemoteVps is still false', async () => {
+    const onActivate = vi.fn();
+    const pty = { getCwd: vi.fn().mockResolvedValue({ ok: true, cwd: '/Users/colepol/project/Coder' }) };
+    const data: AgentNodeData = {
+      agentType: 'claude-code',
+      sessionId: 'agent-live-claude',
+      cliSessionId: '47a73c9c-d7c5-4140-99eb-4fc3e43c1ca2',
+      status: 'running',
+      viewMode: 'running',
+      cwd: '/Users/colepol/project/Coder',
+    };
+    const Harness = () => {
+      useAgentSessionActivation({
+        data,
+        viewMode: 'setup',
+        disabled: false,
+        teamManaged: false,
+        isRemoteVps: false,
+        workspaceId: 'workspace-shared',
+        rootFolder: '/Users/colepol/project/Coder',
+        pty,
+        onActivate,
+      });
+      return null;
+    };
+    const root = createRoot(document.createElement('div'));
+    await act(async () => { root.render(<Harness />); });
+    await act(async () => { await Promise.resolve(); });
+    expect(pty.getCwd).toHaveBeenCalledWith('agent-live-claude', 'workspace-shared');
+    expect(onActivate).toHaveBeenCalledTimes(1);
+    expect(onActivate).toHaveBeenCalledWith({
+      agentType: 'claude-code',
+      cwd: '/Users/colepol/project/Coder',
+      prompt: '',
+      resume: false,
+      mintSession: false,
+      attachOnly: true,
+    });
+    await act(async () => { root.unmount(); });
+  });
+
+  it('falls back to resume with mintSession when a saved session PTY is no longer alive', async () => {
+    const onActivate = vi.fn();
+    const pty = { getCwd: vi.fn().mockResolvedValue({ ok: false }) };
+    const data: AgentNodeData = {
+      agentType: 'claude-code',
+      sessionId: 'agent-dead-claude',
+      cliSessionId: '47a73c9c-d7c5-4140-99eb-4fc3e43c1ca2',
+      status: 'running',
+      viewMode: 'running',
+      cwd: '/Users/colepol/project/Coder',
+    };
+    const Harness = () => {
+      useAgentSessionActivation({
+        data,
+        viewMode: 'setup',
+        disabled: false,
+        teamManaged: false,
+        workspaceId: 'workspace-shared',
+        rootFolder: '/Users/colepol/project/Coder',
+        pty,
+        onActivate,
+      });
+      return null;
+    };
+    const root = createRoot(document.createElement('div'));
+    await act(async () => { root.render(<Harness />); });
+    await act(async () => { await Promise.resolve(); });
+    expect(onActivate).toHaveBeenCalledTimes(1);
+    expect(onActivate).toHaveBeenCalledWith({
+      agentType: 'claude-code',
+      cwd: '/Users/colepol/project/Coder',
+      prompt: '',
+      resume: true,
+      mintSession: true,
+    });
+    await act(async () => { root.unmount(); });
+  });
 });
