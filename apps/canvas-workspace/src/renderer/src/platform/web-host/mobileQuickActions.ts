@@ -3,7 +3,7 @@ import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
 import { clearWebHostCredentials } from './authGate';
 import { H5_ICONS, escapeHtml } from './mobileCardsRender';
 import { mountAnimatedBackdrop } from './mobileDrawer';
-import type { WebHostAuthSession } from './types';
+import { WEB_HOST_PRIMARY_KEY, type WebHostAuthSession } from './types';
 
 type CreateKind = 'text' | 'image' | 'iframe';
 
@@ -339,6 +339,11 @@ export function openConnectionMenuSheet(opts: {
 
   backdrop.querySelector('[data-menu-action="logout"]')?.addEventListener('click', () => {
     clearWebHostCredentials();
+    try {
+      window.localStorage.removeItem(WEB_HOST_PRIMARY_KEY);
+    } catch {
+      // Ignore storage errors.
+    }
     window.location.reload();
   });
 }

@@ -181,6 +181,42 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
     onMutation: () => broadcaster.wake(),
   });
 
+  const activeShareClosers = new Map<string, Set<() => void>>();
+  const trackShareStream = (
+    principal: AuthPrincipal,
+    closeFn: () => void,
+    onCloseSource: { once(ev: 'close', fn: () => void): unknown },
+  ): void => {
+    if (principal.kind !== 'share') return;
+    const shareId = principal.share.id;
+    let set = activeShareClosers.get(shareId);
+    if (!set) {
+      set = new Set();
+      activeShareClosers.set(shareId, set);
+    }
+    set.add(closeFn);
+    onCloseSource.once('close', () => {
+      set?.delete(closeFn);
+      if (set && set.size === 0) activeShareClosers.delete(shareId);
+    });
+  };
+  const disconnectShareStreams = (shareId: string): void => {
+    const set = activeShareClosers.get(shareId);
+    if (!set) return;
+    activeShareClosers.delete(shareId);
+    for (const fn of [...set]) {
+      try {
+        fn();
+      } catch {
+        /* ignore */
+      }
+    }
+  };
+  const resolveEffectiveWorkDir = async (principal: AuthPrincipal): Promise<string> =>
+    principal.kind === 'share'
+      ? await workspaceDirs.resolve(principal.share.workspaceId, undefined, principal)
+      : workDir;
+
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', `http://${req.headers.host ?? `${host}:${port}`}`);
 
@@ -351,7 +387,10 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
       }
     }
 
-    if (await handleChatRoomRequest(req, res, url, principal, chatRoomHub)) {
+    if (url.pathname === '/v1/chat-room/events') {
+      trackShareStream(principal, () => { try { res.end(); } catch { /* ignore */ } }, req);
+    }
+    if (await handleChatRoomRequest(req, res, url, principal, chatRoomHub, storage)) {
       return;
     }
 
@@ -463,6 +502,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
       if (req.method === 'DELETE' && url.pathname.startsWith('/v1/shares/')) {
         const shareId = decodeURIComponent(url.pathname.slice('/v1/shares/'.length));
         const revoked = await shareStore.revoke(shareId);
+        if (revoked) disconnectShareStreams(shareId);
         sendJson(res, 200, { ok: true, revoked });
         return;
       }
@@ -536,6 +576,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
       if (principal.kind === 'share') {
         url.searchParams.set('scopeId', principal.share.workspaceId);
       }
+      trackShareStream(principal, () => { try { res.end(); } catch { /* ignore */ } }, req);
       await broadcaster.subscribe(req, res, url);
       return;
     }
@@ -547,20 +588,25 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
       }
       try {
         const home = homedir();
+        const effectiveWorkDir = await resolveEffectiveWorkDir(principal);
         const rawPath = url.searchParams.get('path')?.trim() || '';
         const showHidden = url.searchParams.get('showHidden') === '1';
         const expanded = !rawPath || rawPath === '~'
-          ? workDir || home
+          ? effectiveWorkDir || home
           : rawPath.startsWith('~/')
-            ? join(principal.kind === 'share' ? workDir : home, rawPath.slice(2))
+            ? join(principal.kind === 'share' ? effectiveWorkDir : home, rawPath.slice(2))
             : rawPath;
         const targetDir = resolve(expanded);
         if (principal.kind === 'share') {
           const [realWorkDir, realTargetDir] = await Promise.all([
-            realpath(workDir).catch(() => workDir),
+            realpath(effectiveWorkDir).catch(() => effectiveWorkDir),
             realpath(targetDir).catch(() => targetDir),
           ]);
-          if (!isPathWithin(workDir, targetDir) || !isPathWithin(realWorkDir, realTargetDir)) {
+          if (
+            !isPathWithin(effectiveWorkDir, targetDir) ||
+            !isPathWithin(realWorkDir, realTargetDir) ||
+            targetDir.split(/[\\/]/).some((s) => s === '.pulse-coder' || s === '.ssh' || s === '.gnupg' || s === '.aws')
+          ) {
             sendJson(res, 403, {
               ok: false,
               code: 'forbidden',
@@ -590,12 +636,12 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
         }
         entries.sort((a, b) => a.name.localeCompare(b.name));
         const parentDir = dirname(targetDir);
-        const allowParent = parentDir !== targetDir && (principal.kind === 'admin' || isPathWithin(workDir, parentDir));
+        const allowParent = parentDir !== targetDir && (principal.kind === 'admin' || isPathWithin(effectiveWorkDir, parentDir));
         sendJson(res, 200, {
           ok: true,
           path: targetDir,
           parent: allowParent ? parentDir : null,
-          home: principal.kind === 'share' ? workDir : home,
+          home: principal.kind === 'share' ? effectiveWorkDir : home,
           entries,
         });
       } catch (err) {
@@ -607,17 +653,27 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
       return;
     }
 
-    if (await handleFsBrowseRequest(req, res, url, principal, workDir)) {
-      return;
+    if (url.pathname.startsWith('/v1/fs/')) {
+      const effectiveWorkDir = await resolveEffectiveWorkDir(principal);
+      if (await handleFsBrowseRequest(req, res, url, principal, effectiveWorkDir)) {
+        return;
+      }
     }
 
     if (url.pathname === '/v1/workspace-doc') {
+      const effectiveWorkDir = await resolveEffectiveWorkDir(principal);
       if (req.method === 'GET') {
         const rawDir = url.searchParams.get('cwd')?.trim() || url.searchParams.get('workDir')?.trim() || '';
-        const dir = resolve(rawDir || workDir);
-        if (principal.kind === 'share' && !isPathWithin(workDir, dir)) {
-          sendJson(res, 403, { ok: false, code: 'forbidden', message: 'Share token cannot read workspace doc outside workDir' });
-          return;
+        const dir = resolve(rawDir || effectiveWorkDir);
+        if (principal.kind === 'share') {
+          const [realWorkDir, realDir] = await Promise.all([
+            realpath(effectiveWorkDir).catch(() => effectiveWorkDir),
+            realpath(dir).catch(() => dir),
+          ]);
+          if (!isPathWithin(effectiveWorkDir, dir) || !isPathWithin(realWorkDir, realDir)) {
+            sendJson(res, 403, { ok: false, code: 'forbidden', message: 'Share token cannot read workspace doc outside workDir' });
+            return;
+          }
         }
         const docPath = join(dir, 'pulse-workspace.md');
         try {
@@ -644,10 +700,16 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
             sendJson(res, 400, { ok: false, error: 'Missing content string' });
             return;
           }
-          const dir = resolve(body.cwd?.trim() || workDir);
-          if (principal.kind === 'share' && !isPathWithin(workDir, dir)) {
-            sendJson(res, 403, { ok: false, code: 'forbidden', message: 'Share token cannot write workspace doc outside workDir' });
-            return;
+          const dir = resolve(body.cwd?.trim() || effectiveWorkDir);
+          if (principal.kind === 'share') {
+            const [realWorkDir, realDir] = await Promise.all([
+              realpath(effectiveWorkDir).catch(() => effectiveWorkDir),
+              realpath(dir).catch(() => dir),
+            ]);
+            if (!isPathWithin(effectiveWorkDir, dir) || !isPathWithin(realWorkDir, realDir)) {
+              sendJson(res, 403, { ok: false, code: 'forbidden', message: 'Share token cannot write workspace doc outside workDir' });
+              return;
+            }
           }
           await mkdir(dir, { recursive: true });
           const docPath = join(dir, 'pulse-workspace.md');
@@ -666,26 +728,26 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
         return;
       }
       logShareAudit(principal, 'exec-jsonl');
-      await handleExecJsonl(req, res, workDir);
+      const effectiveWorkDir = await resolveEffectiveWorkDir(principal);
+      await handleExecJsonl(req, res, effectiveWorkDir);
       return;
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/tools/exec') {
       logShareAudit(principal, 'tools-exec');
-      await handleToolExecRequest(req, res, principal, readJsonBody, sendJson);
+      const effectiveWorkDir = await resolveEffectiveWorkDir(principal);
+      await handleToolExecRequest(req, res, principal, readJsonBody, sendJson, effectiveWorkDir);
       return;
     }
 
     if (req.method === 'GET' && url.pathname === '/v1/runtime/relay/events') {
-      if (!canUseRuntime(principal)) {
-        sendJson(res, 403, { ok: false, code: 'forbidden', message: 'Collaborator or admin role required for capability relay' });
+      if (principal.kind !== 'admin') {
+        sendJson(res, 403, { ok: false, code: 'forbidden', message: 'Admin role required for capability relay' });
         return;
       }
-      const requestedWorkspaceId = url.searchParams.get('workspaceId')?.trim() || '';
-      const tokenWorkspaceId = principal.kind === 'share' ? principal.share.workspaceId : '';
-      const scopedWorkspaceId = tokenWorkspaceId || requestedWorkspaceId;
-      if (!scopedWorkspaceId || (tokenWorkspaceId && requestedWorkspaceId && requestedWorkspaceId !== tokenWorkspaceId)) {
-        sendJson(res, 400, { ok: false, code: 'invalid_request', message: 'workspaceId is required and must match token scope' });
+      const scopedWorkspaceId = url.searchParams.get('workspaceId')?.trim() || '';
+      if (!scopedWorkspaceId) {
+        sendJson(res, 400, { ok: false, code: 'invalid_request', message: 'workspaceId is required' });
         return;
       }
       capabilityRelay.subscribe(req, res, scopedWorkspaceId);
@@ -779,6 +841,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
       return;
     }
     if (ptyHub.handleUpgrade(req, socket, head, url, principal)) {
+      trackShareStream(principal, () => { try { socket.destroy(); } catch { /* ignore */ } }, socket);
       return;
     }
     rejectUpgrade(socket, 404, 'Not Found');

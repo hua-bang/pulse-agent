@@ -50,6 +50,7 @@ const EDITOR_RPC_METHODS = new Set([
   ...READ_ONLY_RPC_METHODS,
   'canvas.commit',
   'conversations.commit',
+  'conversations.remove',
   'conversationScopes.commit',
   'fileWrites.get',
   'fileWrites.list',
@@ -296,6 +297,7 @@ export function isRpcCallAllowed(
   if (
     method === 'conversations.read' ||
     method === 'conversations.list' ||
+    method === 'conversations.remove' ||
     method === 'conversationScopes.read'
   ) {
     return isAllowedConvScope(first);

@@ -16,6 +16,7 @@ import { ConversationRuntimeRegistry } from './conversation-runtime-registry';
 import { createConversationRunner } from './conversation-runner';
 import {
   abortRemoteRun,
+  answerRemoteClarification,
   attachRemoteRun,
   createVpsConversationRunner,
   type RemoteRunAttachment,
@@ -298,6 +299,12 @@ export class ConversationRuntimeService {
   async abortRemoteRun(scope: AgentScope, sessionId: string, runId?: string): Promise<boolean> {
     const vps = this.vpsChat.get(scopeKey(scope));
     return vps ? abortRemoteRun(vps, sessionId, runId) : false;
+  }
+
+  /** Answer a pending clarification prompt on a daemon run. */
+  async answerRemoteClarification(scope: AgentScope, requestId: string, answer: string): Promise<boolean> {
+    const vps = this.vpsChat.get(scopeKey(scope));
+    return vps ? answerRemoteClarification(vps, requestId, answer) : false;
   }
 
   /** Dispose all runtimes (app shutdown). */
