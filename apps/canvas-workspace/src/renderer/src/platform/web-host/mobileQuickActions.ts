@@ -481,19 +481,3 @@ export async function submitMobileEditForm(
     errorEl.hidden = false;
   }
 }
-
-/** Wires single-bar mobile Chat header actions to the active ChatPageTopbar or RightDock controls. */
-export function bindChatTopbarActions(host: HTMLElement): void {
-  const isGlobal = () => document.documentElement.dataset.pulseH5Global === 'true';
-  host.querySelector<HTMLButtonElement>('[data-h5-action="chat-history"]')?.addEventListener('click', () => {
-    const selector = isGlobal()
-      ? '.chat-page-topbar [aria-controls="chat-page-session-rail"]'
-      : '.right-dock .chat-panel-header button[aria-expanded], .right-dock .chat-panel-action-btn';
-    document.querySelector<HTMLButtonElement>(selector)?.click();
-  });
-  host.querySelector<HTMLButtonElement>('[data-h5-action="chat-new"]')?.addEventListener('click', () => {
-    const scope = isGlobal() ? '.chat-page-topbar' : '.right-dock .chat-panel-header';
-    const btns = document.querySelectorAll<HTMLButtonElement>(`${scope} .chat-panel-action-btn`);
-    btns[btns.length - 1]?.click();
-  });
-}

@@ -150,7 +150,8 @@ html[data-pulse-web='true'] .canvas-container {
 
 /* Hide mobile H5 shell and injected mobile handles completely on PC Web (> 768px) */
 .pulse-h5-shell,
-.pulse-h5-canvas-chat-handle {
+.pulse-h5-canvas-chat-handle,
+.pulse-h5-canvas-agent-trigger {
   display: none;
 }
 
@@ -185,9 +186,38 @@ html[data-pulse-web='true'] .canvas-container {
   html[data-pulse-web='true'] .sidebar-rail-tree,
   html[data-pulse-web='true'] .sidebar-layers,
   html[data-pulse-web='true'] .chat-page-dock-toggle,
-  html[data-pulse-web='true'][data-pulse-h5-tab='chat'] .chat-page-topbar,
-  html[data-pulse-web='true'][data-pulse-h5-tab='chat'] .right-dock .chat-panel-header {
+  html[data-pulse-web='true'][data-pulse-h5-tab='chat'] .chat-page-topbar {
     display: none !important;
+  }
+
+  /* Keep .chat-panel-header mounted so its child .chat-session-menu popover can open when the H5 history button is tapped */
+  html[data-pulse-web='true'][data-pulse-h5-tab='chat'] .right-dock .chat-panel-header {
+    height: 0 !important;
+    min-height: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    border: 0 !important;
+    overflow: visible !important;
+  }
+
+  html[data-pulse-web='true'][data-pulse-h5-tab='chat'] .right-dock .chat-panel-header .chat-panel-title-btn,
+  html[data-pulse-web='true'][data-pulse-h5-tab='chat'] .right-dock .chat-panel-header .chat-panel-scope-badge,
+  html[data-pulse-web='true'][data-pulse-h5-tab='chat'] .right-dock .chat-panel-header .chat-panel-actions {
+    display: none !important;
+  }
+
+  html[data-pulse-web='true'][data-pulse-h5-tab='chat'] .right-dock .chat-session-menu {
+    position: fixed !important;
+    top: calc(var(--h5-vv-offset-top, 0px) + env(safe-area-inset-top, 0px) + 60px) !important;
+    left: 14px !important;
+    right: 14px !important;
+    width: auto !important;
+    max-width: none !important;
+    max-height: 62dvh !important;
+    overflow-y: auto !important;
+    z-index: calc(var(--layer-dock-menu) + 8) !important;
+    border-radius: 18px !important;
+    box-shadow: var(--shadow-float) !important;
   }
 
   /* Refined, airy mobile chat first screen */
@@ -409,6 +439,39 @@ html[data-pulse-web='true'] .canvas-container {
   html[data-pulse-web='true'] .zoom-indicator-group {
     left: 16px !important;
     bottom: calc(134px + env(safe-area-inset-bottom)) !important;
+  }
+
+  /* Floating Pulse Agent launcher pill on the right side of the H5 Canvas tab */
+  html[data-pulse-web='true'][data-pulse-h5-tab='canvas']:not([data-pulse-h5-canvas-chat]) .pulse-h5-canvas-agent-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    position: fixed;
+    right: 16px;
+    bottom: calc(134px + env(safe-area-inset-bottom));
+    height: 36px;
+    padding: 0 13px;
+    border-radius: var(--radius-pill);
+    border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
+    background: color-mix(in srgb, var(--surface) 88%, var(--accent) 12%);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 500;
+    box-shadow: var(--shadow-float);
+    cursor: pointer;
+    z-index: var(--layer-canvas-chrome);
+    transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  html[data-pulse-web='true'][data-pulse-h5-tab='canvas']:not([data-pulse-h5-canvas-chat]) .pulse-h5-canvas-agent-trigger:active {
+    transform: scale(0.95);
+  }
+
+  html[data-pulse-web='true'][data-pulse-h5-tab='canvas']:not([data-pulse-h5-canvas-chat]) .pulse-h5-canvas-agent-trigger svg {
+    color: var(--accent);
+    flex-shrink: 0;
   }
 
   .pulse-h5-drawer-item-inner {

@@ -153,12 +153,29 @@ export function createCanvasChatDrawer(
   document.addEventListener('click', onCaptureClick, true);
   document.addEventListener('submit', onNodeAskSubmit);
 
+  const triggerBtn = document.createElement('button');
+  triggerBtn.type = 'button';
+  triggerBtn.className = 'pulse-h5-canvas-agent-trigger';
+  triggerBtn.dataset.h5Action = 'open-canvas-agent';
+  triggerBtn.setAttribute('aria-label', '唤起 Pulse Agent');
+  triggerBtn.innerHTML = [
+    '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">',
+    '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/>',
+    '</svg>',
+    '<span>Pulse Agent</span>',
+  ].join('');
+  triggerBtn.addEventListener('click', () => {
+    open('half');
+  });
+  document.body.appendChild(triggerBtn);
+
   const destroy = () => {
     document.removeEventListener('click', onCaptureClick, true);
     document.removeEventListener('submit', onNodeAskSubmit);
     close();
     handleEl?.remove();
     handleEl = null;
+    triggerBtn.remove();
   };
 
   return {
