@@ -48,10 +48,10 @@ The end state these phases converge on:
 
 | Topic | Owner |
 |---|---|
-| Storage package boundaries and contracts | `packages/storage/AGENTS.md`, `packages/storage/src/contracts.ts` |
+| Storage package boundaries and contracts | `packages/storage/src/contracts.ts` |
 | Backend authority, CLI/app arbitration, change log, file recovery | `packages/canvas-cli/harness/knowledge/storage-concurrency.md` |
-| Conversation cutover, skipped legacy files, session runtime | `apps/canvas-workspace/harness/knowledge/chat-sessions.md` |
-| Canvas main-process storage and domain map | `apps/canvas-workspace/harness/knowledge/main-domain-modules.md` |
+| Conversation cutover, skipped legacy files, session runtime | `apps/canvas-workspace/src/main/conversation-runtime/` |
+| Canvas main-process storage and domain modules | `apps/canvas-workspace/src/main/` |
 | SQLite native binding preparation and packaging gate | `apps/canvas-workspace/harness/knowledge/packaged-tooling.md` |
 | Confirmed unfixed storage defects | `apps/canvas-workspace/harness/knowledge/known-defects.md` |
 | Validation and consumer checks | `packages/storage/harness/validate/validation.yaml`; root overlay `storagePublicApiChange` |

@@ -31,7 +31,6 @@ pathRules:
   - name: renderer-structure-health
     paths:
       - src/renderer/src/**
-      - harness/spec/renderer-modules/**
       - harness/skills/check-renderer-structure/**
     quick:
       - pnpm --filter canvas-workspace exec vitest run harness/skills/check-renderer-structure/scripts/check-renderer-structure.test.mjs

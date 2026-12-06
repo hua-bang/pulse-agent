@@ -7,6 +7,7 @@ const scopes = new Set(['root', 'engine', 'canvas-workspace', 'remote-server']);
 
 function countFiles(relativePath, predicate = () => true) {
   const directory = path.join(repoRoot, relativePath);
+  if (!fs.existsSync(directory)) return 0;
   let count = 0;
   const visit = (current) => {
     for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
@@ -20,7 +21,9 @@ function countFiles(relativePath, predicate = () => true) {
 }
 
 function countDirectories(relativePath) {
-  return fs.readdirSync(path.join(repoRoot, relativePath), { withFileTypes: true })
+  const directory = path.join(repoRoot, relativePath);
+  if (!fs.existsSync(directory)) return 0;
+  return fs.readdirSync(directory, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .length;
 }
