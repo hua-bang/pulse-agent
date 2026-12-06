@@ -37,6 +37,7 @@ export interface VpsEngineToolsContext {
   delegateTask?: (request: DelegationRequest) => Promise<DelegationResult>;
   allowedWorkspaceId?: string;
   federatedWorkspaces?: FederatedWorkspaceRef[];
+  resolveWorkspaceWorkDir?: (targetWorkspaceId: string) => Promise<string>;
 }
 
 export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string, Tool> {
@@ -51,6 +52,7 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
     onMutation,
     allowedWorkspaceId,
     federatedWorkspaces,
+    resolveWorkspaceWorkDir,
   } = ctx;
   const isAdmin = ctx.isAdmin ?? !allowedWorkspaceId;
   const canEditMemory = ctx.canEditMemory ?? isAdmin;
@@ -150,7 +152,7 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
     canvas_create_node: {
       name: 'canvas_create_node',
       description:
-        'Create a new card/node on the Pulse Canvas (text note, frame, url/iframe, file, mindmap, terminal, or image) and optionally connect it from an existing node.',
+        'Create a new card/node on the Pulse Canvas (text note, frame, url/iframe, file, mindmap, terminal, or image) and optionally connect it from an existing node. For launching Claude Code, Codex, or Pi coding agents, use canvas_create_agent_node instead of terminal.',
       inputSchema: z.object({
         workspaceId: z.string().optional().describe('Target workspace ID (required when in global scope).'),
         type: z
@@ -172,6 +174,38 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
         edgeLabel: z.string().optional().describe('Optional label for the created edge.'),
       }),
       execute: runCanvas('canvas_create_node'),
+    },
+    canvas_create_agent_node: {
+      name: 'canvas_create_agent_node',
+      description:
+        'Create and optionally auto-launch an AI coding agent node (Claude Code, Codex, or Pi) on the Pulse Canvas with a task prompt. Prefer this over a plain terminal node whenever the user asks to launch Claude, Codex, or Pi.',
+      inputSchema: z.object({
+        workspaceId: z.string().optional().describe('Target workspace ID (required when in global scope).'),
+        title: z.string().optional().describe('Node title, e.g. "Claude: Weekly commit review".'),
+        agentType: z.enum(['claude-code', 'codex', 'pi']).optional().describe('Agent CLI type (default: claude-code).'),
+        cwd: z.string().optional().describe('Working directory on the host (defaults to workspace working directory).'),
+        prompt: z.string().optional().describe('Initial task prompt piped to the agent.'),
+        autoLaunch: z.boolean().optional().describe('Launch immediately (default: true when prompt is provided).'),
+        agentArgs: z.string().optional().describe('Optional extra CLI arguments.'),
+        x: z.number().optional().describe('Optional x coordinate.'),
+        y: z.number().optional().describe('Optional y coordinate.'),
+      }),
+      execute: async (input: Record<string, unknown>) => {
+        const explicitCwd = typeof input.cwd === 'string' && input.cwd.trim() ? input.cwd.trim() : '';
+        const targetWs =
+          typeof input.workspaceId === 'string' && input.workspaceId.trim() ? input.workspaceId.trim() : workspaceId;
+        const canResolveTarget =
+          Boolean(targetWs) &&
+          targetWs !== GLOBAL_CHAT_SCOPE_ID &&
+          (!allowedWorkspaceId || targetWs === allowedWorkspaceId) &&
+          Boolean(resolveWorkspaceWorkDir);
+        const resolvedCwd =
+          explicitCwd || (canResolveTarget && resolveWorkspaceWorkDir ? await resolveWorkspaceWorkDir(targetWs).catch(() => workDir) : workDir);
+        return runCanvas('canvas_create_agent_node')({
+          ...input,
+          cwd: resolvedCwd,
+        });
+      },
     },
     canvas_update_node: {
       name: 'canvas_update_node',
