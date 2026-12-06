@@ -20,11 +20,10 @@ import {
   type AuthPrincipal,
 } from './shares.js';
 
-const VALID_MCP_NAME = /^[a-zA-Z0-9._:/-]{1,128}$/;
 const MCP_TOOL_TIMEOUT_MS = 30_000;
 
 function validMcpName(value: string | undefined): value is string {
-  return Boolean(value && VALID_MCP_NAME.test(value));
+  return Boolean(value && value.length <= 128 && !/[\u0000-\u001f\u007f]/.test(value));
 }
 
 /**
@@ -136,20 +135,23 @@ export function createVpsMcpAppsHandler(options: {
 
   const executeRegisteredTool = async (
     engine: Engine,
+    manager: MCPAppsManager,
     registeredName: string,
     args: unknown,
   ): Promise<unknown> => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), MCP_TOOL_TIMEOUT_MS);
+    const toolCallId = `mcp-app:${randomUUID()}`;
     const session = await engine.createToolSession(
       { messages: [] },
       { runContext: { executionMode: 'auto', caller: 'mcp-app' } },
     );
     try {
-      return await session.executeRegisteredTool(registeredName, args ?? {}, {
-        toolCallId: `mcp-app:${randomUUID()}`,
+      const result = await session.executeRegisteredTool(registeredName, args ?? {}, {
+        toolCallId,
         abortSignal: controller.signal,
       });
+      return manager.getToolResult(toolCallId) ?? result;
     } finally {
       clearTimeout(timer);
       await session.dispose();
@@ -206,7 +208,7 @@ export function createVpsMcpAppsHandler(options: {
             sendJson(res, 404, { ok: false, error: 'MCP App entrypoint is not available' });
             return true;
           }
-          const value = await executeRegisteredTool(loaded.engine, registeredName, {});
+          const value = await executeRegisteredTool(loaded.engine, loaded.manager, registeredName, {});
           sendJson(res, 200, { ok: true, value });
           return true;
         }
@@ -284,7 +286,12 @@ export function createVpsMcpAppsHandler(options: {
             sendJson(res, 404, { ok: false, error: `MCP tool not found: ${serverName}/${toolName}` });
             return true;
           }
-          const value = await executeRegisteredTool(loaded.engine, registeredName, body.args);
+          const value = await executeRegisteredTool(
+            loaded.engine,
+            loaded.manager,
+            registeredName,
+            body.args,
+          );
           sendJson(res, 200, { ok: true, value });
           return true;
         }
