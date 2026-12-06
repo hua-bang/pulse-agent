@@ -6,6 +6,8 @@ import { createCanvasCompatibilityStore, type LegacyCanvas } from '@pulse-coder/
 import { openSqliteStorage } from '@pulse-coder/storage/sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { executeCanvasAgentTool } from './agent-canvas-tools.js';
+import { createVpsEngineTools } from './agent-engine-tools.js';
+import { GLOBAL_CHAT_SCOPE_ID } from './shares.js';
 
 describe('agent-canvas-tools empty-canvas guard', () => {
   const cleanups: Array<() => Promise<void>> = [];
@@ -108,5 +110,29 @@ describe('agent-canvas-tools empty-canvas guard', () => {
     )) as { ok: boolean };
     expect(delLast.ok).toBe(true);
     expect((await compat.readCanvas('ws-1'))?.nodes).toHaveLength(0);
+  });
+
+  it('resolves canvas_create_agent_node default cwd from target workspace when called from global scope', async () => {
+    const storage = await createTestStorage();
+    const compat = createCanvasCompatibilityStore(storage.canvas);
+    await compat.writeCanvas('ws-target', { version: 2, nodes: [], edges: [] } as LegacyCanvas, { allowEmpty: true });
+
+    const tools = createVpsEngineTools({
+      storage,
+      workspaceId: GLOBAL_CHAT_SCOPE_ID,
+      workDir: '/srv/daemon-default',
+      signal: new AbortController().signal,
+      resolveWorkspaceWorkDir: async (targetWs) => (targetWs === 'ws-target' ? '/srv/projects/target-repo' : '/srv/other'),
+    });
+
+    const result = (await tools.canvas_create_agent_node.execute?.(
+      { workspaceId: 'ws-target', agentType: 'codex', prompt: 'Review PR' },
+      {} as never,
+    )) as { ok: boolean; node: { id: string; type: string; data: Record<string, unknown> } };
+
+    expect(result.ok).toBe(true);
+    expect(result.node.type).toBe('agent');
+    expect(result.node.data.cwd).toBe('/srv/projects/target-repo');
+    expect(result.node.data.agentType).toBe('codex');
   });
 });

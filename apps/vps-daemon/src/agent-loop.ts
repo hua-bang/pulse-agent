@@ -588,6 +588,8 @@ export function createVpsAgentController(options: {
         delegateTask,
         allowedWorkspaceId,
         federatedWorkspaces,
+        resolveWorkspaceWorkDir: (targetWs) =>
+          workspaceDirs.resolve(targetWs, undefined, turnInput.principal ?? { kind: 'admin' }),
       });
       const engineText = await engine.run(context, {
         provider: buildVpsLlmProvider(llmConfig),

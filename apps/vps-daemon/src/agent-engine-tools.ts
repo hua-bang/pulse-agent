@@ -37,6 +37,7 @@ export interface VpsEngineToolsContext {
   delegateTask?: (request: DelegationRequest) => Promise<DelegationResult>;
   allowedWorkspaceId?: string;
   federatedWorkspaces?: FederatedWorkspaceRef[];
+  resolveWorkspaceWorkDir?: (targetWorkspaceId: string) => Promise<string>;
 }
 
 export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string, Tool> {
@@ -51,6 +52,7 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
     onMutation,
     allowedWorkspaceId,
     federatedWorkspaces,
+    resolveWorkspaceWorkDir,
   } = ctx;
   const isAdmin = ctx.isAdmin ?? !allowedWorkspaceId;
   const canEditMemory = ctx.canEditMemory ?? isAdmin;
@@ -188,11 +190,22 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
         x: z.number().optional().describe('Optional x coordinate.'),
         y: z.number().optional().describe('Optional y coordinate.'),
       }),
-      execute: async (input: Record<string, unknown>) =>
-        runCanvas('canvas_create_agent_node')({
+      execute: async (input: Record<string, unknown>) => {
+        const explicitCwd = typeof input.cwd === 'string' && input.cwd.trim() ? input.cwd.trim() : '';
+        const targetWs =
+          typeof input.workspaceId === 'string' && input.workspaceId.trim() ? input.workspaceId.trim() : workspaceId;
+        const canResolveTarget =
+          Boolean(targetWs) &&
+          targetWs !== GLOBAL_CHAT_SCOPE_ID &&
+          (!allowedWorkspaceId || targetWs === allowedWorkspaceId) &&
+          Boolean(resolveWorkspaceWorkDir);
+        const resolvedCwd =
+          explicitCwd || (canResolveTarget && resolveWorkspaceWorkDir ? await resolveWorkspaceWorkDir(targetWs).catch(() => workDir) : workDir);
+        return runCanvas('canvas_create_agent_node')({
           ...input,
-          cwd: typeof input.cwd === 'string' && input.cwd.trim() ? input.cwd.trim() : workDir,
-        }),
+          cwd: resolvedCwd,
+        });
+      },
     },
     canvas_update_node: {
       name: 'canvas_update_node',
