@@ -405,12 +405,14 @@ export function useTerminalNodeRuntime({
   }, [readOnly]);
 
   useEffect(() => {
-    if (!fitRef.current) return;
+    const container = containerRef.current;
+    if (!container) return;
     const refit = createDebouncedTerminalRefit(() => {
+      if (!termRef.current || !fitRef.current) return;
       fitTerminalWithCanvasScale(termRef.current, fitRef.current, containerRef.current);
     });
     const observer = new ResizeObserver(refit.schedule);
-    if (containerRef.current) observer.observe(containerRef.current);
+    observer.observe(container);
     return () => {
       observer.disconnect();
       refit.cancel();
