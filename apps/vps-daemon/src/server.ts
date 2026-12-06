@@ -4,17 +4,23 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { createArtifactStore } from '@pulse-coder/storage/artifacts';
 import { createLocalWorkspaceFiles } from '@pulse-coder/storage/local-workspace-files';
+import { createReferenceStore } from '@pulse-coder/storage/references';
 import { openSqliteStorage, type SqliteStorage } from '@pulse-coder/storage/sqlite';
+import { handleArtifactRequest } from './artifacts-http.js';
 import { isPathWithin, readJsonBody, sendJson } from './auth.js';
 import { CapabilityRelay, type RelayResponsePayload } from './capability-relay.js';
 import { ChatRoomHub, handleChatRoomRequest } from './chat-room.js';
 import { handleExecJsonl } from './exec-jsonl.js';
 import { handleFsBrowseRequest } from './fs-browse.js';
+import { createVpsMcpAppsHandler, handleMcpAppSandboxRequest } from './mcp-apps-http.js';
 import { handleNodesRequest } from './nodes-registry.js';
 import { PairingStore } from './pairing.js';
 import { PresenceHub, type PresenceViewport } from './presence.js';
 import { PtyHub, type PtySpawner } from './pty-hub.js';
+import { handleReferencesRequest } from './references-http.js';
+import { createRolesAndCodexHandler } from './roles-and-codex-http.js';
 import {
   canUseRuntime,
   canWriteWorkspace,
@@ -144,6 +150,18 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
   const files = createLocalWorkspaceFiles();
   const broadcaster = new ChangeBroadcaster(storage, options.pollIntervalMs ?? 1_500);
   await broadcaster.start();
+  const artifactStore = createArtifactStore({
+    rootDir: dataDir,
+    onChange: (event) => {
+      broadcaster.emitCustom(event.workspaceId, {
+        domain: 'artifact',
+        workspaceId: event.workspaceId,
+        artifactId: event.artifactId,
+        kind: event.kind,
+      });
+    },
+  });
+  const referenceStore = createReferenceStore({ rootDir: dataDir });
   // Terminals and agent runs share one record of each workspace's folder,
   // derived from the same effective __workspaces__ manifest served to clients.
   const workspaceDirs = new WorkspaceDirRegistry(dataDir, workDir);
@@ -180,6 +198,8 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
     authenticateToken: (tok) => shareStore.authenticateToken(tok, options.token),
     onMutation: () => broadcaster.wake(),
   });
+  const mcpAppsHandler = createVpsMcpAppsHandler({ dataDir, workDir, workspaceDirs });
+  const rolesAndCodexHandler = createRolesAndCodexHandler(dataDir);
 
   const activeShareClosers = new Map<string, Set<() => void>>();
   const trackShareStream = (
@@ -248,6 +268,10 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
         ...(bundleHash ? { bundleHash } : {}),
         ...(webDir ? { webUi: true } : {}),
       });
+      return;
+    }
+
+    if (handleMcpAppSandboxRequest(req, res, url)) {
       return;
     }
 
@@ -572,6 +596,22 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
       return;
     }
 
+    if (await handleArtifactRequest(req, res, url, principal, artifactStore)) {
+      return;
+    }
+
+    if (await handleReferencesRequest(req, res, url, principal, referenceStore)) {
+      return;
+    }
+
+    if (await mcpAppsHandler.handleRequest(req, res, url, principal)) {
+      return;
+    }
+
+    if (await rolesAndCodexHandler.handleRequest(req, res, url, principal)) {
+      return;
+    }
+
     if (req.method === 'GET' && url.pathname === '/v1/events') {
       if (principal.kind === 'share') {
         url.searchParams.set('scopeId', principal.share.workspaceId);
@@ -893,6 +933,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
       broadcaster.stop();
       chatRoomHub.stop();
       agentController.close();
+      await mcpAppsHandler.close();
       capabilityRelay.closeAll();
       ptyHub.closeAll();
       if (options.writeRuntimeDescriptor) {

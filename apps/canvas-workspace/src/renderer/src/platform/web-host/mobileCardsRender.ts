@@ -1,5 +1,11 @@
 import type { CanvasNode } from '../../../../shared/canvas';
 import { toFileUrl } from '../../utils/fileUrl';
+import {
+  extractNodeArtifactId,
+  extractNodeMcpAppBinding,
+  renderArtifactPreviewHtml,
+  type MobileArtifactPreviewState,
+} from './mobile/artifactPreview';
 import { renderMindmapReaderHtml, renderMindmapThumbnailHtml } from './mobileMindmapRender';
 
 export function escapeHtml(text: string): string {
@@ -150,10 +156,12 @@ export function renderReaderHtml(
   workspaceId: string,
   terminalOutput?: string,
   mindmapZoom = 1,
+  artifactState?: MobileArtifactPreviewState,
 ): string {
   const imgSrc = extractNodeImagePath(node);
   const data = nodeData(node);
   const urlStr = typeof data.url === 'string' ? data.url.trim() : '';
+  const artifactId = extractNodeArtifactId(node);
   const body = extractNodeText(node);
 
   let contentHtml = '';
@@ -172,6 +180,8 @@ export function renderReaderHtml(
     `;
   } else if (imgSrc) {
     contentHtml = `<img class="pulse-h5-reader-img" src="${escapeHtml(imgSrc)}" alt="${escapeHtml(node.title || '图片')}" />`;
+  } else if ((artifactId && !urlStr) || extractNodeMcpAppBinding(node)) {
+    contentHtml = renderArtifactPreviewHtml(node, artifactState);
   } else if (urlStr) {
     contentHtml = `
       <div class="pulse-h5-reader-link-box">

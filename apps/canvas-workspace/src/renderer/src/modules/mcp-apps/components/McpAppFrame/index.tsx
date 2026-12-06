@@ -2,6 +2,7 @@ import { ArrowUUpLeft, ArrowsOutSimple } from '@phosphor-icons/react';
 import { useI18n } from '../../../../i18n';
 import { Button, Portal } from '../../../../components/ui';
 import { McpAppApprovalDialog } from './McpAppApprovalDialog';
+import { resolveMcpAppSandboxUrl } from '../../sandboxUrl';
 import {
   useMcpAppController,
   type McpAppFrameProps,
@@ -28,6 +29,8 @@ export const McpAppFrame = (props: McpAppFrameProps) => {
     return <div className="chat-mcp-app chat-mcp-app--loading">Loading MCP App…</div>;
   }
 
+  const sandboxSrc = resolveMcpAppSandboxUrl(controller.resource.csp);
+
   if (props.embedded) {
     // Laid out in place so canvas zoom, clipping, and node stacking apply.
     return (
@@ -36,7 +39,7 @@ export const McpAppFrame = (props: McpAppFrameProps) => {
           <iframe
             ref={controller.iframeRef}
             title={controller.title}
-            src={`pulse-mcp-app://sandbox/index.html?csp=${encodeURIComponent(controller.resource.csp)}`}
+            src={sandboxSrc}
             sandbox="allow-scripts allow-same-origin"
             allow="clipboard-write *"
             onLoad={() => { void controller.connectBridge(); }}
@@ -68,7 +71,7 @@ export const McpAppFrame = (props: McpAppFrameProps) => {
           <iframe
             ref={controller.iframeRef}
             title={controller.title}
-            src={`pulse-mcp-app://sandbox/index.html?csp=${encodeURIComponent(controller.resource.csp)}`}
+            src={sandboxSrc}
             sandbox="allow-scripts allow-same-origin"
             allow="clipboard-write *"
             style={{ height: '100%' }}

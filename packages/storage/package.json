@@ -45,6 +45,21 @@
       "types": "./dist/remote.d.ts",
       "import": "./dist/remote.js",
       "require": "./dist/remote.cjs"
+    },
+    "./artifacts": {
+      "types": "./dist/artifacts.d.ts",
+      "import": "./dist/artifacts.js",
+      "require": "./dist/artifacts.cjs"
+    },
+    "./references": {
+      "types": "./dist/references.d.ts",
+      "import": "./dist/references.js",
+      "require": "./dist/references.cjs"
+    },
+    "./workspace-manifest": {
+      "types": "./dist/workspace-manifest.d.ts",
+      "import": "./dist/workspace-manifest.js",
+      "require": "./dist/workspace-manifest.cjs"
     }
   },
   "files": [

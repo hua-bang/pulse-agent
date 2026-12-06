@@ -3,6 +3,10 @@ import { defineConfig } from 'tsup';
 export default defineConfig({
   entry: {
     index: 'src/index.ts',
+    'mcp-apps': 'src/mcp-apps.ts',
+    'pty-locale': 'src/pty-locale.ts',
+    'codex-sessions': 'src/codex-sessions.ts',
+    'agent-roles': 'src/agent-roles.ts',
   },
   format: ['esm', 'cjs'],
   dts: true,

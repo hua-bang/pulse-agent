@@ -1,3 +1,4 @@
+import { withUtf8Locale } from '@pulse-coder/canvas-agent-tools/pty-locale';
 import { execFile } from 'node:child_process';
 import { accessSync, chmodSync, constants, existsSync, readdirSync } from 'node:fs';
 import { readlink } from 'node:fs/promises';
@@ -331,7 +332,7 @@ export class PtyHub {
     }
     baseEnv.TERM = 'xterm-256color';
     baseEnv.COLORTERM = 'truecolor';
-    if (!baseEnv.LANG) baseEnv.LANG = 'en_US.UTF-8';
+    Object.assign(baseEnv, withUtf8Locale(baseEnv, platform()));
     if (platform() !== 'win32') {
       baseEnv.PATH = buildAugmentedPath(baseEnv.PATH);
     }
