@@ -13,6 +13,7 @@ import { CapabilityRelay, type RelayResponsePayload } from './capability-relay.j
 import { ChatRoomHub, handleChatRoomRequest } from './chat-room.js';
 import { handleExecJsonl } from './exec-jsonl.js';
 import { handleFsBrowseRequest } from './fs-browse.js';
+import { createVpsMcpAppsHandler, handleMcpAppSandboxRequest } from './mcp-apps-http.js';
 import { handleNodesRequest } from './nodes-registry.js';
 import { PairingStore } from './pairing.js';
 import { PresenceHub, type PresenceViewport } from './presence.js';
@@ -193,6 +194,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
     authenticateToken: (tok) => shareStore.authenticateToken(tok, options.token),
     onMutation: () => broadcaster.wake(),
   });
+  const mcpAppsHandler = createVpsMcpAppsHandler({ dataDir, workDir, workspaceDirs });
 
   const activeShareClosers = new Map<string, Set<() => void>>();
   const trackShareStream = (
@@ -261,6 +263,10 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
         ...(bundleHash ? { bundleHash } : {}),
         ...(webDir ? { webUi: true } : {}),
       });
+      return;
+    }
+
+    if (handleMcpAppSandboxRequest(req, res, url)) {
       return;
     }
 
@@ -589,6 +595,10 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
       return;
     }
 
+    if (await mcpAppsHandler.handleRequest(req, res, url, principal)) {
+      return;
+    }
+
     if (req.method === 'GET' && url.pathname === '/v1/events') {
       if (principal.kind === 'share') {
         url.searchParams.set('scopeId', principal.share.workspaceId);
@@ -910,6 +920,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
       broadcaster.stop();
       chatRoomHub.stop();
       agentController.close();
+      await mcpAppsHandler.close();
       capabilityRelay.closeAll();
       ptyHub.closeAll();
       if (options.writeRuntimeDescriptor) {

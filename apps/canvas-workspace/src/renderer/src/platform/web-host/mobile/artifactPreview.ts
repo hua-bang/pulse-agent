@@ -1,6 +1,11 @@
 import type { Artifact } from '../../../../../shared/api/artifacts';
 import type { CanvasWorkspaceApi } from '../../../../../shared/api/workspace-api';
 import type { CanvasNode } from '../../../../../shared/canvas';
+import {
+  MCP_APP_NODE_TYPE,
+  parseMcpAppNodeBinding,
+  type McpAppNodeBinding,
+} from '../../../../../shared/mcp-app-node';
 
 export interface MobileArtifactPreviewState {
   status: 'loading' | 'ready' | 'error';
@@ -20,6 +25,13 @@ export function extractNodeArtifactId(node: CanvasNode): string {
   if (node.type !== 'iframe') return '';
   const data = (node.data ?? {}) as Record<string, unknown>;
   return typeof data.artifactId === 'string' ? data.artifactId.trim() : '';
+}
+
+export function extractNodeMcpAppBinding(node: CanvasNode): McpAppNodeBinding | undefined {
+  if (node.type !== 'plugin') return undefined;
+  const data = (node.data ?? {}) as Record<string, unknown>;
+  if (data.nodeType !== MCP_APP_NODE_TYPE) return undefined;
+  return parseMcpAppNodeBinding(data.payload);
 }
 
 export function buildArtifactSrcdoc(artifact: Artifact): string {
@@ -47,13 +59,21 @@ export function renderArtifactPreviewHtml(
     return `<p class="pulse-h5-empty">${escapeAttr(state.error || '产物内容加载失败')}</p>`;
   }
   const title = escapeAttr(node.title || 'Artifact 预览');
-  return `<iframe class="pulse-h5-reader-iframe" title="${title}" sandbox="allow-scripts" srcdoc="${escapeAttr(state.srcdoc)}"></iframe>`;
+  return `<iframe class="pulse-h5-reader-iframe" title="${title}" sandbox="allow-scripts allow-forms" srcdoc="${escapeAttr(state.srcdoc)}"></iframe>`;
+}
+
+function extractResourceHtml(value: unknown): string | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const contents = (value as { contents?: unknown }).contents;
+  const first = Array.isArray(contents) ? (contents[0] as { text?: unknown } | undefined) : undefined;
+  return typeof first?.text === 'string' ? first.text : undefined;
 }
 
 export function createMobileArtifactCache(api: CanvasWorkspaceApi): {
-  getState: (workspaceId: string, artifactId: string) => MobileArtifactPreviewState | undefined;
+  getState: (workspaceId: string, key: string) => MobileArtifactPreviewState | undefined;
   ensureLoaded: (workspaceId: string, artifactId: string, onUpdate: () => void) => void;
-  invalidate: (workspaceId: string, artifactId: string) => void;
+  ensureMcpAppLoaded: (workspaceId: string, binding: McpAppNodeBinding, onUpdate: () => void) => void;
+  invalidate: (workspaceId: string, key: string) => void;
 } {
   const cache = new Map<string, MobileArtifactPreviewState>();
   const keyOf = (wsId: string, id: string) => `${wsId}::${id}`;
@@ -86,6 +106,31 @@ export function createMobileArtifactCache(api: CanvasWorkspaceApi): {
           onUpdate();
         });
     },
+    ensureMcpAppLoaded: (wsId, binding, onUpdate) => {
+      const id = `mcp-app:${binding.serverName}:${binding.resourceUri}`;
+      const key = keyOf(wsId, id);
+      const existing = cache.get(key);
+      if (existing && (existing.status === 'loading' || existing.status === 'ready')) return;
+      cache.set(key, { status: 'loading' });
+      void api.agent.mcpApps
+        .readResource({ kind: 'workspace', workspaceId: wsId }, binding.serverName, binding.resourceUri)
+        .then((res) => {
+          const html = res.ok ? extractResourceHtml(res.value) : undefined;
+          if (html) {
+            cache.set(key, { status: 'ready', srcdoc: html });
+          } else {
+            cache.set(key, { status: 'error', error: res.error || 'MCP App 资源加载失败' });
+          }
+          onUpdate();
+        })
+        .catch((err) => {
+          cache.set(key, {
+            status: 'error',
+            error: err instanceof Error ? err.message : String(err),
+          });
+          onUpdate();
+        });
+    },
   };
 }
 
@@ -95,9 +140,19 @@ export function resolveArtifactPreviewForNode(
   node: CanvasNode,
   onUpdate: () => void,
 ): MobileArtifactPreviewState | undefined {
+  if (!workspaceId) return undefined;
   const artifactId = extractNodeArtifactId(node);
-  if (!artifactId || !workspaceId) return undefined;
-  const state = cache.getState(workspaceId, artifactId);
-  if (!state) cache.ensureLoaded(workspaceId, artifactId, onUpdate);
-  return cache.getState(workspaceId, artifactId);
+  if (artifactId) {
+    const state = cache.getState(workspaceId, artifactId);
+    if (!state) cache.ensureLoaded(workspaceId, artifactId, onUpdate);
+    return cache.getState(workspaceId, artifactId);
+  }
+  const binding = extractNodeMcpAppBinding(node);
+  if (binding) {
+    const key = `mcp-app:${binding.serverName}:${binding.resourceUri}`;
+    const state = cache.getState(workspaceId, key);
+    if (!state) cache.ensureMcpAppLoaded(workspaceId, binding, onUpdate);
+    return cache.getState(workspaceId, key);
+  }
+  return undefined;
 }

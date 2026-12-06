@@ -91,7 +91,7 @@ describe('mobileArtifactPreview', () => {
     expect(srcdoc).toContain('<svg><circle r="5"/></svg>');
 
     const html = renderReaderHtml(node, 'ws-1', '', 1, { status: 'ready', srcdoc });
-    expect(html).toContain('sandbox="allow-scripts"');
+    expect(html).toContain('sandbox="allow-scripts allow-forms"');
     expect(html).toContain('srcdoc=');
     expect(html).not.toContain('allow-same-origin');
 

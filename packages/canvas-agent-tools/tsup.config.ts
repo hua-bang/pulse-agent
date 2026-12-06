@@ -3,6 +3,7 @@ import { defineConfig } from 'tsup';
 export default defineConfig({
   entry: {
     index: 'src/index.ts',
+    'mcp-apps': 'src/mcp-apps.ts',
   },
   format: ['esm', 'cjs'],
   dts: true,

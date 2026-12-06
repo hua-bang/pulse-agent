@@ -17,6 +17,7 @@ import type { WebHostAuthSession } from './types';
 import { webModelStatus } from './modelSettings';
 import { createWebAgentRuntime } from './webAgentClient';
 import { createWebArtifactsClient } from './clients/webArtifactsClient';
+import { createWebMcpAppsClient } from './clients/webMcpAppsClient';
 import { createWebDaemonAdminApis } from './webDaemonAdminApi';
 import { createWebPtyClient } from './webPtyClient';
 import { createWebSessionClient } from './webSessionClient';
@@ -26,6 +27,7 @@ import {
   listDaemonWorkspaces,
   persistDaemonWorkspaceNames,
 } from './webWorkspaceList';
+import { setMcpAppSandboxUrlResolver } from '../../modules/mcp-apps/sandboxUrl';
 import { setWebFileUrlResolver } from '../../utils/fileUrl';
 
 const MANIFEST_ID = '__workspaces__';
@@ -403,10 +405,12 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
     }),
   });
 
+  setMcpAppSandboxUrlResolver(
+    (csp) => `${session.endpoint}/v1/mcp-app-sandbox?csp=${encodeURIComponent(csp)}`,
+  );
+
   const agent = createNoopNamespace<CanvasWorkspaceApi['agent']>({
-    mcpApps: createNoopNamespace<CanvasWorkspaceApi['agent']['mcpApps']>({
-      listEntrypoints: async () => ({ ok: true, entrypoints: [] }),
-    }),
+    mcpApps: createWebMcpAppsClient(session, () => currentWorkspaceId),
     getStatus: async () => ({ ok: true, active: false, messageCount: 0 }),
     ...createWebSessionClient(
       session,

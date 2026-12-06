@@ -2,6 +2,7 @@ import type { CanvasNode } from '../../../../shared/canvas';
 import { toFileUrl } from '../../utils/fileUrl';
 import {
   extractNodeArtifactId,
+  extractNodeMcpAppBinding,
   renderArtifactPreviewHtml,
   type MobileArtifactPreviewState,
 } from './mobile/artifactPreview';
@@ -179,7 +180,7 @@ export function renderReaderHtml(
     `;
   } else if (imgSrc) {
     contentHtml = `<img class="pulse-h5-reader-img" src="${escapeHtml(imgSrc)}" alt="${escapeHtml(node.title || '图片')}" />`;
-  } else if (artifactId && !urlStr) {
+  } else if ((artifactId && !urlStr) || extractNodeMcpAppBinding(node)) {
     contentHtml = renderArtifactPreviewHtml(node, artifactState);
   } else if (urlStr) {
     contentHtml = `
