@@ -150,7 +150,7 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
     canvas_create_node: {
       name: 'canvas_create_node',
       description:
-        'Create a new card/node on the Pulse Canvas (text note, frame, url/iframe, file, mindmap, terminal, or image) and optionally connect it from an existing node.',
+        'Create a new card/node on the Pulse Canvas (text note, frame, url/iframe, file, mindmap, terminal, or image) and optionally connect it from an existing node. For launching Claude Code, Codex, or Pi coding agents, use canvas_create_agent_node instead of terminal.',
       inputSchema: z.object({
         workspaceId: z.string().optional().describe('Target workspace ID (required when in global scope).'),
         type: z
@@ -175,9 +175,8 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
     },
     canvas_create_agent_node: {
       name: 'canvas_create_agent_node',
-      defer_loading: true,
       description:
-        'Create and optionally auto-launch an AI coding agent node (Claude Code, Codex, or Pi) on the Pulse Canvas with a task prompt.',
+        'Create and optionally auto-launch an AI coding agent node (Claude Code, Codex, or Pi) on the Pulse Canvas with a task prompt. Prefer this over a plain terminal node whenever the user asks to launch Claude, Codex, or Pi.',
       inputSchema: z.object({
         workspaceId: z.string().optional().describe('Target workspace ID (required when in global scope).'),
         title: z.string().optional().describe('Node title, e.g. "Claude: Weekly commit review".'),
