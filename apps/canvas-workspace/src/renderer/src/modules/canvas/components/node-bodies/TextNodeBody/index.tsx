@@ -128,14 +128,14 @@ export const TextNodeBody = ({
   }, [editor, editing, readOnly]);
 
   // External content change (undo/redo, CLI edit, duplicate-paste) — reset
-  // the editor so it mirrors node.data without clobbering user typing.
+  // the editor so it mirrors node.data without clobbering active typing/IME.
   useEffect(() => {
-    if (!editor) return;
+    if (!editor || editing) return;
     if (data.content === prevContentRef.current) return;
     prevContentRef.current = data.content;
     // `emitUpdate: false` avoids firing our onUpdate → onUpdate loop.
     editor.commands.setContent(data.content || "", { emitUpdate: false });
-  }, [editor, data.content]);
+  }, [editor, editing, data.content]);
 
   // Empty selected nodes drop straight into editing so typing works immediately
   // after creation. Keep unselected empty nodes idle; otherwise every blank text

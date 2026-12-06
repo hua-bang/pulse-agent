@@ -33,7 +33,16 @@ export const toFileUrl = (filePath: string): string => {
   if (webFileUrlResolver) {
     return webFileUrlResolver(value);
   }
-  if (value.startsWith(`${SCHEME}/`)) return value;
+  if (value.startsWith(`${SCHEME}/`) || value.startsWith('pulse-canvas://remote/')) return value;
+
+  if (value.startsWith('pulse-remote:///')) {
+    const rest = value.slice('pulse-remote:///'.length).replace(/^\/+/, '');
+    const encoded = rest
+      .split('/')
+      .map((segment) => encodeURIComponent(segment))
+      .join('/');
+    return `pulse-canvas://remote/${encoded}`;
+  }
 
   // Migrate legacy `file://` URLs persisted in markdown notes or returned
   // by older tool calls — decode the percent-encoded absolute path and

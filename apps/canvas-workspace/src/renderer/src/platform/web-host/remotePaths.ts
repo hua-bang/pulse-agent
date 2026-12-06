@@ -79,26 +79,45 @@ export function toRemoteFileUri(
 
   const targetWs = lockedWorkspaceId || activeWorkspaceId;
 
+  if (normalized.startsWith('pulse-canvas://remote/')) {
+    const rest = normalized.slice('pulse-canvas://remote/'.length);
+    const decoded = rest.split('/').map((seg) => {
+      try { return decodeURIComponent(seg); } catch { return seg; }
+    }).join('/');
+    if (decoded && !hasPathTraversal(decoded)) {
+      return `pulse-remote:///${decoded.replace(/^\/+/, '')}`;
+    }
+    return null;
+  }
+
+  let effectivePath = normalized;
+  if (effectivePath.startsWith('pulse-canvas://local/')) {
+    const raw = effectivePath.slice('pulse-canvas://local'.length);
+    effectivePath = raw.split('/').map((seg) => {
+      try { return decodeURIComponent(seg); } catch { return seg; }
+    }).join('/');
+  }
+
   // Absolute local paths stored in desktop-authored canvas nodes (e.g. `/Users/.../ws-123/notes/foo.md`).
-  if (normalized.startsWith('/') || /^[A-Za-z]:\//.test(normalized)) {
+  if (effectivePath.startsWith('/') || /^[A-Za-z]:\//.test(effectivePath)) {
     if (targetWs) {
       const marker = `/${targetWs}/`;
-      const idx = normalized.lastIndexOf(marker);
+      const idx = effectivePath.lastIndexOf(marker);
       if (idx >= 0) {
-        const rel = normalized.slice(idx + marker.length).replace(/^\/+/, '');
+        const rel = effectivePath.slice(idx + marker.length).replace(/^\/+/, '');
         if (rel && !hasPathTraversal(rel)) {
           return `pulse-remote:///${targetWs}/${rel}`;
         }
       }
     }
     if (!lockedWorkspaceId) {
-      const wsMatch = /\/(ws-[A-Za-z0-9_-]+)\/(.+)$/.exec(normalized);
+      const wsMatch = /\/(ws-[A-Za-z0-9_-]+)\/(.+)$/.exec(effectivePath);
       if (wsMatch && !hasPathTraversal(wsMatch[2])) {
         return `pulse-remote:///${wsMatch[1]}/${wsMatch[2]}`;
       }
     }
     if (targetWs) {
-      const subMatch = /\/((?:notes|assets|files)\/.+)$/.exec(normalized);
+      const subMatch = /\/((?:notes|assets|files|images)\/.+)$/.exec(effectivePath);
       if (subMatch && !hasPathTraversal(subMatch[1])) {
         return `pulse-remote:///${targetWs}/${subMatch[1]}`;
       }
@@ -107,7 +126,7 @@ export function toRemoteFileUri(
   }
 
   // Relative workspace path (e.g. `notes/foo.md`).
-  if (normalized.includes('://')) return null;
+  if (effectivePath.includes('://')) return null;
   if (!targetWs) return null;
   const cleanRel = normalized.replace(/^\.\/+/, '');
   if (!cleanRel || hasPathTraversal(cleanRel)) return null;

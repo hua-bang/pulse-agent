@@ -629,12 +629,33 @@ export class ChangeBroadcaster {
     });
     res.write(': connected\n\n');
 
+    let closed = false;
+    const subscriber: ChangeSubscriber = { res, scopeId };
+    let keepalive: ReturnType<typeof setInterval> | null = null;
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      if (keepalive) clearInterval(keepalive);
+      keepalive = null;
+      this.subscribers.delete(subscriber);
+    };
+    req.on('close', cleanup);
+
+    if (this.subscribers.size === 0) {
+      try {
+        this.cursor = await this.storage.changes.latestCursor();
+      } catch {
+        /* ignore */
+      }
+    }
+
     if (requestedCursor) {
       try {
         let cursor: string | undefined = requestedCursor;
-        while (cursor !== undefined) {
+        while (cursor !== undefined && !closed) {
           const page = await this.storage.changes.read({ cursor, limit: 200 });
           for (const item of page.items) {
+            if (closed) break;
             if (!scopeId || item.scopeId === scopeId) {
               res.write(`data: ${JSON.stringify(item)}\n\n`);
             }
@@ -642,26 +663,26 @@ export class ChangeBroadcaster {
           cursor = page.nextCursor;
         }
       } catch {
-        // Cursor expired or invalid: client will resync via normal reads; continue streaming live events.
+        // Cursor expired or invalid: notify client to resync while continuing live stream.
+        if (!closed) {
+          writeSseFrame(res, `event: reset\ndata: ${JSON.stringify({ reason: 'cursor_expired' })}\n\n`);
+        }
       }
     }
 
-    const subscriber: ChangeSubscriber = { res, scopeId };
+    if (closed || res.destroyed || res.writableEnded) {
+      cleanup();
+      return;
+    }
+
     this.subscribers.add(subscriber);
 
-    const keepalive = setInterval(() => {
-      try {
-        res.write(': ping\n\n');
-      } catch {
-        /* ignore */
+    keepalive = setInterval(() => {
+      if (closed || res.destroyed || res.writableEnded || !writeSseFrame(res, ': ping\n\n')) {
+        cleanup();
       }
     }, 20_000);
     keepalive.unref();
-
-    req.on('close', () => {
-      clearInterval(keepalive);
-      this.subscribers.delete(subscriber);
-    });
   }
 
   private async poll(): Promise<void> {
@@ -685,11 +706,15 @@ export class ChangeBroadcaster {
         }
       }
     } catch {
-      // If the cursor expired while idle, reset to latest so streaming recovers.
+      // If the cursor expired while idle, reset to latest and notify live subscribers.
       try {
         this.cursor = await this.storage.changes.latestCursor();
       } catch {
         /* ignore */
+      }
+      const resetFrame = `event: reset\ndata: ${JSON.stringify({ reason: 'cursor_expired' })}\n\n`;
+      for (const sub of this.subscribers) {
+        if (!writeSseFrame(sub.res, resetFrame)) this.subscribers.delete(sub);
       }
     } finally {
       this.polling = false;

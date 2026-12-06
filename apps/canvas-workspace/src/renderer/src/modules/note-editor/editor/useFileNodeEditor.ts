@@ -134,8 +134,11 @@ export const useFileNodeEditor = ({
     prevContentRef.current = markdown;
     setModified(true);
     onCommitState?.('saving');
+    // Keep `modified` local to this editor session; writing `modified: true`
+    // into shared CanvasNode.data causes passive peers to mark themselves dirty
+    // and trigger false Conflict banners when the file auto-save lands.
     const updateResult = onUpdate(nodeIdRef.current, {
-      data: { ...dataRef.current, content: markdown, modified: true },
+      data: { ...dataRef.current, content: markdown },
     });
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     if (!fp) {

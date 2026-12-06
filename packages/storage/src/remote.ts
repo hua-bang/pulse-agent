@@ -423,12 +423,13 @@ export interface RemoteChangeSubscriptionOptions extends RemoteStorageOptions {
  * Reconnects automatically with the latest seen cursor until the returned stop function runs.
  */
 export function subscribeRemoteChanges(
-  options: RemoteChangeSubscriptionOptions,
+  options: RemoteChangeSubscriptionOptions & { idleTimeoutMs?: number; onReset?: () => void },
   onChange: (change: StorageChange) => void,
   onError?: (error: Error) => void,
 ): () => void {
   const { baseUrl, fetchImpl, authHeaders } = createRequester(options);
   const reconnectDelayMs = options.reconnectDelayMs ?? 2_000;
+  const idleTimeoutMs = options.idleTimeoutMs ?? 45_000;
   let stopped = false;
   let lastCursor = options.cursor;
   let activeController: AbortController | null = null;
@@ -451,7 +452,16 @@ export function subscribeRemoteChanges(
     if (options.scopeId) query.set('scopeId', options.scopeId);
     const qs = query.toString();
 
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    const armWatchdog = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      if (idleTimeoutMs <= 0) return;
+      idleTimer = setTimeout(() => controller.abort(), idleTimeoutMs);
+      (idleTimer as { unref?: () => void }).unref?.();
+    };
+
     try {
+      armWatchdog();
       const response = await fetchImpl(`${baseUrl}/v1/events${qs ? `?${qs}` : ''}`, {
         method: 'GET',
         headers: { ...authHeaders, Accept: 'text/event-stream' },
@@ -465,17 +475,29 @@ export function subscribeRemoteChanges(
       let buffer = '';
 
       while (!stopped) {
+        armWatchdog();
         const { done, value } = await reader.read();
         if (done) break;
+        armWatchdog();
         buffer += decoder.decode(value, { stream: true });
         let boundary = buffer.indexOf('\n\n');
         while (boundary >= 0) {
           const block = buffer.slice(0, boundary);
           buffer = buffer.slice(boundary + 2);
+          let eventName = 'message';
           for (const line of block.split('\n')) {
+            if (line.startsWith('event:')) {
+              eventName = line.slice(6).trim();
+              continue;
+            }
             if (!line.startsWith('data:')) continue;
             const payload = line.slice(5).trim();
             if (!payload) continue;
+            if (eventName === 'reset') {
+              lastCursor = undefined;
+              options.onReset?.();
+              continue;
+            }
             try {
               const change = JSON.parse(payload) as StorageChange;
               if (change.cursor) lastCursor = change.cursor;
@@ -492,6 +514,7 @@ export function subscribeRemoteChanges(
         onError?.(error instanceof Error ? error : new Error(String(error)));
       }
     } finally {
+      if (idleTimer) clearTimeout(idleTimer);
       if (activeController === controller) activeController = null;
       scheduleReconnect();
     }

@@ -57,6 +57,33 @@ export function registerPulseCanvasProtocol(writeLog: WriteLog): void {
         }
         return net.fetch(pathToFileURL(assetPath).toString());
       }
+      if (url.hostname === "remote") {
+        const decodedParts = url.pathname
+          .replace(/^\/+/, "")
+          .split("/")
+          .filter(Boolean)
+          .map((s) => {
+            try {
+              return decodeURIComponent(s);
+            } catch {
+              return s;
+            }
+          });
+        if (decodedParts.length < 2 || decodedParts.some((part) => part === ".." || part === ".")) {
+          return new Response("Forbidden", { status: 403 });
+        }
+        const remoteUri = `pulse-remote:///${decodedParts.join("/")}`;
+        const remoteRes = await (await import("../../remote/workspace-files")).tryServeRemoteProtocolFile(remoteUri);
+        if (remoteRes) return remoteRes;
+        // Host Mac whole-machine local-host: serve directly from local canvas store.
+        const { STORE_DIR } = await import("../../canvas/store");
+        const storeRoot = normalize(STORE_DIR);
+        const localPath = normalize(join(storeRoot, ...decodedParts));
+        if (!localPath.startsWith(`${storeRoot}${sep}`)) {
+          return new Response("Forbidden", { status: 403 });
+        }
+        return net.fetch(pathToFileURL(localPath).toString());
+      }
       if (url.hostname !== "local") {
         return new Response("Unsupported host", { status: 400 });
       }

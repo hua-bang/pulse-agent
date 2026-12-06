@@ -1,8 +1,8 @@
 import Image from '@tiptap/extension-image';
 import { toFileUrl } from '../../../utils/fileUrl';
 
-const FILE_IMAGE_MARKDOWN_RE = /!\[([^\]]*)\]\(((?:file:\/\/|pulse-canvas:\/\/)[^\s)]+)(?:\s+"([^"]*)")?\)/g;
-const LOCAL_IMAGE_HINT_RE = /\]\((?:file:\/\/|pulse-canvas:\/\/)/;
+const FILE_IMAGE_MARKDOWN_RE = /!\[([^\]]*)\]\(((?:file:\/\/|pulse-canvas:\/\/|pulse-remote:\/\/)[^\s)]+)(?:\s+"([^"]*)")?\)/g;
+const LOCAL_IMAGE_HINT_RE = /\]\((?:file:\/\/|pulse-canvas:\/\/|pulse-remote:\/\/)/;
 
 const restoreLocalImageMarkdown = (element: HTMLElement) => {
   const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
@@ -29,7 +29,7 @@ const restoreLocalImageMarkdown = (element: HTMLElement) => {
       }
 
       const img = document.createElement('img');
-      img.setAttribute('src', toFileUrl(match[2] ?? ''));
+      img.setAttribute('src', match[2] ?? '');
       img.setAttribute('alt', match[1] ?? '');
       if (match[3]) img.setAttribute('title', match[3]);
       fragment.append(img);
@@ -43,6 +43,13 @@ const restoreLocalImageMarkdown = (element: HTMLElement) => {
 };
 
 export const MarkdownSafeImage = Image.extend({
+  renderHTML({ HTMLAttributes }) {
+    const rawSrc = typeof HTMLAttributes.src === 'string' ? HTMLAttributes.src : '';
+    const resolvedSrc = /^(file|pulse-canvas|pulse-remote):\/\//i.test(rawSrc)
+      ? toFileUrl(rawSrc)
+      : rawSrc;
+    return ['img', { ...HTMLAttributes, src: resolvedSrc }];
+  },
   addStorage() {
     return {
       ...this.parent?.(),
@@ -58,12 +65,12 @@ export const MarkdownSafeImage = Image.extend({
         },
         parse: {
           // markdown-it rejects local image URLs by default, but file nodes
-          // intentionally persist pasted local images as custom-scheme URLs.
+          // intentionally persist pasted local/remote images as custom-scheme URLs.
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           setup(markdownit: any) {
             const originalValidateLink = markdownit.validateLink.bind(markdownit);
             markdownit.validateLink = (url: string) => {
-              if (/^(file|pulse-canvas):\/\//i.test(url)) return true;
+              if (/^(file|pulse-canvas|pulse-remote):\/\//i.test(url)) return true;
               return originalValidateLink(url);
             };
           },
