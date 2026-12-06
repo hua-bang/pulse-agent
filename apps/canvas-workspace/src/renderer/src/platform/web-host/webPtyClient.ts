@@ -19,9 +19,16 @@ export function createWebPtyClient(
     'Content-Type': 'application/json',
   });
 
+  const pendingData = new Map<string, string[]>();
+
   const emitData = (id: string, chunk: string) => {
     const set = dataListeners.get(id);
-    if (!set) return;
+    if (!set || set.size === 0) {
+      const queued = pendingData.get(id) ?? [];
+      queued.push(chunk);
+      pendingData.set(id, queued);
+      return;
+    }
     for (const cb of [...set]) {
       try {
         cb(chunk);
@@ -114,7 +121,11 @@ export function createWebPtyClient(
           signal: controller.signal,
         });
         if (!res.ok || !res.body) {
-          if (res.status === 404) exitedSessions.add(id);
+          if (res.status === 404) {
+            sawExit = true;
+            exitedSessions.add(id);
+            emitExit(id, 0);
+          }
           return;
         }
         const reader = res.body.getReader();
@@ -247,8 +258,8 @@ export function createWebPtyClient(
       sockets.delete(id);
       if (sawExit || exitedSessions.has(id)) return;
       if (!opened) {
-        // Server or proxy does not support WebSocket upgrades — fall back seamlessly to SSE + POST.
-        wsUnsupported = true;
+        // Fall back to SSE + POST for this session without permanently disabling
+        // WebSockets page-wide (a single 404 or transient blip can close before open).
         startSseStream(id, includeScrollback);
         if (pendingWrites.has(id)) void flushHttpWrites(id);
         return;
@@ -278,7 +289,7 @@ export function createWebPtyClient(
             ...(targetWs ? { workspaceId: targetWs } : {}),
             ...(typeof cols === 'number' ? { cols } : {}),
             ...(typeof rows === 'number' ? { rows } : {}),
-            ...(cwd && !cwd.startsWith('/Users/') ? { cwd } : {}),
+            ...(cwd ? { cwd } : {}),
             ...(env ? { env } : {}),
           }),
         });
@@ -335,6 +346,7 @@ export function createWebPtyClient(
       if (leaseId && activeLeases.get(id) && activeLeases.get(id) !== leaseId) return;
       activeLeases.delete(id);
       lastOffsets.delete(id);
+      pendingData.delete(id);
       pendingWrites.delete(id);
       pendingResizes.delete(id);
       const ws = sockets.get(id);
@@ -411,6 +423,17 @@ export function createWebPtyClient(
         dataListeners.set(id, set);
       }
       set.add(callback);
+      const buffered = pendingData.get(id);
+      if (buffered && buffered.length > 0) {
+        pendingData.delete(id);
+        for (const chunk of buffered) {
+          try {
+            callback(chunk);
+          } catch {
+            // Isolate subscriber errors.
+          }
+        }
+      }
       return () => {
         set?.delete(callback);
         if (set && set.size === 0) {

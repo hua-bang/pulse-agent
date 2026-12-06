@@ -257,6 +257,7 @@ export function useTerminalNodeRuntime({
       return;
     }
 
+    const reusedSession = Boolean(result.reused);
     const removeExit = api.onExit(sessionId, (code: number) => {
       exitedRef.current = true;
       setExitCode(code);
@@ -276,7 +277,7 @@ export function useTerminalNodeRuntime({
     let removePrompt: (() => void) | null = null;
     const command = initialCommand.current;
 
-    if (command) {
+    if (command && !reusedSession) {
       let prompted = false;
       const promptRemove = api.onData(sessionId, (output: string) => {
         writeTerminalOutput(term, output, outputMarker);
@@ -302,20 +303,24 @@ export function useTerminalNodeRuntime({
       });
     }
 
+    let hasUserInput = false;
     term.onData((input: string) => {
+      hasUserInput = true;
       api.write(sessionId, input);
       captureTerminalInput(input);
     });
     term.onResize(({ cols, rows }) => {
-      api.resize(sessionId, cols, rows);
+      if (!reusedSession || hasUserInput) {
+        api.resize(sessionId, cols, rows);
+      }
     });
     let lastCanvasSave = Date.now();
     saveTimerRef.current = setInterval(() => {
       if (publishPending) {
         publishPending = false;
         api.publishSnapshot?.(sessionId, serializeBuffer(term));
-        void api.getCwd(sessionId).then((result) => {
-          if (result.ok && result.cwd) liveCwdRef.current = result.cwd;
+        void api.getCwd(sessionId).then((cwdRes) => {
+          if (cwdRes.ok && cwdRes.cwd) liveCwdRef.current = cwdRes.cwd;
         }, () => undefined);
       }
       if (Date.now() - lastCanvasSave < CANVAS_SAVE_INTERVAL) return;

@@ -132,11 +132,16 @@ export async function connectRemotePty(
             signal: streamController.signal,
           },
         );
-        if (res.status === 404 || res.status === 401 || res.status === 403) {
-          // The session is gone (daemon restarted) or access was revoked.
-          // Report an exit so the terminal does not look alive while dead.
+        if (res.status === 404) {
+          // The session is gone (exited or daemon restarted).
           exited = true;
           callbacks.onExit(1);
+          return;
+        }
+        if (res.status === 401 || res.status === 403) {
+          // Auth/permission denial is not a process exit; stop retrying without
+          // marking the shared node as exited for other clients.
+          exited = true;
           return;
         }
         if (!res.ok || !res.body) {

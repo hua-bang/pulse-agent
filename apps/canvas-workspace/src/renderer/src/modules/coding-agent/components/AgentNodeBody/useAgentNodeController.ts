@@ -324,6 +324,10 @@ export const useAgentNodeController = ({
   useEffect(() => {
     if (readOnly || isMirrorTerminal) return;
     if (dataRef.current.viewMode === viewMode) return;
+    // Never let a peer's local 'restart' fallback clobber a shared live 'running' node.
+    if (viewMode === 'restart' && (dataRef.current.viewMode === 'running' || dataRef.current.status === 'running')) {
+      return;
+    }
     onUpdateRef.current(nodeIdRef.current, {
       data: { ...dataRef.current, viewMode },
     });

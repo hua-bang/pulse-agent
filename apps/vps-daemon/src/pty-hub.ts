@@ -119,6 +119,7 @@ export type PtySpawner = (options: {
 interface PtySessionRecord {
   id: string;
   workspaceId?: string;
+  cwd: string;
   proc: ManagedPtyProcess;
   scrollback: string;
   subscribers: Set<ServerResponse>;
@@ -131,9 +132,20 @@ interface PtySessionRecord {
 
 const MAX_SCROLLBACK_CHARS = 128 * 1024;
 
+export function parseLsofCwdOutput(stdout: string): string | null {
+  for (const line of stdout.split(/\r?\n/)) {
+    if (line.startsWith('n') && line.length > 1) {
+      const path = line.slice(1).trim();
+      if (path) return path;
+    }
+  }
+  return null;
+}
+
 /**
  * Output a client missed since `since`. If the gap is larger than the retained
- * scrollback, the whole scrollback is replayed (the oldest part is gone).
+ * scrollback (or `since` is ahead of a restarted same-id session), replay the
+ * whole scrollback.
  */
 export function missedOutput(record: { scrollback: string; outputChars: number }, since: number): string {
   const missed = record.outputChars - since;
@@ -288,13 +300,8 @@ export class PtyHub {
           error: 'Share token cannot access PTY session outside its workspace',
         };
       }
-      if (payload.cols && payload.rows) {
-        try {
-          existing.proc.resize(payload.cols, payload.rows);
-        } catch {
-          /* ignore */
-        }
-      }
+      // Do not resize an existing live PTY when another client attaches;
+      // otherwise opening a mobile/zoomed peer shrinks the active host TUI.
       return { ok: true, pid: existing.proc.pid, reused: true };
     }
 
@@ -340,6 +347,7 @@ export class PtyHub {
       const record: PtySessionRecord = {
         id,
         ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
+        cwd,
         proc,
         scrollback: '',
         subscribers: new Set(),
@@ -472,13 +480,26 @@ export class PtyHub {
   kill(id: string): boolean {
     const record = this.sessions.get(id);
     if (!record) return false;
+    record.exited = true;
     try {
       record.proc.kill();
     } catch {
       /* ignore */
     }
+    const sseExit = `event: exit\ndata: ${JSON.stringify({ exitCode: 0 })}\n\n`;
+    for (const sub of record.subscribers) {
+      try {
+        sub.write(sseExit);
+        sub.end();
+      } catch {
+        /* ignore */
+      }
+    }
+    record.subscribers.clear();
+    const wsExit = JSON.stringify({ type: 'exit', exitCode: 0 });
     for (const ws of record.wsSubscribers) {
       try {
+        ws.sendText(wsExit);
         ws.close(1000);
       } catch {
         /* ignore */
@@ -559,10 +580,24 @@ export class PtyHub {
       try {
         return await readlink(`/proc/${record.proc.pid}/cwd`);
       } catch {
-        return null;
+        return record.cwd;
       }
     }
-    return null;
+    if (platform() === 'darwin') {
+      const lsofCwd = await new Promise<string | null>((resolveCwd) => {
+        execFile(
+          'lsof',
+          ['-a', '-d', 'cwd', '-p', String(record.proc.pid), '-Fn'],
+          { timeout: 2_000 },
+          (err, stdout) => {
+            if (err || !stdout) resolveCwd(null);
+            else resolveCwd(parseLsofCwdOutput(stdout));
+          },
+        );
+      });
+      return lsofCwd ?? record.cwd;
+    }
+    return record.cwd;
   }
 
   checkCommand(command: string): Promise<{ ok: true; available: boolean; path?: string }> {
@@ -693,8 +728,13 @@ export class PtyHub {
       return true;
     }
     if (req.method === 'GET' && action === 'cwd') {
+      const record = this.sessions.get(sessionId);
+      if (!record || record.exited) {
+        sendJson(res, 404, { ok: false, alive: false, cwd: null, error: 'PTY session not found' });
+        return true;
+      }
       const cwd = await this.getCwd(sessionId);
-      sendJson(res, 200, { ok: true, cwd });
+      sendJson(res, 200, { ok: true, alive: true, cwd });
       return true;
     }
     if (req.method === 'GET' && action === 'scrollback') {

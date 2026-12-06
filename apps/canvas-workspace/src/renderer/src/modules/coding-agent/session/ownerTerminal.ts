@@ -155,11 +155,11 @@ export const mountOwnerTerminal = ({
     : undefined;
   const cliSessionId = existingCliSessionId || crypto.randomUUID();
   const canResumeClaude = !!existingCliSessionId;
-  if (request.agentType === 'claude-code' && state.get().cliSessionId !== cliSessionId) {
+  if (!request.attachOnly && request.agentType === 'claude-code' && state.get().cliSessionId !== cliSessionId) {
     state.update((value) => ({ ...value, cliSessionId }));
   }
   const piSession = resolvePiSessionBinding(request.agentType, state.get().piSessionKey);
-  if (piSession.key && state.get().piSessionKey !== piSession.key) {
+  if (!request.attachOnly && piSession.key && state.get().piSessionKey !== piSession.key) {
     state.update((value) => ({ ...value, piSessionKey: piSession.key }));
   }
   let killSession = sessionOwner.finishFinalization;
@@ -180,6 +180,8 @@ export const mountOwnerTerminal = ({
   const QUIESCENCE_MS = 500;
   const FAILSAFE_MS = 15_000;
 
+  let reusedSession = false;
+
   // Output is handed to main's in-memory capture, never saved on the canvas:
   // the CLI resumes its own conversation, and saving the text made every
   // output burst commit the whole canvas. Only a changed CWD is persisted.
@@ -192,7 +194,7 @@ export const mountOwnerTerminal = ({
     ),
     persist: (snapshot) => sessionOwner.persistIfCurrent(snapshot, ({ scrollback, cwd }) => {
       api.publishSnapshot?.(request.sessionId, scrollback);
-      if (cwd && cwd !== state.get().cwd) {
+      if (!request.attachOnly && cwd && cwd !== state.get().cwd) {
         state.update((current) => ({ ...current, cwd }), { history: false });
       }
     }),
@@ -306,7 +308,6 @@ export const mountOwnerTerminal = ({
   };
   let spawnResolved = false;
   let sawDataBeforeSpawn = false;
-  let reusedSession = false;
 
   const startInitialCommand = () => {
     if (prompted || reusedSession || spawnLifecycle.isCancelled()) return;
@@ -333,7 +334,9 @@ export const mountOwnerTerminal = ({
   removeExit = api.onExit(request.sessionId, (code) => {
     writeTerminalOutput(term, `\r\n\x1b[2m[Agent exited with code ${code}]\x1b[0m`, snapshotPersister, true);
     dismissLoading();
-    state.update((current) => ({ ...current, status: 'done' }));
+    if (!request.attachOnly) {
+      state.update((current) => ({ ...current, status: 'done' }));
+    }
     events.onExit();
   });
 
@@ -367,20 +370,25 @@ export const mountOwnerTerminal = ({
     },
   ).then((result) => {
     if (spawnLifecycle.reclaimIfCancelled(result, (leaseId) => {
-      if (!request.attachOnly) api.kill(request.sessionId, leaseId);
+      // Passing leaseId detaches remote streams without killing the daemon PTY.
+      api.kill(request.sessionId, leaseId);
     })) return;
     if (!result.ok) {
       cleanupSpawnResources();
       sessionOwner.finishFinalization();
       writeTerminalOutput(term, `\x1b[31mFailed to spawn shell: ${result.error}\x1b[0m`, snapshotPersister, true);
-      state.update((current) => ({ ...current, status: 'error' }));
+      if (!request.attachOnly) {
+        state.update((current) => ({ ...current, status: 'error' }));
+      }
       return;
     }
     spawnResolved = true;
     reusedSession = Boolean(result.reused);
     killSession = () => {
       try {
-        if (!request.attachOnly) api.kill(request.sessionId, result.leaseId);
+        // Passing leaseId detaches remote streams without killing the daemon PTY,
+        // preventing Peer Mac SSE leaks and blank remounts when attachOnly is true.
+        api.kill(request.sessionId, result.leaseId);
       } finally {
         sessionOwner.finishFinalization();
       }
@@ -396,8 +404,16 @@ export const mountOwnerTerminal = ({
     } else {
       promptFallbackTimer = setTimeout(startInitialCommand, 500);
     }
-    term.onData((data) => api.write(request.sessionId, data));
-    term.onResize(({ cols, rows }) => api.resize(request.sessionId, cols, rows));
+    let hasUserInput = false;
+    term.onData((data) => {
+      hasUserInput = true;
+      api.write(request.sessionId, data);
+    });
+    term.onResize(({ cols, rows }) => {
+      if ((!request.attachOnly && !reusedSession) || hasUserInput) {
+        api.resize(request.sessionId, cols, rows);
+      }
+    });
     if (!request.attachOnly || !reusedSession) {
       state.update((current) => ({
         ...current,

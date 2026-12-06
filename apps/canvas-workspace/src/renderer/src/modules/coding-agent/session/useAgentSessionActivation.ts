@@ -75,7 +75,9 @@ export async function resolveAutoResumeSession(
   if (checkLive && await isLivePtySession(pty, existingSessionId, workspaceId)) {
     return { sessionId: existingSessionId, attachOnly: true };
   }
-  if (pty?.kill && existingSessionId) pty.kill(existingSessionId);
+  // Never kill `existingSessionId` here: if it is dead there is nothing to kill,
+  // and if the liveness probe failed transiently, killing it without a leaseId
+  // destroys another device's live Coding Agent PTY.
   return { sessionId: mint(), attachOnly: false };
 }
 

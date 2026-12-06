@@ -134,9 +134,13 @@ export const useCanvasDocument = (
   const setTransformForSave = useCallback(
     (t: CanvasTransform) => {
       transformRef.current = t;
-      scheduleSave();
+      try {
+        window.localStorage?.setItem(`pulse-canvas:viewport:${canvasId}`, JSON.stringify(t));
+      } catch {
+        // Ignore storage quota or private-mode errors.
+      }
     },
-    [scheduleSave]
+    [canvasId]
   );
 
   /**
@@ -389,18 +393,38 @@ export const useCanvasDocument = (
         const loadedNodes = Array.isArray(saved.nodes) ? saved.nodes : [];
         const loadedEdges = Array.isArray(saved.edges) ? saved.edges : [];
         resetState({ nodes: loadedNodes, edges: loadedEdges });
+        let restoredTransform = saved.transform;
+        try {
+          const rawLocal = window.localStorage?.getItem(`pulse-canvas:viewport:${canvasId}`);
+          if (rawLocal) {
+            const parsed = JSON.parse(rawLocal) as Partial<CanvasTransform>;
+            if (
+              typeof parsed.x === 'number'
+              && typeof parsed.y === 'number'
+              && typeof parsed.scale === 'number'
+              && Number.isFinite(parsed.x)
+              && Number.isFinite(parsed.y)
+              && Number.isFinite(parsed.scale)
+              && parsed.scale > 0
+            ) {
+              restoredTransform = { x: parsed.x, y: parsed.y, scale: parsed.scale };
+            }
+          }
+        } catch {
+          // Ignore malformed localStorage viewport entries.
+        }
         // Keep the persisted viewport as the save baseline even when the
         // caller intentionally renders a local-only viewport (for example,
         // the AI Chat dock editor). A later node-only save must not replace
         // the main canvas viewport with the hook's default transform.
-        if (saved.transform) transformRef.current = saved.transform;
+        if (restoredTransform) transformRef.current = restoredTransform;
         // Every node we loaded is on disk — seed the persisted set so
         // the external-update handler can tell future deletes apart
         // from locally-added unsaved nodes.
         for (const n of loadedNodes) persistedIdsRef.current.add(n.id);
         for (const edge of loadedEdges) persistedEdgeIdsRef.current.add(edge.id);
-        if (saved.transform && onRestoreTransformRef.current) {
-          onRestoreTransformRef.current(saved.transform);
+        if (restoredTransform && onRestoreTransformRef.current) {
+          onRestoreTransformRef.current(restoredTransform);
         }
       } else {
         resetState({ nodes: [], edges: [] });
