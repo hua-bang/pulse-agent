@@ -8,3 +8,9 @@ Global judgment rules; `CLAUDE.md` imports this file. Mechanical boundaries (pnp
 - Never commit keys or tokens; keep secrets env-only. Internal remote routes stay loopback-only and require `INTERNAL_API_SECRET`.
 - Use `.pulse-coder/` for new runtime config; preserve `.coder/` compatibility unless explicitly migrating.
 - Run tests, typecheck, and `pnpm run lint` for changed packages before finishing.
+
+## On-Demand Reference (read only when relevant to the task)
+
+- Active cross-workspace specs: `harness/spec/` (`unified-agent-host`, `unified-storage`, `workspace-metadata-ssot`, `codemode`)
+- Non-inferable security boundaries, deliberate unfixed defects, and platform/concurrency traps: `<workspace>/harness/knowledge/` (check `security-posture.md` / `known-defects.md` before changing auth, webhooks, storage concurrency, or terminal/packaged-tooling behavior)
+- Remote-server ops runbook: `apps/remote-server/docs/runbook.md`
