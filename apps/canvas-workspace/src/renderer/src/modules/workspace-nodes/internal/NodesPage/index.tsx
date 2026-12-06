@@ -159,7 +159,7 @@ export const NodesPage = ({ workspaces, onAskAi, onOpenGraph }: NodesPageProps) 
           {controller.loading && (
             <div className="workspace-nodes-state">{t('workspaceNodes.loadingNodes')}</div>
           )}
-          {!controller.loading && controller.filteredCount === 0 && (
+          {!controller.loading && controller.filteredCount === 0 && !(controller.error && controller.nodesCount === 0) && (
             <div className="workspace-nodes-empty">
               <h2>{t('workspaceNodes.emptyTitle')}</h2>
               {noMatches ? (

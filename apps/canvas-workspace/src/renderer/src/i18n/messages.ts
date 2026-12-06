@@ -1613,6 +1613,7 @@ export const enMessages = {
   'workspaceNodes.createTagFailed': 'Unable to create tag.',
   'workspaceNodes.loadNodesFailed': 'Unable to load nodes.',
   'workspaceNodes.loadWorkspaceNodesFailed': 'Unable to load nodes for {workspaceName}.',
+  'workspaceNodes.loadSomeWorkspacesFailed': 'Some workspaces could not be loaded: {details}',
   'workspaceNodes.loadNodeFailed': 'Unable to load node.',
   'workspaceNodes.loadTagsFailed': 'Unable to load tags.',
   'workspaceNodes.untitled': 'Untitled',
