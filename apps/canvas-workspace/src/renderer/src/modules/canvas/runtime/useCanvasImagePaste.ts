@@ -98,7 +98,14 @@ const isTypingContext = (target: EventTarget | null): boolean => {
 const isPasteFromTypingContext = (event: ClipboardEvent): boolean => {
   if (isTypingContext(event.target)) return true;
   if (isTypingContext(document.activeElement)) return true;
-  if (isTypingContext(document.getSelection()?.anchorNode ?? null)) return true;
+  // Blurring a contenteditable (e.g. clicking empty canvas after typing in
+  // chat or a note) moves activeElement to document.body in Chromium but leaves
+  // document.getSelection().anchorNode pointing inside the blurred editor.
+  // Only treat selection as a typing context when an element actually holds focus.
+  const active = document.activeElement;
+  if (active && active !== document.body && active !== document.documentElement) {
+    if (isTypingContext(document.getSelection()?.anchorNode ?? null)) return true;
+  }
   return event.composedPath().some((target) => isTypingContext(target));
 };
 
@@ -149,11 +156,16 @@ export const useCanvasImagePaste = ({
     if (!active) return;
 
     const handler = (e: ClipboardEvent) => {
-      const items = e.clipboardData?.items;
-      if (!items) return;
-      const imageItem = Array.from(items).find((i) => i.type.startsWith('image/'));
+      const data = e.clipboardData;
+      if (!data) return;
+      const items = Array.from(data.items ?? []);
+      const imageItem = items.find((i) => i.type.startsWith('image/'));
+      const imageBlob =
+        imageItem?.getAsFile()
+        ?? Array.from(data.files ?? []).find((f) => f.type.startsWith('image/'))
+        ?? null;
 
-      if (!imageItem) {
+      if (!imageBlob) {
         // Non-image clipboard → text / url node, but never hijack real typing.
         if (isPasteFromTypingContext(e)) return;
         const text = getClipboardText(e).trim();
@@ -195,15 +207,13 @@ export const useCanvasImagePaste = ({
       // (note card, chat input, …) should absorb it. A focused text node can't
       // hold an image, so we let the paste fall through to the canvas there.
       if (isPasteFromTypingContext(e) && !isTextNodePaste(e)) return;
-      const blob = imageItem.getAsFile();
-      if (!blob) return;
       e.preventDefault();
 
       void (async () => {
         // A clipboard image has no file name, so name it by when it arrived
         // instead of by the generated storage name.
         const time = new Date().toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-        const patch = await saveImageAsNodePatch(canvasId, blob, t('canvas.pastedImageTitle', { time }));
+        const patch = await saveImageAsNodePatch(canvasId, imageBlob, t('canvas.pastedImageTitle', { time }));
         const container = containerRef.current;
         if (!patch || !container) return;
         // Centre on the viewport. Using a known-good anchor here beats
