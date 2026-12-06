@@ -91,69 +91,82 @@ async function postChatRoom(
 }
 
 async function runSseLoop(workspaceId: string, selfId: string, abort: AbortController): Promise<void> {
-  while (!abort.signal.aborted) {
-    try {
-      const target = await resolveChatRoomTarget(workspaceId);
-      if (!target) return;
-      const res = await fetch(
-        `${target.endpoint}/v1/chat-room/events?workspaceId=${encodeURIComponent(target.remoteWorkspaceId)}`,
-        {
-          headers: { Authorization: `Bearer ${target.token}`, Accept: 'text/event-stream' },
-          signal: abort.signal,
-        },
-      );
-      if (!res.ok || !res.body) {
-        if (res.status === 404 || res.status === 401 || res.status === 403) return;
-        await new Promise((r) => setTimeout(r, 3_000));
-        continue;
-      }
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      while (!abort.signal.aborted) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let idx = buffer.indexOf('\n\n');
-        while (idx !== -1) {
-          const chunk = buffer.slice(0, idx);
-          buffer = buffer.slice(idx + 2);
-          for (const line of chunk.split('\n')) {
-            if (!line.startsWith('data:')) continue;
-            try {
-              const parsed = JSON.parse(line.slice(5).trim()) as Omit<RemoteVpsChatRoomEvent, 'typingPeers'> & {
-                type?: string;
-                endedByClientId?: string;
-                typingPeers?: Array<{ clientId: string; senderName: string }>;
-              };
-              if (parsed.type === 'chat-room' && parsed.conversationId) {
-                const typingPeers = Array.isArray(parsed.typingPeers)
-                  ? parsed.typingPeers
-                      .filter((p) => !isSelfClientId(p.clientId, selfId))
-                      .map((p) => p.senderName)
-                  : [];
-                broadcastEvent({
-                  workspaceId,
-                  conversationId: parsed.conversationId,
-                  activeTurn: markSelfTurn(parsed.activeTurn, selfId),
-                  queue: markSelfQueue(parsed.queue, selfId),
-                  typingPeers,
-                  ...(parsed.turnEnded ? { turnEnded: true } : {}),
-                  ...(parsed.endedByClientId
-                    ? { endedBySelf: isSelfClientId(parsed.endedByClientId, selfId) }
-                    : {}),
-                });
-              }
-            } catch {
-              /* ignore malformed frame */
-            }
-          }
-          idx = buffer.indexOf('\n\n');
+  let missingTargetAttempts = 0;
+  try {
+    while (!abort.signal.aborted) {
+      try {
+        const target = await resolveChatRoomTarget(workspaceId);
+        if (!target) {
+          missingTargetAttempts += 1;
+          if (missingTargetAttempts >= 5) return;
+          await new Promise((r) => setTimeout(r, 2_000));
+          continue;
         }
+        missingTargetAttempts = 0;
+        const res = await fetch(
+          `${target.endpoint}/v1/chat-room/events?workspaceId=${encodeURIComponent(target.remoteWorkspaceId)}`,
+          {
+            headers: { Authorization: `Bearer ${target.token}`, Accept: 'text/event-stream' },
+            signal: abort.signal,
+          },
+        );
+        if (!res.ok || !res.body) {
+          if (res.status === 404 || res.status === 401 || res.status === 403) return;
+          await new Promise((r) => setTimeout(r, 3_000));
+          continue;
+        }
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        while (!abort.signal.aborted) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let idx = buffer.indexOf('\n\n');
+          while (idx !== -1) {
+            const chunk = buffer.slice(0, idx);
+            buffer = buffer.slice(idx + 2);
+            for (const line of chunk.split('\n')) {
+              if (!line.startsWith('data:')) continue;
+              try {
+                const parsed = JSON.parse(line.slice(5).trim()) as Omit<RemoteVpsChatRoomEvent, 'typingPeers'> & {
+                  type?: string;
+                  endedByClientId?: string;
+                  typingPeers?: Array<{ clientId: string; senderName: string }>;
+                };
+                if (parsed.type === 'chat-room' && parsed.conversationId) {
+                  const typingPeers = Array.isArray(parsed.typingPeers)
+                    ? parsed.typingPeers
+                        .filter((p) => !isSelfClientId(p.clientId, selfId))
+                        .map((p) => p.senderName)
+                    : [];
+                  broadcastEvent({
+                    workspaceId,
+                    conversationId: parsed.conversationId,
+                    activeTurn: markSelfTurn(parsed.activeTurn, selfId),
+                    queue: markSelfQueue(parsed.queue, selfId),
+                    typingPeers,
+                    ...(parsed.turnEnded ? { turnEnded: true } : {}),
+                    ...(parsed.endedByClientId
+                      ? { endedBySelf: isSelfClientId(parsed.endedByClientId, selfId) }
+                      : {}),
+                  });
+                }
+              } catch {
+                /* ignore malformed frame */
+              }
+            }
+            idx = buffer.indexOf('\n\n');
+          }
+        }
+      } catch {
+        if (abort.signal.aborted) return;
+        await new Promise((r) => setTimeout(r, 3_000));
       }
-    } catch {
-      if (abort.signal.aborted) return;
-      await new Promise((r) => setTimeout(r, 3_000));
+    }
+  } finally {
+    if (activeStreams.get(workspaceId)?.abort === abort) {
+      activeStreams.delete(workspaceId);
     }
   }
 }
@@ -344,31 +357,54 @@ export function registerRemoteChatRoomIpc(selfClientId: string): void {
         if (getRemoteWorkspaceConfig(p.workspaceId)?.shareRole === 'viewer') {
           return { ok: false, forbidden: true };
         }
-        const resolved = await getRemotePulseStorage(p.workspaceId);
-        if (!resolved) return { ok: false, error: 'Remote storage unavailable' };
-        const existing = await resolved.storage.conversations.read(
-          resolved.target.remoteWorkspaceId,
-          p.conversationId,
-        );
-        if (!existing) return { ok: false, error: 'Conversation not found' };
-        const senderName = resolveRemoteWorkspaceSenderName(p.workspaceId);
-        const now = Date.now();
-        await resolved.storage.conversations.commit({
-          scopeId: resolved.target.remoteWorkspaceId,
-          sessionId: p.conversationId,
-          expectedRevision: existing.revision,
-          expectedGeneration: existing.generation,
-          metadata: { ...existing.metadata, updatedAt: now },
-          appendMessages: [
-            {
-              id: `message-${randomUUID()}`,
-              role: 'user',
-              content: text,
-              timestamp: now,
-              ...(senderName ? { senderName } : {}),
+        let resolved = await getRemotePulseStorage(p.workspaceId);
+        let closeFallback: (() => Promise<void>) | undefined;
+        if (!resolved) {
+          const fallbackTarget = await resolveChatRoomTarget(p.workspaceId);
+          if (!fallbackTarget) return { ok: false, error: 'Remote storage unavailable' };
+          const { openRemoteStorage } = await import('@pulse-coder/storage/remote');
+          const storage = await openRemoteStorage({
+            endpoint: fallbackTarget.endpoint,
+            token: fallbackTarget.token,
+          });
+          closeFallback = () => storage.close().catch(() => undefined);
+          resolved = {
+            storage,
+            target: {
+              workspaceId: p.workspaceId,
+              remoteWorkspaceId: fallbackTarget.remoteWorkspaceId,
+              endpoint: fallbackTarget.endpoint,
+              token: fallbackTarget.token,
             },
-          ],
-        });
+          };
+        }
+        try {
+          const existing = await resolved.storage.conversations.read(
+            resolved.target.remoteWorkspaceId,
+            p.conversationId,
+          );
+          if (!existing) return { ok: false, error: 'Conversation not found' };
+          const senderName = resolveRemoteWorkspaceSenderName(p.workspaceId);
+          const now = Date.now();
+          await resolved.storage.conversations.commit({
+            scopeId: resolved.target.remoteWorkspaceId,
+            sessionId: p.conversationId,
+            expectedRevision: existing.revision,
+            expectedGeneration: existing.generation,
+            metadata: { ...existing.metadata, updatedAt: now },
+            appendMessages: [
+              {
+                id: `message-${randomUUID()}`,
+                role: 'user',
+                content: text,
+                timestamp: now,
+                ...(senderName ? { senderName } : {}),
+              },
+            ],
+          });
+        } finally {
+          await closeFallback?.();
+        }
         await postChatRoom(p.workspaceId, 'note', selfClientId, {
           conversationId: p.conversationId,
         }).catch(() => undefined);

@@ -78,67 +78,73 @@ export function createWebRemoteVpsApi(session: WebHostAuthSession): RemoteVpsApi
   }
 
   async function runChatRoomSse(workspaceId: string, abort: AbortController): Promise<void> {
-    while (!abort.signal.aborted) {
-      try {
-        const res = await fetch(
-          `${endpoint}/v1/chat-room/events?workspaceId=${encodeURIComponent(workspaceId)}`,
-          {
-            headers: { ...authHeader, Accept: 'text/event-stream' },
-            signal: abort.signal,
-          },
-        );
-        if (!res.ok || !res.body) {
-          if (res.status === 401 || res.status === 403 || res.status === 404) return;
-          await new Promise((r) => setTimeout(r, 3_000));
-          continue;
-        }
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        while (!abort.signal.aborted) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          let idx = buffer.indexOf('\n\n');
-          while (idx !== -1) {
-            const chunk = buffer.slice(0, idx);
-            buffer = buffer.slice(idx + 2);
-            for (const line of chunk.split('\n')) {
-              if (!line.startsWith('data:')) continue;
-              try {
-                const parsed = JSON.parse(line.slice(5).trim()) as {
-                  type?: string;
-                  conversationId?: string;
-                  activeTurn?: RemoteVpsChatRoomActiveTurn | null;
-                  queue?: RemoteVpsChatRoomQueuedItem[];
-                  typingPeers?: Array<{ clientId: string; senderName: string }>;
-                  turnEnded?: boolean;
-                  endedByClientId?: string;
-                };
-                if (parsed.type === 'chat-room' && parsed.conversationId) {
-                  const typingPeers = Array.isArray(parsed.typingPeers)
-                    ? parsed.typingPeers.filter((p) => !isSelfClientId(p.clientId, clientId)).map((p) => p.senderName)
-                    : [];
-                  emit({
-                    workspaceId,
-                    conversationId: parsed.conversationId,
-                    activeTurn: markSelfTurn(parsed.activeTurn, clientId),
-                    queue: markSelfQueue(parsed.queue, clientId),
-                    typingPeers,
-                    ...(parsed.turnEnded ? { turnEnded: true } : {}),
-                    ...(parsed.endedByClientId ? { endedBySelf: isSelfClientId(parsed.endedByClientId, clientId) } : {}),
-                  });
-                }
-              } catch {
-                // Ignore malformed SSE frames.
-              }
-            }
-            idx = buffer.indexOf('\n\n');
+    try {
+      while (!abort.signal.aborted) {
+        try {
+          const res = await fetch(
+            `${endpoint}/v1/chat-room/events?workspaceId=${encodeURIComponent(workspaceId)}`,
+            {
+              headers: { ...authHeader, Accept: 'text/event-stream' },
+              signal: abort.signal,
+            },
+          );
+          if (!res.ok || !res.body) {
+            if (res.status === 401 || res.status === 403 || res.status === 404) return;
+            await new Promise((r) => setTimeout(r, 3_000));
+            continue;
           }
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          while (!abort.signal.aborted) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            let idx = buffer.indexOf('\n\n');
+            while (idx !== -1) {
+              const chunk = buffer.slice(0, idx);
+              buffer = buffer.slice(idx + 2);
+              for (const line of chunk.split('\n')) {
+                if (!line.startsWith('data:')) continue;
+                try {
+                  const parsed = JSON.parse(line.slice(5).trim()) as {
+                    type?: string;
+                    conversationId?: string;
+                    activeTurn?: RemoteVpsChatRoomActiveTurn | null;
+                    queue?: RemoteVpsChatRoomQueuedItem[];
+                    typingPeers?: Array<{ clientId: string; senderName: string }>;
+                    turnEnded?: boolean;
+                    endedByClientId?: string;
+                  };
+                  if (parsed.type === 'chat-room' && parsed.conversationId) {
+                    const typingPeers = Array.isArray(parsed.typingPeers)
+                      ? parsed.typingPeers.filter((p) => !isSelfClientId(p.clientId, clientId)).map((p) => p.senderName)
+                      : [];
+                    emit({
+                      workspaceId,
+                      conversationId: parsed.conversationId,
+                      activeTurn: markSelfTurn(parsed.activeTurn, clientId),
+                      queue: markSelfQueue(parsed.queue, clientId),
+                      typingPeers,
+                      ...(parsed.turnEnded ? { turnEnded: true } : {}),
+                      ...(parsed.endedByClientId ? { endedBySelf: isSelfClientId(parsed.endedByClientId, clientId) } : {}),
+                    });
+                  }
+                } catch {
+                  // Ignore malformed SSE frames.
+                }
+              }
+              idx = buffer.indexOf('\n\n');
+            }
+          }
+        } catch {
+          if (abort.signal.aborted) return;
+          await new Promise((r) => setTimeout(r, 3_000));
         }
-      } catch {
-        if (abort.signal.aborted) return;
-        await new Promise((r) => setTimeout(r, 3_000));
+      }
+    } finally {
+      if (activeStreams.get(workspaceId)?.abort === abort) {
+        activeStreams.delete(workspaceId);
       }
     }
   }

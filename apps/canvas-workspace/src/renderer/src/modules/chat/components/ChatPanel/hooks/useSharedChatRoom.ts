@@ -65,6 +65,8 @@ export function useSharedChatRoom({
 
   const loadingRef = useRef(loading);
   loadingRef.current = loading;
+  const activeTurnRef = useRef(activeTurn);
+  activeTurnRef.current = activeTurn;
   const reloadSessionRef = useRef(reloadSession);
   reloadSessionRef.current = reloadSession;
   const sendMessageRef = useRef(sendMessage);
@@ -94,17 +96,35 @@ export function useSharedChatRoom({
       return;
     }
     let cancelled = false;
-    void Promise.all([
-      api.getConfig(workspaceId).catch(() => ({ ok: false as const, config: undefined })),
-      api.getLocalHostStatus?.().catch(() => ({ ok: false as const, running: false })),
-    ]).then(([cfgRes, localRes]) => {
-      if (cancelled) return;
-      const hasWorkspaceRemote = Boolean(cfgRes.ok && cfgRes.config);
-      const hasMachineShare = Boolean(localRes?.ok && localRes.running);
-      setIsRemote(hasWorkspaceRemote || hasMachineShare);
-    });
+    let bootTimer: number | null = null;
+
+    const checkRemote = () => {
+      void Promise.all([
+        api.getConfig(workspaceId).catch(() => ({ ok: false as const, config: undefined })),
+        api.getLocalHostStatus?.().catch(() => ({ ok: false as const, running: false })),
+      ]).then(([cfgRes, localRes]) => {
+        if (cancelled) return;
+        const hasWorkspaceRemote = Boolean(cfgRes.ok && cfgRes.config);
+        const hasMachineShare = Boolean(localRes?.ok && localRes.running);
+        const nextRemote = hasWorkspaceRemote || hasMachineShare;
+        setIsRemote(nextRemote);
+      });
+    };
+
+    checkRemote();
+    // Local-host may auto-start 1-2s after the renderer mounts, or be enabled later.
+    bootTimer = window.setTimeout(checkRemote, 2_500);
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'hidden') return;
+      checkRemote();
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
     return () => {
       cancelled = true;
+      if (bootTimer !== null) window.clearTimeout(bootTimer);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
     };
   }, [workspaceId]);
 
@@ -143,32 +163,57 @@ export function useSharedChatRoom({
       return;
     }
     let cancelled = false;
+    let settleReloadTimer: number | null = null;
+    const clearSettleTimer = () => {
+      if (settleReloadTimer !== null) {
+        window.clearTimeout(settleReloadTimer);
+        settleReloadTimer = null;
+      }
+    };
+
     setSupported(true);
     setActiveTurn((prev) => (prev === null ? prev : null));
     setQueue((prev) => (prev.length === 0 ? prev : []));
     setTypingPeers((prev) => (prev.length === 0 ? prev : []));
 
-    void api.subscribeChatRoom(workspaceId);
-    void api.getChatRoomState?.(workspaceId, conversationId).then((res) => {
-      if (cancelled || !res) return;
-      if (res.selfName) setSelfSenderName(workspaceId, res.selfName);
-      if (res.fallback) {
-        setSupported(false);
-        return;
-      }
-      if (res.ok) {
-        setActiveTurn(res.activeTurn);
-        setQueue(res.queue);
-        if (res.activeTurn?.runId && !res.activeTurn.self && !loadingRef.current) {
-          requestConversationAttach(conversationId);
+    const syncRoomState = (reconcileMissedEnd: boolean) => {
+      void api.getChatRoomState?.(workspaceId, conversationId).then((res) => {
+        if (cancelled || !res) return;
+        if (res.selfName) setSelfSenderName(workspaceId, res.selfName);
+        if (res.fallback) {
+          setSupported(false);
+          return;
         }
-      }
-    }).catch(() => undefined);
+        if (res.ok) {
+          const prevPeerTurn = activeTurnRef.current && !activeTurnRef.current.self ? activeTurnRef.current : null;
+          setActiveTurn(res.activeTurn);
+          setQueue(res.queue);
+          if (res.activeTurn?.runId && !res.activeTurn.self && !loadingRef.current) {
+            requestConversationAttach(conversationId);
+          }
+          // If a peer turn finished while SSE was asleep/disconnected, reload persisted history.
+          if (reconcileMissedEnd && prevPeerTurn && !res.activeTurn && !loadingRef.current) {
+            void reloadSessionRef.current(conversationId);
+          }
+        }
+      }).catch(() => undefined);
+    };
+
+    void api.subscribeChatRoom(workspaceId);
+    syncRoomState(false);
+
+    const onWakeOrReconnect = () => {
+      if (document.visibilityState === 'hidden') return;
+      syncRoomState(true);
+    };
+    window.addEventListener('focus', onWakeOrReconnect);
+    window.addEventListener('online', onWakeOrReconnect);
+    document.addEventListener('visibilitychange', onWakeOrReconnect);
 
     const unsubscribe = api.onChatRoomEvent((event) => {
       if (cancelled) return;
       if (event.workspaceId !== workspaceId || event.conversationId !== conversationId) return;
-      setActiveTurn(event.activeTurn);
+      if (event.activeTurn) clearSettleTimer();
       setQueue(event.queue);
       if (event.typingPeers !== undefined) setTypingPeers(event.typingPeers);
       if (event.activeTurn?.runId && !event.activeTurn.self && !loadingRef.current) {
@@ -179,17 +224,43 @@ export function useSharedChatRoom({
         if (!event.endedBySelf && !loadingRef.current) {
           const r = reloadSessionRef.current(event.conversationId);
           if (r && typeof (r as Promise<unknown>).then === 'function') reloadPromise = r as Promise<unknown>;
-        } else if (!event.endedBySelf) {
-          peerEndedWhileBusyRef.current = true;
+          // Hold the last streamed peer bubble briefly until reloadSession finishes so the reply
+          // does not flash away if the sender's final storage commit lands slightly after release.
+          const endedTurn = activeTurnRef.current;
+          if (event.activeTurn === null && endedTurn && !endedTurn.self && reloadPromise) {
+            void reloadPromise.catch(() => undefined).finally(() => {
+              if (!cancelled && activeTurnRef.current === endedTurn) setActiveTurn(null);
+            });
+          } else {
+            setActiveTurn(event.activeTurn);
+          }
+          clearSettleTimer();
+          settleReloadTimer = window.setTimeout(() => {
+            settleReloadTimer = null;
+            if (!cancelled && !loadingRef.current && !activeTurnRef.current) {
+              void reloadSessionRef.current(event.conversationId);
+            }
+          }, 600);
+        } else {
+          setActiveTurn(event.activeTurn);
+          if (!event.endedBySelf) {
+            peerEndedWhileBusyRef.current = true;
+          }
         }
         if (!event.activeTurn && event.queue[0]?.self) {
           tryClaimNext(event.queue, reloadPromise);
         }
+        return;
       }
+      setActiveTurn(event.activeTurn);
     });
 
     return () => {
       cancelled = true;
+      clearSettleTimer();
+      window.removeEventListener('focus', onWakeOrReconnect);
+      window.removeEventListener('online', onWakeOrReconnect);
+      document.removeEventListener('visibilitychange', onWakeOrReconnect);
       unsubscribe();
       void api.unsubscribeChatRoom?.(workspaceId);
     };

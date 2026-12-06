@@ -342,6 +342,10 @@ async function main() {
 
     if (suite === 'all' || suite === 'chat') {
       await Promise.all([
+        waitForText(pageA, 'Collab Verify'),
+        waitForText(pageB, 'Collab Verify'),
+      ]);
+      await Promise.all([
         pageA.keyboard.press('Control+Shift+A'),
         pageB.keyboard.press('Control+Shift+A'),
       ]);
@@ -366,8 +370,8 @@ async function main() {
         leaseEpoch: wsClaim.leaseEpoch,
         text: 'Workspace streaming reply synced live',
         contentBlocks: [
-          { type: 'thinking', content: 'Reviewing shared workspace' },
-          { type: 'text', content: 'Workspace streaming reply synced live' },
+          { type: 'thinking', text: 'Reviewing shared workspace' },
+          { type: 'text', text: 'Workspace streaming reply synced live' },
         ],
       });
       await Promise.all([
@@ -380,6 +384,30 @@ async function main() {
         clientId: 'peer-mac-client',
         leaseEpoch: wsClaim.leaseEpoch,
       });
+      // Simulate sender storage commit landing 250ms AFTER release (the exact commit-lag race).
+      await new Promise((r) => setTimeout(r, 250));
+      const existingWsConv = await rpc(endpoint, 'conversations.read', [WORKSPACE_ID, CONVERSATION_ID]);
+      await rpc(endpoint, 'conversations.commit', [
+        {
+          scopeId: WORKSPACE_ID,
+          sessionId: CONVERSATION_ID,
+          expectedRevision: existingWsConv.revision,
+          expectedGeneration: existingWsConv.generation,
+          metadata: { ...existingWsConv.metadata, updatedAt: Date.now(), messageCount: 2 },
+          appendMessages: [
+            {
+              id: 'msg-peer-committed-1',
+              role: 'assistant',
+              content: 'Workspace final committed reply after release',
+              timestamp: Date.now(),
+            },
+          ],
+        },
+      ]);
+      await Promise.all([
+        waitForText(pageA, 'Workspace final committed reply after release'),
+        waitForText(pageB, 'Workspace final committed reply after release'),
+      ]);
 
       // Global chat-room streaming sync on Mobile H5.
       const h5Claim = await postJson(endpoint, '/v1/chat-room/claim', {
@@ -396,8 +424,8 @@ async function main() {
         leaseEpoch: h5Claim.leaseEpoch,
         text: 'H5 global streaming reply synced live',
         contentBlocks: [
-          { type: 'thinking', content: 'Checking mobile stream' },
-          { type: 'text', content: 'H5 global streaming reply synced live' },
+          { type: 'thinking', text: 'Checking mobile stream' },
+          { type: 'text', text: 'H5 global streaming reply synced live' },
         ],
       });
       await waitForText(pageH5, 'H5 global streaming reply synced live');
@@ -407,7 +435,7 @@ async function main() {
         clientId: 'peer-mac-client',
         leaseEpoch: h5Claim.leaseEpoch,
       });
-      console.log('PASS [chat]: Peer chat-room streaming contentBlocks synced live to PC Web A/B & Mobile H5 without reload');
+      console.log('PASS [chat]: Peer chat-room streaming contentBlocks + delayed post-release commit synced live to PC Web A/B & Mobile H5');
     }
 
     if (suite === 'all' || suite === 'pty') {
