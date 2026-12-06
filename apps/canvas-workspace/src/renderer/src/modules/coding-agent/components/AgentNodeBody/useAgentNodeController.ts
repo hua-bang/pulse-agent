@@ -269,7 +269,7 @@ export const useAgentNodeController = ({
           window.canvasWorkspace?.pty,
           existingSessionId,
           () => mintCodingAgentSessionId(nodeIdRef.current),
-          isRemoteVps || document.documentElement.dataset.pulseWeb === 'true',
+          true,
           workspaceId,
         ).then(({ sessionId: nextSessionId, attachOnly }) => {
           if (cancelled || spawnedRef.current) return;
