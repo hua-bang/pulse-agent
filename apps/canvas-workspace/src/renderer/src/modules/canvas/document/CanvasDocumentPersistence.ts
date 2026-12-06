@@ -222,7 +222,7 @@ export class CanvasDocumentPersistence {
         const remote = result.data ?? await this.options.load();
         await this.receiveExternal(remote);
         if (!await this.reconcileExternal()) return;
-        if (conflictRetries >= 1) throw new Error(result.error ?? 'Canvas changed again while saving');
+        if (conflictRetries >= 4) throw new Error(result.error ?? 'Canvas changed again while saving');
         conflictRetries += 1;
         this.requested = true;
       } catch (error) {

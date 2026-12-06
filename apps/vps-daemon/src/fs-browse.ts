@@ -37,6 +37,12 @@ const validateEntryName = (name: string): string => {
   return trimmed;
 };
 
+const SHARE_BLOCKED_SEGMENTS = new Set(['.pulse-coder', '.ssh', '.gnupg', '.aws']);
+
+function hasBlockedShareSegment(absPath: string): boolean {
+  return absPath.split(/[\\/]/).some((seg) => SHARE_BLOCKED_SEGMENTS.has(seg));
+}
+
 async function assertWithinScope(principal: AuthPrincipal, workDir: string, targetPath: string): Promise<void> {
   if (principal.kind !== 'share') return;
   const resolvedWork = resolve(workDir);
@@ -45,7 +51,12 @@ async function assertWithinScope(principal: AuthPrincipal, workDir: string, targ
     realpath(resolvedWork).catch(() => resolvedWork),
     realpath(resolvedTarget).catch(() => resolvedTarget),
   ]);
-  if (!isPathWithin(resolvedWork, resolvedTarget) || !isPathWithin(realWork, realTarget)) {
+  if (
+    !isPathWithin(resolvedWork, resolvedTarget) ||
+    !isPathWithin(realWork, realTarget) ||
+    hasBlockedShareSegment(resolvedTarget) ||
+    hasBlockedShareSegment(realTarget)
+  ) {
     throw Object.assign(new Error('Share token cannot access paths outside workDir'), { statusCode: 403 });
   }
 }

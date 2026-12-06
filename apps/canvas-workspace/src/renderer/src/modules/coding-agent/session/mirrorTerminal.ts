@@ -168,9 +168,9 @@ export const mountMirrorTerminal = ({
     const inputDisposable = readOnly
       ? { dispose: () => undefined }
       : term.onData((data) => { pty.write(sessionId, data); });
-    const resizeDisposable = term.onResize(({ cols, rows }) => {
-      pty.resize(sessionId, cols, rows);
-    });
+    // Mirror panes never resize the live teammate PTY so zooming/viewing on a
+    // peer does not shrink the owner's TUI.
+    const resizeDisposable = { dispose: () => undefined };
     let subscriptionsDisposed = false;
     liveEntry.disposeSubscriptions = () => {
       if (subscriptionsDisposed) return;

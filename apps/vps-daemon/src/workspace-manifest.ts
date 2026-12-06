@@ -173,8 +173,14 @@ export function mergeWorkspaceManifestSnapshot(
   const sqliteUpdatedAt = typeof sqliteMeta.updatedAt === 'number' ? sqliteMeta.updatedAt : 0;
   const sqliteIsNewer = Boolean(sqliteSnap) && sqliteUpdatedAt > disk.mtimeMs;
 
+  const deletedIds = new Set<string>(
+    Array.isArray(sqliteMeta.deletedIds)
+      ? (sqliteMeta.deletedIds as unknown[]).filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      : [],
+  );
   const mergedWorkspaces = new Map<string, Record<string, unknown>>();
   for (const entry of disk.workspaces) {
+    if (sqliteIsNewer && deletedIds.has(entry.id)) continue;
     mergedWorkspaces.set(entry.id, { ...entry });
   }
 
@@ -185,6 +191,7 @@ export function mergeWorkspaceManifestSnapshot(
     if (!rawItem || typeof rawItem !== 'object') continue;
     const id = optionalText(rawItem.id);
     if (!id) continue;
+    if (sqliteIsNewer && deletedIds.has(id)) continue;
     const diskEntry = mergedWorkspaces.get(id);
     if (!diskEntry || sqliteIsNewer) {
       // Newer SQLite entry is authoritative so explicit removals of folderId/icon/rootFolder stick.

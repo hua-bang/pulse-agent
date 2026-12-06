@@ -212,6 +212,10 @@ async function attachRemoteRunToWindow(
       onReasoning: (delta) => send(subscribers, 'reasoning-delta', sessionId, delta),
       onToolCall: (call) => send(subscribers, 'tool-call', sessionId, call),
       onToolResult: (result) => send(subscribers, 'tool-result', sessionId, result),
+      onToolInputStart: (chunk) => send(subscribers, 'tool-input-start', sessionId, chunk),
+      onToolInputDelta: (chunk) => send(subscribers, 'tool-input-delta', sessionId, chunk),
+      onToolInputEnd: (chunk) => send(subscribers, 'tool-input-end', sessionId, chunk),
+      onClarifyRequest: (req) => send(subscribers, 'clarify-request', sessionId, req),
     }, detach.signal);
     if (!attached || detach.signal.aborted) return { ok: true, running: false };
     const runId = attached.snapshot.runId ?? '';
@@ -329,12 +333,18 @@ export function setupConversationRuntimeIpc(loadService: () => Promise<CanvasAge
 
   ipcMain.handle(
     'canvas-agent:conversation-clarify-answer',
-    (_event, payload: { scope: AgentScope; sessionId: string; requestId: string; answer: string }) => {
-      return {
-        ok: ensure().answerClarification(
-          payload.scope, payload.sessionId, payload.requestId, payload.answer,
-        ),
-      };
+    async (_event, payload: { scope: AgentScope; sessionId: string; requestId: string; answer: string }) => {
+      const runtime = ensure();
+      if (runtime.answerClarification(payload.scope, payload.sessionId, payload.requestId, payload.answer)) {
+        return { ok: true };
+      }
+      const remoteOk = await runtime.answerRemoteClarification(
+        payload.scope,
+        payload.sessionId,
+        payload.requestId,
+        payload.answer,
+      );
+      return { ok: remoteOk };
     },
   );
 }

@@ -379,27 +379,11 @@ export function createWebRemoteVpsApi(session: WebHostAuthSession): RemoteVpsApi
         return { ok: false, fallback: true, activeTurn: null, queue: [] };
       }
     },
-    enqueueChatRoom: async (workspaceId, conversationId, message) => {
+    enqueueChatRoom: async () => {
       if (role === 'viewer') return { ok: false, forbidden: true };
-      try {
-        const { status, body } = await postChatRoom(workspaceId, 'enqueue', { conversationId, message });
-        if (status === 404) return { ok: true, fallback: true };
-        if (status === 403) return { ok: false, forbidden: true };
-        if (status >= 400) return { ok: false, fallback: true };
-        const snap = body.snapshot as
-          | { activeTurn?: RemoteVpsChatRoomActiveTurn | null; queue?: RemoteVpsChatRoomQueuedItem[] }
-          | undefined;
-        const queuedItem = body.queuedItem as RemoteVpsChatRoomQueuedItem | undefined;
-        return {
-          ok: true,
-          claimed: Boolean(body.claimed),
-          ...(queuedItem ? { queuedItem: { ...queuedItem, self: isSelfClientId(queuedItem.clientId, clientId) } } : {}),
-          activeTurn: markSelfTurn(snap?.activeTurn, clientId),
-          queue: markSelfQueue(snap?.queue, clientId),
-        };
-      } catch {
-        return { ok: true, fallback: true };
-      }
+      // Web/H5 turns execute on the daemon's AgentRunHub, which owns server-side
+      // queuing and survives mobile sleep/tab close without deadlocking ChatRoomHub.
+      return { ok: true, fallback: true };
     },
     claimChatRoom: async (workspaceId, conversationId, options) => {
       const { body } = await postChatRoom(workspaceId, 'claim', {
@@ -432,7 +416,11 @@ export function createWebRemoteVpsApi(session: WebHostAuthSession): RemoteVpsApi
       return { ok: Boolean(body.ok) };
     },
     sendChatRoomNote: async (workspaceId, conversationId, message) => {
-      const { status, body } = await postChatRoom(workspaceId, 'note', { conversationId, message });
+      const { status, body } = await postChatRoom(workspaceId, 'note', {
+        conversationId,
+        message,
+        persist: true,
+      });
       if (status === 403) return { ok: false, forbidden: true };
       return {
         ok: Boolean(body.ok),

@@ -53,6 +53,8 @@ export async function trySpawnRemotePty(payload: {
 
   const dataListeners = new Set<(data: string) => void>();
   const exitListeners = new Set<(event: { exitCode: number }) => void>();
+  const pendingData: string[] = [];
+  let pendingExitCode: number | null = null;
 
   const result = await connectRemotePty(
     target,
@@ -65,9 +67,17 @@ export async function trySpawnRemotePty(payload: {
     },
     {
       onData: (data) => {
+        if (dataListeners.size === 0) {
+          pendingData.push(data);
+          return;
+        }
         for (const fn of dataListeners) fn(data);
       },
       onExit: (exitCode) => {
+        if (exitListeners.size === 0) {
+          pendingExitCode = exitCode;
+          return;
+        }
         for (const fn of exitListeners) fn({ exitCode });
       },
     },
@@ -87,6 +97,10 @@ export async function trySpawnRemotePty(payload: {
     getCwd: () => handle.getCwd(),
     onData: (listener) => {
       dataListeners.add(listener);
+      if (pendingData.length > 0) {
+        const buffered = pendingData.splice(0, pendingData.length);
+        for (const chunk of buffered) listener(chunk);
+      }
       return {
         dispose: () => {
           dataListeners.delete(listener);
@@ -95,6 +109,11 @@ export async function trySpawnRemotePty(payload: {
     },
     onExit: (listener) => {
       exitListeners.add(listener);
+      if (pendingExitCode !== null) {
+        const code = pendingExitCode;
+        pendingExitCode = null;
+        listener({ exitCode: code });
+      }
       return {
         dispose: () => {
           exitListeners.delete(listener);

@@ -31,9 +31,12 @@ describe('workspace save serialization', () => {
   });
 
   it('limits conflict retries even if another writer keeps advancing the revision', async () => {
-    const save = vi.fn()
-      .mockResolvedValueOnce({ ok: false, code: 'revision_conflict', data: { ...initial(), revision: 6 } })
-      .mockResolvedValueOnce({ ok: false, code: 'revision_conflict', data: { ...initial(), revision: 7 } });
+    let nextRev = 6;
+    const save = vi.fn().mockImplementation(() => Promise.resolve({
+      ok: false,
+      code: 'revision_conflict',
+      data: { ...initial(), revision: nextRev++ },
+    }));
     const failed = vi.fn();
     const persistence = new CanvasDocumentPersistence({
       workspaceId: 'bounded-retry', save, load: vi.fn(), publish: vi.fn(), persisted: vi.fn(), failed,
@@ -41,8 +44,8 @@ describe('workspace save serialization', () => {
     persistence.initialize(initial());
     persistence.setDraft({ ...initial(), transform: { x: 1, y: 0, scale: 1 } });
     await persistence.requestSave();
-    expect(save).toHaveBeenCalledTimes(2);
-    expect(save.mock.calls.map(([payload]) => payload.revision)).toEqual([5, 6]);
+    expect(save).toHaveBeenCalledTimes(5);
+    expect(save.mock.calls.map(([payload]) => payload.revision)).toEqual([5, 6, 7, 8, 9]);
     expect(failed).toHaveBeenCalledTimes(1);
     expect(persistence.hasChanges).toBe(true);
   });

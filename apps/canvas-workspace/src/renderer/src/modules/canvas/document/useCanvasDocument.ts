@@ -17,6 +17,7 @@ import { useCanvasContentCommands } from './useCanvasContentCommands';
 import { useCanvasCoreCommands } from './useCanvasCoreCommands';
 import { useMindmapTransfers } from './useMindmapTransfers';
 import { CanvasDocumentPersistence } from './CanvasDocumentPersistence';
+import { readLocalViewportTransform, writeLocalViewportTransform } from './localViewport';
 import { copyDocument } from './revisionMerge';
 export type { AddNodeOptions } from './useCanvasContentCommands';
 
@@ -134,9 +135,9 @@ export const useCanvasDocument = (
   const setTransformForSave = useCallback(
     (t: CanvasTransform) => {
       transformRef.current = t;
-      scheduleSave();
+      writeLocalViewportTransform(canvasId, t);
     },
-    [scheduleSave]
+    [canvasId]
   );
 
   /**
@@ -389,18 +390,19 @@ export const useCanvasDocument = (
         const loadedNodes = Array.isArray(saved.nodes) ? saved.nodes : [];
         const loadedEdges = Array.isArray(saved.edges) ? saved.edges : [];
         resetState({ nodes: loadedNodes, edges: loadedEdges });
+        const restoredTransform = readLocalViewportTransform(canvasId) ?? saved.transform;
         // Keep the persisted viewport as the save baseline even when the
         // caller intentionally renders a local-only viewport (for example,
         // the AI Chat dock editor). A later node-only save must not replace
         // the main canvas viewport with the hook's default transform.
-        if (saved.transform) transformRef.current = saved.transform;
+        if (restoredTransform) transformRef.current = restoredTransform;
         // Every node we loaded is on disk — seed the persisted set so
         // the external-update handler can tell future deletes apart
         // from locally-added unsaved nodes.
         for (const n of loadedNodes) persistedIdsRef.current.add(n.id);
         for (const edge of loadedEdges) persistedEdgeIdsRef.current.add(edge.id);
-        if (saved.transform && onRestoreTransformRef.current) {
-          onRestoreTransformRef.current(saved.transform);
+        if (restoredTransform && onRestoreTransformRef.current) {
+          onRestoreTransformRef.current(restoredTransform);
         }
       } else {
         resetState({ nodes: [], edges: [] });

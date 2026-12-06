@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { WorkspaceDirRegistry } from './agent-workdir.js';
 import {
   buildAugmentedPath,
@@ -9,6 +9,7 @@ import {
   PtyHub,
   type PtySpawner,
   missedOutput,
+  parseLsofCwdOutput,
   resolveSpawnCwd,
 } from './pty-hub.js';
 
@@ -149,6 +150,77 @@ describe('buildAugmentedPath', () => {
       expect(body.ok).toBe(true);
       expect(body.available).toBe(true);
       expect(body.path).toBeTruthy();
+    } finally {
+      await daemon.close();
+    }
+  });
+});
+
+describe('multi-client PTY liveness and resize guards', () => {
+  it('parses macOS lsof -Fn cwd output', () => {
+    expect(parseLsofCwdOutput('p4210\nfcwd\nn/Users/colepol/project/Coder\n')).toBe(
+      '/Users/colepol/project/Coder',
+    );
+    expect(parseLsofCwdOutput('p4210\nfcwd\n')).toBeNull();
+  });
+
+  it('does not resize an existing live PTY when a second client attaches', async () => {
+    const resize = vi.fn();
+    const spawner: PtySpawner = async () => ({
+      pid: 999999,
+      write: () => undefined,
+      resize,
+      kill: () => undefined,
+      onData: () => undefined,
+      onExit: () => undefined,
+    });
+    const root = mkdtempSync(join(tmpdir(), 'pty-reuse-'));
+    const hub = new PtyHub(root, spawner);
+    const first = await hub.spawnOrReuse({ id: 'live-1', cols: 140, rows: 40 });
+    expect(first).toMatchObject({ ok: true, reused: false });
+    const second = await hub.spawnOrReuse({ id: 'live-1', cols: 40, rows: 20 });
+    expect(second).toMatchObject({ ok: true, reused: true });
+    expect(resize).not.toHaveBeenCalled();
+    // Live session still returns its fallback cwd even when /proc/<pid>/cwd is unreadable.
+    expect(await hub.getCwd('live-1')).toBe(root);
+    expect(await hub.getCwd('missing-session')).toBeNull();
+  });
+
+  it('returns 200 alive:true for live sessions and 404 alive:false for missing sessions on /v1/pty/:id/cwd', async () => {
+    const { startVpsDaemon } = await import('./server.js');
+    const root = mkdtempSync(join(tmpdir(), 'pty-cwd-http-'));
+    const dataDir = join(root, 'data');
+    mkdirSync(dataDir, { recursive: true });
+    const daemon = await startVpsDaemon({
+      host: '127.0.0.1',
+      port: 0,
+      token: 'cwd-tok',
+      dataDir,
+      workDir: root,
+      writeRuntimeDescriptor: false,
+    });
+    try {
+      const headers = { Authorization: 'Bearer cwd-tok', 'Content-Type': 'application/json' };
+      const missingRes = await fetch(`${daemon.url}/v1/pty/does-not-exist/cwd`, { headers });
+      expect(missingRes.status).toBe(404);
+      expect(await missingRes.json()).toMatchObject({ ok: false, alive: false, cwd: null });
+
+      const spawnRes = await fetch(`${daemon.url}/v1/pty/spawn`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ id: 'live-http-1', cols: 120, rows: 32, cwd: root }),
+      });
+      expect(spawnRes.status).toBe(200);
+      const liveRes = await fetch(`${daemon.url}/v1/pty/live-http-1/cwd`, { headers });
+      expect(liveRes.status).toBe(200);
+      const liveBody = (await liveRes.json()) as { ok: boolean; alive: boolean; cwd: string | null };
+      expect(liveBody.ok).toBe(true);
+      expect(liveBody.alive).toBe(true);
+      expect(liveBody.cwd).toBeTruthy();
+
+      await fetch(`${daemon.url}/v1/pty/live-http-1/kill`, { method: 'POST', headers });
+      const afterKill = await fetch(`${daemon.url}/v1/pty/live-http-1/cwd`, { headers });
+      expect(afterKill.status).toBe(404);
     } finally {
       await daemon.close();
     }

@@ -1,9 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { appendConversationMessages } from './agent-conversation-store.js';
 import { readJsonBody, sendJson, writeSseFrame } from './auth.js';
 import {
+  canUseGlobalChat,
+  GLOBAL_CHAT_SCOPE_ID,
   isSafeWorkspaceId,
   resolvePrincipalName,
+  resolveStorageScopeId,
   scopeClientId,
   type AuthPrincipal,
 } from './shares.js';
@@ -544,6 +548,7 @@ export async function handleChatRoomRequest(
   url: URL,
   principal: AuthPrincipal,
   hub: ChatRoomHub,
+  storage?: import('@pulse-coder/storage').PulseStorage,
 ): Promise<boolean> {
   if (!url.pathname.startsWith('/v1/chat-room/')) return false;
 
@@ -551,6 +556,9 @@ export async function handleChatRoomRequest(
   const queryWs = url.searchParams.get('workspaceId')?.trim() || '';
   const resolveWs = (bodyWs?: string): string | null => {
     const candidate = (typeof bodyWs === 'string' ? bodyWs.trim() : '') || queryWs;
+    if (principal.kind === 'share' && candidate === GLOBAL_CHAT_SCOPE_ID && canUseGlobalChat(principal)) {
+      return resolveStorageScopeId(principal, GLOBAL_CHAT_SCOPE_ID);
+    }
     const wsId = tokenWs || candidate;
     if (!isSafeWorkspaceId(wsId) || (tokenWs && candidate && candidate !== tokenWs)) return null;
     return wsId;
@@ -602,6 +610,7 @@ export async function handleChatRoomRequest(
       popNext?: boolean;
       itemId?: string;
       active?: boolean;
+      persist?: boolean;
     }>(req);
 
     const wsId = resolveWs(body.workspaceId);
@@ -681,6 +690,21 @@ export async function handleChatRoomRequest(
     }
 
     if (url.pathname === '/v1/chat-room/note') {
+      const noteText = typeof body.message === 'string' ? body.message.trim() : '';
+      if (body.persist === true && noteText && storage) {
+        await appendConversationMessages(
+          storage,
+          wsId,
+          convId,
+          [{
+            role: 'user',
+            content: noteText,
+            timestamp: Date.now(),
+            ...(senderName ? { senderName } : {}),
+          }],
+          noteText.slice(0, 48),
+        );
+      }
       const snapshot = hub.notifyNote(wsId, convId, clientId);
       sendJson(res, 200, { ok: true, snapshot });
       return true;

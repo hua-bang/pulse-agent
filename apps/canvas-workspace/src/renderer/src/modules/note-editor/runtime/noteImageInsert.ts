@@ -42,6 +42,9 @@ export const saveImageBlob = async (blob: Blob, wsId: string): Promise<string | 
   if (!api) return null;
   const res = await api.saveImage(wsId, scaled, imageExtensionFromMime(mime));
   if (!res.ok || !res.filePath) return null;
+  // Keep pulse-remote:/// canonical in Markdown so Bearer tokens are never persisted
+  // into shared notes and Desktop/Web can resolve it at render time.
+  if (res.filePath.startsWith('pulse-remote:///')) return res.filePath;
   return toFileUrl(res.filePath);
 };
 

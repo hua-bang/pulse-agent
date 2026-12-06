@@ -105,13 +105,9 @@ describe('createWebWorkspaceApi', () => {
     expect(presence?.peers.find((p) => p.clientId === 'web-client-1')?.self).toBe(true);
     expect(presence?.peers.find((p) => p.clientId === 'mac-2')?.self).toBe(false);
 
-    // Web host routes enqueue through /v1/chat-room/enqueue so it serializes with Desktop-local turns too.
+    // Web host short-circuits enqueue to fallback: true so daemon AgentRunHub owns server-side queuing.
     const enqueued = await api.remoteVps.enqueueChatRoom?.('ws-1', 'conv-1', 'hi');
-    expect(enqueued).toMatchObject({
-      ok: true,
-      claimed: false,
-      queuedItem: { id: 'q1', clientId: 'web-client-1', message: 'hi', self: true },
-    });
+    expect(enqueued).toEqual({ ok: true, fallback: true });
   });
 
   it('guards shell.openExternal to http/https URLs only', async () => {

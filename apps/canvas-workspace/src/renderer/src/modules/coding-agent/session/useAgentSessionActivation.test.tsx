@@ -95,7 +95,7 @@ describe('agent session activation', () => {
       () => 'pty-fresh',
     );
     expect(dead).toEqual({ sessionId: 'pty-fresh', attachOnly: false });
-    expect(kill).toHaveBeenCalledWith('pty-dead');
+    expect(kill).not.toHaveBeenCalled();
   });
 
   it('prefers attachOnly over --resume for a live peer Claude session even when isRemoteVps is still false', async () => {

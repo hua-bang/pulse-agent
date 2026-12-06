@@ -27,7 +27,9 @@ export interface ExternalDocumentUpdateEvent {
 
 export const shouldReloadForExternalUpdate = (event: ExternalDocumentUpdateEvent): boolean => (
   event.nodeIds.length > 0 || (event.edgeIds?.length ?? 0) > 0
-  || (event.source === 'sqlite' && Number.isSafeInteger(event.revision) && event.revision! > 0)
+  || ((event.source === 'sqlite' || event.source === 'remote-vps')
+    && Number.isSafeInteger(event.revision)
+    && event.revision! > 0)
 );
 
 const mergeExternalEdges = (

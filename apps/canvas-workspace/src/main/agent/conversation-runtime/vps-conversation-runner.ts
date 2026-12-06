@@ -3,6 +3,7 @@ import type { AgentChatMessage } from '../../../shared/agent-chat';
 import type { ConversationKey, ConversationSnapshot } from '../../../shared/conversation-runtime';
 import {
   abortVpsRun,
+  answerVpsClarification,
   conversationSnapshotFromVpsRun,
   fetchVpsActiveRun,
   followVpsRun,
@@ -68,6 +69,9 @@ const handlersOf = (ctx: TurnRunnerContext): VpsRunHandlers => ({
   onToolInputStart: (chunk) => ctx.onToolInputStart?.(chunk),
   onToolInputDelta: (chunk) => ctx.onToolInputDelta?.(chunk),
   onToolInputEnd: (chunk) => ctx.onToolInputEnd?.(chunk),
+  onClarifyRequest: (req) => {
+    void ctx.onClarificationRequest?.(req);
+  },
 });
 
 function toTurnResult(result: VpsRunResult): TurnRunnerResult {
@@ -187,6 +191,24 @@ export async function abortRemoteRun(deps: VpsRunnerDeps, sessionId: string, run
     sessionId,
     ...(runId ? { runId } : {}),
   }, deps.fetchImpl).catch(() => false);
+}
+
+/** Answer a pending daemon clarification prompt from Desktop. */
+export async function answerRemoteClarification(
+  deps: VpsRunnerDeps,
+  sessionId: string,
+  requestId: string,
+  answer: string,
+): Promise<boolean> {
+  const target = await deps.resolveTarget().catch(() => null);
+  if (!target) return false;
+  const res = await answerVpsClarification(
+    target.endpoint,
+    target.token,
+    { workspaceId: target.remoteWorkspaceId, sessionId, requestId, answer },
+    deps.fetchImpl,
+  ).catch(() => ({ ok: false }));
+  return res.ok;
 }
 
 /**

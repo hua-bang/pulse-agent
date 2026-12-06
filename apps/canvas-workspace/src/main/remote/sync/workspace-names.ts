@@ -51,7 +51,7 @@ function parseManifest(manifestData: unknown): {
       const name = typeof rec.name === 'string' ? rec.name.trim() : '';
       const folderId = typeof rec.folderId === 'string' && rec.folderId.trim() ? rec.folderId.trim() : undefined;
       const rawRoot = typeof rec.rootFolder === 'string' ? rec.rootFolder.trim() : '';
-      const rootFolder = rawRoot && !rawRoot.startsWith('/Users/') ? rawRoot : undefined;
+      const rootFolder = rawRoot || undefined;
       if (!id || (!name && !folderId && !rec.icon && !rootFolder)) continue;
       workspaces.push({
         id,
@@ -102,7 +102,7 @@ export async function syncRemoteWorkspaceNames(
   for (const entry of workspaces) {
     const cfg = getConfig(entry.id);
     if (!cfg || !isRemoteStorageEnabled(cfg) || cfg.shareRole === 'viewer') continue;
-    const remoteCwd = typeof cfg.cwd === 'string' && cfg.cwd.trim() && !cfg.cwd.trim().startsWith('/Users/')
+    const remoteCwd = typeof cfg.cwd === 'string' && cfg.cwd.trim()
       ? cfg.cwd.trim()
       : entry.rootFolder;
     if (entry.name === entry.id && !entry.folderId && entry.icon === undefined && !remoteCwd) continue;

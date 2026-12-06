@@ -1,4 +1,4 @@
-import type { WebHostAuthSession, WebHostOwnedDevice, WebHostStoredCredentials } from '../types';
+import { WEB_HOST_STORAGE_KEY, type WebHostAuthSession, type WebHostOwnedDevice, type WebHostStoredCredentials } from '../types';
 
 export interface DeviceSwitcherSheetDeps {
   session: Pick<WebHostAuthSession, 'endpoint' | 'token' | 'role' | 'workspaceId'>;
@@ -104,6 +104,20 @@ export function openDeviceSwitcherSheet(deps: DeviceSwitcherSheetDeps): void {
       removeBtn.addEventListener('click', () => {
         const remaining = deps.removeOwnedHost(host.endpoint);
         deps.onToast('已移除设备');
+        if (isActive) {
+          try {
+            window.localStorage.removeItem(WEB_HOST_STORAGE_KEY);
+          } catch {
+            // Ignore storage errors.
+          }
+          if (remaining.length > 0) {
+            deps.savePrimaryHost(remaining[0]);
+            deps.saveActiveCreds(remaining[0]);
+          }
+          close();
+          window.location.reload();
+          return;
+        }
         if (remaining.length === 0) {
           close();
           return;
@@ -136,7 +150,13 @@ export function openDeviceSwitcherSheet(deps: DeviceSwitcherSheetDeps): void {
     unbindBtn.addEventListener('click', () => {
       close();
       deps.clearPrimaryHost();
+      try {
+        window.localStorage.removeItem(WEB_HOST_STORAGE_KEY);
+      } catch {
+        // Ignore storage errors.
+      }
       deps.onToast('已解绑主机器，已挂载的共享工作区仍保留在本机');
+      window.location.reload();
     });
     actionsEl.append(unbindBtn);
   }
