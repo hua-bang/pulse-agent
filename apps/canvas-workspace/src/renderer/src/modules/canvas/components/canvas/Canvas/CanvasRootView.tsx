@@ -1,7 +1,6 @@
 import { lazy, Suspense, useCallback, useState } from 'react';
 import { CanvasSurface } from './CanvasSurface';
 import { CanvasOverlays } from './CanvasOverlays';
-import { CanvasPresenceOverlay } from './CanvasPresenceOverlay';
 import { findNodeAtPoint } from '../NodeActionsMenu/findNodeAtPoint';
 import { useChatDeliveryNotifier } from '../../../../chat/delivery';
 import { AppLogoIcon, SpinnerIcon } from '../../../../../components/icons';
@@ -12,6 +11,9 @@ import type { CanvasRootViewProps } from './CanvasRootView.types';
 
 const CanvasFullscreenChip = lazy(() =>
   import('./CanvasFullscreenChip').then((module) => ({ default: module.CanvasFullscreenChip })),
+);
+const CanvasPresenceOverlay = lazy(() =>
+  import('./CanvasPresenceOverlay').then((module) => ({ default: module.CanvasPresenceOverlay })),
 );
 
 /** Loading spinner, or a read failure with a reload that calls load again. */
@@ -364,14 +366,16 @@ export const CanvasRootView = ({
         />
       )}
 
-      <CanvasPresenceOverlay
-        canvasId={canvasId}
-        selectedNodeId={selectedNodeIds[0] ?? null}
-        transform={transform}
-        moving={moving}
-        nodesById={nodesById}
-        onFollowNode={handleNodeViewportFocus}
-      />
+      <Suspense fallback={null}>
+        <CanvasPresenceOverlay
+          canvasId={canvasId}
+          selectedNodeId={selectedNodeIds[0] ?? null}
+          transform={transform}
+          moving={moving}
+          nodesById={nodesById}
+          onFollowNode={handleNodeViewportFocus}
+        />
+      </Suspense>
 
       <CanvasOverlays
         nodes={nodes}

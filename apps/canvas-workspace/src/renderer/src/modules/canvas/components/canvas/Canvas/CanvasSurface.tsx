@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useMemo } from 'react';
+import { lazy, Suspense, useMemo } from 'react';
 import type { CanvasNode } from '../../../../../types';
 import { collectNestedFrameDepths } from '../../../../../utils/frameHierarchy';
 import { markOnce } from '../../../../../perf/monitor';
@@ -16,8 +16,11 @@ import { CanvasErrorBoundary, NodeErrorFallback } from '../CanvasErrorBoundary';
 import { CanvasNodeView } from '../CanvasNodeView';
 import type { CanvasNodeRenderMode } from '../CanvasNodeView/types';
 import { CanvasGestureHud, MarqueePreview, ShapeDraftPreview } from './CanvasGestureOverlays';
-import { CanvasPeerHalos } from './CanvasPresenceOverlay';
 import type { CanvasSurfaceProps } from './CanvasSurface.types';
+
+const CanvasPeerHalos = lazy(() =>
+  import('./CanvasPresenceOverlay').then((module) => ({ default: module.CanvasPeerHalos })),
+);
 
 const FIT_TRANSITION =
   'transform 0.32s cubic-bezier(0.25, 0.46, 0.45, 0.94), --canvas-scale 0.32s cubic-bezier(0.25, 0.46, 0.45, 0.94)';
@@ -458,7 +461,9 @@ export const CanvasSurface = ({
           scale={transform.scale}
         />
       )}
-      <CanvasPeerHalos workspaceId={canvasId} nodes={nodes} />
+      <Suspense fallback={null}>
+        <CanvasPeerHalos workspaceId={canvasId} nodes={nodes} />
+      </Suspense>
     </div>
   );
 };
