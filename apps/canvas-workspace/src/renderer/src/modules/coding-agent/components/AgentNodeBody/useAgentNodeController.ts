@@ -298,7 +298,8 @@ export const useAgentNodeController = ({
   }, [viewMode, mirrorSessionId, isMirrorTerminal, rebindSeq]);
 
   useEffect(() => {
-    if (!fitRef.current) return;
+    const container = containerRef.current;
+    if (viewMode !== 'running' || !container) return;
     // Container CSS width/height resolve through `calc(100% * var(--canvas-scale))`
     // so canvas zoom changes also fire this observer. We update the xterm
     // font size to track the zoom (the inverse-scale wrapper keeps xterm
@@ -314,7 +315,7 @@ export const useAgentNodeController = ({
       fitTerminalIfSane(term, fit);
     });
     const observer = new ResizeObserver(refit.schedule);
-    if (containerRef.current) observer.observe(containerRef.current);
+    observer.observe(container);
     return () => {
       observer.disconnect();
       refit.cancel();
