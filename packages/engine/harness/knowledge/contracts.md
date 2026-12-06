@@ -17,9 +17,18 @@ Engine code should stay host-agnostic. Prefer an extension point before changing
 
 - `Engine.initialize()` creates the plugin manager, loads built-in plugins unless disabled, registers plugin tools, then merges `EngineOptions.tools` as the highest-priority override layer.
 - Tool merge order is: host-selected built-in tools, plugin tools, then custom
-  tools from `EngineOptions.tools`. `EngineOptions.builtInTools` replaces the
+  tools from `EngineOptions.tools`, then per-run `LoopOptions.tools` merged in
+  `Engine.run` (`options?.tools ? { ...this.tools, ...options.tools } : { ...this.tools }`)
+  as the highest-priority layer. `EngineOptions.builtInTools` replaces the
   default `BuiltinToolsMap` when supplied; omit it for the full default set or
   pass an empty object to opt out of engine built-ins.
+- `LoopOptions` carries per-run surface: `tools` (see merge order above),
+  `systemPrompt`, `promptCacheKey`, and stream callbacks `onReasoning`,
+  `onToolInputStart`/`onToolInputDelta`/`onToolInputEnd`, and
+  `onCompactionStart`. `promptCacheKey` rides only the OpenAI-compatible
+  provider path (`prompt_cache_key` cache-node routing affinity in
+  `src/ai/index.ts`); the Claude path deliberately drops it. bash streams
+  stdout/stderr chunks through `ToolExecutionContext.onChunk` (`src/tools/bash.ts`).
 - Built-in plugin order is defined by `src/built-in/index.ts`; changing it can change runtime behavior.
 - `src/core/loop.ts` owns streaming events, tool-call/result events, LLM hooks, tool hooks, run hooks, retry/backoff, abort handling, timeout handling, and context compaction.
 - Hook behavior should remain composable across hosts. Do not assume a single CLI, server, or canvas caller.

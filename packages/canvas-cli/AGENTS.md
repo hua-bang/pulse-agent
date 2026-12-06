@@ -30,6 +30,7 @@ runtime-loadable plugin node behavior all belong in `apps/canvas-workspace`.
 | Current CLI command index | `src/cli.ts` |
 | Executable entrypoint | `src/index.ts` |
 | Workspace/node/edge/context commands | `src/commands/workspace.ts`, `src/commands/node.ts`, `src/commands/edge.ts`, `src/commands/context.ts` |
+| Chat-session read commands (`session list`/`read`, no running app) | `src/commands/session.ts` |
 | Workspace auto-discovery (which canvas a command targets) | `src/core/workspace-resolution.ts`, `src/commands/options.ts` |
 | External-caller surface (status/describe, error contract) | `src/commands/status.ts`, `src/commands/describe.ts`, `src/output.ts` |
 | Live runtime commands and capability client | `src/commands/agent.ts`, `src/commands/team.ts`, `src/commands/runtime.ts`, `src/core/runtime-control.ts`, `src/core/runtime-capabilities.ts` |

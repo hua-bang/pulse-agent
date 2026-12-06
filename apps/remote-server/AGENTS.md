@@ -51,7 +51,7 @@ Default mounted surface is defined in `src/server.ts`: `/health`, Feishu and Dis
 ## Local Constraints
 
 - Keep route handlers thin; delegate lifecycle work to dispatcher, runner, adapter, or service modules.
-- Do not bypass platform signature verification, loopback checks, bearer-token checks, or the per-`platformKey` active-run guard.
+- Do not bypass platform signature verification, loopback checks, bearer-token checks, the sender allowlist (`src/core/sender-allowlist.ts`), or the per-`platformKey` active-run guard.
 - Internal routes must remain loopback-only and protected by `INTERNAL_API_SECRET` in production.
 - Stream user-visible output only through adapter `StreamHandle` callbacks; adapters own platform send/edit behavior.
 - Keep mounted routes in `src/server.ts` and documented endpoints in sync. If a source route remains commented out, document it as implemented-but-not-mounted.
