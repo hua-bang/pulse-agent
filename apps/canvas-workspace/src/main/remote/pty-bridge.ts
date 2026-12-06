@@ -17,6 +17,7 @@ export interface RemotePtyAdapter {
 async function resolvePtyTarget(
   workspaceId: string,
   capability: 'runtime' | 'any',
+  requestedCwd?: string,
 ): Promise<ResolvedRemoteTarget | null> {
   const configured = await resolveRemoteWorkspaceTarget(workspaceId, capability);
   if (configured) return configured;
@@ -27,6 +28,7 @@ async function resolvePtyTarget(
     remoteWorkspaceId: workspaceId,
     endpoint: local.endpoint,
     token: local.token,
+    ...(requestedCwd?.trim() ? { cwd: requestedCwd.trim() } : {}),
   };
 }
 
@@ -46,7 +48,7 @@ export async function trySpawnRemotePty(payload: {
 > {
   const { workspaceId } = payload;
   if (!workspaceId) return null;
-  const target = await resolvePtyTarget(workspaceId, 'runtime');
+  const target = await resolvePtyTarget(workspaceId, 'runtime', payload.cwd);
   if (!target) return null;
 
   const dataListeners = new Set<(data: string) => void>();
@@ -69,7 +71,7 @@ export async function trySpawnRemotePty(payload: {
         for (const fn of exitListeners) fn({ exitCode });
       },
     },
-    () => resolvePtyTarget(workspaceId, 'runtime'),
+    () => resolvePtyTarget(workspaceId, 'runtime', payload.cwd),
   );
 
   if (!result.ok) return result;

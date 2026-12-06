@@ -149,31 +149,45 @@ export const useAgentSessionActivation = ({
 
     const targetPty = pty ?? (typeof window !== 'undefined' ? window.canvasWorkspace?.pty : undefined);
     let cancelled = false;
-    void isLivePtySession(targetPty, data.sessionId, workspaceId).then((liveCwd) => {
-      if (cancelled) return;
-      if (liveCwd) {
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    const maxAttempts = isPeerSessionSwitch ? 6 : 1;
+
+    const probe = (attempt: number) => {
+      void isLivePtySession(targetPty, data.sessionId, workspaceId).then((liveCwd) => {
+        if (cancelled) return;
+        if (liveCwd) {
+          onActivate({
+            agentType: normalizeAgentType(data.agentType),
+            cwd: data.cwd || liveCwd || rootFolder || '',
+            prompt: '',
+            resume: false,
+            mintSession: false,
+            attachOnly: true,
+            ...(isPeerSessionSwitch ? { rebind: true } : {}),
+          });
+          return;
+        }
+        if (isPeerSessionSwitch) {
+          if (attempt < maxAttempts) {
+            retryTimer = setTimeout(() => probe(attempt + 1), 350);
+          }
+          return;
+        }
+        if (!canResume) return;
         onActivate({
           agentType: normalizeAgentType(data.agentType),
-          cwd: data.cwd || liveCwd || rootFolder || '',
+          cwd: data.cwd || rootFolder || '',
           prompt: '',
-          resume: false,
-          mintSession: false,
-          attachOnly: true,
-          ...(isPeerSessionSwitch ? { rebind: true } : {}),
+          resume: true,
+          mintSession: true,
         });
-        return;
-      }
-      if (isPeerSessionSwitch || !canResume) return;
-      onActivate({
-        agentType: normalizeAgentType(data.agentType),
-        cwd: data.cwd || rootFolder || '',
-        prompt: '',
-        resume: true,
-        mintSession: true,
       });
-    });
+    };
+
+    probe(1);
     return () => {
       cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
     };
   }, [
     data.agentTeamWarmup,
