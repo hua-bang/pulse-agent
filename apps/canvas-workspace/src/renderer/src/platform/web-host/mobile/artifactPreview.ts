@@ -1,11 +1,11 @@
 import type { Artifact } from '../../../../../shared/api/artifacts';
 import type { CanvasWorkspaceApi } from '../../../../../shared/api/workspace-api';
 import type { CanvasNode } from '../../../../../shared/canvas';
-import {
-  MCP_APP_NODE_TYPE,
-  parseMcpAppNodeBinding,
-  type McpAppNodeBinding,
-} from '../../../../../shared/mcp-app-node';
+
+interface MobileMcpAppBinding {
+  serverName: string;
+  resourceUri: string;
+}
 
 export interface MobileArtifactPreviewState {
   status: 'loading' | 'ready' | 'error';
@@ -27,11 +27,16 @@ export function extractNodeArtifactId(node: CanvasNode): string {
   return typeof data.artifactId === 'string' ? data.artifactId.trim() : '';
 }
 
-export function extractNodeMcpAppBinding(node: CanvasNode): McpAppNodeBinding | undefined {
+export function extractNodeMcpAppBinding(node: CanvasNode): MobileMcpAppBinding | undefined {
   if (node.type !== 'plugin') return undefined;
   const data = (node.data ?? {}) as Record<string, unknown>;
-  if (data.nodeType !== MCP_APP_NODE_TYPE) return undefined;
-  return parseMcpAppNodeBinding(data.payload);
+  if (data.nodeType !== 'mcp-app') return undefined;
+  const payload = data.payload as Record<string, unknown> | undefined;
+  if (!payload || typeof payload !== 'object') return undefined;
+  const serverName = typeof payload.serverName === 'string' ? payload.serverName.trim() : '';
+  const resourceUri = typeof payload.resourceUri === 'string' ? payload.resourceUri.trim() : '';
+  if (!serverName || !resourceUri.startsWith('ui://')) return undefined;
+  return { serverName, resourceUri };
 }
 
 export function buildArtifactSrcdoc(artifact: Artifact): string {
@@ -72,7 +77,7 @@ function extractResourceHtml(value: unknown): string | undefined {
 export function createMobileArtifactCache(api: CanvasWorkspaceApi): {
   getState: (workspaceId: string, key: string) => MobileArtifactPreviewState | undefined;
   ensureLoaded: (workspaceId: string, artifactId: string, onUpdate: () => void) => void;
-  ensureMcpAppLoaded: (workspaceId: string, binding: McpAppNodeBinding, onUpdate: () => void) => void;
+  ensureMcpAppLoaded: (workspaceId: string, binding: MobileMcpAppBinding, onUpdate: () => void) => void;
   invalidate: (workspaceId: string, key: string) => void;
 } {
   const cache = new Map<string, MobileArtifactPreviewState>();
