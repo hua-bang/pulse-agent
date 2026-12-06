@@ -17,7 +17,12 @@ import {
 import { createMobileArtifactCache, resolveArtifactPreviewForNode } from './mobile/artifactPreview';
 import { createCanvasChatDrawer } from './mobile/canvasChatDrawer';
 import { bindCanvasNodeClick } from './mobile/canvasNodeClick';
-import { bindMobileChatUx, syncMobileModeDataset, type MobileTab } from './mobileChatUx';
+import {
+  bindChatTopbarActions,
+  bindMobileChatUx,
+  syncMobileModeDataset,
+  type MobileTab,
+} from './mobileChatUx';
 import {
   bindMobileViewport,
   countRunningMobileTasks,
@@ -26,7 +31,6 @@ import {
   showH5Toast,
 } from './mobileDrawer';
 import {
-  bindChatTopbarActions,
   bindReaderEdgeSwipe,
   deleteMobileNode,
   openConnectionMenuSheet,

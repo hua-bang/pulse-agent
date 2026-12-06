@@ -133,3 +133,24 @@ export function bindMobileChatUx(
     scrollBtn.remove();
   };
 }
+
+/** Wires single-bar mobile Chat header actions to the active ChatPageTopbar or RightDock controls. */
+export function bindChatTopbarActions(host: HTMLElement): void {
+  const isGlobal = () => document.documentElement.dataset.pulseH5Global === 'true';
+  const historyBtn = host.querySelector<HTMLButtonElement>('[data-h5-action="chat-history"]');
+  // Prevent outside-click listeners from closing the session menu before our toggle click fires.
+  historyBtn?.addEventListener('mousedown', (e) => e.stopPropagation());
+  historyBtn?.addEventListener('pointerdown', (e) => e.stopPropagation());
+  historyBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const selector = isGlobal()
+      ? '.chat-page-topbar [aria-controls="chat-page-session-rail"]'
+      : '.right-dock .chat-panel-header .chat-panel-title-btn, .right-dock .chat-panel-header button[aria-expanded]';
+    document.querySelector<HTMLButtonElement>(selector)?.click();
+  });
+  host.querySelector<HTMLButtonElement>('[data-h5-action="chat-new"]')?.addEventListener('click', () => {
+    const scope = isGlobal() ? '.chat-page-topbar' : '.right-dock .chat-panel-header';
+    const btns = document.querySelectorAll<HTMLButtonElement>(`${scope} .chat-panel-action-btn`);
+    btns[btns.length - 1]?.click();
+  });
+}

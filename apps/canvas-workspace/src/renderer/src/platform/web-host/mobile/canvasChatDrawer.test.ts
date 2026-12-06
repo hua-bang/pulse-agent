@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { bindChatTopbarActions } from '../mobileChatUx';
 import { createCanvasChatDrawer } from './canvasChatDrawer';
 
 describe('createCanvasChatDrawer', () => {
@@ -86,5 +87,53 @@ describe('createCanvasChatDrawer', () => {
     expect(drawer.isOpen()).toBe(true);
     expect(document.documentElement.dataset.pulseH5CanvasChat).toBe('half');
     drawer.destroy();
+  });
+
+  it('mounts a floating Pulse Agent trigger on Canvas that opens half-screen drawer and cleans up on destroy', () => {
+    const dock = document.createElement('aside');
+    dock.className = 'right-dock';
+    dock.dataset.expanded = 'true';
+    const chatPane = document.createElement('div');
+    chatPane.className = 'right-dock__pane--chat right-dock__pane--active';
+    dock.appendChild(chatPane);
+    document.body.appendChild(dock);
+
+    const drawer = createCanvasChatDrawer(() => 'ws-1', () => true);
+    const trigger = document.querySelector<HTMLButtonElement>('[data-h5-action="open-canvas-agent"]');
+    expect(trigger).not.toBeNull();
+    expect(trigger?.textContent).toContain('Pulse Agent');
+
+    trigger?.click();
+    expect(drawer.isOpen()).toBe(true);
+    expect(document.documentElement.dataset.pulseH5CanvasChat).toBe('half');
+
+    drawer.destroy();
+    expect(document.querySelector('[data-h5-action="open-canvas-agent"]')).toBeNull();
+  });
+
+  it('toggles workspace chat session menu from H5 topbar history button without outside-click race', () => {
+    delete document.documentElement.dataset.pulseH5Global;
+    const outsideMouseDown = vi.fn();
+    document.addEventListener('mousedown', outsideMouseDown);
+
+    const titleClick = vi.fn();
+    const dock = document.createElement('aside');
+    dock.className = 'right-dock';
+    dock.innerHTML = '<div class="chat-panel-header"><button class="chat-panel-title-btn" aria-expanded="false">Chat</button></div>';
+    dock.querySelector('.chat-panel-title-btn')!.addEventListener('click', titleClick);
+    document.body.appendChild(dock);
+
+    const host = document.createElement('div');
+    host.innerHTML = '<button data-h5-action="chat-history"></button>';
+    document.body.appendChild(host);
+
+    bindChatTopbarActions(host);
+    const historyBtn = host.querySelector<HTMLButtonElement>('[data-h5-action="chat-history"]')!;
+    historyBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    historyBtn.click();
+
+    expect(outsideMouseDown).not.toHaveBeenCalled();
+    expect(titleClick).toHaveBeenCalledTimes(1);
+    document.removeEventListener('mousedown', outsideMouseDown);
   });
 });
