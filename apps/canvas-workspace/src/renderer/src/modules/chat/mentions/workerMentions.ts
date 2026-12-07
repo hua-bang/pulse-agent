@@ -2,7 +2,7 @@ import {
   WORKER_MENTION_PREFIX,
   parseWorkerMention,
   type WorkerAgentType,
-} from '@pulse-coder/canvas-agent-tools';
+} from '@pulse-coder/canvas-agent-tools/worker-dispatch';
 import type { AgentChatMessage, MentionItem } from '../../../types';
 import { encodeMentionPart } from './mentionMarkers';
 import { mentionIconSvg } from './mentionIcons';

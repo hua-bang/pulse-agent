@@ -1,7 +1,5 @@
 import { existsSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
 import {
   WORKER_AGENT_TYPES,
   WORKER_INLINE_PROMPT_THRESHOLD,
@@ -13,6 +11,7 @@ import {
 import { z } from 'zod';
 import { hasSession, spawnBackendSession, writeToSession } from '../../../terminal/pty-manager';
 import { getSessionScrollback } from '../../../terminal/session-output';
+import { writeWorkerPromptFile } from '../../../terminal/session-subscribers';
 import { readWorkspaceMeta } from '../../workspace/workspace-meta';
 import type { CanvasTool } from '../types';
 
@@ -63,9 +62,7 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
         let promptFile: string | undefined;
         let inlinePrompt: string | undefined = prompt;
         if (prompt.length > WORKER_INLINE_PROMPT_THRESHOLD) {
-          const targetFile = join(tmpdir(), `pulse-worker-${ids.dispatchId}.md`);
-          await writeFile(targetFile, prompt, 'utf-8');
-          promptFile = targetFile;
+          promptFile = await writeWorkerPromptFile(ids.dispatchId, prompt);
           inlinePrompt = undefined;
         }
 

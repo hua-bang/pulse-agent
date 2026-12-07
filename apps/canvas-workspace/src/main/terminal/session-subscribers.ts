@@ -1,4 +1,13 @@
+import { writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { WebContents } from 'electron';
+
+export async function writeWorkerPromptFile(dispatchId: string, prompt: string): Promise<string> {
+  const targetFile = join(tmpdir(), `pulse-worker-${dispatchId}.md`);
+  await writeFile(targetFile, prompt, 'utf-8');
+  return targetFile;
+}
 
 const subscribersBySession = new Map<string, Set<WebContents>>();
 const backendOwnedSessions = new Set<string>();
