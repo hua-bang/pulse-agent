@@ -420,7 +420,7 @@ export const useChatPageBodyController = ({
       onToggleSection: toggleSection, onToggleToolExpand: toggleToolExpand,
       onAddImageToCanvas: addImageToCanvas, onAddReplyToCanvas: addReplyToCanvas,
       onNodeFocus: handleNodeFocus,
-      conversationKey: activeSessionId ?? scopeId, anchorSurface: 'page',
+      conversationKey: conversationSessionId ?? scopeId, anchorSurface: 'page',
       onEditUserMessage: handleEditUserMessage,
       onRegenerate: handleRegenerate, onFork: forkMessage, onSessionJump: handleSessionJump,
     },

@@ -101,7 +101,9 @@ describe('createCanvasChatDrawer', () => {
     const drawer = createCanvasChatDrawer(() => 'ws-1', () => true);
     const trigger = document.querySelector<HTMLButtonElement>('[data-h5-action="open-canvas-agent"]');
     expect(trigger).not.toBeNull();
-    expect(trigger?.textContent).toContain('Pulse Agent');
+    expect(trigger?.textContent).toBe('');
+    expect(trigger?.getAttribute('aria-label')).toBe('唤起 Pulse Agent');
+    expect(trigger?.querySelector('img')?.getAttribute('src')).toBe('/icon.png');
 
     trigger?.click();
     expect(drawer.isOpen()).toBe(true);

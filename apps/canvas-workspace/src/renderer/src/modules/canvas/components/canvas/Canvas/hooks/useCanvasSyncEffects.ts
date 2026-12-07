@@ -1,4 +1,4 @@
-import { useEffect, type MutableRefObject } from 'react';
+import { useEffect, useLayoutEffect, type MutableRefObject } from 'react';
 import type { CanvasEdge, CanvasNode, CanvasTransform } from '../../../../../../types';
 import type { CanvasNodePatchRequest, CanvasNodeRenameRequest } from '../../../../../../types/ui-interaction';
 import {
@@ -35,7 +35,7 @@ interface Options {
   hasAutoFittedRef: MutableRefObject<boolean>;
   setTransformForSave: (transform: CanvasTransform) => void;
   flushSave: () => void;
-  fitAllNodes: (nodes: CanvasNode[]) => void;
+  fitAllNodes: (nodes: CanvasNode[], animate?: boolean) => void;
   handleNodeViewportFocus: (node: CanvasNode) => void;
   updateNode: (id: string, patch: Partial<CanvasNode>) => void;
   handleExternalDelete: (deleteNodeId: string) => void;
@@ -117,13 +117,13 @@ export const useCanvasSyncEffects = ({
     setTransformForSave(transform);
   }, [loaded, moving, persistViewport, transform, setTransformForSave]);
 
-  // Auto-fit all nodes into view on initial load
-  useEffect(() => {
+  // Set the initial framing before painting the loaded nodes.
+  useLayoutEffect(() => {
     if (loaded && !hasAutoFittedRef.current) {
       hasAutoFittedRef.current = true;
-      if (autoFitNodes.length > 0) fitAllNodes(autoFitNodes);
+      if (autoFitNodes.length > 0) fitAllNodes(autoFitNodes, persistViewport);
     }
-  }, [autoFitNodes, loaded, fitAllNodes, hasAutoFittedRef]);
+  }, [autoFitNodes, loaded, fitAllNodes, hasAutoFittedRef, persistViewport]);
 
   // Report nodes to parent only after loaded. While dragging, stash the
   // latest snapshot so the mouse-handlers hook can flush it once the

@@ -463,7 +463,7 @@ export const useChatPanelController = ({
         onClarifyInputChange: setClarifyInput, onAnswerClarification: answerClarification,
         onToggleSection: toggleSection, onToggleToolExpand: toggleToolExpand,
         onAddImageToCanvas: addImageToCanvas, onAddReplyToCanvas: addReplyToCanvas, onNodeFocus,
-        conversationKey: activeSessionId ?? scopeId, anchorSurface: 'dock',
+        conversationKey: conversationSessionId ?? scopeId, anchorSurface: 'dock',
         onEditUserMessage: handleEditUserMessage, onRegenerate: handleRegenerate, onFork: forkMessage,
         onSessionJump: handleSessionJump,
     },

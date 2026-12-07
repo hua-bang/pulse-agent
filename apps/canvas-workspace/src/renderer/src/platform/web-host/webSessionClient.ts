@@ -188,7 +188,11 @@ export function createWebSessionClient(
         const savedNames = new Map(saved.map((w) => [w.workspaceId, w.workspaceName || w.workspaceId]));
         const baseIds = session.workspaceId
           ? (canAccessGlobal ? ['__global_chat__', session.workspaceId] : [session.workspaceId])
-          : [...Object.keys(workspaceNames ?? {}), ...(activeWs ? [activeWs] : [])];
+          : [
+              ...(canAccessGlobal ? ['__global_chat__'] : []),
+              ...Object.keys(workspaceNames ?? {}),
+              ...(activeWs ? [activeWs] : []),
+            ];
         const scopeIds = Array.from(new Set([...baseIds, ...saved.map((w) => w.workspaceId)])).filter(Boolean);
         const groups: CrossWorkspaceSessionGroup[] = [];
         await Promise.all(

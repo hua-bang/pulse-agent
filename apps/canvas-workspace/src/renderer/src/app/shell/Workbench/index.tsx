@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Canvas } from '../../../modules/canvas/surface';
 import { FileNodeEditorRegistryProvider } from '../../../shared/fileNodeEditorRegistry';
@@ -8,7 +8,7 @@ import { buildDockTabRefs } from '../../../shared/dock/tabRefs';
 import type { SettingsSection } from '../../../modules/settings';
 import type { WorkspaceEntry } from '../../../shared/workspaces';
 import type { WorkbenchController } from './useWorkbenchState';
-import type { CanvasNode } from '../../../types';
+import type { CanvasNode, CanvasTransform } from '../../../types';
 import { useMountedWorkspaceIds } from './useMountedWorkspaceIds';
 import { useChatInsertionBridge } from './useChatInsertionBridge';
 import { useEvictAndPreview, usePeekNode, usePreviewNodeActionBridge } from './usePreviewNodeActionBridge';
@@ -95,6 +95,10 @@ export const Workbench: React.FC<WorkbenchProps> = ({
     if (!isWebHost || typeof window === 'undefined' || window.innerWidth > 768) return true;
     return document.documentElement.dataset.pulseH5Tab === 'canvas';
   });
+  const mobileViewports = useRef(new Map<string, CanvasTransform>());
+  const rememberMobileViewport = useCallback((transform: CanvasTransform) => {
+    mobileViewports.current.set(activeWorkspaceId, transform);
+  }, [activeWorkspaceId]);
   useEffect(() => {
     if (!isWebHost || typeof window === 'undefined') return;
     const sync = () => {
@@ -241,6 +245,8 @@ export const Workbench: React.FC<WorkbenchProps> = ({
                       rootFolder={ws.rootFolder}
                       isActive={canvasHostActive && isActive}
                       persistViewport={!isWebHost || !isMobileViewport}
+                      initialViewport={isMobileViewport ? mobileViewports.current.get(ws.id) : undefined}
+                      onViewportChange={isMobileViewport ? rememberMobileViewport : undefined}
                       onNodesChange={handleNodesChange}
                       onSelectionChange={handleSelectionChange}
                       focusNodeId={ws.id === focusRequest?.workspaceId ? focusRequest.nodeId : undefined}

@@ -3,7 +3,7 @@ import { statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import type { AgentCapabilityPort } from '@pulse-coder/canvas-agent-tools';
-import type { PulseStorage } from '@pulse-coder/storage';
+import type { PulseStorage, WorkspaceFiles } from '@pulse-coder/storage';
 import { Engine, type Context } from 'pulse-coder-engine';
 import {
   builtInToolSearchPlugin,
@@ -27,6 +27,7 @@ import {
 import type { WorkspaceDirRegistry } from './agent-workdir.js';
 import { AgentRunHub, type AgentRunContext } from './agent-runs.js';
 import { summarizeCanvasForPrompt } from './agent-canvas-tools.js';
+import { createReplyImageTool } from './agent-reply-image.js';
 import { createVpsEngineTools } from './agent-engine-tools.js';
 import {
   buildVpsLlmProvider,
@@ -64,6 +65,7 @@ import { formatNodesTopologyForPrompt, probeNodesTopology, readNodeRegistry } fr
 import {
   canUseGlobalChat,
   canUseRuntime,
+  canWriteWorkspace,
   GLOBAL_CHAT_SCOPE_ID,
   isSafeWorkspaceId,
   resolvePrincipalName,
@@ -93,6 +95,7 @@ function serializeToolOutput(value: unknown): string {
 
 export function createVpsAgentController(options: {
   storage: PulseStorage;
+  files: WorkspaceFiles;
   dataDir: string;
   workDir: string;
   /** Each workspace's run folder, shared with the terminal hub. */
@@ -105,6 +108,7 @@ export function createVpsAgentController(options: {
 }): VpsAgentController {
   const {
     storage,
+    files,
     dataDir,
     workDir,
     workspaceDirs,
@@ -314,6 +318,11 @@ export function createVpsAgentController(options: {
     const canEditMemory =
       isAdmin || (turnInput.principal?.kind === 'share' && turnInput.principal.share.role !== 'viewer');
     const allowedWorkspaceId = turnInput.principal?.kind === 'share' ? turnInput.principal.share.workspaceId : undefined;
+    const imageWorkspaceId = allowedWorkspaceId ?? logicalWorkspaceId;
+    const replyImageTool = isSafeWorkspaceId(imageWorkspaceId)
+      && (!turnInput.principal || canWriteWorkspace(turnInput.principal))
+      ? createReplyImageTool({ files, dataDir, workspaceId: imageWorkspaceId, workDir: runDir, isAdmin })
+      : undefined;
     const federatedWorkspaces = isGlobalScope ? (turnInput.federatedWorkspaces ?? []) : [];
     const [skills, canvasSummary, remoteNodes, memorySection, promptProfileSection] = await Promise.all([
       listVpsSkills(runDir, isAdmin, dataDir),
@@ -333,6 +342,7 @@ export function createVpsAgentController(options: {
       'You are Pulse Canvas Agent running on the host workspace node.',
       `Workspace ID: ${logicalWorkspaceId}`,
       `Working directory: ${runDir}`,
+      ...(replyImageTool ? ['When replying with an image file or a screenshot saved on this host, call reply_with_image to display it inline.'] : []),
       ...(memorySection ? [memorySection] : []),
       skillsSection,
       isGlobalScope
@@ -591,6 +601,7 @@ export function createVpsAgentController(options: {
         resolveWorkspaceWorkDir: (targetWs) =>
           workspaceDirs.resolve(targetWs, undefined, turnInput.principal ?? { kind: 'admin' }),
       });
+      if (replyImageTool) turnTools[replyImageTool.name] = replyImageTool;
       const engineText = await engine.run(context, {
         provider: buildVpsLlmProvider(llmConfig),
         model: llmConfig.model,
