@@ -100,6 +100,8 @@ export function createVpsAgentController(options: {
   workDir: string;
   /** Each workspace's run folder, shared with the terminal hub. */
   workspaceDirs: WorkspaceDirRegistry;
+  /** Persistent PTY hub for async worker dispatch and terminal tools. */
+  ptyHub?: import('./pty-hub.js').PtyHub;
   chatRoomHub: ChatRoomHub;
   /** Optional desktop capability relay for invoking connected Mac browser/dock capabilities. */
   capabilityRelay?: CapabilityRelay;
@@ -112,6 +114,7 @@ export function createVpsAgentController(options: {
     dataDir,
     workDir,
     workspaceDirs,
+    ptyHub,
     chatRoomHub,
     capabilityRelay,
     authenticateToken,
@@ -588,6 +591,8 @@ export function createVpsAgentController(options: {
         dataDir,
         workspaceId: logicalWorkspaceId,
         workDir: runDir,
+        ptyHub,
+        principal: turnInput.principal,
         signal: ctx.signal,
         isAdmin,
         canEditMemory,

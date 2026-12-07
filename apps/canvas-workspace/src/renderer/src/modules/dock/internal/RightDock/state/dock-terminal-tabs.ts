@@ -89,6 +89,49 @@ export function newTerminalCommit(workspace: DockTerminalWorkspaceState): Termin
   };
 }
 
+export interface WorkerTerminalTabInput {
+  dispatchId: string;
+  ptySessionId: string;
+  agentType: string;
+  title?: string;
+  cwd?: string;
+  cliSessionId?: string;
+}
+
+/** Attach or focus a DockTerminalTab bound to a backend-dispatched worker PTY. */
+export function openWorkerTerminalCommit(
+  state: DockState,
+  workspace: DockTerminalWorkspaceState,
+  worker: WorkerTerminalTabInput,
+): TerminalCommit | null {
+  const existing = workspace.tabs.find((tab) => tab.externalPtySessionId === worker.ptySessionId);
+  if (existing) {
+    if (state.expanded && state.activeTabId === existing.id) return null;
+    return {
+      workspace: { ...workspace, activeTabId: existing.id },
+      patch: { expanded: true, activeTabId: existing.id },
+    };
+  }
+  const tab: DockTerminalTab = {
+    id: terminalTabId(workspace.nextOrdinal),
+    ordinal: workspace.nextOrdinal,
+    title: worker.title || worker.dispatchId,
+    agentType: worker.agentType,
+    cwd: worker.cwd,
+    externalPtySessionId: worker.ptySessionId,
+    cliSessionId: worker.cliSessionId,
+    dispatchId: worker.dispatchId,
+  };
+  return {
+    workspace: {
+      tabs: [...workspace.tabs, tab],
+      activeTabId: tab.id,
+      nextOrdinal: workspace.nextOrdinal + 1,
+    },
+    patch: { activeTabId: tab.id, expanded: true },
+  };
+}
+
 export function closeTerminalCommit(
   state: DockState,
   workspace: DockTerminalWorkspaceState,

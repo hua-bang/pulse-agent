@@ -19,7 +19,9 @@ import type { AgentRunClarificationRequest } from './agent-runs.js';
 import type { VpsScheduledController, VpsScheduledSchedule } from './agent-scheduled.js';
 import { loadVpsSkill } from './agent-skills.js';
 import { fetchWebPage, searchWeb } from './agent-web-tools.js';
-import { GLOBAL_CHAT_SCOPE_ID } from './shares.js';
+import { createVpsWorkerTools } from './agent-worker-tools.js';
+import type { PtyHub } from './pty-hub.js';
+import { GLOBAL_CHAT_SCOPE_ID, type AuthPrincipal } from './shares.js';
 import { executeRemoteBuiltinTool, type RemoteBuiltinToolName } from './tools-rpc.js';
 
 export interface VpsEngineToolsContext {
@@ -27,6 +29,8 @@ export interface VpsEngineToolsContext {
   dataDir?: string;
   workspaceId: string;
   workDir: string;
+  ptyHub?: PtyHub;
+  principal?: AuthPrincipal;
   signal: AbortSignal;
   isAdmin?: boolean;
   canEditMemory?: boolean;
@@ -514,6 +518,14 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
           : { ok: false, error: `Skill not found: ${input.name}` };
       },
     },
+    ...(ctx.ptyHub
+      ? createVpsWorkerTools({
+          ptyHub: ctx.ptyHub,
+          workspaceId,
+          workDir,
+          principal: ctx.principal,
+        })
+      : {}),
     ...(createDesktopCapabilityTools({
       workspaceId,
       allowedWorkspaceId,

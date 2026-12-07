@@ -194,6 +194,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
     dataDir,
     workDir,
     workspaceDirs,
+    ptyHub,
     chatRoomHub,
     capabilityRelay,
     authenticateToken: (tok) => shareStore.authenticateToken(tok, options.token),

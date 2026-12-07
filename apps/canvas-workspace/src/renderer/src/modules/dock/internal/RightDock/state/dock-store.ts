@@ -5,14 +5,9 @@ import { DockFolderEditor } from './dock-folder-editor';
  * `useSyncExternalStore` in modules/dock/internal/RightDock. */
 import { CHAT_TAB_ID, artifactTabId, canvasPreviewTabId, isTerminalTabId, mcpAppTabId, nodeDetailTabId } from '../../../../../shared/dock/dock-tab-ids';
 import {
-  closeTerminalCommit,
-  newTerminalCommit,
-  openTerminalCommit,
-  projectTerminalWorkspace,
-  renameTerminalCommit,
-  terminalWorkspaceFor,
-  terminalCwdCommit,
-  type TerminalCommit,
+  closeTerminalCommit, newTerminalCommit, openTerminalCommit, openWorkerTerminalCommit,
+  projectTerminalWorkspace, renameTerminalCommit, terminalWorkspaceFor, terminalCwdCommit,
+  type TerminalCommit, type WorkerTerminalTabInput,
 } from './dock-terminal-tabs';
 import { DockLinkSessionStore, type DockLinkTab, type DockSessionPersistence } from '../links/dock-link-sessions';
 import { DockTabArchive, type DockTabArchivePersistence, type DockTabArchiveReason } from '../links/dock-tab-archive';
@@ -378,9 +373,13 @@ export class DockStore {
     return terminalWorkspaceFor(this.state.terminalTabsByWorkspace, workspaceId);
   }
 
-  openTerminal(): void {
+  openTerminal(worker?: WorkerTerminalTabInput): void {
     const workspaceId = this.state.activeTerminalWorkspaceId;
-    this.applyTerminalCommit(openTerminalCommit(this.state, this.terminalWorkspace(workspaceId)), workspaceId);
+    const ws = this.terminalWorkspace(workspaceId);
+    this.applyTerminalCommit(
+      worker ? openWorkerTerminalCommit(this.state, ws, worker) : openTerminalCommit(this.state, ws),
+      workspaceId,
+    );
   }
 
   newTerminal(): void {
