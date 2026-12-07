@@ -24,10 +24,29 @@ export function requestOpenWorkerTerminal(target: WorkerTerminalTarget): void {
 
 export function onOpenWorkerTerminal(handler: (target: WorkerTerminalTarget) => void): () => void {
   if (typeof window === 'undefined') return () => {};
+  let active = true;
   const listener = (event: Event) => {
     const detail = (event as CustomEvent<WorkerTerminalTarget>).detail;
-    if (detail?.ptySessionId) handler(detail);
+    if (!detail?.ptySessionId) return;
+    void (async () => {
+      try {
+        await window.canvasWorkspace?.pty?.resumeWorker?.({
+          ptySessionId: detail.ptySessionId,
+          agentType: detail.agentType,
+          cwd: detail.cwd,
+          workspaceId: detail.workspaceId,
+          cliSessionId: detail.cliSessionId,
+          codexSessionMarker: detail.codexSessionMarker,
+        });
+      } catch {
+        // Fall through to terminal attach so any error is shown in the terminal.
+      }
+      if (active) handler(detail);
+    })();
   };
   window.addEventListener(OPEN_WORKER_TERMINAL_EVENT, listener);
-  return () => window.removeEventListener(OPEN_WORKER_TERMINAL_EVENT, listener);
+  return () => {
+    active = false;
+    window.removeEventListener(OPEN_WORKER_TERMINAL_EVENT, listener);
+  };
 }
