@@ -18,10 +18,12 @@ export interface TrackedWorkerMeta {
   title: string;
   workspaceId: string;
   sessionId: string;
+  principal?: AuthPrincipal;
 }
 
 export interface WorkerLifecycleMonitor {
   track(meta: TrackedWorkerMeta): void;
+  retrack(ptySessionId: string): boolean;
   getStatus(ptySessionId: string): WorkerLifecycleStatus | undefined;
   dispose(): void;
 }
@@ -42,6 +44,7 @@ export function createWorkerLifecycleMonitor(
   const { ptyHub, onWakeup, settleMs = DEFAULT_SETTLE_MS } = opts;
   const statuses = new Map<string, WorkerLifecycleStatus>();
   const cleanups = new Map<string, () => void>();
+  const trackedMeta = new Map<string, TrackedWorkerMeta>();
 
   const stopTracking = (ptySessionId: string) => {
     const cleanup = cleanups.get(ptySessionId);
@@ -51,10 +54,10 @@ export function createWorkerLifecycleMonitor(
     }
   };
 
-  return {
-    track(meta: TrackedWorkerMeta) {
-      stopTracking(meta.ptySessionId);
-      statuses.set(meta.ptySessionId, 'running');
+  const track = (meta: TrackedWorkerMeta) => {
+    stopTracking(meta.ptySessionId);
+    trackedMeta.set(meta.ptySessionId, meta);
+    statuses.set(meta.ptySessionId, 'running');
 
       let settleTimer: ReturnType<typeof setTimeout> | null = null;
       let lastWakeupTail = '';
@@ -123,12 +126,19 @@ export function createWorkerLifecycleMonitor(
         clearSettle();
         unobserve();
       });
-    },
+  };
 
+  return {
+    track,
+    retrack(ptySessionId: string) {
+      const meta = trackedMeta.get(ptySessionId);
+      if (!meta || !ptyHub.has(ptySessionId)) return false;
+      track(meta);
+      return true;
+    },
     getStatus(ptySessionId: string) {
       return statuses.get(ptySessionId);
     },
-
     dispose() {
       for (const cleanup of cleanups.values()) cleanup();
       cleanups.clear();

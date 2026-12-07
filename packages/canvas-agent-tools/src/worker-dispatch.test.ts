@@ -2,12 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   buildWorkerDispatchIds,
   buildWorkerMentionPromptGuidance,
-  buildWorkerWakeupMessage,
-  detectWorkerTerminalState,
   parseWorkerMentions,
   planWorkerLaunchCommand,
   stripAnsiControlChars,
 } from './worker-dispatch.js';
+import { buildWorkerWakeupMessage, detectWorkerTerminalState } from './worker-lifecycle.js';
 
 describe('worker-dispatch helpers', () => {
   it('generates deterministic dispatchId, ptySessionId, and CLI binding ids', () => {
@@ -103,6 +102,9 @@ describe('worker-dispatch helpers', () => {
       'waiting_input',
     );
     expect(detectWorkerTerminalState('All tests passed.\n❯ ')).toBe('idle');
+    expect(
+      detectWorkerTerminalState('Do you want to proceed? (y/n)\ny\nAll tests passed.\n❯ '),
+    ).toBe('idle');
     expect(detectWorkerTerminalState('Compiling TypeScript files...')).toBe('running');
 
     const msg = buildWorkerWakeupMessage({

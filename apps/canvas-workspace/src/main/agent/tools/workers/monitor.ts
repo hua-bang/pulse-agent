@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   buildWorkerWakeupMessage,
   detectWorkerTerminalState,
@@ -30,16 +31,27 @@ const WAKEUP_TAIL_CHARS = 4_000;
 
 let wakeupRunner: LocalWorkerWakeupRunner | null = null;
 const cleanups = new Map<string, () => void>();
-const activeSessionByWorkspace = new Map<string, string>();
+const trackedMeta = new Map<string, TrackLocalWorkerInput & { sessionId: string }>();
+const ownerSessionStorage = new AsyncLocalStorage<{ workspaceId: string; sessionId: string }>();
 
 export function setWorkerWakeupRunner(runner: LocalWorkerWakeupRunner | null): void {
   wakeupRunner = runner;
 }
 
-/** Remember the latest conversation sessionId per scope so worker_dispatch can wake it up. */
-export function recordWorkerOwnerSession(workspaceId: string, sessionId: string): void {
-  if (!sessionId) return;
-  activeSessionByWorkspace.set(workspaceId || '__global__', sessionId);
+/** Bind worker dispatches within an executing turn strictly to that conversation session. */
+export function runWithWorkerOwnerSession<T>(
+  workspaceId: string,
+  sessionId: string,
+  fn: () => T,
+): T {
+  return ownerSessionStorage.run({ workspaceId: workspaceId || '', sessionId }, fn);
+}
+
+export function retrackLocalWorkerLifecycle(ptySessionId: string): boolean {
+  const meta = trackedMeta.get(ptySessionId);
+  if (!meta) return false;
+  trackLocalWorkerLifecycle(meta);
+  return true;
 }
 
 export function trackLocalWorkerLifecycle(
@@ -52,8 +64,13 @@ export function trackLocalWorkerLifecycle(
     existing();
   }
 
-  const sessionId = input.sessionId || activeSessionByWorkspace.get(input.workspaceId || '__global__');
+  const ambient = ownerSessionStorage.getStore();
+  const sessionId =
+    input.sessionId ||
+    (ambient && ambient.workspaceId === (input.workspaceId || '') ? ambient.sessionId : undefined);
   if (!sessionId) return;
+
+  trackedMeta.set(input.ptySessionId, { ...input, sessionId });
 
   const scope: AgentScope = input.workspaceId
     ? { kind: 'workspace', workspaceId: input.workspaceId }

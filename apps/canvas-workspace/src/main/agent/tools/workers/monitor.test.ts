@@ -11,7 +11,8 @@ import {
   sendSessionExit,
 } from '../../../terminal/session-subscribers';
 import {
-  recordWorkerOwnerSession,
+  retrackLocalWorkerLifecycle,
+  runWithWorkerOwnerSession,
   setWorkerWakeupRunner,
   trackLocalWorkerLifecycle,
 } from './monitor';
@@ -31,17 +32,18 @@ describe('local worker lifecycle monitor', () => {
       wakeups.push({ sessionId: req.sessionId, message: req.message });
     });
 
-    recordWorkerOwnerSession('ws-local', 'conv-123');
-    trackLocalWorkerLifecycle(
-      {
-        dispatchId: 'w-cc-999999',
-        ptySessionId: 'worker:w-cc-999999',
-        agentType: 'claude-code',
-        title: 'Refactor auth',
-        workspaceId: 'ws-local',
-      },
-      400,
-    );
+    runWithWorkerOwnerSession('ws-local', 'conv-123', () => {
+      trackLocalWorkerLifecycle(
+        {
+          dispatchId: 'w-cc-999999',
+          ptySessionId: 'worker:w-cc-999999',
+          agentType: 'claude-code',
+          title: 'Refactor auth',
+          workspaceId: 'ws-local',
+        },
+        400,
+      );
+    });
 
     scrollbackById.set('worker:w-cc-999999', 'Edited auth.ts\nDo you want to proceed? (y/n)');
     sendSessionData('worker:w-cc-999999', 'Do you want to proceed? (y/n)');
@@ -56,5 +58,10 @@ describe('local worker lifecycle monitor', () => {
 
     expect(wakeups).toHaveLength(2);
     expect(wakeups[1]?.message).toContain('exited (code 0)');
+
+    expect(retrackLocalWorkerLifecycle('worker:w-cc-999999')).toBe(true);
+    sendSessionExit('worker:w-cc-999999', 1);
+    expect(wakeups).toHaveLength(3);
+    expect(wakeups[2]?.message).toContain('failed (exit code 1)');
   });
 });

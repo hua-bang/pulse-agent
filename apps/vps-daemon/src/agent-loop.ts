@@ -89,6 +89,7 @@ export interface VpsAgentController {
     url: URL,
     principal: AuthPrincipal,
   ) => Promise<boolean>;
+  retrackWorker: (ptySessionId: string) => boolean;
   close: () => void;
 }
 
@@ -164,9 +165,10 @@ export function createVpsAgentController(options: {
           const prompt = buildWorkerWakeupMessage(event);
           const runId = `run-${randomUUID().slice(0, 12)}`;
           const isGlobal = meta.workspaceId === GLOBAL_CHAT_SCOPE_ID;
+          const principal = meta.principal ?? { kind: 'admin' };
           const targetRunDir = isGlobal
             ? workDir
-            : await workspaceDirs.resolve(meta.workspaceId, undefined, { kind: 'admin' });
+            : await workspaceDirs.resolve(meta.workspaceId, undefined, principal);
           runs.submit(
             {
               runId,
@@ -179,7 +181,7 @@ export function createVpsAgentController(options: {
             async (runCtx) => {
               try {
                 return await executeRun(runCtx, llmConfig, targetRunDir, {
-                  principal: { kind: 'admin' },
+                  principal,
                   isGlobalScope: isGlobal,
                 });
               } catch (err) {
@@ -646,6 +648,7 @@ export function createVpsAgentController(options: {
                 title: dispatched.title,
                 workspaceId,
                 sessionId,
+                principal: turnInput.principal,
               });
             }
           : undefined,
@@ -1195,6 +1198,7 @@ export function createVpsAgentController(options: {
 
       return false;
     },
+    retrackWorker: (ptySessionId: string) => workerMonitor?.retrack(ptySessionId) ?? false,
     close: () => {
       workerMonitor?.dispose();
       scheduled.close();

@@ -865,6 +865,9 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
           workDir,
           principal,
         );
+        if (resumeResult.ok && resumeResult.resumed) {
+          agentController.retrackWorker(resumeResult.ptySessionId);
+        }
         sendJson(res, resumeResult.ok ? 200 : 400, resumeResult);
         return;
       }

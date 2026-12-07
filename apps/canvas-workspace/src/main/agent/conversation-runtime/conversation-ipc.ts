@@ -18,7 +18,7 @@ import { trackTelemetry } from '../../telemetry/ipc';
 import { startAgentTurnTelemetry, type AgentTurnTrigger } from '../../telemetry/agent-turn';
 import { resolveVpsRunnerDeps } from './vps-conversation-runner';
 import { setWorkspaceDelegationRunner } from '../tools/agents';
-import { recordWorkerOwnerSession, setWorkerWakeupRunner } from '../tools/workers/monitor';
+import { runWithWorkerOwnerSession, setWorkerWakeupRunner } from '../tools/workers/monitor';
 import { registerWorkerResumeIpc } from '../../terminal/worker-resume';
 
 let service: ConversationRuntimeService | null = null;
@@ -270,7 +270,6 @@ export function setupConversationRuntimeIpc(loadService: () => Promise<CanvasAge
     ) => {
       const runtime = ensure();
       const { scope, sessionId, message, mentionedWorkspaceIds, requestContext, attachments, truncateAt } = payload;
-      recordWorkerOwnerSession(scope.kind === 'workspace' ? scope.workspaceId : '', sessionId);
       if (isPerfChatReplayRequest(message, process.env.PULSE_CANVAS_PERF === '1')) {
         void replayPerfChatStream(event.sender, sessionId);
         return { ok: true, sessionId };
@@ -278,18 +277,21 @@ export function setupConversationRuntimeIpc(loadService: () => Promise<CanvasAge
       const agentService = await loadService();
       subscribersFor(scope, sessionId).add(event.sender);
       const releaseRun = agentService.sessionMutations.reserveRun(scope, sessionId);
-      void chatToSubscribers(runtime, scope, sessionId, message, {
-        mentionedWorkspaceIds,
-        requestContext,
-        attachments,
-        truncateAt,
-        trace: payload.trace
-          && typeof payload.trace.runId === 'string'
-          && /^[a-zA-Z0-9-]{1,100}$/.test(payload.trace.runId)
-          && Number.isFinite(payload.trace.submittedAt)
-          && payload.trace.submittedAt <= Date.now()
-          ? payload.trace : undefined,
-      }, 'user').finally(releaseRun);
+      const ownerWorkspaceId = scope.kind === 'workspace' ? scope.workspaceId : '';
+      void runWithWorkerOwnerSession(ownerWorkspaceId, sessionId, () =>
+        chatToSubscribers(runtime, scope, sessionId, message, {
+          mentionedWorkspaceIds,
+          requestContext,
+          attachments,
+          truncateAt,
+          trace: payload.trace
+            && typeof payload.trace.runId === 'string'
+            && /^[a-zA-Z0-9-]{1,100}$/.test(payload.trace.runId)
+            && Number.isFinite(payload.trace.submittedAt)
+            && payload.trace.submittedAt <= Date.now()
+            ? payload.trace : undefined,
+        }, 'user'),
+      ).finally(releaseRun);
       return { ok: true, sessionId };
     },
   );

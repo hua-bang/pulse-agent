@@ -7,6 +7,7 @@ import {
 } from '@pulse-coder/canvas-agent-tools';
 import { findCodexThreadByMarker } from '@pulse-coder/canvas-agent-tools/codex-sessions';
 import { hasSession, spawnBackendSession, writeToSession } from './pty-manager';
+import { retrackLocalWorkerLifecycle } from '../agent/tools/workers/monitor';
 
 export interface ResumeWorkerRequest {
   ptySessionId: string;
@@ -88,8 +89,12 @@ export async function resumeLocalWorkerSession(
   if (!spawned.ok) {
     return { ok: false, error: spawned.error ?? 'Failed to spawn PTY for worker resume' };
   }
+  if (spawned.reused) {
+    return { ok: true, ptySessionId, alive: true, resumed: false };
+  }
 
   writeToSession(ptySessionId, plan.commandLine);
+  retrackLocalWorkerLifecycle(ptySessionId);
   return {
     ok: true,
     ptySessionId,
