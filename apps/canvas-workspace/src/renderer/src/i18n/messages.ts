@@ -1022,6 +1022,7 @@ export const enMessages = {
   'chat.copyToCurrent': 'Copy here',
   'chat.otherConversations': 'Other scopes',
   'chat.addContext': 'Add context',
+  'chat.addFiles': 'Add files',
   'chat.addImage': 'Add image',
   'chat.generating': 'Generating...',
   'chat.responseComplete': 'Response complete.',

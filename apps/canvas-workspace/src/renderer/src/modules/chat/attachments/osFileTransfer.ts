@@ -91,14 +91,14 @@ const readOsFiles = (dataTransfer: DataTransfer): TransferredOsFile[] => {
  * whether to fall back to the clipboard text (Finder also puts the file
  * name there).
  */
-export const routeOsFiles = (
-  dataTransfer: DataTransfer,
+const routeTransferredFiles = (
+  files: TransferredOsFile[],
   { onAttachFiles, onInsertFile, scopeId, onStageError }: OsFileTargets,
 ): boolean => {
   const images: File[] = [];
   let routed = false;
   const hasStageApi = typeof window.canvasWorkspace?.file?.stageDroppedFile === 'function';
-  for (const { file, isDirectory } of readOsFiles(dataTransfer)) {
+  for (const { file, isDirectory } of files) {
     if (!isDirectory && file.type.startsWith('image/') && onAttachFiles) {
       images.push(file);
       continue;
@@ -120,3 +120,12 @@ export const routeOsFiles = (
   }
   return routed;
 };
+
+export const routeOsFiles = (dataTransfer: DataTransfer, targets: OsFileTargets): boolean => (
+  routeTransferredFiles(readOsFiles(dataTransfer), targets)
+);
+
+/** File pickers share the same upload and mention path as drop and paste. */
+export const routeSelectedFiles = (files: FileList | File[], targets: OsFileTargets): boolean => (
+  routeTransferredFiles(Array.from(files, file => ({ file, isDirectory: false })), targets)
+);
