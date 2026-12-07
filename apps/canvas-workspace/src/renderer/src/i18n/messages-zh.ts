@@ -1009,7 +1009,6 @@ export const zhMessages: MessageCatalog = {
   'chat.otherConversations': '其他范围',
   'chat.addContext': '添加上下文',
   'chat.addFiles': '添加文件',
-  'chat.addImage': '添加图片',
   'chat.generating': '正在生成...',
   'chat.responseComplete': '回复已完成。',
   'chat.stopGenerating': '停止生成',

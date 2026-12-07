@@ -183,7 +183,15 @@ markdown.renderer.rules.image = (tokens, idx, options, env, self) => {
   const token = tokens[idx];
   const src = token.attrGet('src');
   if (src && !/^(?:https?:|data:|blob:|\/\/)/i.test(src)) {
-    token.attrSet('src', toFileUrl(src));
+    let filePath = src;
+    if (!/^(?:file:|pulse-canvas:)/i.test(src)) {
+      try {
+        filePath = decodeURIComponent(src);
+      } catch {
+        // Keep malformed escapes as literal path characters.
+      }
+    }
+    token.attrSet('src', toFileUrl(filePath));
     // The URL depends on the current host, credentials, and workspace.
     if (env) env.hasLocalImages = true;
   }

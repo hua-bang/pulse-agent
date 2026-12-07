@@ -1023,7 +1023,6 @@ export const enMessages = {
   'chat.otherConversations': 'Other scopes',
   'chat.addContext': 'Add context',
   'chat.addFiles': 'Add files',
-  'chat.addImage': 'Add image',
   'chat.generating': 'Generating...',
   'chat.responseComplete': 'Response complete.',
   'chat.stopGenerating': 'Stop generating',

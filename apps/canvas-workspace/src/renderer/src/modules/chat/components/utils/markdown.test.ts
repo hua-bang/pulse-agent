@@ -2,7 +2,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { loadHighlighter } from '../../../../utils/syntaxHighlighter';
 import { renderMarkdown } from './markdown';
-import { setWebFileUrlResolver } from '../../../../utils/fileUrl';
+import { setWebFileUrlResolver, toFileUrl } from '../../../../utils/fileUrl';
 
 // This block runs first, while the highlighter is still unloaded.
 describe('chat Markdown before the highlighter loads', () => {
@@ -144,6 +144,20 @@ describe('chat Markdown workspace images', () => {
       expect(url.searchParams.get('uri')).toBe(path);
       expect(url.searchParams.get('token')).toBe('test-token');
     }
+  });
+
+  it.each(['/Users/test/My Shot.png', '/Users/test/截图.png', '/Users/test/100% ready.png'])(
+    'decodes Markdown URL escaping once for %s', (path) => {
+      const source = `![image](<${path}>)`;
+      expect(imageSrc(renderMarkdown(source))).toBe(toFileUrl(path));
+      setWebFileUrlResolver(value => `https://host.test/v1/files?${new URLSearchParams({ uri: value })}`);
+      expect(new URL(imageSrc(renderMarkdown(source))!).searchParams.get('uri')).toBe(path);
+    },
+  );
+
+  it('preserves already encoded desktop file URLs', () => {
+    const url = 'pulse-canvas://local/Users/test/My%20Shot.png';
+    expect(imageSrc(renderMarkdown(`![image](${url})`))).toBe(url);
   });
 
   it('does not cache a resolved URL across host or workspace changes', () => {
