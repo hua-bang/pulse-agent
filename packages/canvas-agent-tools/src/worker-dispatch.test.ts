@@ -6,6 +6,7 @@ import {
   planWorkerLaunchCommand,
   stripAnsiControlChars,
 } from './worker-dispatch.js';
+import { buildWorkerWakeupMessage, detectWorkerTerminalState } from './worker-lifecycle.js';
 
 describe('worker-dispatch helpers', () => {
   it('generates deterministic dispatchId, ptySessionId, and CLI binding ids', () => {
@@ -94,5 +95,28 @@ describe('worker-dispatch helpers', () => {
     expect(guidance).toContain('worker_send');
     expect(guidance).toContain('ptySessionId: "worker:w-cdx-abc123"');
     expect(buildWorkerMentionPromptGuidance('plain message without mentions')).toBeNull();
+  });
+
+  it('detects waiting_input, idle, and running terminal states and formats wakeup messages', () => {
+    expect(detectWorkerTerminalState('Running tests...\nDo you want to proceed? (y/n)')).toBe(
+      'waiting_input',
+    );
+    expect(detectWorkerTerminalState('All tests passed.\n❯ ')).toBe('idle');
+    expect(
+      detectWorkerTerminalState('Do you want to proceed? (y/n)\ny\nAll tests passed.\n❯ '),
+    ).toBe('idle');
+    expect(detectWorkerTerminalState('Compiling TypeScript files...')).toBe('running');
+
+    const msg = buildWorkerWakeupMessage({
+      dispatchId: 'w-cc-112233',
+      ptySessionId: 'worker:w-cc-112233',
+      agentType: 'claude-code',
+      title: 'Fix login timeout',
+      status: 'waiting_input',
+      outputTail: '\x1b[33mAllow once? [y/N]\x1b[0m',
+    });
+    expect(msg).toContain('[Worker Event]');
+    expect(msg).toContain('waiting for user confirmation/input');
+    expect(msg).toContain('Allow once? [y/N]');
   });
 });

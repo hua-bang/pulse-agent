@@ -30,6 +30,7 @@ export interface VpsEngineToolsContext {
   workspaceId: string;
   workDir: string;
   ptyHub?: PtyHub;
+  onWorkerDispatched?: (result: import('@pulse-coder/canvas-agent-tools').WorkerDispatchResult) => void;
   principal?: AuthPrincipal;
   signal: AbortSignal;
   isAdmin?: boolean;
@@ -524,6 +525,7 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
           workspaceId,
           workDir,
           principal: ctx.principal,
+          onDispatched: ctx.onWorkerDispatched,
         })
       : {}),
     ...(createDesktopCapabilityTools({

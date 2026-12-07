@@ -4,9 +4,11 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import {
   buildWorkerMentionPromptGuidance,
+  buildWorkerWakeupMessage,
   type AgentCapabilityPort,
 } from '@pulse-coder/canvas-agent-tools';
 import type { PulseStorage, WorkspaceFiles } from '@pulse-coder/storage';
+import { createWorkerLifecycleMonitor } from './agent-worker-monitor.js';
 import { Engine, type Context } from 'pulse-coder-engine';
 import {
   builtInToolSearchPlugin,
@@ -87,6 +89,7 @@ export interface VpsAgentController {
     url: URL,
     principal: AuthPrincipal,
   ) => Promise<boolean>;
+  retrackWorker: (ptySessionId: string) => boolean;
   close: () => void;
 }
 
@@ -153,6 +156,47 @@ export function createVpsAgentController(options: {
     },
   });
   const delegations = new DelegationSessionMap();
+  const workerMonitor = ptyHub
+    ? createWorkerLifecycleMonitor({
+        ptyHub,
+        onWakeup: async (meta, event) => {
+          const llmConfig = resolveAgentLlmConfig();
+          if (!llmConfig) return;
+          const prompt = buildWorkerWakeupMessage(event);
+          const runId = `run-${randomUUID().slice(0, 12)}`;
+          const isGlobal = meta.workspaceId === GLOBAL_CHAT_SCOPE_ID;
+          const principal = meta.principal ?? { kind: 'admin' };
+          const targetRunDir = isGlobal
+            ? workDir
+            : await workspaceDirs.resolve(meta.workspaceId, undefined, principal);
+          runs.submit(
+            {
+              runId,
+              workspaceId: meta.workspaceId,
+              sessionId: meta.sessionId,
+              clientId: `worker:${meta.dispatchId}`,
+              senderName: `Worker · ${meta.title}`,
+              prompt,
+            },
+            async (runCtx) => {
+              try {
+                return await executeRun(runCtx, llmConfig, targetRunDir, {
+                  principal,
+                  isGlobalScope: isGlobal,
+                });
+              } catch (err) {
+                return {
+                  ok: false,
+                  stopped: false,
+                  response: '',
+                  error: err instanceof Error ? err.message : String(err),
+                };
+              }
+            },
+          );
+        },
+      })
+    : null;
   const scheduled = createVpsScheduledController({
     dataDir,
     executeTask: async (task) => {
@@ -595,6 +639,19 @@ export function createVpsAgentController(options: {
         workspaceId: logicalWorkspaceId,
         workDir: runDir,
         ptyHub,
+        onWorkerDispatched: workerMonitor
+          ? (dispatched) => {
+              workerMonitor.track({
+                dispatchId: dispatched.dispatchId,
+                ptySessionId: dispatched.ptySessionId,
+                agentType: dispatched.agentType,
+                title: dispatched.title,
+                workspaceId,
+                sessionId,
+                principal: turnInput.principal,
+              });
+            }
+          : undefined,
         principal: turnInput.principal,
         signal: ctx.signal,
         isAdmin,
@@ -1141,7 +1198,9 @@ export function createVpsAgentController(options: {
 
       return false;
     },
+    retrackWorker: (ptySessionId: string) => workerMonitor?.retrack(ptySessionId) ?? false,
     close: () => {
+      workerMonitor?.dispose();
       scheduled.close();
       runs.close();
       for (const entry of warmEngines.values()) {

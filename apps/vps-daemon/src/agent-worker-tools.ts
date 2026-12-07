@@ -21,6 +21,7 @@ export interface VpsWorkerToolsContext {
   workspaceId: string;
   workDir: string;
   principal?: AuthPrincipal;
+  onDispatched?: (result: WorkerDispatchResult) => void;
 }
 
 export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string, Tool> {
@@ -131,6 +132,7 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
           ...(ids.codexSessionMarker ? { codexSessionMarker: ids.codexSessionMarker } : {}),
           ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
         };
+        ctx.onDispatched?.(result);
         return JSON.stringify(result);
       },
     },

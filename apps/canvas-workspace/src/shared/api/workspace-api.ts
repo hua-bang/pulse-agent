@@ -73,6 +73,15 @@ export interface CanvasWorkspaceApi {
     /** Plain-text tail of a session's output held by main. */
     getScrollback: (id: string, maxChars?: number) => Promise<{ ok: boolean; text?: string; error?: string }>;
     checkCommand: (command: string) => Promise<{ ok: boolean; available: boolean; path?: string; error?: string }>;
+    resumeWorker?: (req: {
+      ptySessionId: string;
+      agentType: string;
+      cwd?: string;
+      workspaceId?: string;
+      cliSessionId?: string;
+      codexSessionMarker?: string;
+      dangerousMode?: boolean;
+    }) => Promise<{ ok: boolean; ptySessionId?: string; alive?: boolean; resumed?: boolean; fallbackFresh?: boolean; error?: string }>;
     onData: (id: string, callback: (data: string) => void) => () => void;
     onExit: (id: string, callback: (exitCode: number) => void) => () => void;
   };
