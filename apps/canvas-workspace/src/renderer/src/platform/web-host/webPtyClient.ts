@@ -1,4 +1,5 @@
 import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
+import { resumeRemoteWorker } from './webWorkerResume';
 import type { WebHostAuthSession } from './types';
 
 type PtyApi = CanvasWorkspaceApi['pty'];
@@ -416,6 +417,7 @@ export function createWebPtyClient(
         return { ok: false, available: false };
       }
     },
+    resumeWorker: (req) => resumeRemoteWorker(session.endpoint, session.token, req),
     onData: (id, callback) => {
       let set = dataListeners.get(id);
       if (!set) {

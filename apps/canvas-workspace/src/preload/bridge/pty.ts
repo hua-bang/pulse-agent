@@ -22,6 +22,8 @@ export const createPtyApi = (ipcRenderer: IpcRenderer): CanvasWorkspaceApi["pty"
 
   checkCommand: (command) => ipcRenderer.invoke("pty:checkCommand", { command }),
 
+  resumeWorker: (req) => ipcRenderer.invoke("pty:worker-resume", req),
+
   onData: (id, callback) => subscribe<string>(ipcRenderer, `pty:data:${id}`, callback),
 
   onExit: (id, callback) => subscribe<number>(ipcRenderer, `pty:exit:${id}`, callback)

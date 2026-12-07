@@ -117,6 +117,11 @@ export type PtySpawner = (options: {
   env: Record<string, string>;
 }) => Promise<ManagedPtyProcess>;
 
+export interface PtySessionObserver {
+  onData?: (data: string) => void;
+  onExit?: (exitCode: number) => void;
+}
+
 interface PtySessionRecord {
   id: string;
   workspaceId?: string;
@@ -125,6 +130,7 @@ interface PtySessionRecord {
   scrollback: string;
   subscribers: Set<ServerResponse>;
   wsSubscribers: Set<WsConnection>;
+  observers: Set<PtySessionObserver>;
   exited: boolean;
   exitCode?: number;
   /** Total characters ever emitted; stream frames carry it as `offset`. */
@@ -353,6 +359,7 @@ export class PtyHub {
         scrollback: '',
         subscribers: new Set(),
         wsSubscribers: new Set(),
+        observers: new Set(),
         exited: false,
         outputChars: 0,
       };
@@ -381,6 +388,13 @@ export class PtyHub {
             }
           }
         }
+        for (const obs of record.observers) {
+          try {
+            obs.onData?.(data);
+          } catch {
+            /* isolate observer errors */
+          }
+        }
       });
 
       proc.onExit(({ exitCode }) => {
@@ -406,6 +420,14 @@ export class PtyHub {
           }
         }
         record.wsSubscribers.clear();
+        for (const obs of record.observers) {
+          try {
+            obs.onExit?.(exitCode);
+          } catch {
+            /* isolate observer errors */
+          }
+        }
+        record.observers.clear();
         this.sessions.delete(id);
       });
 
@@ -413,6 +435,20 @@ export class PtyHub {
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
+  }
+
+  has(id: string): boolean {
+    const record = this.sessions.get(id);
+    return Boolean(record && !record.exited);
+  }
+
+  observeSession(id: string, observer: PtySessionObserver): () => void {
+    const record = this.sessions.get(id);
+    if (!record || record.exited) return () => {};
+    record.observers.add(observer);
+    return () => {
+      record.observers.delete(observer);
+    };
   }
 
   attachStream(

@@ -18,6 +18,8 @@ import { trackTelemetry } from '../../telemetry/ipc';
 import { startAgentTurnTelemetry, type AgentTurnTrigger } from '../../telemetry/agent-turn';
 import { resolveVpsRunnerDeps } from './vps-conversation-runner';
 import { setWorkspaceDelegationRunner } from '../tools/agents';
+import { recordWorkerOwnerSession, setWorkerWakeupRunner } from '../tools/workers/monitor';
+import { registerWorkerResumeIpc } from '../../terminal/worker-resume';
 
 let service: ConversationRuntimeService | null = null;
 const delegatedWorkerSessions = new Map<string, string>();
@@ -86,6 +88,9 @@ export function getConversationRuntimeService(
         ...(summary ? { summary } : {}),
         ...(res.error ? { error: res.error } : {}),
       };
+    });
+    setWorkerWakeupRunner(async (req) => {
+      await chatToSubscribers(activeService, req.scope, req.sessionId, req.message, {}, 'user');
     });
   }
   return service;
@@ -255,6 +260,7 @@ export interface ConversationRuntimeChatPayload {
  */
 export function setupConversationRuntimeIpc(loadService: () => Promise<CanvasAgentService>): void {
   const ensure = (): ConversationRuntimeService => getConversationRuntimeService(loadService);
+  registerWorkerResumeIpc();
 
   ipcMain.handle(
     'canvas-agent:conversation-chat',
@@ -264,6 +270,7 @@ export function setupConversationRuntimeIpc(loadService: () => Promise<CanvasAge
     ) => {
       const runtime = ensure();
       const { scope, sessionId, message, mentionedWorkspaceIds, requestContext, attachments, truncateAt } = payload;
+      recordWorkerOwnerSession(scope.kind === 'workspace' ? scope.workspaceId : '', sessionId);
       if (isPerfChatReplayRequest(message, process.env.PULSE_CANVAS_PERF === '1')) {
         void replayPerfChatStream(event.sender, sessionId);
         return { ok: true, sessionId };

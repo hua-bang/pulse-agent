@@ -14,6 +14,7 @@ import { getSessionScrollback } from '../../../terminal/session-output';
 import { writeWorkerPromptFile } from '../../../terminal/session-subscribers';
 import { readWorkspaceMeta } from '../../workspace/workspace-meta';
 import type { CanvasTool } from '../types';
+import { trackLocalWorkerLifecycle } from './monitor';
 
 export function createWorkerTools(workspaceId: string): Record<string, CanvasTool> {
   return {
@@ -101,6 +102,13 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
             error: `PTY spawned (${ids.ptySessionId}) but failed to write launch command`,
           });
         }
+        trackLocalWorkerLifecycle({
+          dispatchId: ids.dispatchId,
+          ptySessionId: ids.ptySessionId,
+          agentType,
+          title,
+          workspaceId,
+        });
 
         const result: WorkerDispatchResult = {
           ok: true,

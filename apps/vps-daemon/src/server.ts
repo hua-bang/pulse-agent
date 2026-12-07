@@ -845,8 +845,28 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
         sendJson(res, 403, { ok: false, code: 'forbidden', message: 'Collaborator or admin role required to access remote terminals' });
         return;
       }
-      if (req.method !== 'GET' && (url.pathname.endsWith('/spawn') || url.pathname.endsWith('/kill'))) {
+      if (req.method !== 'GET' && (url.pathname.endsWith('/spawn') || url.pathname.endsWith('/kill') || url.pathname === '/v1/pty/worker-resume')) {
         logShareAudit(principal, 'pty', `${req.method} ${url.pathname}`);
+      }
+      if (req.method === 'POST' && url.pathname === '/v1/pty/worker-resume') {
+        const body = (await readJsonBody(req)) as Record<string, unknown> | null;
+        const { resumeVpsWorkerSession } = await import('./agent-worker-monitor.js');
+        const resumeResult = await resumeVpsWorkerSession(
+          ptyHub,
+          {
+            ptySessionId: typeof body?.ptySessionId === 'string' ? body.ptySessionId : '',
+            agentType: typeof body?.agentType === 'string' ? body.agentType : '',
+            cwd: typeof body?.cwd === 'string' ? body.cwd : undefined,
+            workspaceId: typeof body?.workspaceId === 'string' ? body.workspaceId : undefined,
+            cliSessionId: typeof body?.cliSessionId === 'string' ? body.cliSessionId : undefined,
+            codexSessionMarker: typeof body?.codexSessionMarker === 'string' ? body.codexSessionMarker : undefined,
+            dangerousMode: body?.dangerousMode === true,
+          },
+          workDir,
+          principal,
+        );
+        sendJson(res, resumeResult.ok ? 200 : 400, resumeResult);
+        return;
       }
       if (await ptyHub.handleHttp(req, res, url, principal)) {
         return;

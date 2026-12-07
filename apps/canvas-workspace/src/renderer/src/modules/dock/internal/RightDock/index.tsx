@@ -129,11 +129,26 @@ export const RightDock = ({
     void import('../../../../shared/workerTerminalEvents').then(({ isMobileH5Viewport, onOpenWorkerTerminal }) => {
       if (!active) return;
       dispose = onOpenWorkerTerminal((target) => {
-        if (isMobileH5Viewport()) {
-          setMobileWorkerTarget(target);
-          return;
-        }
-        store.openTerminal(target);
+        void (async () => {
+          try {
+            await window.canvasWorkspace?.pty?.resumeWorker?.({
+              ptySessionId: target.ptySessionId,
+              agentType: target.agentType,
+              cwd: target.cwd,
+              workspaceId: target.workspaceId,
+              cliSessionId: target.cliSessionId,
+              codexSessionMarker: target.codexSessionMarker,
+            });
+          } catch {
+            // Fall through to terminal attach so any error is shown inside the terminal view.
+          }
+          if (!active) return;
+          if (isMobileH5Viewport()) {
+            setMobileWorkerTarget(target);
+            return;
+          }
+          store.openTerminal(target);
+        })();
       });
     });
     return () => {

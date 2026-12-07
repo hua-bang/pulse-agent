@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   buildWorkerDispatchIds,
   buildWorkerMentionPromptGuidance,
+  buildWorkerWakeupMessage,
+  detectWorkerTerminalState,
   parseWorkerMentions,
   planWorkerLaunchCommand,
   stripAnsiControlChars,
@@ -94,5 +96,25 @@ describe('worker-dispatch helpers', () => {
     expect(guidance).toContain('worker_send');
     expect(guidance).toContain('ptySessionId: "worker:w-cdx-abc123"');
     expect(buildWorkerMentionPromptGuidance('plain message without mentions')).toBeNull();
+  });
+
+  it('detects waiting_input, idle, and running terminal states and formats wakeup messages', () => {
+    expect(detectWorkerTerminalState('Running tests...\nDo you want to proceed? (y/n)')).toBe(
+      'waiting_input',
+    );
+    expect(detectWorkerTerminalState('All tests passed.\n❯ ')).toBe('idle');
+    expect(detectWorkerTerminalState('Compiling TypeScript files...')).toBe('running');
+
+    const msg = buildWorkerWakeupMessage({
+      dispatchId: 'w-cc-112233',
+      ptySessionId: 'worker:w-cc-112233',
+      agentType: 'claude-code',
+      title: 'Fix login timeout',
+      status: 'waiting_input',
+      outputTail: '\x1b[33mAllow once? [y/N]\x1b[0m',
+    });
+    expect(msg).toContain('[Worker Event]');
+    expect(msg).toContain('waiting for user confirmation/input');
+    expect(msg).toContain('Allow once? [y/N]');
   });
 });
