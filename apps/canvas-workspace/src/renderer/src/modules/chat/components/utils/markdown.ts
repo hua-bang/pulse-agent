@@ -1,5 +1,6 @@
 import MarkdownIt from 'markdown-it';
 import taskLists from 'markdown-it-task-lists';
+import { toFileUrl } from '../../../../utils/fileUrl';
 import { loadedHighlighter, loadHighlighter } from '../../../../utils/syntaxHighlighter';
 import { count } from '../../../../perf/counters';
 
@@ -180,6 +181,20 @@ const defaultImageRenderer = markdown.renderer.rules.image
 
 markdown.renderer.rules.image = (tokens, idx, options, env, self) => {
   const token = tokens[idx];
+  const src = token.attrGet('src');
+  if (src && !/^(?:https?:|data:|blob:|\/\/)/i.test(src)) {
+    let filePath = src;
+    if (!/^(?:file:|pulse-canvas:)/i.test(src)) {
+      try {
+        filePath = decodeURIComponent(src);
+      } catch {
+        // Keep malformed escapes as literal path characters.
+      }
+    }
+    token.attrSet('src', toFileUrl(filePath));
+    // The URL depends on the current host, credentials, and workspace.
+    if (env) env.hasLocalImages = true;
+  }
   if (token.attrIndex('loading') < 0) token.attrPush(['loading', 'lazy']);
   if (token.attrIndex('decoding') < 0) token.attrPush(['decoding', 'async']);
   return defaultImageRenderer(tokens, idx, options, env, self);
@@ -193,6 +208,7 @@ interface MarkdownEnv {
   variant?: MarkdownVariant;
   /** Set when a code block rendered plain because the highlighter had not loaded. */
   unhighlighted?: boolean;
+  hasLocalImages?: boolean;
 }
 
 export interface RenderMarkdownOptions {
@@ -212,7 +228,7 @@ export interface RenderMarkdownOptions {
   streaming?: boolean;
 }
 
-// Settled-render cache. renderMarkdown is pure in its input, and chat
+// Settled-render cache. Host-independent Markdown is pure in its input, and chat
 // re-renders the same settled messages many times (e.g. the mention pass
 // upstream re-runs whenever the canvas node list changes identity) — the
 // markdown parse + highlight is the expensive part, so memoize it. Streaming
@@ -238,7 +254,7 @@ export function renderMarkdown(content: string, options?: RenderMarkdownOptions)
   const env: MarkdownEnv = { softBreaks: options?.softBreaks, variant };
   const html = markdown.render(content, env);
   // A plain-code render is temporary, so it must not stay in the cache.
-  if (env.unhighlighted) return html;
+  if (env.unhighlighted || env.hasLocalImages) return html;
   settledRenderCache.set(cacheKey, html);
   if (settledRenderCache.size > SETTLED_RENDER_CACHE_MAX) {
     const oldest = settledRenderCache.keys().next().value;

@@ -224,3 +224,33 @@ describe('ChatInput file drop', () => {
   });
 });
 
+describe('ChatInput file picker', () => {
+  it.each([
+    ['report.pdf', 'application/pdf'],
+    ['archive.zip', 'application/zip'],
+    ['archive.7z', ''],
+  ])('uploads %s mixed with images before inserting its host path', async (fileName, mimeType) => {
+    const stageDroppedFile = vi.fn(async () => ({ ok: true, filePath: `/uploads/${fileName}` }));
+    Object.assign(window, { canvasWorkspace: { file: { stageDroppedFile } } });
+    const onAttachFiles = vi.fn();
+    const onInsertFile = vi.fn();
+    const { box, cleanup } = renderInput({ onAttachFiles, onInsertFile, scopeId: 'ws-1' });
+    const image = new File(['png'], 'shot.png', { type: 'image/png' });
+    const pdf = new File(['pdf'], fileName, { type: mimeType });
+    const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (this: HTMLInputElement) {
+      expect(this.accept).toBe('');
+      expect(this.multiple).toBe(true);
+      Object.defineProperty(this, 'files', { value: [image, pdf] });
+      this.dispatchEvent(new Event('change'));
+    });
+    try {
+      act(() => box.querySelector<HTMLButtonElement>('[aria-label="Add files"]')!.click());
+      expect(onAttachFiles).toHaveBeenCalledWith([image]);
+      await vi.waitFor(() => expect(onInsertFile).toHaveBeenCalledWith(`/uploads/${fileName}`, false));
+      expect(stageDroppedFile).toHaveBeenCalledWith('ws-1', { fileName, base64: 'cGRm' });
+    } finally {
+      click.mockRestore();
+      cleanup();
+    }
+  });
+});

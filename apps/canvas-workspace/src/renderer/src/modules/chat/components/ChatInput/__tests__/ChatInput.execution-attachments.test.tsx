@@ -218,14 +218,14 @@ describe('ChatInput execution and attachment states', () => {
         <ChatInput {...baseProps} />
       </I18nProvider>,
     ));
-    expect(host.querySelector('[aria-label="Add image"]')).toBeNull();
+    expect(host.querySelector('[aria-label="Add files"]')).toBeNull();
 
     act(() => root.render(
       <I18nProvider>
         <ChatInput {...baseProps} onAttachFiles={vi.fn()} />
       </I18nProvider>,
     ));
-    expect(host.querySelector('[aria-label="Add image"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Add files"]')).not.toBeNull();
     act(() => root.unmount());
   });
 
@@ -248,7 +248,7 @@ describe('ChatInput execution and attachment states', () => {
     expect(editor?.getAttribute('contenteditable')).toBe('false');
     expect(editor?.getAttribute('aria-disabled')).toBe('true');
     expect(host.querySelector<HTMLButtonElement>('[aria-label="Add context"]')?.disabled).toBe(true);
-    expect(host.querySelector<HTMLButtonElement>('[aria-label="Add image"]')?.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="Add files"]')?.disabled).toBe(true);
     expect(host.querySelector<HTMLButtonElement>('[aria-label="Choose model"]')?.disabled).toBe(true);
     act(() => root.unmount());
   });

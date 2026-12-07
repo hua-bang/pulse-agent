@@ -1,7 +1,7 @@
 import { useMemo, type ClipboardEventHandler, type KeyboardEventHandler, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
 import './index.css';
 import type { CanvasModelStatus, ChatImageAttachment } from '../../../../types';
-import { ImageIcon, PlusIcon } from '../../../../components/icons';
+import { NodeTypeIcon, PlusIcon } from '../../../../components/icons';
 import { MentionNodeIcon } from '../../mentions/mentions';
 import { ModelSwitcher, WebModelButton } from '../../../models';
 import type { SelectedContextChip } from '../ChatComposer/types';
@@ -9,6 +9,7 @@ import { useI18n } from '../../../../i18n';
 import { CHAT_MENTION_LISTBOX_ID, chatMentionOptionId } from '../ChatMentionPopup';
 import { ChatInputAttachments } from './ChatInputAttachments';
 import { ChatRunQueue } from './ChatRunQueue';
+import { routeSelectedFiles } from '../../attachments/osFileTransfer';
 import { useChatFileDrop } from './useChatFileDrop';
 import type { QueuedInput } from '../../runtime/useChatRunQueue';
 import { Button } from '../../../../components/ui';
@@ -279,24 +280,25 @@ export const ChatInput = ({
               >
                 <PlusIcon size={18} strokeWidth={1.35} />
               </button>
-              {onAttachFiles && <button
+              {(onAttachFiles || onInsertFile) && <button
                 type="button"
                 className="chat-input-icon-btn"
-                title={t('chat.addImage')}
-                aria-label={t('chat.addImage')}
+                title={t('chat.addFiles')}
+                aria-label={t('chat.addFiles')}
                 disabled={interactionDisabled}
                 onClick={() => {
                   const input = document.createElement('input');
                   input.type = 'file';
-                  input.accept = 'image/*';
                   input.multiple = true;
                   input.onchange = () => {
-                    if (input.files) onAttachFiles?.(input.files);
+                    if (input.files) routeSelectedFiles(input.files, {
+                      onAttachFiles, onInsertFile, scopeId, onStageError,
+                    });
                   };
                   input.click();
                 }}
               >
-                <ImageIcon size={18} strokeWidth={1.35} />
+                <NodeTypeIcon type="file" size={18} />
               </button>}
               </>
             ) : loading ? (

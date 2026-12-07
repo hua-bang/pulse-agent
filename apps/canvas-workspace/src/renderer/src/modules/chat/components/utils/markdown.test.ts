@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { loadHighlighter } from '../../../../utils/syntaxHighlighter';
 import { renderMarkdown } from './markdown';
+import { setWebFileUrlResolver, toFileUrl } from '../../../../utils/fileUrl';
 
 // This block runs first, while the highlighter is still unloaded.
 describe('chat Markdown before the highlighter loads', () => {
@@ -117,5 +118,63 @@ describe('note Markdown variant', () => {
     expect(chat).toContain('chat-md-table-scroll');
     expect(renderMarkdown(content, { variant: 'note' })).toBe(note);
     expect(renderMarkdown(content, { variant: 'chat' })).toBe(chat);
+  });
+});
+
+describe('chat Markdown workspace images', () => {
+  afterEach(() => setWebFileUrlResolver(null));
+
+  const imageSrc = (html: string) => {
+    const container = document.createElement('div');
+    container.innerHTML = html;
+    return container.querySelector('img')?.getAttribute('src');
+  };
+
+  it('serves desktop paths through the host file scheme', () => {
+    expect(imageSrc(renderMarkdown('![截图](/Users/test/assets/screenshot.png)')))
+      .toBe('pulse-canvas://local/Users/test/assets/screenshot.png');
+  });
+
+  it('resolves local and remote images through the authenticated Web file endpoint', () => {
+    setWebFileUrlResolver(path => `https://host.test/v1/files?${new URLSearchParams({ uri: path, raw: '1', token: 'test-token' })}`);
+    for (const path of ['/Users/test/assets/a.png', 'pulse-remote:///ws-test/assets/a.png', 'assets/a.png']) {
+      const src = imageSrc(renderMarkdown(`![截图](${path})`))!;
+      const url = new URL(src);
+      expect(url.origin + url.pathname).toBe('https://host.test/v1/files');
+      expect(url.searchParams.get('uri')).toBe(path);
+      expect(url.searchParams.get('token')).toBe('test-token');
+    }
+  });
+
+  it.each(['/Users/test/My Shot.png', '/Users/test/截图.png', '/Users/test/100% ready.png'])(
+    'decodes Markdown URL escaping once for %s', (path) => {
+      const source = `![image](<${path}>)`;
+      expect(imageSrc(renderMarkdown(source))).toBe(toFileUrl(path));
+      setWebFileUrlResolver(value => `https://host.test/v1/files?${new URLSearchParams({ uri: value })}`);
+      expect(new URL(imageSrc(renderMarkdown(source))!).searchParams.get('uri')).toBe(path);
+    },
+  );
+
+  it('preserves already encoded desktop file URLs', () => {
+    const url = 'pulse-canvas://local/Users/test/My%20Shot.png';
+    expect(imageSrc(renderMarkdown(`![image](${url})`))).toBe(url);
+  });
+
+  it('does not cache a resolved URL across host or workspace changes', () => {
+    const source = '![截图](assets/changing-host.png)';
+    setWebFileUrlResolver(() => 'https://first.test/v1/files?token=old');
+    expect(imageSrc(renderMarkdown(source))).toContain('https://first.test/');
+    setWebFileUrlResolver(() => 'https://second.test/v1/files?token=new');
+    expect(imageSrc(renderMarkdown(source))).toBe('https://second.test/v1/files?token=new');
+    setWebFileUrlResolver(null);
+    expect(imageSrc(renderMarkdown(source))).toBe('pulse-canvas://local/assets/changing-host.png');
+  });
+
+  it('preserves public image URLs and rejects unsafe image schemes', () => {
+    setWebFileUrlResolver(() => 'https://should-not-be-used.test');
+    for (const url of ['https://example.com/a.png', '//example.com/a.png', 'data:image/png;base64,aGVsbG8=']) {
+      expect(imageSrc(renderMarkdown(`![image](${url})`))).toBe(url);
+    }
+    expect(renderMarkdown('![image](javascript:alert%281%29)')).not.toContain('<img');
   });
 });
