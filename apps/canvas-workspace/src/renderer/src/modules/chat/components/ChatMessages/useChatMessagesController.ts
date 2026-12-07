@@ -98,7 +98,7 @@ export const useChatMessagesController = ({
 
   const handleScroll = useCallback(() => {
     const element = containerRef.current;
-    if (!element) return;
+    if (!element || sessionLoading || element.clientHeight === 0) return;
     const scrollTop = element.scrollTop;
     const scrolledUp = scrollTop < prevScrollTopRef.current - 1;
     prevScrollTopRef.current = scrollTop;
@@ -114,7 +114,7 @@ export const useChatMessagesController = ({
     if (!pinned && performance.now() < autoScrollUntilRef.current) return;
     pinnedRef.current = pinned;
     setAtBottom(pinned);
-  }, [conversationKey]);
+  }, [conversationKey, sessionLoading]);
 
   const scrollToLatest = useCallback((behavior: ScrollBehavior) => {
     const reducedMotionQuery = typeof window.matchMedia === 'function'
@@ -131,7 +131,7 @@ export const useChatMessagesController = ({
     const element = containerRef.current;
     const previousKey = previousConversationKeyRef.current;
     if (previousKey !== conversationKey) {
-      if (previousKey && element) rememberConversationScroll(previousKey, element.scrollTop);
+      autoScrollUntilRef.current = 0;
       previousConversationKeyRef.current = conversationKey;
       restoredConversationKeyRef.current = undefined;
       skipNextFollowEffectRef.current = true;
@@ -148,6 +148,7 @@ export const useChatMessagesController = ({
       pinnedRef.current = pinned;
       setAtBottom(pinned);
     }
+    prevScrollTopRef.current = element.scrollTop;
     restoredConversationKeyRef.current = conversationKey;
     skipNextFollowEffectRef.current = true;
   }, [conversationKey, scrollToLatest, sessionLoading]);

@@ -16,7 +16,7 @@ export function syncMobileModeDataset(activeTab: MobileTab, chatScope: 'global' 
  * component without modifying desktop chat code:
  * - Dragging/scrolling the message list dismisses the mobile soft keyboard.
  * - A floating frosted-glass scroll-to-bottom pill appears when scrolled up.
- * - Remembers scroll positions for Chat & Cards across tab switches.
+ * - Remembers the Cards scroll position across tab switches.
  */
 export function bindMobileChatUx(
   host: HTMLElement,
@@ -33,13 +33,18 @@ export function bindMobileChatUx(
   host.appendChild(scrollBtn);
 
   const findChatScroller = (): HTMLElement | null =>
-    document.querySelector<HTMLElement>('.chat-page .chat-messages, .right-dock .chat-messages');
+    Array.from(document.querySelectorAll<HTMLElement>('.chat-page .chat-messages, .right-dock .chat-messages'))
+      .find((element) => element.clientHeight > 0) ?? null;
 
-  const findCardsScroller = (): HTMLElement | null =>
-    host.querySelector<HTMLElement>('[data-h5-view="cards"]');
-
-  const savedScroll: { chat: number | null; cards: number | null } = { chat: null, cards: null };
-  let lastTab: 'chat' | 'cards' | 'canvas' = getActiveTab();
+  const cardsScroller = host.querySelector<HTMLElement>('[data-h5-view="cards"]');
+  let cardsScrollTop = 0;
+  const rememberCardsScroll = () => {
+    if (cardsScroller?.clientHeight && getActiveTab() === 'cards') {
+      cardsScrollTop = cardsScroller.scrollTop;
+    }
+  };
+  cardsScroller?.addEventListener('scroll', rememberCardsScroll, { passive: true });
+  let tabFrame = 0;
   let touchStartY: number | null = null;
   let boundScroller: HTMLElement | null = null;
 
@@ -90,24 +95,12 @@ export function bindMobileChatUx(
     touchStartY = null;
   };
 
-  const onTabChange = (event: Event) => {
-    const nextTab = (event as CustomEvent<'chat' | 'cards' | 'canvas'>).detail;
-    if (lastTab === 'chat') {
-      const scroller = findChatScroller();
-      if (scroller) savedScroll.chat = scroller.scrollTop;
-    } else if (lastTab === 'cards') {
-      const scroller = findCardsScroller();
-      if (scroller) savedScroll.cards = scroller.scrollTop;
-    }
-    lastTab = nextTab;
-    window.requestAnimationFrame(() => {
+  const onTabChange = () => {
+    window.cancelAnimationFrame(tabFrame);
+    tabFrame = window.requestAnimationFrame(() => {
       attachScroller();
-      if (nextTab === 'chat' && savedScroll.chat !== null) {
-        const scroller = findChatScroller();
-        if (scroller) scroller.scrollTop = savedScroll.chat;
-      } else if (nextTab === 'cards' && savedScroll.cards !== null) {
-        const scroller = findCardsScroller();
-        if (scroller) scroller.scrollTop = savedScroll.cards;
+      if (getActiveTab() === 'cards' && cardsScroller) {
+        cardsScroller.scrollTop = cardsScrollTop;
       }
       updateScrollBtn();
     });
@@ -124,7 +117,9 @@ export function bindMobileChatUx(
   window.addEventListener('pulse-h5-tab-change', onTabChange);
 
   return () => {
+    window.cancelAnimationFrame(tabFrame);
     observer.disconnect();
+    cardsScroller?.removeEventListener('scroll', rememberCardsScroll);
     if (boundScroller) boundScroller.removeEventListener('scroll', updateScrollBtn);
     window.removeEventListener('touchstart', onTouchStart);
     window.removeEventListener('touchmove', onTouchMove);

@@ -74,7 +74,7 @@ export const useCanvasFit = (
   );
 
   const fitAllNodes = useCallback(
-    (nodeList: CanvasNode[]) => {
+    (nodeList: CanvasNode[], animate = true) => {
       if (nodeList.length === 0) return;
       whenSized((rect) => {
         const isNarrow = rect.width <= 768;
@@ -96,7 +96,7 @@ export const useCanvasFit = (
         const tx = rect.width / 2 - (minX + boundsW / 2) * targetScale;
         const ty = padTop + availH / 2 - (minY + boundsH / 2) * targetScale;
         setTransform({ x: tx, y: ty, scale: targetScale });
-        triggerAnimation();
+        if (animate) triggerAnimation();
       });
     },
     [setTransform, triggerAnimation, whenSized]

@@ -14,7 +14,9 @@ export interface GeneratedImagePayload {
 
 export const parseGeneratedImage = (result?: string): GeneratedImagePayload | null => {
   const parsed = parseToolResultPayload<GeneratedImagePayload>(result);
-  return parsed?.ok && parsed.type === 'generated_image' && parsed.outputPath ? parsed : null;
+  if (!parsed?.ok || typeof parsed.outputPath !== 'string' || !parsed.outputPath.trim()) return null;
+  if (parsed.type === 'generated_image') return parsed;
+  return parsed.type === 'screenshot' && typeof parsed.mimeType === 'string' && parsed.mimeType.startsWith('image/') ? parsed : null;
 };
 
 export const CopyGeneratedImageButton = memo(({ imagePath }: { imagePath: string }) => {

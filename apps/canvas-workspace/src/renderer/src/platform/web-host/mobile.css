@@ -441,24 +441,22 @@ html[data-pulse-web='true'] .canvas-container {
     bottom: calc(134px + env(safe-area-inset-bottom)) !important;
   }
 
-  /* Floating Pulse Agent launcher pill on the right side of the H5 Canvas tab */
+  /* Floating Pulse Agent launcher on the right side of the H5 Canvas tab */
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas']:not([data-pulse-h5-canvas-chat]) .pulse-h5-canvas-agent-trigger {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    justify-content: center;
     position: fixed;
     right: 16px;
     bottom: calc(134px + env(safe-area-inset-bottom));
-    height: 36px;
-    padding: 0 13px;
+    width: 44px;
+    height: 44px;
+    padding: 0;
     border-radius: var(--radius-pill);
     border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
     background: color-mix(in srgb, var(--surface) 88%, var(--accent) 12%);
     backdrop-filter: blur(18px);
     -webkit-backdrop-filter: blur(18px);
-    color: var(--text);
-    font-size: 13px;
-    font-weight: 500;
     box-shadow: var(--shadow-float);
     cursor: pointer;
     z-index: var(--layer-canvas-chrome);
@@ -469,9 +467,10 @@ html[data-pulse-web='true'] .canvas-container {
     transform: scale(0.95);
   }
 
-  html[data-pulse-web='true'][data-pulse-h5-tab='canvas']:not([data-pulse-h5-canvas-chat]) .pulse-h5-canvas-agent-trigger svg {
-    color: var(--accent);
+  .pulse-h5-canvas-agent-trigger img {
     flex-shrink: 0;
+    object-fit: contain;
+    border-radius: 5px;
   }
 
   .pulse-h5-drawer-item-inner {

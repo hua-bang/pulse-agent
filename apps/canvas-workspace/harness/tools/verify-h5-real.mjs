@@ -353,6 +353,19 @@ async function seedRealDaemon(endpoint, token, workDir) {
     },
   ];
 
+  const history = Array.from({ length: 24 }, (_, index) => ({
+    id: `history-${index}`,
+    role: index % 2 === 0 ? 'user' : 'assistant',
+    content: `H5 history entry ${index + 1} for the scroll-restoration check.`,
+    timestamp: now - 150_000 + index,
+  }));
+  const shortMessage = {
+    id: 'msg-short',
+    role: 'user',
+    content: 'Short H5 conversation for the session switch.',
+    timestamp: now - 60_000,
+  };
+
   await rpcCall(endpoint, token, 'conversationScopes.commit', [
     {
       scopeId: '__global_chat__',
@@ -367,9 +380,21 @@ async function seedRealDaemon(endpoint, token, workDir) {
             pinned: false,
             createdAt: now - 600_000,
             updatedAt: now,
-            messageCount: messages.length,
+            messageCount: history.length + messages.length,
           },
-          replaceMessages: messages,
+          replaceMessages: [...history, ...messages],
+        },
+        {
+          sessionId: 'sess-h5-2',
+          expectedRevision: null,
+          metadata: {
+            title: 'Short H5 Chat',
+            pinned: false,
+            createdAt: now - 300_000,
+            updatedAt: now - 60_000,
+            messageCount: 1,
+          },
+          replaceMessages: [shortMessage],
         },
       ],
     },
@@ -493,6 +518,35 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
     await page.screenshot({ path: chatShot });
     tabs.push({ tab: 'chat', screenshot: chatShot });
 
+    const chatScroller = page.locator('.chat-page .chat-messages');
+    const sessionRail = page.locator('#chat-page-session-rail');
+    const selectSession = async (title) => {
+      const railToggle = page.locator('.chat-page-topbar [aria-controls="chat-page-session-rail"]');
+      if (await railToggle.getAttribute('aria-expanded') !== 'true') {
+        await page.click('[data-h5-action="chat-history"]');
+      }
+      await sessionRail.getByText(title, { exact: true }).click({ timeout: 5_000 });
+    };
+    const savedScrollTop = await chatScroller.evaluate((el) => {
+      el.scrollTop = 240;
+      return el.scrollTop;
+    });
+    if (savedScrollTop !== 240) throw new Error(`[${browserName}] Long chat fixture cannot scroll to 240px.`);
+    await selectSession('Short H5 Chat');
+    await chatScroller.getByText('Short H5 conversation for the session switch.').waitFor();
+    await selectSession('H5 Verification Chat');
+    const firstChatFrame = await (await page.waitForFunction(() => {
+      const scroller = document.querySelector('.chat-page .chat-messages');
+      return scroller?.clientHeight > 0 && scroller.textContent.includes('H5 history entry 1 for')
+        && { scrollTop: scroller.scrollTop };
+    }, undefined, { timeout: 5_000 })).jsonValue();
+    if (Math.abs(firstChatFrame.scrollTop - savedScrollTop) > 1) {
+      throw new Error(`[${browserName}] First Chat frame after session switch: expected scrollTop ${savedScrollTop}, got ${firstChatFrame.scrollTop}`);
+    }
+    if (await page.locator('.chat-page-topbar [aria-controls="chat-page-session-rail"]').getAttribute('aria-expanded') === 'true') {
+      await page.click('[data-h5-action="chat-history"]');
+    }
+
     // --- 2. Mobile Drawer + Bind Primary Host bottom sheet ---
     await page.locator('[data-h5-chat-topbar] [data-h5-action="open-drawer"]').first().click();
     await page.waitForSelector('.pulse-h5-drawer', { state: 'visible', timeout: 5_000 });
@@ -609,6 +663,29 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
     }
     await page.locator('[data-h5-canvas-chat="close"]').click();
     await page.waitForFunction(() => !document.documentElement.dataset.pulseH5CanvasChat, { timeout: 5_000 });
+
+    // Record the first rendered canvas frame after a tab switch with a custom zoom.
+    const canvasTransform = page.locator('.canvas-host[data-active="on"] .canvas-transform');
+    const initialTransform = await canvasTransform.evaluate((el) => el.style.transform);
+    await page.locator('.zoom-indicator__step:visible').last().click();
+    await page.waitForFunction((initial) => {
+      const layer = document.querySelector('.canvas-host[data-active="on"] .canvas-transform');
+      return layer && layer.style.transform !== initial && !layer.classList.contains('canvas-transform--moving');
+    }, initialTransform, { timeout: 5_000 });
+    const zoomedTransform = await canvasTransform.evaluate((el) => getComputedStyle(el).transform);
+    for (const tab of ['cards', 'chat']) {
+      await page.click(`[data-h5-tab="${tab}"]`);
+      await canvasTransform.waitFor({ state: 'detached', timeout: 5_000 });
+      await page.click('[data-h5-tab="canvas"]');
+      const firstFrame = await (await page.waitForFunction(() => {
+        const node = document.querySelector('.canvas-host[data-active="on"] [data-node-id="note-1"]');
+        const layer = node?.closest('.canvas-transform');
+        return layer && node.getBoundingClientRect().width > 0 && { transform: getComputedStyle(layer).transform };
+      }, undefined, { timeout: 5_000 })).jsonValue();
+      if (firstFrame.transform !== zoomedTransform) {
+        throw new Error(`[${browserName}] First Canvas frame after ${tab}: expected ${zoomedTransform}, got ${firstFrame.transform}`);
+      }
+    }
 
     await assertNoHorizontalOverflow(page, `${browserName}/canvas`);
     const canvasShot = path.join(outDir, `h5-${browserName}-canvas.png`);

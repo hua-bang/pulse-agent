@@ -38,8 +38,15 @@ describe('vps-daemon lightweight agent loop', () => {
       'utf8',
     );
 
+    const preview = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a4AAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const previewPath = join(workDir, 'preview.png');
+    await writeFile(previewPath, preview);
+
     // Local mock OpenAI-compatible SSE server:
-    // Step 1 -> emits tool calls for load_skill, canvas_create_node, and bash
+    // Step 1 -> emits tool calls for skills, canvas, shell, and image reply
     // Step 2 -> emits final assistant text
     let llmCallCount = 0;
     const llmBodies: string[] = [];
@@ -78,6 +85,15 @@ describe('vps-daemon lightweight agent loop', () => {
             id: 'call_bash',
             type: 'function',
             function: { name: 'bash', arguments: JSON.stringify({ command: 'echo hello-vps' }) },
+          },
+          {
+            index: 3,
+            id: 'call_image',
+            type: 'function',
+            function: {
+              name: 'reply_with_image',
+              arguments: JSON.stringify({ filePath: previewPath, title: 'H5 preview' }),
+            },
           },
         ];
         res.write(
@@ -162,8 +178,19 @@ describe('vps-daemon lightweight agent loop', () => {
     const followUp = JSON.parse(llmBodies[1]) as { messages: Array<{ role: string; tool_call_id?: string; content?: unknown }> };
     expect(followUp.messages.some((m) => m.role === 'assistant')).toBe(true);
     const toolMessages = followUp.messages.filter((m) => m.role === 'tool');
-    expect(toolMessages.map((m) => m.tool_call_id).sort()).toEqual(['call_bash', 'call_canvas', 'call_skill']);
+    expect(toolMessages.map((m) => m.tool_call_id).sort()).toEqual(['call_bash', 'call_canvas', 'call_image', 'call_skill']);
     expect(JSON.stringify(toolMessages)).toContain('hello-vps');
+
+    const previewUri = /pulse-remote:\/\/\/ws-agent\/chat-images\/[a-f0-9-]+\.png/.exec(sseText)?.[0];
+    expect(previewUri).toBeDefined();
+    const query = new URLSearchParams({ uri: previewUri!, raw: '1' });
+    const previewUrl = `${daemon.url}/v1/files?${query}`;
+    expect((await fetch(previewUrl)).status).toBe(401);
+    query.set('token', 'admin-token');
+    const previewRes = await fetch(`${daemon.url}/v1/files?${query}`);
+    expect(previewRes.status).toBe(200);
+    expect(previewRes.headers.get('content-type')).toBe('image/png');
+    expect(Buffer.from(await previewRes.arrayBuffer())).toEqual(preview);
 
     // A finished run stays resumable: a client that lost its stream replays the tail.
     const resumeRes = await fetch(`${daemon.url}/v1/agent/runs/run-1/events?after=0`, { headers: authHeaders });
@@ -182,6 +209,7 @@ describe('vps-daemon lightweight agent loop', () => {
     // Verify conversation persisted in SQLite storage with Electron-compatible metadata.session header.
     const conv = await daemon.storage.conversations.read('ws-agent', 'sess-1');
     expect(conv?.messages).toHaveLength(2);
+    expect(JSON.stringify(conv?.messages)).toContain(previewUri);
     expect(conv?.messages?.map((m) => (m as unknown as { data?: { role?: string }; role?: string }).data?.role ?? (m as unknown as { role?: string }).role)).toEqual(['user', 'assistant']);
     expect(conv?.metadata?.session).toMatchObject({
       sessionId: 'sess-1',

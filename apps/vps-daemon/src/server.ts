@@ -190,6 +190,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
   const chatRoomHub = new ChatRoomHub();
   const agentController = createVpsAgentController({
     storage,
+    files,
     dataDir,
     workDir,
     workspaceDirs,
