@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+const nextUuid = (): string => globalThis.crypto.randomUUID();
 
 export const WORKER_AGENT_TYPES = ['claude-code', 'codex'] as const;
 export type WorkerAgentType = (typeof WORKER_AGENT_TYPES)[number];
@@ -62,11 +62,11 @@ export function buildWorkerDispatchIds(agentType: WorkerAgentType): {
   codexSessionMarker?: string;
 } {
   const shortPrefix = agentType === 'claude-code' ? 'cc' : 'cdx';
-  const shortId = randomUUID().replace(/-/g, '').slice(0, 6);
+  const shortId = nextUuid().replace(/-/g, '').slice(0, 6);
   const dispatchId = `w-${shortPrefix}-${shortId}`;
   const ptySessionId = `worker:${dispatchId}`;
   if (agentType === 'claude-code') {
-    return { dispatchId, ptySessionId, cliSessionId: randomUUID() };
+    return { dispatchId, ptySessionId, cliSessionId: nextUuid() };
   }
   return { dispatchId, ptySessionId, codexSessionMarker: `pulse-worker-${shortId}` };
 }
