@@ -192,6 +192,7 @@ export function useChatComposerController({
     allWorkspaces,
     agentScope,
     sessionId: conversationSessionId ?? undefined,
+    messages: chatStream.messages,
     nodes,
     rootFolder,
     knowledgeTags,

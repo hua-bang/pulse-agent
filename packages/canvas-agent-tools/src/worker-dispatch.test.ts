@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildWorkerDispatchIds,
+  buildWorkerMentionPromptGuidance,
+  parseWorkerMentions,
   planWorkerLaunchCommand,
   stripAnsiControlChars,
 } from './worker-dispatch.js';
@@ -76,5 +78,21 @@ describe('worker-dispatch helpers', () => {
 
     const clean = stripAnsiControlChars('\x1b[32m✓ passed\x1b[0m\r\n\x1b]0;title\x07done');
     expect(clean).toBe('✓ passed\ndone');
+  });
+
+  it('parses built-in worker type and active session @-mentions and builds routing guidance', () => {
+    const text =
+      '请 @[worker:type:claude-code|Claude Code] 修 bug，同时让 @[worker:session:worker:w-cdx-abc123|codex|补单测] 跑一下测试';
+    const mentions = parseWorkerMentions(text);
+    expect(mentions).toEqual([
+      { kind: 'type', agentType: 'claude-code', label: 'Claude Code' },
+      { kind: 'session', ptySessionId: 'worker:w-cdx-abc123', agentType: 'codex', label: '补单测' },
+    ]);
+    const guidance = buildWorkerMentionPromptGuidance(text);
+    expect(guidance).toContain('worker_dispatch');
+    expect(guidance).toContain('agentType: "claude-code"');
+    expect(guidance).toContain('worker_send');
+    expect(guidance).toContain('ptySessionId: "worker:w-cdx-abc123"');
+    expect(buildWorkerMentionPromptGuidance('plain message without mentions')).toBeNull();
   });
 });

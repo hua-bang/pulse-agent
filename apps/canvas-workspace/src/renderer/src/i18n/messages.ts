@@ -1104,6 +1104,7 @@ export const enMessages = {
   'chat.mention.skills': 'Skills',
   'chat.mention.apps': 'Apps',
   'chat.mention.plugins': 'Plugins',
+  'chat.mention.worker': 'Workers',
   'chat.mention.role': 'Roles',
   'chat.mention.session': 'Sessions',
   'chat.mention.tab': 'Tabs',

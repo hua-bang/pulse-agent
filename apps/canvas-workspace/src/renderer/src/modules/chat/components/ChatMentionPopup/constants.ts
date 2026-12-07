@@ -18,6 +18,7 @@ export const SESSION_MENTION_PREFIX = 'session:';
 export const NODE_MENTION_PREFIX = 'node:';
 
 export const MENTION_GROUPS = [
+  { key: 'worker', label: 'Workers', labelKey: 'chat.mention.worker' },
   { key: 'role', label: 'Roles', labelKey: 'chat.mention.role' },
   { key: 'app', label: 'Apps', labelKey: 'chat.mention.apps' },
   { key: 'plugin', label: 'Plugins', labelKey: 'chat.mention.plugins' },
@@ -49,6 +50,7 @@ export const MENTION_GROUP_LABEL_KEY: Record<MentionGroupKey, I18nKey> = Object.
 export const MENTION_MAX_ITEMS = 30;
 
 export function getMentionGroupKey(item: MentionItem): MentionGroupKey {
+  if (item.type === 'worker') return 'worker';
   if (item.type === 'role') return 'role';
   if (item.type === 'app') return 'app';
   if (item.type === 'plugin') return 'plugin';

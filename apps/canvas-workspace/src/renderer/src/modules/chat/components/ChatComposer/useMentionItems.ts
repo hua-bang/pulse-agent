@@ -3,6 +3,7 @@ import type {
   AgentContextTabRef,
   AgentScope,
   CanvasNode,
+  AgentChatMessage,
   MentionItem,
   WorkspaceOption,
 } from '../../../../types';
@@ -15,6 +16,7 @@ import { buildStaticMentionItems } from '../../mentions/staticMentionItems';
 import { loadAppMentionItems } from '../../mentions/appMentionItems';
 import { loadInstalledPluginMentionItems } from '../../mentions/pluginMentionItems';
 import { loadCanvasNodeMentionItems } from '../../mentions/canvasNodeMentionItems';
+import { buildWorkerMentionItems } from '../../mentions/workerMentions';
 
 const tabKindLabelKey = (kind: AgentContextTabRef['kind']): I18nKey => {
   switch (kind) {
@@ -31,6 +33,7 @@ interface Options {
   allWorkspaces?: WorkspaceOption[];
   dockTabs?: AgentContextTabRef[];
   knowledgeTags?: Array<{ id: string; name: string; workspaceIds?: string[] }>;
+  messages?: readonly AgentChatMessage[];
   nodes?: CanvasNode[];
   rootFolder?: string;
   scopeId: string;
@@ -42,6 +45,7 @@ export const useMentionItems = ({
   allWorkspaces,
   dockTabs,
   knowledgeTags,
+  messages,
   nodes,
   rootFolder,
   scopeId,
@@ -98,7 +102,8 @@ export const useMentionItems = ({
       loadAppMentionItems(),
       allWorkspaces ? loadCanvasNodeMentionItems(allWorkspaces, workspaceId) : [],
     ]);
-    const items: MentionItem[] = [...roleItems, ...appItems, ...pluginItems];
+    const workerItems = buildWorkerMentionItems(messages);
+    const items: MentionItem[] = [...workerItems, ...roleItems, ...appItems, ...pluginItems];
     if (dockTabs) items.push(...buildTabMentionItems(dockTabs, describeTab));
     items.push(...buildStaticMentionItems({
       allWorkspaces,
@@ -130,7 +135,7 @@ export const useMentionItems = ({
         || item.description?.toLowerCase().includes(normalizedQuery))
       : items;
     return sortAndCapMentionItems(filtered);
-  }, [allWorkspaces, describeTab, dockTabs, knowledgeTags, loadSkillItems, nodes, rootFolder, scopeId, workspaceId]);
+  }, [allWorkspaces, describeTab, dockTabs, knowledgeTags, loadSkillItems, messages, nodes, rootFolder, scopeId, workspaceId]);
 
   /**
    * Session hits for an `@` query. Kept separate from `buildMentionItems` so

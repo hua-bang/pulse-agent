@@ -11,6 +11,7 @@ import { roleColorSoft } from '../../../utils/roleColors';
 import { sessionTitleText } from '../components/utils/sessionTitle';
 import { pluginMentionIconMarkup } from './pluginMentionIcons';
 import { APP_MENTION_PREFIX, buildAppMentionChip, renderAppMentionHtml } from './appMentions';
+import { WORKER_MENTION_PREFIX, buildWorkerMentionChip, renderWorkerMentionHtml } from './workerMentions';
 import { buildNodeMentionMarker, parseNodeMention } from './nodeMentions';
 import {
   buildTabMentionChip,
@@ -219,6 +220,8 @@ export function createMentionChipElement(item: MentionItem, nodes?: CanvasNode[]
   // can collect it at send time; the builder lives in ./tabMentions.
   if (item.type === 'tab' && item.tab) return buildTabMentionChip(item, nodeType);
 
+  if (item.type === 'worker') return buildWorkerMentionChip(item);
+
   // Role mentions serialize to `@[role:<id>|<name>]` — the marker the main
   // process parses to pick the turn's speaking persona.
   if (item.type === 'role' && item.roleId) {
@@ -389,6 +392,8 @@ export function renderMdWithMentions(
     if (rawLabel.startsWith(SKILL_MENTION_PREFIX)) {
       return chipHtml('skill', rawLabel.slice(SKILL_MENTION_PREFIX.length), { cls: ' chat-mention-chip--skill', icon: null });
     }
+
+    if (rawLabel.startsWith(WORKER_MENTION_PREFIX)) return renderWorkerMentionHtml(rawLabel);
 
     if (rawLabel.startsWith(APP_MENTION_PREFIX)) return renderAppMentionHtml(rawLabel);
 

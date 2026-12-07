@@ -1,4 +1,5 @@
 import type { ModelMessage } from 'ai';
+import { buildWorkerMentionPromptGuidance } from '@pulse-coder/canvas-agent-tools';
 
 import { buildEngineStreamCallbacks } from '../run/engine-stream-callbacks';
 import type { AgentRuntime, TurnSegmentRequest, TurnSegmentResult } from './types';
@@ -6,6 +7,20 @@ import type { MCPAppsManager } from 'pulse-coder-engine/built-in';
 import { resolveMcpApp } from '../mcp-apps/mcp-app-runtime';
 
 const CANVAS_AGENT_MAX_STEPS = 200;
+
+function extractLatestUserText(messages: readonly ModelMessage[]): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i];
+    if (msg.role !== 'user') continue;
+    if (typeof msg.content === 'string') return msg.content;
+    if (Array.isArray(msg.content)) {
+      return msg.content
+        .map((part) => (part && typeof part === 'object' && 'text' in part && typeof part.text === 'string' ? part.text : ''))
+        .join('\n');
+    }
+  }
+  return '';
+}
 
 /**
  * The built-in backend: one `engine.run` per segment against the shared
@@ -25,13 +40,19 @@ export const engineTurnBackend: AgentRuntime = {
   async runSegment(request: TurnSegmentRequest): Promise<TurnSegmentResult> {
     const mcpApps = request.engine.getService?.<MCPAppsManager>('mcp:__apps__');
     const model = request.configuredModel ?? request.modelConfig.model;
+    const workerMentionGuidance = buildWorkerMentionPromptGuidance(
+      extractLatestUserText(request.context.messages),
+    );
+    const effectiveSystemPrompt = workerMentionGuidance
+      ? `${request.systemPrompt}\n\n${workerMentionGuidance}`
+      : request.systemPrompt;
     const resultText = await request.engine.run(request.context, {
       provider: request.modelConfig.provider,
       model,
       modelType: request.modelConfig.modelType,
       contextWindowTokens: request.modelConfig.contextWindowTokens,
       promptCacheKey: `${request.modelConfig.providerId ?? request.modelConfig.providerType}:${model}:${request.chatSessionId}`,
-      systemPrompt: request.systemPrompt,
+      systemPrompt: effectiveSystemPrompt,
       maxSteps: CANVAS_AGENT_MAX_STEPS,
       errorMode: 'throw',
       abortSignal: request.abortSignal,

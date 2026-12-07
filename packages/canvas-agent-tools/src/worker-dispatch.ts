@@ -151,3 +151,92 @@ export function stripAnsiControlChars(raw: string): string {
   const withoutSingleEsc = withoutCsi.replace(/\x1b[@-Z\\-_]/g, '');
   return withoutSingleEsc.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 }
+
+export const WORKER_MENTION_PREFIX = 'worker:';
+
+export type WorkerMentionRef =
+  | {
+      kind: 'type';
+      agentType: WorkerAgentType;
+      label: string;
+    }
+  | {
+      kind: 'session';
+      ptySessionId: string;
+      agentType: string;
+      label: string;
+    };
+
+const WORKER_MENTION_RE = /@\[worker:((?:[^\]]|\](?=\]))+)\]/g;
+
+function decodeWorkerMentionPart(value: string): string {
+  const unescaped = value.replace(/\]\]/g, ']');
+  try {
+    return decodeURIComponent(unescaped);
+  } catch {
+    return unescaped;
+  }
+}
+
+export function parseWorkerMention(raw: string): WorkerMentionRef | null {
+  if (!raw.startsWith(WORKER_MENTION_PREFIX)) return null;
+  const body = raw.slice(WORKER_MENTION_PREFIX.length);
+  if (body.startsWith('type:')) {
+    const parts = body.slice('type:'.length).split('|');
+    if (parts.length < 2) return null;
+    const agentType = decodeWorkerMentionPart(parts[0]).trim();
+    const label = decodeWorkerMentionPart(parts.slice(1).join('|')).trim();
+    if (!isWorkerAgentType(agentType) || !label) return null;
+    return { kind: 'type', agentType, label };
+  }
+  if (body.startsWith('session:')) {
+    const parts = body.slice('session:'.length).split('|');
+    if (parts.length < 3) return null;
+    const ptySessionId = decodeWorkerMentionPart(parts[0]).trim();
+    const agentType = decodeWorkerMentionPart(parts[1]).trim();
+    const label = decodeWorkerMentionPart(parts.slice(2).join('|')).trim();
+    if (!ptySessionId || !agentType || !label) return null;
+    return { kind: 'session', ptySessionId, agentType, label };
+  }
+  return null;
+}
+
+export function parseWorkerMentions(text: string): WorkerMentionRef[] {
+  if (!text || !text.includes('@[worker:')) return [];
+  const results: WorkerMentionRef[] = [];
+  const seen = new Set<string>();
+  for (const match of text.matchAll(WORKER_MENTION_RE)) {
+    const ref = parseWorkerMention(`${WORKER_MENTION_PREFIX}${match[1]}`);
+    if (!ref) continue;
+    const key = ref.kind === 'type' ? `type:${ref.agentType}` : `session:${ref.ptySessionId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    results.push(ref);
+  }
+  return results;
+}
+
+/**
+ * Build concise Router Agent routing instructions when the user explicitly
+ * @-mentions a built-in worker type or an already-dispatched worker session.
+ */
+export function buildWorkerMentionPromptGuidance(text: string): string | null {
+  const mentions = parseWorkerMentions(text);
+  if (mentions.length === 0) return null;
+  const lines: string[] = [
+    '## Explicit Worker @-Mentions in This Turn',
+    'The user explicitly @-mentioned the following coding worker(s):',
+  ];
+  for (const mention of mentions) {
+    if (mention.kind === 'type') {
+      lines.push(
+        `- Worker type \`${mention.agentType}\` (${mention.label}): dispatch the requested coding task asynchronously via \`worker_dispatch\` with \`agentType: "${mention.agentType}"\`.`,
+      );
+    } else {
+      lines.push(
+        `- Active worker session \`${mention.ptySessionId}\` (${mention.agentType} — ${mention.label}): interact with this existing worker via \`worker_send\` (to send follow-up instructions) or \`worker_read_output\` (to inspect its latest output) using \`ptySessionId: "${mention.ptySessionId}"\`.`,
+      );
+    }
+  }
+  return lines.join('\n');
+}

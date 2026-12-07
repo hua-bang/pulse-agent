@@ -73,8 +73,12 @@ export interface PendingClarification {
 }
 
 export interface MentionItem {
-  type: 'node' | 'file' | 'folder' | 'workspace' | 'skill' | 'plugin' | 'tag' | 'session' | 'dom' | 'tab' | 'role' | 'app';
+  type: 'node' | 'file' | 'folder' | 'workspace' | 'skill' | 'plugin' | 'tag' | 'session' | 'dom' | 'tab' | 'role' | 'app' | 'worker';
   label: string;
+  /** For type === 'worker': built-in agent type ('claude-code' | 'codex') and optional active PTY session id. */
+  workerAgentType?: string;
+  workerPtySessionId?: string;
+  workerDispatchId?: string;
   /** For type === 'app': the global MCP App entrypoint. */
   app?: McpAppEntrypointListing;
   /** For type === 'plugin': stable plugin-market listing id. */

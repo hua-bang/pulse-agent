@@ -4,6 +4,7 @@ import type {
   AgentScope,
   CanvasNode,
   ChatImageAttachment,
+  AgentChatMessage,
   ChatRunInputMode,
   WorkspaceOption,
 } from '../../../../types';
@@ -22,6 +23,8 @@ export interface UseChatComposerInputOptions {
   agentScope: AgentScope;
   /** Active conversation session id; isolates drafts per session when present. */
   sessionId?: string;
+  /** Current conversation messages, used to surface dispatched workers in `@` mentions. */
+  messages?: readonly AgentChatMessage[];
   nodes?: CanvasNode[];
   rootFolder?: string;
   knowledgeTags?: Array<{ id: string; name: string; workspaceIds?: string[] }>;
