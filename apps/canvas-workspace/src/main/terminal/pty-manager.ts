@@ -7,6 +7,15 @@ import { chmodSync, existsSync } from "fs";
 import { readlink } from "fs/promises";
 import { delimiter, dirname, join, resolve } from "path";
 import { PtySessionLeaseRegistry } from "./session-lease";
+import {
+  addSessionSubscriber,
+  clearSessionSubscribers,
+  isBackendOwnedSession,
+  markBackendOwnedSession,
+  removeSessionSubscriber,
+  sendSessionData,
+  sendSessionExit,
+} from "./session-subscribers";
 import { commonPosixBinDirs, mergePath } from "../shell-path";
 import { withUtf8Locale } from "./pty-locale";
 import type { RemotePtyAdapter } from "../remote/pty-bridge";
@@ -213,104 +222,99 @@ const getCwd = async (pid: number): Promise<string | null> => {
   }
 };
 
-export const setupPtyIpc = () => {
-  ipcMain.handle(
-    "pty:spawn",
-    async (
-      _event,
-      payload: {
-        id: string;
-        cols?: number;
-        rows?: number;
-        cwd?: string;
-        workspaceId?: string;
-        env?: Record<string, string | undefined>;
-      }
-    ) => {
-      const { id, cols = 80, rows = 24, cwd, workspaceId } = payload;
-      const leaseId = sessionLeases.claim(id);
+export interface SpawnPtyOptions {
+  id: string;
+  cols?: number;
+  rows?: number;
+  cwd?: string;
+  workspaceId?: string;
+  env?: Record<string, string | undefined>;
+}
 
-      if (sessions.has(id)) {
-        return { ok: true, reused: true, leaseId };
-      }
-      // A fresh spawn means the app is live again after any teardown.
-      intentionalShutdown = false;
+async function spawnPtyInternal(
+  payload: SpawnPtyOptions,
+  sender?: Electron.WebContents,
+  backendOwned = false,
+): Promise<{ ok: true; pid?: number; reused: boolean; leaseId?: string } | { ok: false; error: string }> {
+  const { id, cols = 80, rows = 24, cwd, workspaceId } = payload;
+  const leaseId = sender ? sessionLeases.claim(id) : undefined;
+  if (sender) addSessionSubscriber(id, sender);
+  if (backendOwned) markBackendOwnedSession(id);
+  if (sessions.has(id)) return { ok: true, reused: true, leaseId };
+  intentionalShutdown = false;
 
-      try {
-        const spawnEnv: Record<string, string> = buildPtyEnv();
-        const canvasEnv: Record<string, string> = {};
-        for (const [key, value] of Object.entries(payload.env ?? {})) {
-          if (!/^PULSE_CANVAS_[A-Z0-9_]+$/.test(key)) continue;
-          if (typeof value === "string" && value.length > 0) {
-            spawnEnv[key] = value;
-            canvasEnv[key] = value;
-          }
-        }
-        if (workspaceId) {
-          spawnEnv.PULSE_CANVAS_WORKSPACE_ID = workspaceId;
-          canvasEnv.PULSE_CANVAS_WORKSPACE_ID = workspaceId;
-        }
-        const hasRemoteCfg = existsSync(process.env.PULSE_CANVAS_REMOTE_CONFIG?.trim() || join(homedir(), ".pulse-coder", "canvas", "remote-workspaces.json"));
-        const hasLocalHost = !hasRemoteCfg && existsSync(join(homedir(), ".pulse-coder", "local-host.json"));
-        const remoteSpawn = workspaceId && (hasRemoteCfg || hasLocalHost)
-          ? await (await import("../remote/pty-bridge")).trySpawnRemotePty({ id, cols, rows, cwd, workspaceId, env: canvasEnv })
-          : null;
-        let proc: pty.IPty | RemotePtyAdapter;
-        let reusedRemote = false;
-        if (remoteSpawn) {
-          if (!remoteSpawn.ok) {
-            sessionLeases.release(id, leaseId);
-            return { ok: false, error: remoteSpawn.error };
-          }
-          proc = remoteSpawn.adapter;
-          reusedRemote = remoteSpawn.reused;
-        } else {
-          const shell = defaultShell();
-          ensureNodePtySpawnHelperExecutable();
-          proc = pty.spawn(shell, [], {
-            name: "xterm-256color",
-            cols,
-            rows,
-            // A restored tab's saved folder may be gone; start in home instead of failing.
-            cwd: cwd && existsSync(cwd) ? cwd : homedir(),
-            env: spawnEnv
-          });
-        }
-
-        sessions.set(id, proc);
-        const info: PtySessionInfo = { id, workspaceId, env: canvasEnv };
-        sessionInfos.set(id, info);
-        notifyObservers((observer) => observer.onSpawn?.(info));
-
-        proc.onData((data: string) => {
-          // Never route a killed process's trailing output into a same-id replacement.
-          if (sessions.get(id) !== proc) return;
-          const win = _event.sender;
-          if (!win.isDestroyed()) {
-            win.send(`pty:data:${id}`, data);
-          }
-          notifyObservers((observer) => observer.onData?.(info, data));
-        });
-
-        proc.onExit(({ exitCode }) => {
-          // Suppress an old exit after explicit cleanup or same-id replacement.
-          if (sessions.get(id) !== proc) return;
-          sessions.delete(id);
-          sessionInfos.delete(id);
-          sessionLeases.release(id);
-          const win = _event.sender;
-          if (!win.isDestroyed()) {
-            win.send(`pty:exit:${id}`, exitCode);
-          }
-          notifyObservers((observer) => observer.onExit?.(info, exitCode));
-        });
-
-        return { ok: true, pid: proc.pid, reused: reusedRemote, leaseId };
-      } catch (err) {
-        sessionLeases.release(id, leaseId);
-        return { ok: false, error: String(err) };
+  try {
+    const spawnEnv: Record<string, string> = buildPtyEnv();
+    const canvasEnv: Record<string, string> = {};
+    for (const [key, value] of Object.entries(payload.env ?? {})) {
+      if (!/^PULSE_CANVAS_[A-Z0-9_]+$/.test(key)) continue;
+      if (typeof value === "string" && value.length > 0) {
+        spawnEnv[key] = value;
+        canvasEnv[key] = value;
       }
     }
+    if (workspaceId) {
+      spawnEnv.PULSE_CANVAS_WORKSPACE_ID = workspaceId;
+      canvasEnv.PULSE_CANVAS_WORKSPACE_ID = workspaceId;
+    }
+    const hasRemoteCfg = existsSync(process.env.PULSE_CANVAS_REMOTE_CONFIG?.trim() || join(homedir(), ".pulse-coder", "canvas", "remote-workspaces.json"));
+    const hasLocalHost = !hasRemoteCfg && existsSync(join(homedir(), ".pulse-coder", "local-host.json"));
+    const remoteSpawn = workspaceId && (hasRemoteCfg || hasLocalHost)
+      ? await (await import("../remote/pty-bridge")).trySpawnRemotePty({ id, cols, rows, cwd, workspaceId, env: canvasEnv })
+      : null;
+    let proc: pty.IPty | RemotePtyAdapter;
+    let reusedRemote = false;
+    if (remoteSpawn) {
+      if (!remoteSpawn.ok) {
+        if (leaseId) sessionLeases.release(id, leaseId);
+        return { ok: false, error: remoteSpawn.error };
+      }
+      proc = remoteSpawn.adapter;
+      reusedRemote = remoteSpawn.reused;
+    } else {
+      ensureNodePtySpawnHelperExecutable();
+      proc = pty.spawn(defaultShell(), [], {
+        name: "xterm-256color",
+        cols,
+        rows,
+        cwd: cwd && existsSync(cwd) ? cwd : homedir(),
+        env: spawnEnv,
+      });
+    }
+
+    sessions.set(id, proc);
+    const info: PtySessionInfo = { id, workspaceId, env: canvasEnv };
+    sessionInfos.set(id, info);
+    notifyObservers((observer) => observer.onSpawn?.(info));
+
+    proc.onData((data: string) => {
+      if (sessions.get(id) !== proc) return;
+      sendSessionData(id, data);
+      notifyObservers((observer) => observer.onData?.(info, data));
+    });
+
+    proc.onExit(({ exitCode }) => {
+      if (sessions.get(id) !== proc) return;
+      sessions.delete(id);
+      sessionInfos.delete(id);
+      sessionLeases.release(id);
+      sendSessionExit(id, exitCode);
+      notifyObservers((observer) => observer.onExit?.(info, exitCode));
+    });
+
+    return { ok: true, pid: proc.pid, reused: reusedRemote, leaseId };
+  } catch (err) {
+    if (leaseId) sessionLeases.release(id, leaseId);
+    return { ok: false, error: String(err) };
+  }
+}
+
+export const spawnBackendSession = (payload: SpawnPtyOptions) =>
+  spawnPtyInternal(payload, undefined, true);
+
+export const setupPtyIpc = () => {
+  ipcMain.handle("pty:spawn", async (_event, payload: SpawnPtyOptions) =>
+    spawnPtyInternal(payload, _event.sender, false),
   );
 
   ipcMain.handle("pty:getCwd", async (_event, payload: { id: string; workspaceId?: string }) => {
@@ -327,31 +331,26 @@ export const setupPtyIpc = () => {
     return { ok: false, error: "session not found" };
   });
 
-  ipcMain.handle("pty:checkCommand", (_event, payload: { command: string }) => {
-    return checkCommand(payload.command);
-  });
+  ipcMain.handle("pty:checkCommand", (_event, payload: { command: string }) =>
+    checkCommand(payload.command),
+  );
 
   ipcMain.on("pty:write", (_event, payload: { id: string; data: string }) => {
-    const proc = sessions.get(payload.id);
-    if (proc) proc.write(payload.data);
+    sessions.get(payload.id)?.write(payload.data);
   });
 
-  ipcMain.on(
-    "pty:resize",
-    (_event, payload: { id: string; cols: number; rows: number }) => {
-      const proc = sessions.get(payload.id);
-      if (proc) {
-        try {
-          proc.resize(payload.cols, payload.rows);
-        } catch {
-          // ignore resize errors on dead pty
-        }
-      }
-    }
-  );
+  ipcMain.on("pty:resize", (_event, payload: { id: string; cols: number; rows: number }) => {
+    try {
+      sessions.get(payload.id)?.resize(payload.cols, payload.rows);
+    } catch { /* ignore resize errors on dead pty */ }
+  });
 
   ipcMain.on("pty:kill", (_event, payload: { id: string; leaseId?: string }) => {
     if (!sessionLeases.release(payload.id, payload.leaseId)) return;
+    if (payload.leaseId && isBackendOwnedSession(payload.id)) {
+      removeSessionSubscriber(payload.id, _event.sender);
+      return;
+    }
     const proc = sessions.get(payload.id);
     try {
       if (proc && isRemotePty(proc) && payload.leaseId) proc.detach();
@@ -359,6 +358,7 @@ export const setupPtyIpc = () => {
     } catch { /* process already exited */ }
     sessions.delete(payload.id);
     sessionInfos.delete(payload.id);
+    clearSessionSubscribers(payload.id);
   });
 };
 

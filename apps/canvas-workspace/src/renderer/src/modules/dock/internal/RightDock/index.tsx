@@ -69,6 +69,9 @@ const DockTabStrip = lazy(() => import('./tabs/DockTabStrip').then(m => ({ defau
 const DockReadingControls = lazy(() => import('./reading/DockReadingControls').then(m => ({ default: m.DockReadingControls })));
 const DockKeyboardController = lazy(() => import('./DockKeyboardController').then((m) => ({ default: m.DockKeyboardController })));
 const TabContextMenu = lazy(() => import('./tabs/TabContextMenu').then((m) => ({ default: m.TabContextMenu })));
+const MobileWorkerTerminal = lazy(() =>
+  import('../MobileWorkerTerminal').then((m) => ({ default: m.MobileWorkerTerminal })),
+);
 
 function readStoredWidth(): number | null {
   if (typeof window === 'undefined') return null;
@@ -115,6 +118,29 @@ export const RightDock = ({
     addDomSelectionToChat, submitDomReviewComments, addTabToChat, startSkillChat } = useDockContext();
   const state = useRightDockState();
   const { t } = useI18n();
+
+  const [mobileWorkerTarget, setMobileWorkerTarget] = useState<
+    import('../../../../shared/workerTerminalEvents').WorkerTerminalTarget | null
+  >(null);
+
+  useEffect(() => {
+    let active = true;
+    let dispose: (() => void) | undefined;
+    void import('../../../../shared/workerTerminalEvents').then(({ isMobileH5Viewport, onOpenWorkerTerminal }) => {
+      if (!active) return;
+      dispose = onOpenWorkerTerminal((target) => {
+        if (isMobileH5Viewport()) {
+          setMobileWorkerTarget(target);
+          return;
+        }
+        store.openTerminal(target);
+      });
+    });
+    return () => {
+      active = false;
+      dispose?.();
+    };
+  }, [store]);
 
   useLayoutEffect(() => {
     store.setActiveWorkspace(activeWorkspaceId);
@@ -394,6 +420,14 @@ export const RightDock = ({
             y={tabMenu.y}
             onClose={() => setTabMenu(null)}
             onActionComplete={focusActiveTarget}
+          />
+        </Suspense>
+      )}
+      {mobileWorkerTarget && (
+        <Suspense fallback={null}>
+          <MobileWorkerTerminal
+            target={mobileWorkerTarget}
+            onClose={() => setMobileWorkerTarget(null)}
           />
         </Suspense>
       )}

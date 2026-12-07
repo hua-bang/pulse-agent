@@ -200,7 +200,7 @@ export const ChatToolCalls = ({
       : completedLabel;
 
   const delegationTools = useMemo(
-    () => displayTools.filter(({ tool }) => tool.name === 'delegate_to_workspace'),
+    () => displayTools.filter(({ tool }) => tool.name === 'delegate_to_workspace' || tool.name === 'worker_dispatch'),
     [displayTools],
   );
 

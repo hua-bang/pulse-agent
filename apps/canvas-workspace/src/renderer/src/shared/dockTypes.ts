@@ -47,6 +47,10 @@ export interface DockTerminalTab {
   agentType?: string;
   /** Last folder the shell reported; a restored tab spawns its new shell here. */
   cwd?: string;
+  /** Existing backend-managed PTY session ID to attach to instead of spawning a fresh shell. */
+  externalPtySessionId?: string;
+  cliSessionId?: string;
+  dispatchId?: string;
 }
 
 export interface DockTerminalWorkspaceState {

@@ -67,6 +67,7 @@ export const WorkspaceTerminalPortal = ({
             <WorkspaceTerminalDock
               workspaceId={ws.id}
               terminalId={tab.id}
+              externalPtySessionId={tab.externalPtySessionId}
               terminalTitle={tab.title}
               workspaceName={ws.name}
               rootFolder={ws.rootFolder}

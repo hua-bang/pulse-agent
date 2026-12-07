@@ -30,6 +30,11 @@
       "types": "./dist/agent-roles.d.ts",
       "import": "./dist/agent-roles.js",
       "require": "./dist/agent-roles.cjs"
+    },
+    "./worker-dispatch": {
+      "types": "./dist/worker-dispatch.d.ts",
+      "import": "./dist/worker-dispatch.js",
+      "require": "./dist/worker-dispatch.cjs"
     }
   },
   "files": [

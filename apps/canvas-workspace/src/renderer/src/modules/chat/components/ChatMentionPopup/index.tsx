@@ -10,6 +10,7 @@ import { SessionTitle } from '../SessionTitle';
 import { sessionTitleText } from '../utils/sessionTitle';
 import { pluginMentionIconMarkup } from '../../mentions/pluginMentionIcons';
 import { GlobalMcpAppTile } from '../../../mcp-apps/global-apps';
+import { AgentIcon } from '../../../coding-agent/icon';
 import { SpinnerIcon } from '../../../../components/icons';
 
 interface ChatMentionPopupProps {
@@ -116,7 +117,9 @@ export const ChatMentionPopup = ({
                     ? { color: item.roleColor, background: roleColorSoft(item.roleColor) }
                     : undefined}
                 >
-                  {item.type === 'app' && item.app
+                  {item.type === 'worker'
+                    ? <AgentIcon id={item.workerAgentType ?? 'claude-code'} size={15} />
+                    : item.type === 'app' && item.app
                     ? <GlobalMcpAppTile title={item.label} icon={item.app.icon} size={16} />
                     : item.type === 'tag'
                     ? <span className="chat-mention-chip-hash">#</span>

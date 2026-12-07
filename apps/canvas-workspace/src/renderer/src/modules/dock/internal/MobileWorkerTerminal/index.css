@@ -1,0 +1,107 @@
+.pulse-h5-worker-term {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: var(--h5-vv-offset-top, 0px);
+  height: var(--h5-vv-height, 100dvh);
+  z-index: var(--layer-modal);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.pulse-h5-worker-term__topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 46px;
+  padding: 0 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  flex: none;
+}
+
+.ui-btn.pulse-h5-worker-term__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.pulse-h5-worker-term__title {
+  min-width: 0;
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-btn.pulse-h5-worker-term__stop {
+  padding: 4px 10px;
+  border: 1px solid var(--tint-danger-border);
+  border-radius: var(--radius-pill);
+  background: var(--tint-danger);
+  color: var(--error);
+  font-size: 12px;
+  font-weight: 500;
+  flex: none;
+}
+
+.pulse-h5-worker-term__xterm {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.pulse-h5-worker-term__xterm .xterm {
+  height: 100%;
+  padding: 10px 10px 8px;
+}
+
+.pulse-h5-worker-term__xterm .xterm-viewport {
+  overflow-y: auto;
+  background: transparent !important;
+}
+
+.pulse-h5-worker-term__keys {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px calc(6px + env(safe-area-inset-bottom, 0px));
+  background: var(--bg);
+  border-top: 1px solid var(--border);
+  overflow-x: auto;
+  flex: none;
+}
+
+.ui-btn.pulse-h5-worker-term__key {
+  flex: none;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.ui-btn.pulse-h5-worker-term__key:active {
+  background: var(--surface-hover);
+}

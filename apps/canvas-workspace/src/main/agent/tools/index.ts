@@ -28,6 +28,7 @@ import { createScheduledTools } from './scheduled';
 import { createRoleTools } from './roles';
 import { createPluginContributedTools } from './plugins/contributed';
 import { createPluginInstallTools } from './plugins/install';
+import { createWorkerTools } from './workers';
 
 export type { CanvasTool, CanvasToolExecutionContext } from './types';
 
@@ -237,9 +238,9 @@ export function createGlobalCanvasTools(
   };
 
   if (options.allowWorkspaceTargetedTools) {
-    // Plugin installs and Super Agent workspace delegation are interactive
-    // Global chat capabilities; scheduled/headless runs omit them.
-    Object.assign(tools, createPluginInstallTools(), createDelegationTools());
+    // Plugin installs, Super Agent workspace delegation, and async worker
+    // PTY dispatch are interactive Global chat capabilities; scheduled/headless runs omit them.
+    Object.assign(tools, createPluginInstallTools(), createDelegationTools(), createWorkerTools(''));
     const directGlobalToolNames = new Set(Object.keys(tools));
     const workspaceToolPrototypes = createCanvasTools('');
 
@@ -269,6 +270,7 @@ export function createCanvasTools(workspaceId: string): Record<string, CanvasToo
     ...createKnowledgeTools(),
     ...createTaggingTools(),
     ...createAgentTools(workspaceId),
+    ...createWorkerTools(workspaceId),
     ...createTerminalTools(workspaceId),
     ...createShapeTools(workspaceId),
     ...createEdgeTools(workspaceId),

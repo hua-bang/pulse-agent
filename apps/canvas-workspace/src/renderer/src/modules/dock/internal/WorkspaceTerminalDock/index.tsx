@@ -34,6 +34,7 @@ import './index.css';
 interface WorkspaceTerminalDockProps {
   workspaceId: string;
   terminalId?: string;
+  externalPtySessionId?: string;
   terminalTitle?: string;
   workspaceName?: string;
   rootFolder?: string;
@@ -49,41 +50,23 @@ interface WorkspaceTerminalDockProps {
   placement?: 'bottom' | 'pane';
 }
 
-const HEIGHT_STORAGE_KEY = 'canvas-workspace:workspace-terminal-height';
-const DEFAULT_HEIGHT = 300;
-const MIN_HEIGHT = 180;
-const MAX_VIEWPORT_RATIO = 0.58;
+import {
+  DEFAULT_TERMINAL_DOCK_HEIGHT,
+  MAX_VIEWPORT_RATIO,
+  MIN_TERMINAL_DOCK_HEIGHT as MIN_HEIGHT,
+  TERMINAL_DOCK_HEIGHT_KEY as HEIGHT_STORAGE_KEY,
+  clampTerminalDockHeight as clampHeight,
+  compactTerminalPath as compactPath,
+  readStoredTerminalDockHeight as readStoredHeight,
+} from './layoutHelpers';
+
+const DEFAULT_HEIGHT = DEFAULT_TERMINAL_DOCK_HEIGHT;
 const RESIZING_CLASS = 'workspace-terminal-resizing';
-
-function readStoredHeight(): number | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.localStorage.getItem(HEIGHT_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = Number(raw);
-    return Number.isFinite(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-function clampHeight(value: number): number {
-  const viewportHeight = typeof window === 'undefined' ? DEFAULT_HEIGHT * 2 : window.innerHeight;
-  const max = Math.max(MIN_HEIGHT, Math.round(viewportHeight * MAX_VIEWPORT_RATIO));
-  return Math.min(max, Math.max(MIN_HEIGHT, value));
-}
-
-function compactPath(value: string): string {
-  const trimmed = value.trim();
-  if (trimmed.length <= 56) return trimmed;
-  const parts = trimmed.split('/').filter(Boolean);
-  if (parts.length <= 3) return trimmed;
-  return `.../${parts.slice(-3).join('/')}`;
-}
 
 export const WorkspaceTerminalDock = ({
   workspaceId,
   terminalId = TERMINAL_TAB_ID,
+  externalPtySessionId,
   terminalTitle,
   workspaceName,
   rootFolder,
@@ -124,10 +107,11 @@ export const WorkspaceTerminalDock = ({
   heightRef.current = height;
 
   const sessionId = useMemo(
-    () => terminalId === TERMINAL_TAB_ID
-      ? `workspace-terminal:${workspaceId}`
-      : `workspace-terminal:${workspaceId}:${terminalId}`,
-    [terminalId, workspaceId],
+    () => externalPtySessionId
+      || (terminalId === TERMINAL_TAB_ID
+        ? `workspace-terminal:${workspaceId}`
+        : `workspace-terminal:${workspaceId}:${terminalId}`),
+    [externalPtySessionId, terminalId, workspaceId],
   );
   const { cwd, spawnCwd: resolveSpawnCwd, refreshCwd, noteOutput } = useTerminalCwd({
     sessionId, rootFolder, initialCwd, onCwdChange,
@@ -302,6 +286,14 @@ export const WorkspaceTerminalDock = ({
       term.writeln(`\x1b[31mFailed to spawn shell: ${result.error}\x1b[0m`);
       return;
     }
+    if (externalPtySessionId && result.reused) {
+      dismissBooting(true);
+      if (document.documentElement.dataset.pulseWeb !== 'true') {
+        void api.getScrollback?.(sessionId).then((snap) => {
+          if (snap?.ok && snap.text) term.write(snap.text);
+        }).catch(() => {});
+      }
+    }
 
     const removeData = api.onData(sessionId, (data) => {
       // First output means the shell is alive. Preserve a short minimum
@@ -332,9 +324,9 @@ export const WorkspaceTerminalDock = ({
       removeExit();
       inputDisposable.dispose();
       resizeDisposable.dispose();
-      api.kill(sessionId);
+      api.kill(sessionId, externalPtySessionId ? result.leaseId : undefined);
     };
-  }, [applyFontSize, captureTerminalInput, captureTerminalOutput, dismissBooting, focusOpenedTerminal, noteOutput, refreshCwd, resolveSpawnCwd, scheduleFit, sessionId, workspaceId]);
+  }, [applyFontSize, captureTerminalInput, captureTerminalOutput, dismissBooting, externalPtySessionId, focusOpenedTerminal, noteOutput, refreshCwd, resolveSpawnCwd, scheduleFit, sessionId, workspaceId]);
 
   useEffect(() => {
     if (!open) return;

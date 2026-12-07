@@ -139,4 +139,48 @@ describe('DelegationCards in ChatToolCalls', () => {
     expect(jumpBtn?.dataset.sessionId).toBe('vps-worker-99');
     expect(jumpBtn?.dataset.workspaceId).toBe('ws-1795484119570');
   });
+
+  it('renders a clickable worker_dispatch card with dispatchId and opens terminal on click', async () => {
+    const tool: ToolCallStatus = {
+      id: 6,
+      name: 'worker_dispatch',
+      status: 'succeeded',
+      args: { agentType: 'claude-code', title: 'Implement worker PTY', prompt: 'do work' },
+      result: JSON.stringify({
+        ok: true,
+        dispatchId: 'w-cc-9a2f10',
+        ptySessionId: 'worker:w-cc-9a2f10',
+        cliSessionId: 'uuid-1234',
+        agentType: 'claude-code',
+        title: 'Implement worker PTY',
+        cwd: '/repo',
+      }),
+    };
+    const received: unknown[] = [];
+    const listener = (event: Event) => received.push((event as CustomEvent).detail);
+    window.addEventListener('pulse:open-worker-terminal', listener);
+
+    const el = renderCalls([tool], { collapsed: true });
+    const btn = el.querySelector<HTMLButtonElement>('[data-action="worker-terminal-open"]');
+    expect(btn).not.toBeNull();
+    expect(btn?.dataset.ptySessionId).toBe('worker:w-cc-9a2f10');
+    expect(btn?.dataset.workerDispatchId).toBe('w-cc-9a2f10');
+    expect(el.textContent).toContain('Claude Code');
+    expect(el.textContent).toContain('Implement worker PTY');
+
+    await act(async () => {
+      btn?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    window.removeEventListener('pulse:open-worker-terminal', listener);
+
+    expect(received).toHaveLength(1);
+    expect(received[0]).toMatchObject({
+      dispatchId: 'w-cc-9a2f10',
+      ptySessionId: 'worker:w-cc-9a2f10',
+      cliSessionId: 'uuid-1234',
+      agentType: 'claude-code',
+    });
+  });
 });

@@ -1090,6 +1090,7 @@ export const zhMessages: MessageCatalog = {
   'chat.mention.skills': '技能',
   'chat.mention.apps': '应用',
   'chat.mention.plugins': '插件',
+  'chat.mention.worker': '终端 Worker',
   'chat.mention.role': '角色',
   'chat.mention.session': '会话',
   'chat.mention.tab': '标签页',

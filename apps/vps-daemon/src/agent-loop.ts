@@ -2,7 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
-import type { AgentCapabilityPort } from '@pulse-coder/canvas-agent-tools';
+import {
+  buildWorkerMentionPromptGuidance,
+  type AgentCapabilityPort,
+} from '@pulse-coder/canvas-agent-tools';
 import type { PulseStorage, WorkspaceFiles } from '@pulse-coder/storage';
 import { Engine, type Context } from 'pulse-coder-engine';
 import {
@@ -100,6 +103,8 @@ export function createVpsAgentController(options: {
   workDir: string;
   /** Each workspace's run folder, shared with the terminal hub. */
   workspaceDirs: WorkspaceDirRegistry;
+  /** Persistent PTY hub for async worker dispatch and terminal tools. */
+  ptyHub?: import('./pty-hub.js').PtyHub;
   chatRoomHub: ChatRoomHub;
   /** Optional desktop capability relay for invoking connected Mac browser/dock capabilities. */
   capabilityRelay?: CapabilityRelay;
@@ -112,6 +117,7 @@ export function createVpsAgentController(options: {
     dataDir,
     workDir,
     workspaceDirs,
+    ptyHub,
     chatRoomHub,
     capabilityRelay,
     authenticateToken,
@@ -588,6 +594,8 @@ export function createVpsAgentController(options: {
         dataDir,
         workspaceId: logicalWorkspaceId,
         workDir: runDir,
+        ptyHub,
+        principal: turnInput.principal,
         signal: ctx.signal,
         isAdmin,
         canEditMemory,
@@ -602,10 +610,14 @@ export function createVpsAgentController(options: {
           workspaceDirs.resolve(targetWs, undefined, turnInput.principal ?? { kind: 'admin' }),
       });
       if (replyImageTool) turnTools[replyImageTool.name] = replyImageTool;
+      const workerMentionGuidance = buildWorkerMentionPromptGuidance(userText);
+      const effectiveSystemPrompt = workerMentionGuidance
+        ? `${systemPrompt}\n\n${workerMentionGuidance}`
+        : systemPrompt;
       const engineText = await engine.run(context, {
         provider: buildVpsLlmProvider(llmConfig),
         model: llmConfig.model,
-        systemPrompt,
+        systemPrompt: effectiveSystemPrompt,
         tools: turnTools,
         abortSignal: ctx.signal,
         errorMode: 'throw',
