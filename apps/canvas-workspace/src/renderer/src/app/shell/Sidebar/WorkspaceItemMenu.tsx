@@ -11,10 +11,11 @@ interface WorkspaceItemMenuProps {
   onRename: () => void;
   onOpenSettings: () => void;
   onExport: () => void;
+  onPushToDevice?: () => void;
   onDelete: () => void;
 }
 
-/** The workspace row's "more" menu: rename, settings, export, delete. */
+/** The workspace row's "more" menu: rename, settings, export, push, delete. */
 export const WorkspaceItemMenu = ({
   anchorRef,
   label,
@@ -23,6 +24,7 @@ export const WorkspaceItemMenu = ({
   onRename,
   onOpenSettings,
   onExport,
+  onPushToDevice,
   onDelete,
 }: WorkspaceItemMenuProps) => {
   const { t } = useI18n();
@@ -54,6 +56,12 @@ export const WorkspaceItemMenu = ({
         <ExportIcon size={13} strokeWidth={1.5} />
         <span>{t('sidebar.exportWorkspace')}</span>
       </Button>
+      {onPushToDevice && (
+        <Button size="sm" className="sidebar-item-menu-item sidebar-item-push" role="menuitem" onClick={onPushToDevice}>
+          <ExportIcon size={13} strokeWidth={1.5} />
+          <span>{t('sidebar.pushToDevice')}</span>
+        </Button>
+      )}
       {canDelete && (
         <>
           <div className="sidebar-item-menu-separator" />

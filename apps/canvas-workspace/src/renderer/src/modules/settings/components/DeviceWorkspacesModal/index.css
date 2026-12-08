@@ -58,6 +58,15 @@
   font-size: 12px;
 }
 
+.device-ws-modal__success {
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--success) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--success) 28%, transparent);
+  color: var(--success);
+  font-size: 12px;
+}
+
 .device-ws-modal__empty {
   padding: 18px 12px;
   border-radius: var(--radius-md);
@@ -109,6 +118,11 @@
   color: var(--success);
 }
 
+.device-ws-modal__badge--offline {
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+}
+
 .device-ws-modal__row-path {
   margin-top: 2px;
   font-size: 11px;
@@ -119,5 +133,8 @@
 }
 
 .device-ws-modal__row-action {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   flex-shrink: 0;
 }

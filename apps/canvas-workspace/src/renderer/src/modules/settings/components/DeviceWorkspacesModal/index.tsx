@@ -4,6 +4,7 @@ import { CloseIcon } from '../../../../components/icons';
 import { Button, Modal } from '../../../../components/ui';
 import { useI18n } from '../../../../i18n';
 import { devicesCopy } from '../../internal/Settings/devicesCopy';
+import { PushWorkspaceModal } from '../PushWorkspaceModal';
 import './index.css';
 
 interface DeviceWorkspacesModalProps {
@@ -27,13 +28,17 @@ const DeviceWorkspacesModal = ({
   const [loading, setLoading] = useState(false);
   const [items, setItems] = useState<OwnedDeviceWorkspaceItem[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [pullingId, setPullingId] = useState<string | null>(null);
+  const [pushTarget, setPushTarget] = useState<{ id: string; name: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const loadWorkspaces = useCallback(async () => {
     const api = window.canvasWorkspace?.remoteVps;
     if (!api?.listDeviceWorkspaces || !deviceId) return;
     setLoading(true);
     setError(null);
+    setNotice(null);
     try {
       const res = await api.listDeviceWorkspaces(deviceId);
       if (!res.ok) {
@@ -60,6 +65,7 @@ const DeviceWorkspacesModal = ({
     if (!api?.mountDeviceWorkspace) return;
     setBusyId(item.id);
     setError(null);
+    setNotice(null);
     try {
       const res = await api.mountDeviceWorkspace({
         deviceId,
@@ -91,6 +97,7 @@ const DeviceWorkspacesModal = ({
     if (!api?.unmountDeviceWorkspace || !localId) return;
     setBusyId(item.id);
     setError(null);
+    setNotice(null);
     try {
       const res = await api.unmountDeviceWorkspace(localId);
       if (!res.ok) {
@@ -109,11 +116,37 @@ const DeviceWorkspacesModal = ({
     }
   };
 
+  const handlePull = async (item: OwnedDeviceWorkspaceItem) => {
+    const api = window.canvasWorkspace?.remoteVps;
+    if (!api?.pullDeviceWorkspace) return;
+    setPullingId(item.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.pullDeviceWorkspace({
+        deviceId,
+        remoteWorkspaceId: item.id,
+        name: item.name,
+      });
+      if (!res.ok) {
+        setError(res.error || copy.pullFailed);
+        return;
+      }
+      setNotice(copy.pulledOk(res.workspaceName || item.name, res.downloadedFiles ?? 0));
+      window.dispatchEvent(new CustomEvent('pulse:reload-workspaces'));
+      onChanged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : copy.pullFailed);
+    } finally {
+      setPullingId(null);
+    }
+  };
+
   return (
     <Modal
       open={open}
       onClose={onClose}
-      width={460}
+      width={500}
       labelledBy={titleId}
       className="device-ws-modal"
     >
@@ -137,6 +170,11 @@ const DeviceWorkspacesModal = ({
             {error}
           </div>
         )}
+        {notice && (
+          <div className="device-ws-modal__success" role="status">
+            {notice}
+          </div>
+        )}
 
         {loading ? (
           <div className="device-ws-modal__empty">{copy.loading}</div>
@@ -146,6 +184,8 @@ const DeviceWorkspacesModal = ({
           <div className="device-ws-modal__list">
             {items.map((item) => {
               const isBusy = busyId === item.id;
+              const isPulling = pullingId === item.id;
+              const rowDisabled = isBusy || isPulling;
               return (
                 <div key={item.id} className="device-ws-modal__row">
                   <div className="device-ws-modal__row-info">
@@ -162,11 +202,31 @@ const DeviceWorkspacesModal = ({
                     )}
                   </div>
                   <div className="device-ws-modal__row-action">
+                    {window.canvasWorkspace?.remoteVps?.pushWorkspaceToDevice && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={rowDisabled}
+                        onClick={() => setPushTarget({ id: item.id, name: item.name })}
+                      >
+                        {copy.pushToBtn}
+                      </Button>
+                    )}
+                    {window.canvasWorkspace?.remoteVps?.pullDeviceWorkspace && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={rowDisabled}
+                        onClick={() => void handlePull(item)}
+                      >
+                        {isPulling ? copy.pulling : copy.pullBtn}
+                      </Button>
+                    )}
                     {item.mounted ? (
                       <Button
                         variant="secondary"
                         size="sm"
-                        disabled={isBusy}
+                        disabled={rowDisabled}
                         onClick={() => void handleUnmount(item)}
                       >
                         {isBusy ? copy.unmounting : copy.unmountBtn}
@@ -175,7 +235,7 @@ const DeviceWorkspacesModal = ({
                       <Button
                         variant="primary"
                         size="sm"
-                        disabled={isBusy}
+                        disabled={rowDisabled}
                         onClick={() => void handleMount(item)}
                       >
                         {isBusy ? copy.mounting : copy.mountBtn}
@@ -190,6 +250,16 @@ const DeviceWorkspacesModal = ({
 
         <p className="device-ws-modal__note">{copy.unmountNote}</p>
       </div>
+      {pushTarget && (
+        <PushWorkspaceModal
+          open
+          workspaceId={pushTarget.id}
+          workspaceName={pushTarget.name}
+          sourceDeviceId={deviceId}
+          sourceDeviceName={deviceName}
+          onClose={() => setPushTarget(null)}
+        />
+      )}
     </Modal>
   );
 };

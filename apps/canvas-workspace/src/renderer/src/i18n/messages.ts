@@ -355,6 +355,7 @@ export const enMessages = {
   'sidebar.devicesTitle': 'Devices & Remote Access',
   'sidebar.settings': 'Settings',
   'sidebar.exportWorkspace': 'Export workspace',
+  'sidebar.pushToDevice': 'Push to device…',
   'sidebar.rename': 'Rename',
   'sidebar.renameWorkspace': 'Rename workspace',
   'sidebar.workspaceSettings': 'Workspace settings',
