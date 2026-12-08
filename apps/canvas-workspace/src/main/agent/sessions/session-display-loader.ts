@@ -10,9 +10,10 @@ interface SessionPointerAgent {
 
 export async function loadCanvasAgentSessionFromStore(scope: AgentScope, sessionId: string) {
   const store = new SessionStore(scopeSessionStoreId(scope), scope);
-  await store.restoreCurrentSession();
   const session = await store.loadSession(sessionId);
-  return { session, activeSessionId: store.getCurrentSession()?.sessionId ?? null };
+  const activeSessionId = store.getCurrentSession()?.sessionId
+    ?? (session ? null : await store.readCurrentSessionId());
+  return { session, activeSessionId };
 }
 
 /** Create the next durable conversation without starting the tool-capable Agent. */

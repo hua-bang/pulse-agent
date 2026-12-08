@@ -84,7 +84,7 @@ export function decodeSession(snapshot: ConversationSnapshot): CanvasAgentSessio
     sessionId: snapshot.sessionId,
     workspaceId: header.workspaceId,
     startedAt: header.startedAt,
-    messages: snapshot.messages.map(message => sessionJson(message) as unknown as CanvasAgentMessage),
+    messages: structuredClone(snapshot.messages) as unknown as CanvasAgentMessage[],
   };
 }
 

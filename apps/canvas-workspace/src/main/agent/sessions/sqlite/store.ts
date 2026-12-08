@@ -292,11 +292,19 @@ export class SqliteSessionStore {
 
   setSessionPinned(sessionId: string, pinned: boolean): Promise<boolean> { return this.patchMetadata(sessionId, { pinned }); }
 
+  async readCurrentSessionId(): Promise<string | null> {
+    if (this.session) return this.session.sessionId;
+    return (await this.storage.conversationScopes.read(this.workspaceId))?.currentSessionId ?? null;
+  }
+
   async listSessions(): Promise<AgentSessionListEntry[]> {
     await this.flush();
-    const pointer = await this.storage.conversationScopes.read(this.workspaceId);
+    const [pointer, records] = await Promise.all([
+      this.session ? Promise.resolve(null) : this.storage.conversationScopes.read(this.workspaceId),
+      listSqliteConversations(this.storage, this.workspaceId),
+    ]);
     const currentSessionId = this.session?.sessionId ?? pointer?.currentSessionId ?? null;
-    return (await listSqliteConversations(this.storage, this.workspaceId))
+    return records
       .map(record => sessionListEntry(record, currentSessionId)).filter(entry => entry.messageCount > 0)
       .sort((left, right) => Number(right.isCurrent) - Number(left.isCurrent) || right.updatedAt - left.updatedAt || right.date.localeCompare(left.date));
   }
@@ -317,17 +325,22 @@ export class SqliteSessionStore {
 
   async loadSession(sessionId: string): Promise<CanvasAgentSession | null> {
     await this.flush();
-    const record = await this.record(sessionId);
+    const [record, pointer] = await Promise.all([
+      this.record(sessionId),
+      this.storage.conversationScopes.read(this.workspaceId),
+    ]);
     if (!record) return null;
-    const pointer = await this.storage.conversationScopes.read(this.workspaceId);
     if (pointer?.currentSessionId !== sessionId) {
-      const old = pointer?.currentSessionId ? await this.record(pointer.currentSessionId) : null;
+      const oldId = pointer?.currentSessionId;
+      const cachedOld = oldId ? this.records.get(oldId) : undefined;
+      const old = !oldId ? null : cachedOld && cachedOld.messages.length > 0 ? cachedOld : await this.record(oldId);
       await this.storage.conversationScopes.commit({
         scopeId: this.workspaceId, expectedRevision: pointer?.revision ?? null, expectedGeneration: record.generation, currentSessionId: sessionId,
         ...(old?.messages.length === 0 ? { removeConversations: [{ sessionId: old.sessionId, expectedRevision: old.revision }] } : {}),
       });
     }
-    return this.adopt(sessionId);
+    this.session = decodeSession(record);
+    return this.session;
   }
 
   async deleteSession(sessionId: string): Promise<{ deletedCurrent: boolean; activeSession: CanvasAgentSession } | null> {

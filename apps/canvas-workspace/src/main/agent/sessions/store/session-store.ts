@@ -57,11 +57,7 @@ export class SessionStore {
     const opening = (async () => {
       if (this.scope.kind === 'workspace') {
         const remote = await (await import('../../../remote/workspace-files')).getRemoteConversationStorage(this.workspaceId).catch(() => null);
-        if (remote) {
-          const backend = new SqliteSessionStore(remote.storage, remote.scopeId, this.scope);
-          await backend.restoreCurrentSession();
-          return (this.sqlite = backend);
-        }
+        if (remote) return (this.sqlite = new SqliteSessionStore(remote.storage, remote.scopeId, this.scope));
       }
       const storage = await getSqliteSessionStorage(this.root);
       if (!storage) return null;
@@ -71,10 +67,7 @@ export class SessionStore {
         this.persistenceError = undefined;
         throw error;
       }
-      const backend = new SqliteSessionStore(storage, this.workspaceId, this.scope);
-      await backend.restoreCurrentSession();
-      this.sqlite = backend;
-      return backend;
+      return (this.sqlite = new SqliteSessionStore(storage, this.workspaceId, this.scope));
     })();
     this.sqliteOpening = opening;
     try { return await opening; }
@@ -317,6 +310,13 @@ export class SessionStore {
   /** Return the in-memory current session. */
   getCurrentSession(): CanvasAgentSession | null {
     return this.sqlite ? this.sqlite.getCurrentSession() : this.session;
+  }
+
+  /** Read the durable current session id without loading message bodies. */
+  async readCurrentSessionId(): Promise<string | null> {
+    const sql = await this.sql();
+    if (sql) return sql.readCurrentSessionId();
+    return this.session?.sessionId ?? (await this.readCurrentSessionFile())?.session.sessionId ?? null;
   }
 
   /** Promote an archived session after durably archiving current history. */

@@ -2,11 +2,10 @@ import type { CanvasAgent, CanvasClarificationRequest } from './canvas-agent';
 import { activateAgentScope } from './scope/scope-agent-activation';
 import { isWorkspaceTrashed } from './workspace/workspace-runtime-guard';
 import type { MCPServerStatus } from 'pulse-coder-engine/built-in';
-import { GLOBAL_CHAT_SESSION_STORE_ID, GLOBAL_CHAT_WORKSPACE_NAME, SessionStore, type AgentSessionListEntry } from './sessions/store/session-store';
-import { scheduledTaskIdFromStoreId, scopeSessionStoreId } from '../../shared/agent-chat';
-import { scheduledTaskTitles } from './scheduled/scheduled-session-names';
+import { SessionStore, type AgentSessionListEntry } from './sessions/store/session-store';
+import { scopeSessionStoreId } from '../../shared/agent-chat';
 import { searchSessionContent, searchSessionTitles } from './sessions/session-title-search';
-import { appendActiveSessionGroups, scopeFromServiceKey, scopeServiceKey as scopeKey } from './sessions/active-session-groups';
+import { collectAllSessionGroups, scopeServiceKey as scopeKey } from './sessions/active-session-groups';
 import { ScopeActivationGate } from './scope/scope-activation-gate';
 import type { CanvasToolResultEvent } from './run/engine-stream-callbacks';
 import type { ResolvedCanvasModel } from '../models/config';
@@ -312,57 +311,7 @@ export class CanvasAgentService {
   async listAllSessions(
     workspaceNames: Record<string, string>,
   ): Promise<CrossWorkspaceSessionGroup[]> {
-    // Active agents supply the freshest list; do not parse their stores twice.
-    const activeStoreIds = new Set(Array.from(
-      this.agents.keys(), key => scopeSessionStoreId(scopeFromServiceKey(key)),
-    ));
-    const diskGroups = await SessionStore.listAllWorkspaceSessions(activeStoreIds, new Set(Object.keys(workspaceNames)));
-    const groups: CrossWorkspaceSessionGroup[] = [];
-    const scheduledTitles = await scheduledTaskTitles();
-    const includedStoreIds = new Set<string>();
-
-    for (const g of diskGroups) {
-      includedStoreIds.add(g.workspaceId);
-      const scheduledTaskId = scheduledTaskIdFromStoreId(g.workspaceId);
-      // If this scope has an active in-memory agent, use its live session list
-      const scope: AgentScope = scheduledTaskId
-        ? { kind: 'scheduled', taskId: scheduledTaskId }
-        : g.workspaceId === GLOBAL_CHAT_SESSION_STORE_ID
-          ? { kind: 'global' }
-          : workspaceScope(g.workspaceId);
-      const agent = this.getAgentForScope(scope);
-      const sessions = agent
-        ? await agent.listSessions()
-        : g.sessions;
-
-      groups.push({
-        workspaceId: g.workspaceId,
-        workspaceName: scheduledTaskId
-          ? scheduledTitles.get(scheduledTaskId) || scheduledTaskId
-          : g.workspaceId === GLOBAL_CHAT_SESSION_STORE_ID
-            ? GLOBAL_CHAT_WORKSPACE_NAME
-            : workspaceNames[g.workspaceId] || g.workspaceId,
-        sessions,
-      });
-    }
-
-    await appendActiveSessionGroups({
-      agents: this.agents,
-      groups,
-      includedStoreIds,
-      scheduledTitles,
-      workspaceNames,
-    });
-
-    groups.sort((a, b) => {
-      const aSession = a.sessions[0];
-      const bSession = b.sessions[0];
-      const aUpdatedAt = aSession?.updatedAt ?? (Date.parse(aSession?.date ?? '') || 0);
-      const bUpdatedAt = bSession?.updatedAt ?? (Date.parse(bSession?.date ?? '') || 0);
-      return bUpdatedAt - aUpdatedAt;
-    });
-
-    return groups;
+    return collectAllSessionGroups(this.agents, workspaceNames);
   }
 
   /**
