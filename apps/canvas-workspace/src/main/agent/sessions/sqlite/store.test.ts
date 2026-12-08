@@ -370,4 +370,52 @@ describe('SessionStore with the SQLite strategy', () => {
     expect((await SessionStore.readAllSessionsWithMeta()).map(entry => entry.session.workspaceId).sort())
       .toEqual(['__global_chat__', '__scheduled__-job', 'ws'].sort());
   });
+
+  it('avoids redundant conversation reads on cold listSessions and warm/cold loadSession', async () => {
+    const store = new SessionStore('ws');
+    await store.startSession();
+    const firstId = store.getCurrentSession()!.sessionId;
+    store.addMessage(message('first turn', 10));
+    await store.startSession();
+    const secondId = store.getCurrentSession()!.sessionId;
+    store.addMessage(message('second turn', 20));
+    await store.readSession(secondId);
+
+    const storage = (await getSqliteSessionStorage(root))!;
+    const readConversation = vi.spyOn(storage.conversations, 'read');
+    const readScope = vi.spyOn(storage.conversationScopes, 'read');
+
+    // Cold listSessions must not hydrate current session messages.
+    const coldList = await new SessionStore('ws').listSessions();
+    expect(coldList.map(entry => entry.sessionId)).toEqual([secondId, firstId]);
+    expect(readConversation).not.toHaveBeenCalled();
+
+    // Warm listSessions skips conversationScopes.read when current session is known.
+    readScope.mockClear();
+    await store.listSessions();
+    expect(readScope).not.toHaveBeenCalled();
+
+    // Warm loadSession skips re-reading the cached non-empty current session and
+    // reuses the target snapshot without a second adopt() read.
+    readConversation.mockClear();
+    const switched = await store.loadSession(firstId);
+    expect(switched?.sessionId).toBe(firstId);
+    expect(readConversation).toHaveBeenCalledTimes(1);
+    expect(readConversation).toHaveBeenCalledWith('ws', firstId);
+
+    // Cold loadSession via loadCanvasAgentSessionFromStore reads each involved
+    // session at most once (no double restoreCurrentSession or adopt re-read).
+    const { loadCanvasAgentSessionFromStore } = await import('../session-display-loader');
+    readConversation.mockClear();
+    const coldLoaded = await loadCanvasAgentSessionFromStore({ kind: 'workspace', workspaceId: 'ws' }, secondId);
+    expect(coldLoaded.session?.sessionId).toBe(secondId);
+    expect(coldLoaded.activeSessionId).toBe(secondId);
+    expect(readConversation.mock.calls).toEqual([['ws', secondId], ['ws', firstId]]);
+
+    // Missing session returns current pointer without loading full messages.
+    readConversation.mockClear();
+    const missing = await loadCanvasAgentSessionFromStore({ kind: 'workspace', workspaceId: 'ws' }, 'non-existent');
+    expect(missing).toEqual({ session: null, activeSessionId: secondId });
+    expect(readConversation).toHaveBeenCalledTimes(1);
+  });
 });

@@ -77,7 +77,7 @@ export function createWebSessionClient(
     const key = `${savedEp}\0${saved.token}`;
     let pending = federatedStorages.get(key);
     if (!pending) {
-      pending = openRemoteStorage({ endpoint: savedEp, token: saved.token }).catch((err) => {
+      pending = openRemoteStorage({ endpoint: savedEp, token: saved.token, timeoutMs: 5_000 }).catch((err) => {
         federatedStorages.delete(key);
         throw err;
       });
@@ -99,23 +99,21 @@ export function createWebSessionClient(
   };
 
   const listScopeSessions = async (storage: PulseStorage, scopeId: string): Promise<AgentSessionInfo[]> => {
-    const scope = await storage.conversationScopes.read(scopeId);
-    const allItems: Array<{ sessionId: string; metadata?: Record<string, unknown> }> = [];
-    let cursor: string | undefined;
-    do {
+    const [scope, firstPage] = await Promise.all([
+      storage.conversationScopes.read(scopeId),
+      storage.conversations.list(scopeId, { limit: 200 }),
+    ]);
+    const allItems = [...firstPage.items];
+    let cursor = firstPage.nextCursor;
+    while (cursor) {
       const page = await storage.conversations.list(scopeId, { cursor, limit: 200 });
-      for (const item of page.items) {
-        allItems.push({
-          sessionId: item.sessionId,
-          metadata: (item.metadata ?? {}) as Record<string, unknown>,
-        });
-      }
+      allItems.push(...page.items);
       cursor = page.nextCursor;
-    } while (cursor);
+    }
     const currentId = scope?.currentSessionId ?? allItems[0]?.sessionId ?? null;
     return allItems
       .map((item) => {
-        const meta = item.metadata ?? {};
+        const meta = (item.metadata ?? {}) as Record<string, unknown>;
         return {
           sessionId: item.sessionId,
           date: typeof meta.date === 'string' ? meta.date : new Date().toISOString().slice(0, 10),
@@ -261,8 +259,10 @@ export function createWebSessionClient(
           return { ok: true, messages: [], activeSessionId: sessionId };
         }
         const storage = await getStorageForScope(scopeId);
-        const conv = await storage.conversations.read(scopeId, sessionId);
-        await commitScopePointer(storage, scopeId, sessionId);
+        const [conv] = await Promise.all([
+          storage.conversations.read(scopeId, sessionId),
+          commitScopePointer(storage, scopeId, sessionId),
+        ]);
         return {
           ok: true,
           messages: conv ? extractConversationMessages(conv as unknown as { messages?: unknown[] }) : [],

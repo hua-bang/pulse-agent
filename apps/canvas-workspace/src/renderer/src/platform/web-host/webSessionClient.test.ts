@@ -288,6 +288,7 @@ describe('createWebSessionClient', () => {
       expect(mockOpenRemoteStorage).toHaveBeenCalledWith({
         endpoint: 'https://vps-b.example',
         token: 'tok-wayzao',
+        timeoutMs: 5_000,
       });
       const wayzaoGroup = all.groups?.find((g) => g.workspaceId === 'ws-2');
       expect(wayzaoGroup?.workspaceName).toBe('wayzao');
