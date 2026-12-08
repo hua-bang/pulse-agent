@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openRemoteStorage } from '@pulse-coder/storage/remote';
@@ -192,4 +192,56 @@ describe('local desktop __workspaces__.json manifest overlay', () => {
     const ids = ((manifest?.metadata?.workspaces as Array<{ id: string }>) ?? []).map((w) => w.id).sort();
     expect(ids).toEqual(['ws-native', 'ws-self-lan']);
   });
+
+  it('mirrors admin __workspaces__ commits back to Desktop __workspaces__.json so pushed canvases appear on Mac', async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'pulse-vps-manifest-disk-sync-'));
+    dirs.push(dataDir);
+
+    await writeFile(
+      join(dataDir, '__workspaces__.json'),
+      JSON.stringify({
+        activeId: 'ws-local-1',
+        workspaces: [{ id: 'ws-local-1', name: 'Mac Local' }],
+        folders: [{ id: 'f1', name: 'My Folder' }],
+      }),
+      'utf8',
+    );
+
+    const daemon = await startVpsDaemon({
+      host: '127.0.0.1',
+      port: 0,
+      token: 'sync-disk-token',
+      dataDir,
+      workDir: dataDir,
+    });
+    daemons.push(daemon);
+
+    const remote = await openRemoteStorage({ endpoint: daemon.url, token: 'sync-disk-token' });
+    const current = await remote.canvas.read('__workspaces__');
+    await remote.canvas.commit({
+      workspaceId: '__workspaces__',
+      expectedRevision: current!.revision,
+      metadata: {
+        version: 2,
+        workspaces: [
+          { id: 'ws-local-1', name: 'Mac Local' },
+          { id: 'ws-pushed-from-vps', name: 'VPS1 Pushed Board', createdAt: 12345 },
+        ],
+        updatedAt: Date.now() + 2_000,
+      },
+    });
+
+    const onDisk = JSON.parse(await readFile(join(dataDir, '__workspaces__.json'), 'utf8')) as {
+      activeId: string;
+      workspaces: Array<{ id: string; name: string }>;
+      folders: Array<{ id: string; name: string }>;
+    };
+    expect(onDisk.activeId).toBe('ws-local-1');
+    expect(onDisk.folders).toEqual([{ id: 'f1', name: 'My Folder' }]);
+    expect(onDisk.workspaces.map((w) => ({ id: w.id, name: w.name }))).toEqual([
+      { id: 'ws-local-1', name: 'Mac Local' },
+      { id: 'ws-pushed-from-vps', name: 'VPS1 Pushed Board' },
+    ]);
+  });
 });
+

@@ -79,9 +79,10 @@ function sessionRefMarker(entry: SessionWithMeta, messageIndex?: number): string
 }
 
 async function loadSessions(workspaceId?: string): Promise<SessionWithMeta[]> {
-  const all = await SessionStore.readAllSessionsWithMeta();
-  if (!workspaceId) return all;
-  return all.filter((entry) => entry.session.workspaceId === workspaceId);
+  if (workspaceId) {
+    return SessionStore.readWorkspaceSessionsWithMeta(workspaceId);
+  }
+  return SessionStore.readAllSessionsWithMeta();
 }
 
 // ─── Tools ─────────────────────────────────────────────────────────

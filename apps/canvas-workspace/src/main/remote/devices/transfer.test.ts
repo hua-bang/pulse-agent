@@ -567,13 +567,20 @@ describe('owned device single-workspace transfer', () => {
     );
 
     const vpsDataDir = '/srv/vps1/canvas';
+    const vpsProjectDir = '/srv/vps1/projects/demo';
+    const macProjectDir = '/Users/studio/code/demo';
     const vpsBundle: WorkspaceBundle = {
       canvas: {
         generation: 'gen-vps1',
         workspaceId: 'ws-real',
         revision: 2,
         metadata: {},
-        nodes: [{ id: 'n1', type: 'file', filePath: `${vpsDataDir}/ws-real/notes/a.md` }],
+        nodes: [
+          { id: 'n1', type: 'file', filePath: `${vpsDataDir}/ws-real/notes/a.md` },
+          { id: 'n2', type: 'file', filePath: `${vpsProjectDir}/src/index.ts` },
+          { id: 't1', type: 'terminal', cwd: vpsProjectDir },
+          { id: 'a1', type: 'agent', cwd: `${vpsProjectDir}/packages/app` },
+        ],
         placements: [],
         edges: [],
       },
@@ -595,7 +602,7 @@ describe('owned device single-workspace transfer', () => {
     });
     cleanups.push(() => macDaemon.close());
 
-    // Bind sidebar entry ws-mounted-vps1 to VPS1
+    // Bind sidebar entry ws-mounted-vps1 to VPS1 with project cwd
     saveRemoteWorkspaceConfig(
       'ws-mounted-vps1',
       {
@@ -603,6 +610,7 @@ describe('owned device single-workspace transfer', () => {
         endpoint: vpsDaemon.url,
         token: vpsDaemon.token,
         remoteWorkspaceId: 'ws-real',
+        cwd: vpsProjectDir,
         storage: 'vps',
         runtime: 'vps',
       },
@@ -627,6 +635,7 @@ describe('owned device single-workspace transfer', () => {
       {
         localWorkspaceId: 'ws-mounted-vps1',
         deviceId: 'remote-mac',
+        targetRootFolder: macProjectDir,
         switchMountToTarget: true,
       },
       { localStorage: null, storeDir, devicesPath },
@@ -638,10 +647,23 @@ describe('owned device single-workspace transfer', () => {
     expect(macDaemon.uploadedFiles.get('pulse-remote:///ws-real/notes/a.md')?.toString('utf8')).toBe(
       '# From VPS1',
     );
+    const importedNodes = macDaemon.importedBundles[0].canvas.nodes as Array<{
+      id: string;
+      filePath?: string;
+      cwd?: string;
+    }>;
+    expect(importedNodes.find((n) => n.id === 'n2')?.filePath).toBe(`${macProjectDir}/src/index.ts`);
+    expect(importedNodes.find((n) => n.id === 't1')?.cwd).toBe(macProjectDir);
+    expect(importedNodes.find((n) => n.id === 'a1')?.cwd).toBe(`${macProjectDir}/packages/app`);
+    const committedWorkspaces = (
+      macDaemon.manifestCommits[0].metadata as { workspaces: Array<{ id: string; rootFolder?: string }> }
+    ).workspaces;
+    expect(committedWorkspaces.find((w) => w.id === 'ws-real')?.rootFolder).toBe(macProjectDir);
 
     const updatedCfg = getRemoteWorkspaceConfig('ws-mounted-vps1', storeDir);
     expect(updatedCfg?.endpoint).toBe(macDaemon.url);
     expect(updatedCfg?.remoteWorkspaceId).toBe('ws-real');
+    expect(updatedCfg?.cwd).toBe(macProjectDir);
   });
 });
 

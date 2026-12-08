@@ -44,6 +44,7 @@ interface TransferSource {
   bundle: WorkspaceBundle;
   sourceWorkspaceId: string;
   sourceWorkspaceDir?: string;
+  sourceRootFolder?: string;
   files: string[];
   readFileBytes: (relPosix: string) => Promise<Uint8Array | null>;
   close: () => Promise<void>;
@@ -80,12 +81,26 @@ async function openRemoteSource(
         error: '源设备的守护进程版本较旧，不支持读取工作区文件列表。请先在“设备”设置中更新源设备后再重试。',
       };
     }
+    let sourceRootFolder = sourceConfig.cwd?.trim() || undefined;
+    if (!sourceRootFolder) {
+      const sourceManifest = await sourceStorage.canvas.read('__workspaces__').catch(() => null);
+      const rawList = sourceManifest?.metadata?.workspaces;
+      if (Array.isArray(rawList)) {
+        const match = (rawList as Array<Record<string, unknown>>).find(
+          (w) => w && w.id === sourceWorkspaceId,
+        );
+        if (typeof match?.rootFolder === 'string' && match.rootFolder.trim()) {
+          sourceRootFolder = match.rootFolder.trim();
+        }
+      }
+    }
     return {
       ok: true,
       source: {
         bundle,
         sourceWorkspaceId,
         sourceWorkspaceDir: remoteList.workspaceDir,
+        sourceRootFolder,
         files: remoteList.files,
         readFileBytes: async (relPosix) => {
           const file = await sourceFiles.readBytes(
@@ -115,6 +130,7 @@ export async function pushWorkspaceToOwnedDevice(
     deviceId: string;
     name?: string;
     remoteWorkspaceId?: string;
+    targetRootFolder?: string;
     switchMountToTarget?: boolean;
   },
   deps: TransferDeviceDeps,
@@ -122,6 +138,7 @@ export async function pushWorkspaceToOwnedDevice(
   const localWorkspaceId = params.localWorkspaceId?.trim() ?? '';
   const sourceDeviceKey = params.sourceDeviceId?.trim() ?? '';
   const explicitSourceWsId = params.sourceWorkspaceId?.trim() ?? '';
+  const targetRootFolder = params.targetRootFolder?.trim() || undefined;
   const deviceKey = params.deviceId.trim();
   if ((!localWorkspaceId && !explicitSourceWsId) || !deviceKey) {
     return { ok: false, error: 'Workspace ID and target device ID are required.' };
@@ -163,6 +180,10 @@ export async function pushWorkspaceToOwnedDevice(
         displayName ||
         (typeof manifestItem?.name === 'string' && manifestItem.name.trim()) ||
         localWorkspaceId;
+      const localRootFolder =
+        typeof manifestItem?.rootFolder === 'string' && manifestItem.rootFolder.trim()
+          ? manifestItem.rootFolder.trim()
+          : undefined;
 
       const remoteCfg = getRemoteWorkspaceConfig(localWorkspaceId, storeDir);
       if (remoteCfg && isRemoteStorageEnabled(remoteCfg)) {
@@ -174,6 +195,9 @@ export async function pushWorkspaceToOwnedDevice(
         );
         if (!opened.ok) return opened;
         source = opened.source;
+        if (!source.sourceRootFolder && localRootFolder) {
+          source.sourceRootFolder = localRootFolder;
+        }
       } else {
         if (!deps.localStorage) {
           return { ok: false, error: 'Local SQLite storage is not active.' };
@@ -188,6 +212,7 @@ export async function pushWorkspaceToOwnedDevice(
           bundle,
           sourceWorkspaceId: localWorkspaceId,
           sourceWorkspaceDir: localWorkspaceDir,
+          sourceRootFolder: localRootFolder,
           files: localRelFiles,
           readFileBytes: (relPosix) => readFile(join(localWorkspaceDir, ...relPosix.split('/'))),
           close: async () => undefined,
@@ -233,11 +258,14 @@ export async function pushWorkspaceToOwnedDevice(
         source.bundle,
         source.sourceWorkspaceDir,
         targetList.workspaceDir,
+        source.sourceRootFolder,
+        targetRootFolder,
       );
       const receipt = await remoteStorage.workspaces.importBundle(importPayload);
       await registerRemoteWorkspaceInManifest(remoteStorage, {
         id: remoteWorkspaceId,
         name: displayName,
+        ...(targetRootFolder ? { rootFolder: targetRootFolder } : {}),
       }).catch(() => undefined);
 
       let switchedMount = false;
@@ -249,6 +277,7 @@ export async function pushWorkspaceToOwnedDevice(
             remoteWorkspaceId,
             storage: 'vps',
             runtime: 'vps',
+            ...(targetRootFolder ? { cwd: targetRootFolder } : {}),
           },
           storeDir,
         );

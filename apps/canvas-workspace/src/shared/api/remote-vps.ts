@@ -279,6 +279,7 @@ export interface RemoteVpsApi {
     deviceId: string;
     name?: string;
     remoteWorkspaceId?: string;
+    targetRootFolder?: string;
     switchMountToTarget?: boolean;
   }) => Promise<PushDeviceWorkspaceResult>;
   pullDeviceWorkspace?: (options: {

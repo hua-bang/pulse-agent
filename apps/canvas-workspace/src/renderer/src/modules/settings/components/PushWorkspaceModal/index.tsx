@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useState } from 'react';
 import type { OwnedSshDeviceSummary } from '../../../../../../shared/api/remote-vps';
 import { CloseIcon } from '../../../../components/icons';
-import { Button, Modal, SegmentedControl } from '../../../../components/ui';
+import { Button, FieldRow, Modal, SegmentedControl, TextField } from '../../../../components/ui';
 import { useI18n } from '../../../../i18n';
 import { devicesCopy } from '../../internal/Settings/devicesCopy';
 import '../DeviceWorkspacesModal/index.css';
@@ -32,6 +32,7 @@ export const PushWorkspaceModal = ({
   const [loading, setLoading] = useState(false);
   const [devices, setDevices] = useState<OwnedSshDeviceSummary[]>([]);
   const [mode, setMode] = useState<PushMode>('copy');
+  const [targetRootFolder, setTargetRootFolder] = useState('');
   const [pushingId, setPushingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -62,6 +63,7 @@ export const PushWorkspaceModal = ({
   useEffect(() => {
     if (!open) return;
     setMode('copy');
+    setTargetRootFolder('');
     void loadDevices();
   }, [open, loadDevices]);
 
@@ -73,12 +75,14 @@ export const PushWorkspaceModal = ({
     setNotice(null);
     try {
       const switchMountToTarget = !sourceDeviceId && mode === 'switch';
+      const cleanRoot = targetRootFolder.trim();
       const res = await api.pushWorkspaceToDevice({
         ...(sourceDeviceId
           ? { sourceDeviceId, sourceWorkspaceId: workspaceId }
           : { localWorkspaceId: workspaceId }),
         deviceId: device.id,
         name: workspaceName,
+        ...(cleanRoot ? { targetRootFolder: cleanRoot } : {}),
         ...(switchMountToTarget ? { switchMountToTarget: true } : {}),
       });
       if (!res.ok) {
@@ -136,6 +140,15 @@ export const PushWorkspaceModal = ({
             ]}
           />
         )}
+
+        <FieldRow label={copy.targetRootLabel} hint={copy.targetRootHint}>
+          <TextField
+            value={targetRootFolder}
+            onChange={(e) => setTargetRootFolder(e.target.value)}
+            placeholder={copy.targetRootPlaceholder}
+            disabled={Boolean(pushingId)}
+          />
+        </FieldRow>
 
         {error && (
           <div className="device-ws-modal__error" role="alert">
