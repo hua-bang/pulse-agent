@@ -35,6 +35,7 @@ export function toToolPreviews(tools?: readonly ToolCallStatus[]): RemoteVpsChat
     }
     return {
       id: tc.id,
+      ...(tc.toolCallId ? { toolCallId: tc.toolCallId } : {}),
       name: tc.name,
       status: tc.status === 'running' ? 'running' : tc.status === 'succeeded' ? 'succeeded' : 'failed',
       ...(args ? { args } : {}),

@@ -93,6 +93,7 @@ export interface RemoteVpsPresencePeer {
 
 export interface RemoteVpsChatRoomToolPreview {
   id: number;
+  toolCallId?: string;
   name: string;
   status: 'running' | 'succeeded' | 'failed';
   args?: Record<string, unknown>;

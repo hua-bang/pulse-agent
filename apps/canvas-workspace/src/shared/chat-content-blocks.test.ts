@@ -81,4 +81,21 @@ describe('ordered public chat content', () => {
       expect(processGroup.steps[0].finishedAt).toBeDefined();
     }
   });
+
+  it('falls back to matching toolId when peer-streamed tool previews omit toolCallId', () => {
+    const groups = groupContentBlocks(
+      [
+        { type: 'text', text: 'First paragraph' },
+        { type: 'tool', toolId: 1, toolCallId: 'call_abc' },
+        { type: 'text', text: 'Second paragraph' },
+      ],
+      [{ id: 1, name: 'Write', status: 'succeeded' }],
+    );
+    expect(groups).toEqual([
+      { type: 'text', text: 'First paragraph' },
+      { type: 'tools', tools: [{ id: 1, name: 'Write', status: 'succeeded' }] },
+      { type: 'text', text: 'Second paragraph' },
+    ]);
+  });
 });
+

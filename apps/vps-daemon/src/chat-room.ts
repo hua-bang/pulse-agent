@@ -14,6 +14,7 @@ import {
 
 export interface ChatRoomToolPreview {
   id: number;
+  toolCallId?: string;
   name: string;
   status: 'running' | 'succeeded' | 'failed';
   args?: Record<string, unknown>;
@@ -118,6 +119,7 @@ export function sanitizeToolPreviews(raw: unknown): ChatRoomToolPreview[] | unde
     }
     const preview: ChatRoomToolPreview = {
       id,
+      ...(typeof rec.toolCallId === 'string' && rec.toolCallId ? { toolCallId: rec.toolCallId.slice(0, 128) } : {}),
       name,
       status,
       ...(args ? { args } : {}),
