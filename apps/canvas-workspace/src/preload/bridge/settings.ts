@@ -213,6 +213,10 @@ export const createRemoteVpsApi = (ipcRenderer: IpcRenderer): RemoteVpsApi => ({
     ipcRenderer.invoke("remote-vps:mountDeviceWorkspace", options),
   unmountDeviceWorkspace: (localWorkspaceId) =>
     ipcRenderer.invoke("remote-vps:unmountDeviceWorkspace", { localWorkspaceId }),
+  pushWorkspaceToDevice: (options) =>
+    ipcRenderer.invoke("remote-vps:pushWorkspaceToDevice", options),
+  pullDeviceWorkspace: (options) =>
+    ipcRenderer.invoke("remote-vps:pullDeviceWorkspace", options),
   createDevicePairing: (target) => ipcRenderer.invoke("remote-vps:createDevicePairing", target),
   getDevicePairingStatus: (target, code) =>
     ipcRenderer.invoke("remote-vps:getDevicePairingStatus", { target, code }),

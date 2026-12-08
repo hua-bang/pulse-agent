@@ -31,6 +31,7 @@ export interface WorkspaceItemProps {
   onSetIcon?: (id: string, icon?: string) => void;
   onDelete: (id: string) => void;
   onExport: (id: string) => void;
+  onPushToDevice?: (ws: WorkspaceEntry) => void;
   onOpenSettings: (id: string) => void;
   onDragStart: (e: React.DragEvent, id: string) => void;
   onDragEnd: (e: React.DragEvent) => void;
@@ -56,6 +57,7 @@ export const WorkspaceItem = ({
   onSetIcon,
   onDelete,
   onExport,
+  onPushToDevice,
   onOpenSettings,
   onDragStart,
   onDragEnd,
@@ -173,6 +175,7 @@ export const WorkspaceItem = ({
               onRename={() => run(() => onStartRename(ws))}
               onOpenSettings={() => run(() => onOpenSettings(ws.id))}
               onExport={() => run(() => onExport(ws.id))}
+              onPushToDevice={onPushToDevice ? () => run(() => onPushToDevice(ws)) : undefined}
               onDelete={() => run(() => onDelete(ws.id))}
             />
           </Suspense>

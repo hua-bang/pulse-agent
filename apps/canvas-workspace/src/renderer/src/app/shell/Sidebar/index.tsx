@@ -12,6 +12,9 @@ import { useLayersArrival } from './useLayersArrival';
 import type { SidebarProps as Props } from './types';
 
 const LayerSection = lazy(() => import('./LayerSection').then((module) => ({ default: module.LayerSection })));
+const PushWorkspaceModal = lazy(() =>
+  import('../../../modules/settings/workspace').then((module) => ({ default: module.PushWorkspaceModal })),
+);
 
 export const Sidebar = ({
   collapsed,
@@ -67,6 +70,8 @@ export const Sidebar = ({
   const layersVisible = !collapsed && activeView === 'canvas' && activeNodes.length > 0;
   const layersArriving = useLayersArrival(activeNodes.length > 0);
   const [layersLoaded, setLayersLoaded] = useState(layersVisible);
+  const [pushTarget, setPushTarget] = useState<{ id: string; name: string } | null>(null);
+  const canPushToDevice = Boolean(window.canvasWorkspace?.remoteVps?.pushWorkspaceToDevice);
   // Load the canvas-only interaction surface on demand, then keep its state
   // mounted across sidebar collapse and route changes.
   useEffect(() => {
@@ -92,6 +97,7 @@ export const Sidebar = ({
       onSetIcon={onSetWorkspaceIcon}
       onDelete={onDelete}
       onExport={onExport}
+      onPushToDevice={canPushToDevice ? (item) => setPushTarget({ id: item.id, name: item.name }) : undefined}
       onOpenSettings={onOpenSettings}
       onDragStart={drag.handleWsDragStart}
       onDragEnd={drag.handleWsDragEnd}
@@ -218,6 +224,16 @@ export const Sidebar = ({
           </Suspense>
         )}
       </div>
+      {pushTarget && (
+        <Suspense fallback={null}>
+          <PushWorkspaceModal
+            open
+            workspaceId={pushTarget.id}
+            workspaceName={pushTarget.name}
+            onClose={() => setPushTarget(null)}
+          />
+        </Suspense>
+      )}
     </aside>
   );
 };

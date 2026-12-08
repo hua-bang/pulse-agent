@@ -88,19 +88,47 @@ export function devicesCopy(language: 'en' | 'zh') {
         addFailed: '添加设备失败。',
       },
       workspacesModal: {
-        title: '挂载远端工作区',
-        singleHopHint: '仅显示该设备本机工作区；他人分享给该设备的协作画布不会二次透传。',
+        title: '远端设备工作区',
+        singleHopHint: '仅显示该设备本机工作区；可选择「挂载」（远端直连）或「拉取到本地」（完整复制为本地画布）。',
         loading: '正在读取远端工作区...',
-        empty: '该设备上暂无可挂载的工作区。',
+        empty: '该设备上暂无可迁移或挂载的工作区。',
         mountBtn: '挂载',
         mounting: '挂载中...',
         unmountBtn: '解绑',
         unmounting: '解绑中...',
+        pullBtn: '拉取到本地',
+        pulling: '拉取中...',
+        pushToBtn: '推送到…',
+        pulledOk: (name: string, files: number) =>
+          files > 0 ? `已将「${name}」拉取为本地画布（含 ${files} 个文件）。` : `已将「${name}」拉取为本地画布。`,
+        pullFailed: '拉取工作区到本地失败。',
         mountedBadge: '已挂载',
-        unmountNote: '解绑只会从本机侧边栏移除，不会删除远端设备上的任何数据。',
+        unmountNote: '解绑只会从本机侧边栏移除，不会删除远端设备上的任何数据；拉取或推送都会完整复制一份副本。',
         loadFailed: '读取远端工作区失败。',
         mountFailed: '挂载工作区失败。',
         unmountFailed: '解绑工作区失败。',
+      },
+      pushModal: {
+        title: '推送画布到其他设备',
+        hint: '将当前画布（含节点、对话、笔记与附件）完整复制到目标设备，源设备副本保持不变。',
+        remoteSourceHint: (sourceName: string) =>
+          `将直接从「${sourceName}」读取画布、对话与工作区文件并转发到目标设备，不会写入本机画布库。`,
+        loading: '正在读取已连接设备...',
+        empty: '暂无已连接的其他设备。请先在「设置 → 设备」中配对局域网电脑或连接 SSH 服务器。',
+        offline: '离线',
+        online: '在线',
+        pushBtn: '推送',
+        pushing: '推送中...',
+        modeCopyOnly: '仅复制',
+        modeSwitchMount: '复制并切换挂载',
+        pushedOk: (deviceName: string, files: number) =>
+          files > 0 ? `已推送到 ${deviceName}（含 ${files} 个文件）。` : `已推送到 ${deviceName}。`,
+        pushedAndSwitchedOk: (deviceName: string, files: number) =>
+          files > 0
+            ? `已推送到 ${deviceName}（含 ${files} 个文件），并已将当前侧边栏切换为挂载目标设备。`
+            : `已推送到 ${deviceName}，并已将当前侧边栏切换为挂载目标设备。`,
+        pushFailed: '推送画布失败。',
+        loadFailed: '读取设备列表失败。',
       },
       ownershipNote: '这里仅展示你本人拥有的设备；他人分享给你的协作画布不会出现在此列表。',
       qr: {
@@ -214,19 +242,47 @@ export function devicesCopy(language: 'en' | 'zh') {
       addFailed: 'Failed to add device.',
     },
     workspacesModal: {
-      title: 'Mount Remote Workspaces',
-      singleHopHint: 'Shows only workspaces hosted directly on this device. Collaborator shares from third machines are excluded.',
+      title: 'Remote Device Workspaces',
+      singleHopHint: 'Shows workspaces hosted on this device. Mount for live remote access, or Pull to copy as a standalone local canvas.',
       loading: 'Loading remote workspaces...',
       empty: 'No workspaces found on this device.',
       mountBtn: 'Mount',
       mounting: 'Mounting...',
       unmountBtn: 'Unmount',
       unmounting: 'Unmounting...',
+      pullBtn: 'Pull to Local',
+      pulling: 'Pulling...',
+      pushToBtn: 'Push to…',
+      pulledOk: (name: string, files: number) =>
+        files > 0 ? `Pulled "${name}" as a local canvas (${files} files).` : `Pulled "${name}" as a local canvas.`,
+      pullFailed: 'Failed to pull workspace to local.',
       mountedBadge: 'Mounted',
-      unmountNote: 'Unmounting only removes the link from this sidebar without deleting remote data.',
+      unmountNote: 'Unmounting only removes the link from this sidebar; pulling or pushing creates an independent copy.',
       loadFailed: 'Failed to load remote workspaces.',
       mountFailed: 'Failed to mount workspace.',
       unmountFailed: 'Failed to unmount workspace.',
+    },
+    pushModal: {
+      title: 'Push Canvas to Device',
+      hint: 'Copies this canvas (nodes, conversations, notes, and attachments) to the target device. The source copy stays intact.',
+      remoteSourceHint: (sourceName: string) =>
+        `Streams this canvas, conversations, and files directly from "${sourceName}" to the target device without touching your local store.`,
+      loading: 'Loading connected devices...',
+      empty: 'No other devices connected yet. Pair a computer or connect an SSH VPS in Settings → Devices first.',
+      offline: 'Offline',
+      online: 'Online',
+      pushBtn: 'Push',
+      pushing: 'Pushing...',
+      modeCopyOnly: 'Copy only',
+      modeSwitchMount: 'Copy & switch mount',
+      pushedOk: (deviceName: string, files: number) =>
+        files > 0 ? `Pushed to ${deviceName} (${files} files).` : `Pushed to ${deviceName}.`,
+      pushedAndSwitchedOk: (deviceName: string, files: number) =>
+        files > 0
+          ? `Pushed to ${deviceName} (${files} files) and switched this sidebar entry to the target device.`
+          : `Pushed to ${deviceName} and switched this sidebar entry to the target device.`,
+      pushFailed: 'Failed to push canvas.',
+      loadFailed: 'Failed to load devices.',
     },
     ownershipNote:
       'Only machines you own appear here. Collaborator canvases shared by others stay in their workspace.',

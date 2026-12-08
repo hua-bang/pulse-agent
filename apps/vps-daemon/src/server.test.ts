@@ -1573,7 +1573,73 @@ describe('vps-daemon end-to-end', () => {
     });
     expect(replayRes.status).toBe(401);
   });
+
+  it('lists transferable workspace files via GET /v1/files?workspaceId=<id>&list=1 for admin only', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'vps-daemon-list-files-'));
+    const daemon = await startVpsDaemon({
+      token: 'list-files-secret',
+      dataDir: dir,
+      port: 0,
+    });
+    cleanups.push(async () => {
+      await daemon.close();
+      await rm(dir, { recursive: true, force: true });
+    });
+
+    const wsDir = join(dir, 'ws-transfer');
+    await mkdir(join(wsDir, 'notes'), { recursive: true });
+    await mkdir(join(wsDir, 'images'), { recursive: true });
+    await mkdir(join(wsDir, 'nodes'), { recursive: true });
+    await writeFile(join(wsDir, 'AGENTS.md'), '# Agents', 'utf8');
+    await writeFile(join(wsDir, 'notes', 'intro.md'), '# Intro', 'utf8');
+    await writeFile(join(wsDir, 'images', 'pic.png'), Buffer.from([1, 2, 3]));
+    // Legacy/internal files that must not be listed
+    await writeFile(join(wsDir, 'canvas.json'), '{}', 'utf8');
+    await writeFile(join(wsDir, 'nodes', 'n1.json'), '{}', 'utf8');
+    await writeFile(join(wsDir, '.DS_Store'), 'x', 'utf8');
+    await writeFile(join(wsDir, 'draft.tmp'), 'x', 'utf8');
+
+    const res = await fetch(`${daemon.url}/v1/files?workspaceId=ws-transfer&list=1`, {
+      headers: { Authorization: 'Bearer list-files-secret' },
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { ok: boolean; workspaceDir: string; files: string[] };
+    expect(body.ok).toBe(true);
+    expect(body.workspaceDir).toBe(wsDir);
+    expect(body.files).toEqual(['AGENTS.md', 'images/pic.png', 'notes/intro.md']);
+
+    // Non-existent workspace dir returns empty file list and still reports workspaceDir
+    const emptyRes = await fetch(`${daemon.url}/v1/files?workspaceId=ws-empty&list=1`, {
+      headers: { Authorization: 'Bearer list-files-secret' },
+    });
+    expect(emptyRes.status).toBe(200);
+    const emptyBody = (await emptyRes.json()) as { ok: boolean; workspaceDir: string; files: string[] };
+    expect(emptyBody.files).toEqual([]);
+    expect(emptyBody.workspaceDir).toBe(join(dir, 'ws-empty'));
+
+    // Reject path traversal
+    const badRes = await fetch(`${daemon.url}/v1/files?workspaceId=..&list=1`, {
+      headers: { Authorization: 'Bearer list-files-secret' },
+    });
+    expect(badRes.status).toBe(400);
+
+    // Share tokens cannot list workspace files
+    const createShareRes = await fetch(`${daemon.url}/v1/shares`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer list-files-secret',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ workspaceId: 'ws-transfer', role: 'editor', label: 'guest' }),
+    });
+    const shareBody = (await createShareRes.json()) as { share: { token: string } };
+    const forbiddenRes = await fetch(`${daemon.url}/v1/files?workspaceId=ws-transfer&list=1`, {
+      headers: { Authorization: `Bearer ${shareBody.share.token}` },
+    });
+    expect(forbiddenRes.status).toBe(403);
+  });
 });
+
 
 
 

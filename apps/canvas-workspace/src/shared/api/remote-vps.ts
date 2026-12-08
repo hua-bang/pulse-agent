@@ -219,6 +219,29 @@ export interface DevicePairingStatusResult {
   error?: string;
 }
 
+export interface PushDeviceWorkspaceResult {
+  ok: boolean;
+  deviceId?: string;
+  remoteWorkspaceId?: string;
+  workspaceName?: string;
+  uploadedFiles?: number;
+  conversationCount?: number;
+  canvasRevision?: number;
+  switchedMount?: boolean;
+  error?: string;
+}
+
+export interface PullDeviceWorkspaceResult {
+  ok: boolean;
+  deviceId?: string;
+  localWorkspaceId?: string;
+  workspaceName?: string;
+  downloadedFiles?: number;
+  conversationCount?: number;
+  canvasRevision?: number;
+  error?: string;
+}
+
 export interface RemoteVpsApi {
   listSshHosts: () => Promise<{ ok: boolean; hosts: string[] }>;
   getLocalHostStatus?: () => Promise<LocalHostStatusResult>;
@@ -249,6 +272,20 @@ export interface RemoteVpsApi {
     rootFolder?: string;
   }) => Promise<{ ok: boolean; localWorkspaceId?: string; error?: string }>;
   unmountDeviceWorkspace?: (localWorkspaceId: string) => Promise<{ ok: boolean; error?: string }>;
+  pushWorkspaceToDevice?: (options: {
+    localWorkspaceId?: string;
+    sourceDeviceId?: string;
+    sourceWorkspaceId?: string;
+    deviceId: string;
+    name?: string;
+    remoteWorkspaceId?: string;
+    switchMountToTarget?: boolean;
+  }) => Promise<PushDeviceWorkspaceResult>;
+  pullDeviceWorkspace?: (options: {
+    deviceId: string;
+    remoteWorkspaceId: string;
+    name?: string;
+  }) => Promise<PullDeviceWorkspaceResult>;
   createDevicePairing?: (target: DevicePairingTarget) => Promise<DevicePairingCreateResult>;
   getDevicePairingStatus?: (
     target: DevicePairingTarget,

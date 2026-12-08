@@ -1,6 +1,6 @@
-import { mkdir, realpath } from 'node:fs/promises';
+import { mkdir, readdir, realpath } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import {
   isStorageError,
   type PulseStorage,
@@ -18,6 +18,7 @@ import {
   GLOBAL_CHAT_SCOPE_ID,
   isRemoteFileUriAllowed,
   isRpcCallAllowed,
+  isSafeWorkspaceId,
   resolveStorageScopeId,
   type AuthPrincipal,
 } from './shares.js';
@@ -407,6 +408,46 @@ export async function handleStorageRpc(
   }
 }
 
+const SKIPPED_TRANSFER_ENTRIES = new Set([
+  '.DS_Store',
+  '.workspace-import.json',
+  'canvas.json',
+  'canvas.json.bak',
+  '__locks__',
+  '__storage-backup__',
+]);
+
+async function listTransferableWorkspaceFiles(workspaceDir: string): Promise<string[]> {
+  const out: string[] = [];
+  const walk = async (currentDir: string): Promise<void> => {
+    const entries = await readdir(currentDir, { withFileTypes: true }).catch((error) => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw error;
+    });
+    for (const entry of entries) {
+      if (
+        entry.name.startsWith('.') ||
+        entry.name.endsWith('.tmp') ||
+        SKIPPED_TRANSFER_ENTRIES.has(entry.name)
+      ) {
+        continue;
+      }
+      const fullPath = join(currentDir, entry.name);
+      const relPosix = relative(workspaceDir, fullPath).split(sep).join('/');
+      if (!relPosix || relPosix.startsWith('..')) continue;
+      if (entry.isDirectory()) {
+        await walk(fullPath);
+      } else if (entry.isFile()) {
+        if (/^nodes\/[^/]+\.json(?:\.bak)?$/.test(relPosix)) continue;
+        out.push(relPosix);
+      }
+    }
+  };
+  await walk(workspaceDir);
+  out.sort((a, b) => a.localeCompare(b));
+  return out;
+}
+
 export async function handleFileRequest(
   req: IncomingMessage,
   res: ServerResponse,
@@ -416,6 +457,42 @@ export async function handleFileRequest(
   principal: AuthPrincipal,
   onFileChanged?: (scopeId: string, uri: string, relPath: string, version: string) => void,
 ): Promise<void> {
+  if (req.method === 'GET' && url.searchParams.get('list') === '1') {
+    if (principal.kind !== 'admin') {
+      sendJson(res, 403, {
+        ok: false,
+        code: 'forbidden',
+        message: 'Listing workspace files requires admin token',
+      });
+      return;
+    }
+    const workspaceId = (url.searchParams.get('workspaceId') ?? '').trim();
+    if (!isSafeWorkspaceId(workspaceId)) {
+      sendJson(res, 400, {
+        ok: false,
+        code: 'invalid_argument',
+        message: `Invalid workspaceId: ${workspaceId}`,
+      });
+      return;
+    }
+    const workspaceDir = resolve(dataDir, workspaceId);
+    if (!isPathWithin(dataDir, workspaceDir) || !(await isTargetWithinRealScope(dataDir, workspaceDir, workspaceDir))) {
+      sendJson(res, 400, {
+        ok: false,
+        code: 'invalid_argument',
+        message: `Workspace directory is outside dataDir: ${workspaceId}`,
+      });
+      return;
+    }
+    try {
+      const listed = await listTransferableWorkspaceFiles(workspaceDir);
+      sendJson(res, 200, { ok: true, workspaceDir, files: listed });
+    } catch (error) {
+      sendStorageError(res, error);
+    }
+    return;
+  }
+
   const remoteUri = url.searchParams.get('uri') ?? '';
   if (!isRemoteFileUriAllowed(principal, remoteUri, dataDir)) {
     sendJson(res, 403, {

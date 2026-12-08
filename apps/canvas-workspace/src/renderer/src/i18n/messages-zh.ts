@@ -344,6 +344,7 @@ export const zhMessages: MessageCatalog = {
   'sidebar.devicesTitle': '设备与远程访问',
   'sidebar.settings': '设置',
   'sidebar.exportWorkspace': '导出工作区',
+  'sidebar.pushToDevice': '推送到设备…',
   'sidebar.rename': '重命名',
   'sidebar.renameWorkspace': '重命名工作区',
   'sidebar.workspaceSettings': '工作区设置',
