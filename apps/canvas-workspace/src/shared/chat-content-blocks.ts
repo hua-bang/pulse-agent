@@ -120,9 +120,8 @@ export function groupContentBlocks(
       }
       continue;
     }
-    const tool = tools.find(candidate => block.toolCallId
-      ? candidate.toolCallId === block.toolCallId
-      : candidate.id === block.toolId);
+    const tool = tools.find(candidate =>
+      (block.toolCallId && candidate.toolCallId ? candidate.toolCallId === block.toolCallId : candidate.id === block.toolId));
     if (!tool) continue;
     const previous = groups[groups.length - 1];
     if (previous?.type === 'tools') {

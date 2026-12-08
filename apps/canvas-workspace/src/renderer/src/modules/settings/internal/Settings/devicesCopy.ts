@@ -121,6 +121,9 @@ export function devicesCopy(language: 'en' | 'zh') {
         pushing: '推送中...',
         modeCopyOnly: '仅复制',
         modeSwitchMount: '复制并切换挂载',
+        targetRootLabel: '目标项目目录（可选）',
+        targetRootPlaceholder: '例如：/Users/you/projects/my-app',
+        targetRootHint: '用于目标机的终端、Coding Agent 与文件浏览；填写后会自动重写原项目目录路径。',
         pushedOk: (deviceName: string, files: number) =>
           files > 0 ? `已推送到 ${deviceName}（含 ${files} 个文件）。` : `已推送到 ${deviceName}。`,
         pushedAndSwitchedOk: (deviceName: string, files: number) =>
@@ -275,6 +278,9 @@ export function devicesCopy(language: 'en' | 'zh') {
       pushing: 'Pushing...',
       modeCopyOnly: 'Copy only',
       modeSwitchMount: 'Copy & switch mount',
+      targetRootLabel: 'Target project folder (optional)',
+      targetRootPlaceholder: 'e.g. /Users/you/projects/my-app',
+      targetRootHint: 'Used for terminal, Coding Agent, and folder explorer; rewrites matching source project paths.',
       pushedOk: (deviceName: string, files: number) =>
         files > 0 ? `Pushed to ${deviceName} (${files} files).` : `Pushed to ${deviceName}.`,
       pushedAndSwitchedOk: (deviceName: string, files: number) =>

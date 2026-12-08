@@ -92,6 +92,45 @@ export function rewriteFilePathsInValue<T>(value: T, fromDir: string, toDir: str
   return visit(value) as T;
 }
 
+/**
+ * Rewrite project-relative `filePath` and `cwd` fields from `fromRoot` to
+ * `toRoot` (matching both exact root equality and nested child paths).
+ */
+export function rewriteProjectRootInValue<T>(value: T, fromRoot: string, toRoot: string): T {
+  const normalizedFrom = stripTrailingSlash(fromRoot).replace(/\\/g, '/');
+  const cleanTo = stripTrailingSlash(toRoot);
+  if (!normalizedFrom || !cleanTo) return value;
+  const prefix = `${normalizedFrom}/`;
+
+  const visit = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(visit);
+    if (!node || typeof node !== 'object') return node;
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(node as Record<string, unknown>)) {
+      if ((key === 'filePath' || key === 'cwd') && typeof item === 'string') {
+        const normalizedItem = stripTrailingSlash(item).replace(/\\/g, '/');
+        if (normalizedItem === normalizedFrom) {
+          out[key] = cleanTo;
+          continue;
+        }
+        if (normalizedItem.startsWith(prefix)) {
+          const rel = normalizedItem.slice(prefix.length);
+          if (isSafeRelativePath(rel)) {
+            out[key] = joinWithTargetSep(cleanTo, rel.split('/'));
+            continue;
+          }
+        }
+        out[key] = item;
+        continue;
+      }
+      out[key] = visit(item);
+    }
+    return out;
+  };
+
+  return visit(value) as T;
+}
+
 export function hasAnyFilePathValue(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(hasAnyFilePathValue);
   if (!value || typeof value !== 'object') return false;
@@ -219,14 +258,20 @@ export function pickUniqueLocalWorkspaceId(
 
 export async function registerRemoteWorkspaceInManifest(
   remoteStorage: PulseStorage,
-  entry: { id: string; name: string },
+  entry: { id: string; name: string; rootFolder?: string },
 ): Promise<void> {
   const current = await remoteStorage.canvas.read('__workspaces__').catch(() => null);
   const meta = (current?.metadata ?? {}) as Record<string, unknown>;
   const existingWorkspaces = Array.isArray(meta.workspaces)
     ? [...(meta.workspaces as Array<Record<string, unknown>>)]
     : [];
-  const nextEntry = { id: entry.id, name: entry.name, createdAt: Date.now() };
+  const cleanRoot = entry.rootFolder?.trim();
+  const nextEntry = {
+    id: entry.id,
+    name: entry.name,
+    ...(cleanRoot ? { rootFolder: cleanRoot } : {}),
+    createdAt: Date.now(),
+  };
   const idx = existingWorkspaces.findIndex((item) => item && item.id === entry.id);
   if (idx >= 0) {
     existingWorkspaces[idx] = { ...existingWorkspaces[idx], ...nextEntry };
@@ -252,8 +297,13 @@ export function buildImportPayload(
   bundle: WorkspaceBundle,
   fromDir?: string,
   toDir?: string,
+  fromProjectRoot?: string,
+  toProjectRoot?: string,
 ) {
-  const rewritten = fromDir && toDir ? rewriteFilePathsInValue(bundle, fromDir, toDir) : bundle;
+  let rewritten = fromDir && toDir ? rewriteFilePathsInValue(bundle, fromDir, toDir) : bundle;
+  if (fromProjectRoot && toProjectRoot) {
+    rewritten = rewriteProjectRootInValue(rewritten, fromProjectRoot, toProjectRoot);
+  }
   return {
     canvas: {
       workspaceId,

@@ -1,4 +1,4 @@
-import { mkdir, readdir, realpath } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import {
@@ -343,6 +343,60 @@ async function dispatchRpc(
   }
 }
 
+async function syncDiskWorkspaceManifest(
+  dataDir: string,
+  metadata: Record<string, unknown>,
+): Promise<void> {
+  const manifestPath = join(dataDir, '__workspaces__.json');
+  let disk: Record<string, unknown>;
+  try {
+    const raw = await readFile(manifestPath, 'utf8');
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+    disk = parsed;
+  } catch {
+    // Pure headless VPS without a Desktop __workspaces__.json file: nothing to mirror.
+    return;
+  }
+
+  const incomingWorkspaces = Array.isArray(metadata.workspaces)
+    ? (metadata.workspaces as Array<Record<string, unknown>>)
+    : [];
+  const deletedIds = new Set<string>(
+    Array.isArray(metadata.deletedIds)
+      ? (metadata.deletedIds as unknown[]).filter(
+          (v): v is string => typeof v === 'string' && v.trim().length > 0,
+        )
+      : [],
+  );
+
+  const merged = new Map<string, Record<string, unknown>>();
+  const diskWorkspaces = Array.isArray(disk.workspaces)
+    ? (disk.workspaces as Array<Record<string, unknown>>)
+    : [];
+  for (const item of diskWorkspaces) {
+    if (!item || typeof item !== 'object') continue;
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    if (!id || deletedIds.has(id)) continue;
+    merged.set(id, { ...item, id });
+  }
+  for (const item of incomingWorkspaces) {
+    if (!item || typeof item !== 'object') continue;
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    if (!id || deletedIds.has(id)) continue;
+    merged.set(id, { ...item, id });
+  }
+
+  const nextDisk: Record<string, unknown> = {
+    ...disk,
+    workspaces: [...merged.values()],
+    ...(Array.isArray(metadata.folders) ? { folders: metadata.folders } : {}),
+  };
+  const tmpPath = `${manifestPath}.${process.pid}.${Date.now()}.tmp`;
+  await writeFile(tmpPath, `${JSON.stringify(nextDisk, null, 2)}\n`, 'utf8');
+  await rename(tmpPath, manifestPath);
+}
+
 export async function handleStorageRpc(
   req: IncomingMessage,
   res: ServerResponse,
@@ -373,25 +427,30 @@ export async function handleStorageRpc(
       return;
     }
     const result = await dispatchRpc(storage, principal, body.method, body.args, dataDir, ownDaemonToken);
+
     if (
       principal.kind === 'admin' &&
       body.method === 'canvas.commit' &&
-      onManifestWorkspaces &&
       body.args[0] &&
       typeof body.args[0] === 'object'
     ) {
-      const commitArg = body.args[0] as { workspaceId?: unknown; metadata?: { workspaces?: unknown } };
-      if (commitArg.workspaceId === '__workspaces__' && Array.isArray(commitArg.metadata?.workspaces)) {
-        const entries: Array<{ id: string; rootFolder?: string }> = [];
-        for (const item of commitArg.metadata.workspaces) {
-          if (!item || typeof item !== 'object') continue;
-          const rec = item as { id?: unknown; rootFolder?: unknown };
-          const id = typeof rec.id === 'string' ? rec.id.trim() : '';
-          const rootFolder = typeof rec.rootFolder === 'string' ? rec.rootFolder.trim() : '';
-          if (id && rootFolder) entries.push({ id, rootFolder });
+      const commitArg = body.args[0] as { workspaceId?: unknown; metadata?: Record<string, unknown> };
+      if (commitArg.workspaceId === '__workspaces__' && commitArg.metadata && Array.isArray(commitArg.metadata.workspaces)) {
+        if (dataDir) {
+          await syncDiskWorkspaceManifest(dataDir, commitArg.metadata).catch(() => undefined);
         }
-        if (entries.length > 0) {
-          await onManifestWorkspaces(entries).catch(() => undefined);
+        if (onManifestWorkspaces) {
+          const entries: Array<{ id: string; rootFolder?: string }> = [];
+          for (const item of commitArg.metadata.workspaces) {
+            if (!item || typeof item !== 'object') continue;
+            const rec = item as { id?: unknown; rootFolder?: unknown };
+            const id = typeof rec.id === 'string' ? rec.id.trim() : '';
+            const rootFolder = typeof rec.rootFolder === 'string' ? rec.rootFolder.trim() : '';
+            if (id && rootFolder) entries.push({ id, rootFolder });
+          }
+          if (entries.length > 0) {
+            await onManifestWorkspaces(entries).catch(() => undefined);
+          }
         }
       }
     }

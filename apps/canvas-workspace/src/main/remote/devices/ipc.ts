@@ -109,6 +109,7 @@ export function setupOwnedDevicesIpc(deps: OwnedDevicesIpcDeps): void {
         deviceId: string;
         name?: string;
         remoteWorkspaceId?: string;
+        targetRootFolder?: string;
         switchMountToTarget?: boolean;
       },
     ) => {

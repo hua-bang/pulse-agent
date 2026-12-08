@@ -63,6 +63,45 @@ export async function workspaceNames(root: string): Promise<Map<string, string>>
   } catch { return new Map(); }
 }
 
+async function readRemoteSessionsForWorkspace(
+  workspaceId: string,
+  workspaceName: string,
+): Promise<SessionWithMeta[] | null> {
+  const remote = await (await import('../../../remote/workspace-files'))
+    .getRemoteConversationStorage(workspaceId)
+    .catch(() => null);
+  if (!remote) return null;
+  const scope = await remote.storage.conversationScopes.read(remote.scopeId).catch(() => null);
+  const headers = await listSqliteConversations(remote.storage, remote.scopeId).catch(() => []);
+  const results: SessionWithMeta[] = [];
+  for (const header of headers) {
+    if (Number(header.metadata.messageCount ?? 0) === 0) continue;
+    const record = await remote.storage.conversations.read(remote.scopeId, header.sessionId).catch(() => null);
+    if (!record) continue;
+    const current = scope?.currentSessionId === record.sessionId;
+    const decoded = decodeSession(record);
+    results.push({
+      session: { ...decoded, workspaceId },
+      workspaceName,
+      isCurrent: current,
+      sortKey: current ? Date.now() : Number(record.metadata.sortKey ?? record.metadata.updatedAt ?? 0),
+    });
+  }
+  return results.sort((left, right) => right.sortKey - left.sortKey);
+}
+
+export async function readWorkspaceSessionsWithMeta(
+  root: string,
+  workspaceId: string,
+): Promise<SessionWithMeta[]> {
+  const names = await workspaceNames(root);
+  const name = workspaceId === GLOBAL_CHAT_STORE_ID ? GLOBAL_CHAT_WORKSPACE_NAME : names.get(workspaceId) ?? workspaceId;
+  const remoteSessions = await readRemoteSessionsForWorkspace(workspaceId, name);
+  if (remoteSessions) return remoteSessions;
+  const all = await readAllSessionsWithMeta(root);
+  return all.filter((entry) => entry.session.workspaceId === workspaceId);
+}
+
 export async function readAllSessionsWithMeta(root: string): Promise<SessionWithMeta[]> {
   const names = await workspaceNames(root);
   const nameFor = (id: string) => id === GLOBAL_CHAT_STORE_ID ? GLOBAL_CHAT_WORKSPACE_NAME : names.get(id) ?? id;

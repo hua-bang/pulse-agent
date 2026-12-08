@@ -93,6 +93,7 @@ export interface RemoteVpsPresencePeer {
 
 export interface RemoteVpsChatRoomToolPreview {
   id: number;
+  toolCallId?: string;
   name: string;
   status: 'running' | 'succeeded' | 'failed';
   args?: Record<string, unknown>;
@@ -279,6 +280,7 @@ export interface RemoteVpsApi {
     deviceId: string;
     name?: string;
     remoteWorkspaceId?: string;
+    targetRootFolder?: string;
     switchMountToTarget?: boolean;
   }) => Promise<PushDeviceWorkspaceResult>;
   pullDeviceWorkspace?: (options: {
