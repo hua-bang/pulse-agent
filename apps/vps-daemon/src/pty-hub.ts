@@ -1,3 +1,4 @@
+import { sharedStructuredWorkerManager } from '@pulse-coder/canvas-agent-tools';
 import { withUtf8Locale } from '@pulse-coder/canvas-agent-tools/pty-locale';
 import { execFile } from 'node:child_process';
 import { accessSync, chmodSync, constants, existsSync, readdirSync } from 'node:fs';
@@ -679,7 +680,15 @@ export class PtyHub {
         fallbackCwd?: string;
         env?: Record<string, string | undefined>;
       }>(req);
+      const takeoverCmd =
+        !this.sessions.has(body.id) && sharedStructuredWorkerManager.has(body.id)
+          ? sharedStructuredWorkerManager.buildTakeoverCommand(body.id)
+          : null;
+      if (takeoverCmd) sharedStructuredWorkerManager.stop(body.id);
       const result = await this.spawnOrReuse(body, principal);
+      if (result.ok && takeoverCmd) {
+        setTimeout(() => this.write(body.id, takeoverCmd), 220);
+      }
       const status = result.ok ? 200 : result.forbidden ? 403 : 400;
       sendJson(res, status, result);
       return true;
@@ -711,7 +720,11 @@ export class PtyHub {
     }
     if (req.method === 'POST' && action === 'write') {
       const body = await readJsonBody<{ data?: string }>(req);
-      const ok = typeof body.data === 'string' && this.write(sessionId, body.data);
+      let ok = typeof body.data === 'string' && this.write(sessionId, body.data);
+      if (!ok && typeof body.data === 'string' && sharedStructuredWorkerManager.has(sessionId)) {
+        const trimmed = body.data.replace(/[\r\n]+$/, '').trim();
+        ok = trimmed ? sharedStructuredWorkerManager.sendFollowUp(sessionId, trimmed).ok : true;
+      }
       sendJson(res, ok ? 200 : 404, { ok });
       return true;
     }
@@ -725,7 +738,8 @@ export class PtyHub {
       return true;
     }
     if (req.method === 'POST' && action === 'kill') {
-      sendJson(res, 200, { ok: this.kill(sessionId) });
+      const killed = this.kill(sessionId) || sharedStructuredWorkerManager.stop(sessionId);
+      sendJson(res, 200, { ok: killed });
       return true;
     }
     if (req.method === 'GET' && action === 'cwd') {
@@ -740,10 +754,11 @@ export class PtyHub {
     }
     if (req.method === 'GET' && action === 'scrollback') {
       const maxChars = Number(url.searchParams.get('maxChars') ?? MAX_SCROLLBACK_CHARS);
-      const text = this.getScrollback(
-        sessionId,
-        Number.isFinite(maxChars) ? maxChars : MAX_SCROLLBACK_CHARS,
-      );
+      const text =
+        this.getScrollback(
+          sessionId,
+          Number.isFinite(maxChars) ? maxChars : MAX_SCROLLBACK_CHARS,
+        ) ?? sharedStructuredWorkerManager.getEncodedScrollback(sessionId);
       if (text === null) sendJson(res, 404, { ok: false, error: 'PTY session not found' });
       else sendJson(res, 200, { ok: true, text });
       return true;

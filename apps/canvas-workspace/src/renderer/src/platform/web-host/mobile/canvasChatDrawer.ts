@@ -59,27 +59,54 @@ export function createCanvasChatDrawer(
       close();
     });
 
+    let dragDelta = 0;
     bar.addEventListener(
       'touchstart',
       (event) => {
         if ((event.target as Element | null)?.closest('button')) return;
         dragStartY = event.touches[0]?.clientY ?? null;
+        dragDelta = 0;
+        if (dragStartY !== null) {
+          dock.style.transition = 'none';
+        }
       },
       { passive: true },
     );
     bar.addEventListener(
+      'touchmove',
+      (event) => {
+        if (dragStartY === null || event.touches.length !== 1) return;
+        dragDelta = event.touches[0].clientY - dragStartY;
+        const clamped = mode === 'full' ? Math.max(0, dragDelta) : Math.max(-140, dragDelta);
+        dock.style.transform = `translate3d(0, ${clamped}px, 0)`;
+      },
+      { passive: true },
+    );
+    const finishDrag = (endY: number) => {
+      if (dragStartY === null) return;
+      const dy = endY - dragStartY;
+      dragStartY = null;
+      dragDelta = 0;
+      dock.style.transition = '';
+      dock.style.transform = '';
+      if (dy < -36 && mode === 'half') {
+        open('full');
+      } else if (dy > 44) {
+        if (mode === 'full') open('half');
+        else close();
+      }
+    };
+    bar.addEventListener(
       'touchend',
       (event) => {
-        if (dragStartY === null) return;
-        const endY = event.changedTouches[0]?.clientY ?? dragStartY;
-        const dy = endY - dragStartY;
-        dragStartY = null;
-        if (dy < -36 && mode === 'half') {
-          open('full');
-        } else if (dy > 44) {
-          if (mode === 'full') open('half');
-          else close();
-        }
+        finishDrag(event.changedTouches[0]?.clientY ?? dragStartY ?? 0);
+      },
+      { passive: true },
+    );
+    bar.addEventListener(
+      'touchcancel',
+      () => {
+        finishDrag(dragStartY ?? 0);
       },
       { passive: true },
     );

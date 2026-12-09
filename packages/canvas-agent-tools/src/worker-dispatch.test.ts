@@ -5,6 +5,7 @@ import {
   parseWorkerMentions,
   planWorkerLaunchCommand,
   stripAnsiControlChars,
+  summarizeWorkerTerminalOutput,
 } from './worker-dispatch.js';
 
 describe('worker-dispatch helpers', () => {
@@ -94,5 +95,33 @@ describe('worker-dispatch helpers', () => {
     expect(guidance).toContain('worker_send');
     expect(guidance).toContain('ptySessionId: "worker:w-cdx-abc123"');
     expect(buildWorkerMentionPromptGuidance('plain message without mentions')).toBeNull();
+  });
+
+  it('summarizes worker PTY output and classifies live lifecycle states', () => {
+    expect(summarizeWorkerTerminalOutput('', true).state).toBe('starting');
+
+    const running = summarizeWorkerTerminalOutput(
+      '\x1b[2m──────────\x1b[0m\r\nEditing src/app.ts...\r\nRunning vitest...',
+      true,
+    );
+    expect(running.state).toBe('running');
+    expect(running.summaryLine).toBe('Running vitest...');
+    expect(running.tailLines).toEqual(['Editing src/app.ts...', 'Running vitest...']);
+
+    const attention = summarizeWorkerTerminalOutput(
+      'Do you trust the files in this folder?\nYes, proceed (y/n)',
+      true,
+    );
+    expect(attention.state).toBe('needs_attention');
+
+    const idle = summarizeWorkerTerminalOutput('All tests passed.\n❯', true);
+    expect(idle.state).toBe('idle');
+    expect(idle.summaryLine).toBe('All tests passed.');
+
+    const err = summarizeWorkerTerminalOutput('zsh: command not found: claude', false);
+    expect(err.state).toBe('error');
+
+    const exited = summarizeWorkerTerminalOutput('Done.', false);
+    expect(exited.state).toBe('exited');
   });
 });

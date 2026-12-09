@@ -108,6 +108,8 @@ export interface ChatViewComposer {
   steeringInputId?: number;
   onSteerQueued?: (id: number) => Promise<boolean>;
   onRemoveQueued?: (id: number) => void;
+  onEditQueued?: (id: number) => void;
+  onReorderQueued?: (id: number, direction: 'up' | 'down') => void;
   onAbort: () => Promise<boolean>;
   contextComposer?: boolean;
   modelStatus?: CanvasModelStatus;

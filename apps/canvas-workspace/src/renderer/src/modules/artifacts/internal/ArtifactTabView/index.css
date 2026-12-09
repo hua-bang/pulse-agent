@@ -24,6 +24,20 @@
   flex: 1;
 }
 
+.artifact-drawer__code-host {
+  flex: 1;
+  margin: 0;
+  padding: 16px;
+  overflow: auto;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text);
+  background: var(--surface);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .ui-select.artifact-drawer__version-select {
   width: 112px;
   min-width: 0;

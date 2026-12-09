@@ -59,7 +59,7 @@ function publish(key: ConversationKey): void {
   const id = keyId(key);
   const state = states.get(id);
   const firstUser = state?.messages.find(message => message.role === 'user');
-  const activitySignature = `${state?.loading ? 'running' : 'idle'}\u0000${firstUser?.content ?? ''}`;
+  const activitySignature = `${state?.loading ? 'running' : 'idle'}\u0000${state?.clarification?.id ?? ''}\u0000${firstUser?.content ?? ''}`;
   const activityChanged = activitySignatures.get(id) !== activitySignature;
   activitySignatures.set(id, activitySignature);
   nextSequence += 1;

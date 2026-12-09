@@ -60,6 +60,8 @@ interface Options {
   running: boolean;
   /** Stop the running turn (callers pass the queue-clearing abort). */
   onAbort: () => Promise<boolean>;
+  /** Reject an active approval prompt on Escape instead of aborting the whole turn. */
+  onRejectApproval?: () => void;
   /** Start a new chat; absent while that is not allowed. */
   onNewSession?: () => void;
   /** The composer cannot take input right now. */
@@ -78,6 +80,7 @@ export const useChatShortcuts = ({
   editableRef,
   running,
   onAbort,
+  onRejectApproval,
   onNewSession,
   composerDisabled,
   ownsPageFocus = false,
@@ -85,6 +88,10 @@ export const useChatShortcuts = ({
   const handlersRef = useRef<ChatShortcutHandlers>(null as never);
   handlersRef.current = {
     'chat.stop': (event) => {
+      if (event.key === 'Escape' && onRejectApproval) {
+        onRejectApproval();
+        return true;
+      }
       if (!running) return false;
       // Escape in another field (a rename input, say) belongs to that field.
       if (

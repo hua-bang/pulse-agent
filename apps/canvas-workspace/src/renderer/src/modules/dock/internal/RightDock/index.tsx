@@ -329,6 +329,10 @@ export const RightDock = ({
       {!reading.expanded && <div
         className="right-dock__resize-handle"
         onMouseDown={resize.onMouseDown}
+        onDoubleClick={() => {
+          setChosenWidth(DOCK_DEFAULT_WIDTH);
+          persistWidth(DOCK_DEFAULT_WIDTH);
+        }}
         onKeyDown={(event) => handleDockResizeKeyDown(event, {
           value: width,
           min: DOCK_MIN_WIDTH,

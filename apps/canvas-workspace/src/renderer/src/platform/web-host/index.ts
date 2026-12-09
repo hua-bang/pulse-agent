@@ -1,8 +1,10 @@
 import './mobile.css';
+import './mobile/h5Enhancements.css';
 import './iosStability.css';
 import { resolveWebHostSession } from './authGate';
 import { createWebWorkspaceApi } from './createWebWorkspaceApi';
 import { mountMobileWebShell } from './mobileShell';
+import { mountRemoteConnectionBanner } from './mobile/remoteConnectionState';
 import { mountWebModelSettingsTrigger } from './modelSettings';
 import { installMobileTouchBridge } from './touchBridge';
 
@@ -17,5 +19,6 @@ export async function bootstrapWebHost(root: HTMLElement): Promise<void> {
   const api = createWebWorkspaceApi(session);
   (window as unknown as { canvasWorkspace: typeof api }).canvasWorkspace = api;
   mountMobileWebShell(api, session);
+  mountRemoteConnectionBanner();
   mountWebModelSettingsTrigger(session);
 }

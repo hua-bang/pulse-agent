@@ -102,3 +102,16 @@ export function useScopeRunningSessions(
     return new Set([...running].filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length)));
   }, [running, storeId]);
 }
+
+/** Store-qualified conversation keys currently paused on approval or clarification. */
+export function useWaitingClarificationKeys(): Set<string> {
+  const snapshots = useConversationSnapshots();
+  return useMemo(
+    () => new Set(
+      snapshots
+        .filter((snapshot) => snapshot.clarification !== null)
+        .map((snapshot) => conversationKeyId(snapshot.key)),
+    ),
+    [snapshots],
+  );
+}

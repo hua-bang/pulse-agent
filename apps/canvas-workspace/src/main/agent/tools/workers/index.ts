@@ -5,6 +5,8 @@ import {
   WORKER_INLINE_PROMPT_THRESHOLD,
   buildWorkerDispatchIds,
   planWorkerLaunchCommand,
+  sharedStructuredWorkerManager,
+  summarizeWorkerTerminalOutput,
   type WorkerAgentType,
   type WorkerDispatchResult,
 } from '@pulse-coder/canvas-agent-tools';
@@ -15,14 +17,25 @@ import { writeWorkerPromptFile } from '../../../terminal/session-subscribers';
 import { readWorkspaceMeta } from '../../workspace/workspace-meta';
 import type { CanvasTool } from '../types';
 
+const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Wait briefly for login shell prompt output so the launch command is not swallowed during shell init. */
+async function waitForPtyShellReady(ptySessionId: string, timeoutMs = 240): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const snap = getSessionScrollback(ptySessionId, 128);
+    if (snap.ok && (snap.text?.length ?? 0) > 0) return;
+    await delay(30);
+  }
+}
+
 export function createWorkerTools(workspaceId: string): Record<string, CanvasTool> {
   return {
     worker_dispatch: {
       name: 'worker_dispatch',
-      defer_loading: true,
       description:
-        'Asynchronously dispatch a coding worker agent (Claude Code or Codex) in a persistent backend PTY without creating a canvas node. ' +
-        'Returns immediately with dispatchId, ptySessionId, and cliSessionId/codexSessionMarker so the user can open an interactive terminal from chat.',
+        'Asynchronously dispatch a coding worker agent (Claude Code or Codex). ' +
+        'Defaults to structured stream-json mode for exact live progress, step tracking, and clean results, with one-click interactive terminal takeover.',
       inputSchema: z.object({
         agentType: z
           .enum(WORKER_AGENT_TYPES)
@@ -30,6 +43,10 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
           .describe('Worker CLI: "claude-code" or "codex".'),
         title: z.string().min(1).describe('Short task title for the chat worker card.'),
         prompt: z.string().min(1).describe('Initial task instructions and context for the worker.'),
+        mode: z
+          .enum(['structured', 'terminal'])
+          .optional()
+          .describe('Execution mode: "structured" (default, headless JSON stream) or "terminal" (interactive PTY).'),
         cwd: z
           .string()
           .optional()
@@ -46,6 +63,7 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
         const agentType = (input.agentType as WorkerAgentType | undefined) ?? 'claude-code';
         const title = String(input.title ?? '').trim() || `${agentType} task`;
         const prompt = String(input.prompt ?? '').trim();
+        const mode = input.mode === 'terminal' ? 'terminal' : 'structured';
         if (!prompt) return JSON.stringify({ ok: false, error: 'prompt is required' });
 
         const explicitCwd = typeof input.cwd === 'string' ? input.cwd.trim() : '';
@@ -58,6 +76,33 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
         const wsRoot = workspaceId ? (await readWorkspaceMeta(workspaceId)).rootFolder : '';
         const cwd = explicitCwd || (wsRoot && existsSync(wsRoot) ? wsRoot : homedir());
         const ids = buildWorkerDispatchIds(agentType);
+
+        if (mode === 'structured') {
+          sharedStructuredWorkerManager.start({
+            dispatchId: ids.dispatchId,
+            ptySessionId: ids.ptySessionId,
+            agentType,
+            title,
+            prompt,
+            cwd,
+            cliSessionId: ids.cliSessionId,
+            dangerousMode: Boolean(input.dangerousMode),
+            env: workspaceId ? { PULSE_CANVAS_WORKSPACE_ID: workspaceId } : undefined,
+          });
+          const result: WorkerDispatchResult & { mode: 'structured' } = {
+            ok: true,
+            mode: 'structured',
+            dispatchId: ids.dispatchId,
+            ptySessionId: ids.ptySessionId,
+            agentType,
+            title,
+            cwd,
+            ...(ids.cliSessionId ? { cliSessionId: ids.cliSessionId } : {}),
+            ...(ids.codexSessionMarker ? { codexSessionMarker: ids.codexSessionMarker } : {}),
+            ...(workspaceId ? { workspaceId } : {}),
+          };
+          return JSON.stringify(result);
+        }
 
         let promptFile: string | undefined;
         let inlinePrompt: string | undefined = prompt;
@@ -94,6 +139,7 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
           return JSON.stringify({ ok: false, error: spawnRes.error });
         }
 
+        await waitForPtyShellReady(ids.ptySessionId);
         const wrote = writeToSession(ids.ptySessionId, plan.commandLine);
         if (!wrote) {
           return JSON.stringify({
@@ -119,32 +165,36 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
 
     worker_send: {
       name: 'worker_send',
-      defer_loading: true,
       description:
-        'Send a follow-up prompt or input line to a running worker PTY session created by worker_dispatch. Auto-appends Enter.',
+        'Send a follow-up prompt or input line to a worker session created by worker_dispatch (resumes structured workers seamlessly or writes to PTY).',
       inputSchema: z.object({
         ptySessionId: z.string().min(1).describe('The ptySessionId returned by worker_dispatch.'),
-        input: z.string().min(1).describe('Text to send to the worker PTY.'),
+        input: z.string().min(1).describe('Text to send to the worker.'),
       }),
       execute: async (input) => {
         const ptySessionId = String(input.ptySessionId ?? '').trim();
         const text = String(input.input ?? '');
         if (!ptySessionId) return JSON.stringify({ ok: false, error: 'ptySessionId is required' });
-        if (!writeToSession(ptySessionId, `${text}\r`)) {
+        if (sharedStructuredWorkerManager.has(ptySessionId) && !hasSession(ptySessionId)) {
+          const res = sharedStructuredWorkerManager.sendFollowUp(ptySessionId, text);
+          return JSON.stringify({ ...res, ptySessionId, sent: res.ok });
+        }
+        if (!writeToSession(ptySessionId, text)) {
           return JSON.stringify({
             ok: false,
             error: `Worker PTY session is not running: ${ptySessionId}`,
           });
         }
+        await delay(40);
+        writeToSession(ptySessionId, '\r');
         return JSON.stringify({ ok: true, ptySessionId, sent: true });
       },
     },
 
     worker_read_output: {
       name: 'worker_read_output',
-      defer_loading: true,
       description:
-        'Read recent terminal output from a worker PTY session to inspect progress or summarize results.',
+        'Read structured progress, step count, final result, or terminal output from a worker session.',
       inputSchema: z.object({
         ptySessionId: z.string().min(1).describe('The ptySessionId returned by worker_dispatch.'),
         maxChars: z
@@ -158,19 +208,40 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
       execute: async (input) => {
         const ptySessionId = String(input.ptySessionId ?? '').trim();
         const maxChars = typeof input.maxChars === 'number' ? input.maxChars : 6000;
+        const structured = sharedStructuredWorkerManager.getSnapshot(ptySessionId);
+        if (structured && !hasSession(ptySessionId)) {
+          const text = structured.finalResult || structured.logLines.join('\n');
+          return JSON.stringify({
+            ok: true,
+            mode: 'structured',
+            alive: sharedStructuredWorkerManager.isRunning(ptySessionId),
+            state: structured.state,
+            stepCount: structured.stepCount,
+            currentTool: structured.currentTool,
+            summaryLine: structured.summaryLine,
+            finalResult: structured.finalResult,
+            error: structured.error,
+            ptySessionId,
+            output: text.slice(-maxChars),
+          });
+        }
         const alive = hasSession(ptySessionId);
         const snap = getSessionScrollback(ptySessionId, maxChars);
         if (!snap.ok) {
           return JSON.stringify({
             ok: false,
             alive,
+            state: alive ? 'starting' : 'exited',
             ptySessionId,
             error: snap.error ?? `Worker PTY session not found: ${ptySessionId}`,
           });
         }
+        const summary = summarizeWorkerTerminalOutput(snap.text ?? '', alive);
         return JSON.stringify({
           ok: true,
           alive,
+          state: summary.state,
+          summaryLine: summary.summaryLine,
           ptySessionId,
           output: snap.text ?? '',
         });

@@ -32,6 +32,8 @@ describe('buildAppNavigationCommands', () => {
       'page:plugins',
       'page:scheduled',
       'page:skills',
+      'page:nodes',
+      'page:graph',
       'page:settings',
       'workspace:w1',
     ]);

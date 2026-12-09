@@ -1,13 +1,20 @@
+import { writeH5UrlState } from './mobile/h5UrlState';
+
 export type MobileTab = 'chat' | 'cards' | 'canvas';
 
-/** Sync active H5 tab and chat scope onto document.documentElement dataset + event. */
-export function syncMobileModeDataset(activeTab: MobileTab, chatScope: 'global' | 'workspace'): void {
+/** Sync active H5 tab and chat scope onto document.documentElement dataset + event + URL. */
+export function syncMobileModeDataset(
+  activeTab: MobileTab,
+  chatScope: 'global' | 'workspace',
+  workspaceId?: string,
+): void {
   document.documentElement.dataset.pulseH5Tab = activeTab;
   if (chatScope === 'global') {
     document.documentElement.dataset.pulseH5Global = 'true';
   } else {
     delete document.documentElement.dataset.pulseH5Global;
   }
+  writeH5UrlState({ tab: activeTab, chatScope, workspaceId });
   window.dispatchEvent(new CustomEvent('pulse-h5-tab-change', { detail: activeTab }));
 }
 
@@ -22,20 +29,6 @@ export function bindMobileChatUx(
   host: HTMLElement,
   getActiveTab: () => MobileTab,
 ): () => void {
-  const scrollBtn = document.createElement('button');
-  scrollBtn.type = 'button';
-  scrollBtn.className = 'pulse-h5-scroll-bottom-btn';
-  scrollBtn.setAttribute('aria-label', '回到底部');
-  scrollBtn.innerHTML =
-    '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">'
-    + '<path d="M8 3.5v9M4.2 8.8L8 12.6l3.8-3.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>'
-    + '</svg>';
-  host.appendChild(scrollBtn);
-
-  const findChatScroller = (): HTMLElement | null =>
-    Array.from(document.querySelectorAll<HTMLElement>('.chat-page .chat-messages, .right-dock .chat-messages'))
-      .find((element) => element.clientHeight > 0) ?? null;
-
   const cardsScroller = host.querySelector<HTMLElement>('[data-h5-view="cards"]');
   let cardsScrollTop = 0;
   const rememberCardsScroll = () => {
@@ -46,36 +39,11 @@ export function bindMobileChatUx(
   cardsScroller?.addEventListener('scroll', rememberCardsScroll, { passive: true });
   let tabFrame = 0;
   let touchStartY: number | null = null;
-  let boundScroller: HTMLElement | null = null;
 
-  const updateScrollBtn = () => {
-    const scroller = findChatScroller();
-    if (!scroller || getActiveTab() !== 'chat' || window.innerWidth > 768) {
-      scrollBtn.classList.remove('is-visible');
-      return;
-    }
-    const distance = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
-    scrollBtn.classList.toggle('is-visible', distance > 120);
-  };
-
-  const attachScroller = () => {
-    const next = findChatScroller();
-    if (next === boundScroller) return;
-    if (boundScroller) boundScroller.removeEventListener('scroll', updateScrollBtn);
-    boundScroller = next;
-    if (boundScroller) boundScroller.addEventListener('scroll', updateScrollBtn, { passive: true });
-    updateScrollBtn();
-  };
-
-  scrollBtn.addEventListener('click', () => {
-    const scroller = findChatScroller();
-    if (!scroller) return;
-    scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
-  });
-
-  // Scroll-dismiss keyboard: dragging messages while composer is focused blurs input smoothly.
+  // Scroll-dismiss keyboard: dragging messages while composer is focused blurs input smoothly
+  // in both full-screen Chat tab and the Canvas half/full-screen chat drawer.
   const onTouchStart = (event: TouchEvent) => {
-    if (getActiveTab() !== 'chat' || event.touches.length !== 1) return;
+    if (event.touches.length !== 1) return;
     const target = event.target as Element | null;
     if (!target?.closest('.chat-messages')) return;
     touchStartY = event.touches[0].clientY;
@@ -98,18 +66,11 @@ export function bindMobileChatUx(
   const onTabChange = () => {
     window.cancelAnimationFrame(tabFrame);
     tabFrame = window.requestAnimationFrame(() => {
-      attachScroller();
       if (getActiveTab() === 'cards' && cardsScroller) {
         cardsScroller.scrollTop = cardsScrollTop;
       }
-      updateScrollBtn();
     });
   };
-
-  // Re-attach if React mounts/swaps the .chat-messages container after workspace/scope switches.
-  const observer = new MutationObserver(() => attachScroller());
-  observer.observe(document.body, { childList: true, subtree: true });
-  attachScroller();
 
   window.addEventListener('touchstart', onTouchStart, { passive: true });
   window.addEventListener('touchmove', onTouchMove, { passive: true });
@@ -118,14 +79,11 @@ export function bindMobileChatUx(
 
   return () => {
     window.cancelAnimationFrame(tabFrame);
-    observer.disconnect();
     cardsScroller?.removeEventListener('scroll', rememberCardsScroll);
-    if (boundScroller) boundScroller.removeEventListener('scroll', updateScrollBtn);
     window.removeEventListener('touchstart', onTouchStart);
     window.removeEventListener('touchmove', onTouchMove);
     window.removeEventListener('touchend', onTouchEnd);
     window.removeEventListener('pulse-h5-tab-change', onTabChange);
-    scrollBtn.remove();
   };
 }
 

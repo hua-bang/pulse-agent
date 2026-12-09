@@ -52,6 +52,8 @@ interface ChatInputProps {
   steeringInputId?: number;
   onSteerQueued?: (id: number) => Promise<boolean>;
   onRemoveQueued?: (id: number) => void;
+  onEditQueued?: (id: number) => void;
+  onReorderQueued?: (id: number, direction: 'up' | 'down') => void;
   onAbort: () => Promise<boolean>;
   /** Focus/navigate to a clicked mention chip's target (node or workspace). */
   onMentionNavigate?: (chip: HTMLElement) => void;
@@ -113,6 +115,8 @@ export const ChatInput = ({
   steeringInputId,
   onSteerQueued,
   onRemoveQueued,
+  onEditQueued,
+  onReorderQueued,
   onAbort,
   onMentionNavigate,
   composerAccessory,
@@ -170,6 +174,8 @@ export const ChatInput = ({
           steeringInputId={steeringInputId}
           onSteer={onSteerQueued}
           onRemove={onRemoveQueued}
+          onEdit={onEditQueued}
+          onReorder={onReorderQueued}
         />
       )}
       {composerAccessory}

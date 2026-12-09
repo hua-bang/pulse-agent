@@ -13,7 +13,7 @@ import { ChatConversationStatus } from '../ChatConversationStatus';
 import { useChatPageTargetContext } from './hooks/useChatPageTargetContext';
 import { useChatPageJumpNavigation } from './hooks/useChatPageJumpNavigation';
 import { useChatPageSessionRail } from './hooks/useChatPageSessionRail';
-import { useRunningConversationKeys } from '../../sessions/useScopeRunningSessions';
+import { useRunningConversationKeys, useWaitingClarificationKeys } from '../../sessions/useScopeRunningSessions';
 import { useChatPagePendingSession } from './hooks/useChatPagePendingSession';
 import { useSubmitDomReviewComments } from '../ChatComposer/useSubmitDomReviewComments';
 import { useSubmitPrompt } from '../ChatComposer/useSubmitPrompt';
@@ -366,6 +366,7 @@ export const useChatPageBodyController = ({
     scopeSessionStoreId(agentScope), sessionsStoreId,
     ...otherSessions.map(session => session.sourceWorkspaceId),
   ]); // rail "Running" markers
+  const waitingClarificationKeys = useWaitingClarificationKeys();
   const completionStatuses = useConversationCompletionNotices({ selectedSessionKey });
   const sessionRail = useChatPageSessionRail({
     agentScope,
@@ -380,6 +381,7 @@ export const useChatPageBodyController = ({
     disabled: sessionRailDisabled,
     newSessionDisabled,
     runningConversationKeys,
+    waitingClarificationKeys,
     completionStatuses,
     focusInput,
     handleNewSession,

@@ -17,6 +17,7 @@ import {
   sendSessionExit,
 } from "./session-subscribers";
 import { commonPosixBinDirs, mergePath } from "../shell-path";
+import { sharedStructuredWorkerManager } from "@pulse-coder/canvas-agent-tools";
 import { withUtf8Locale } from "./pty-locale";
 import type { RemotePtyAdapter } from "../remote/pty-bridge";
 
@@ -313,9 +314,18 @@ export const spawnBackendSession = (payload: SpawnPtyOptions) =>
   spawnPtyInternal(payload, undefined, true);
 
 export const setupPtyIpc = () => {
-  ipcMain.handle("pty:spawn", async (_event, payload: SpawnPtyOptions) =>
-    spawnPtyInternal(payload, _event.sender, false),
-  );
+  ipcMain.handle("pty:spawn", async (_event, payload: SpawnPtyOptions) => {
+    const takeoverCmd =
+      !sessions.has(payload.id) && sharedStructuredWorkerManager.has(payload.id)
+        ? sharedStructuredWorkerManager.buildTakeoverCommand(payload.id)
+        : null;
+    if (takeoverCmd) sharedStructuredWorkerManager.stop(payload.id);
+    const res = await spawnPtyInternal(payload, _event.sender, false);
+    if (res.ok && takeoverCmd) {
+      setTimeout(() => writeToSession(payload.id, takeoverCmd), 220);
+    }
+    return res;
+  });
 
   ipcMain.handle("pty:getCwd", async (_event, payload: { id: string; workspaceId?: string }) => {
     const proc = sessions.get(payload.id);
@@ -336,7 +346,15 @@ export const setupPtyIpc = () => {
   );
 
   ipcMain.on("pty:write", (_event, payload: { id: string; data: string }) => {
-    sessions.get(payload.id)?.write(payload.data);
+    const proc = sessions.get(payload.id);
+    if (proc) {
+      proc.write(payload.data);
+      return;
+    }
+    if (sharedStructuredWorkerManager.has(payload.id)) {
+      const trimmed = payload.data.replace(/[\r\n]+$/, '').trim();
+      if (trimmed) sharedStructuredWorkerManager.sendFollowUp(payload.id, trimmed);
+    }
   });
 
   ipcMain.on("pty:resize", (_event, payload: { id: string; cols: number; rows: number }) => {
@@ -346,6 +364,10 @@ export const setupPtyIpc = () => {
   });
 
   ipcMain.on("pty:kill", (_event, payload: { id: string; leaseId?: string }) => {
+    if (!sessions.has(payload.id) && !payload.leaseId && sharedStructuredWorkerManager.has(payload.id)) {
+      sharedStructuredWorkerManager.stop(payload.id);
+      return;
+    }
     if (!sessionLeases.release(payload.id, payload.leaseId)) return;
     if (payload.leaseId && isBackendOwnedSession(payload.id)) {
       removeSessionSubscriber(payload.id, _event.sender);

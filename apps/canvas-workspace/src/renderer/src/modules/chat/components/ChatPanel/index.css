@@ -143,6 +143,28 @@
   background: rgba(var(--ink-rgb), 0.06);
 }
 
+.chat-session-menu-search {
+  padding: 4px 6px 2px;
+}
+
+.chat-session-menu-search-input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--surface-alt);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.chat-session-menu-search-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+  background: var(--surface);
+}
+
 .chat-session-menu-divider {
   height: 1px;
   background: rgba(var(--ink-rgb), 0.06);

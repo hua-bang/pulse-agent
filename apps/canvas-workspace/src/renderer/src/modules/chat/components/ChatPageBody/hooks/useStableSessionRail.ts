@@ -18,6 +18,7 @@ interface UseStableSessionRailOptions {
   sessionsStoreId: string;
   /** Store-qualified conversation keys with an active run across the rail. */
   runningConversationKeys?: ReadonlySet<string>;
+  waitingClarificationKeys?: ReadonlySet<string>;
   completionStatuses?: ReadonlyMap<string, ConversationCompletionStatus>;
 }
 
@@ -47,6 +48,7 @@ export function useStableSessionRail({
   sessions,
   sessionsStoreId,
   runningConversationKeys,
+  waitingClarificationKeys,
   completionStatuses,
 }: UseStableSessionRailOptions): UnifiedSession[] {
   const { t } = useI18n();
@@ -69,53 +71,53 @@ export function useStableSessionRail({
         const isCurrent = selectedSessionKey
           ? selectedSessionKey === `${sessionsStoreId}:${session.sessionId}`
           : session.isCurrent;
+        const convKey = conversationKeyId({
+          storeId: sessionsStoreId,
+          sessionId: session.sessionId,
+        });
         return {
           ...session,
           preview: session.title ?? session.preview,
           isPinned: session.pinned,
           // The conversation the user is VIEWING does not need a Running badge
           // (its stream is on screen); only background-running sessions do.
-          running: runningConversationKeys?.has(conversationKeyId({
-            storeId: sessionsStoreId, sessionId: session.sessionId,
-          })) && !isCurrent,
-          completionStatus: !isCurrent ? completionStatuses?.get(conversationKeyId({
-            storeId: sessionsStoreId,
-            sessionId: session.sessionId,
-          })) : undefined,
+          running: runningConversationKeys?.has(convKey) && !isCurrent,
+          waitingApproval: Boolean(waitingClarificationKeys?.has(convKey)) && !isCurrent,
+          completionStatus: !isCurrent ? completionStatuses?.get(convKey) : undefined,
           workspaceId: sessionsStoreId,
           workspaceName,
           isCurrent,
         };
       }),
-      ...otherSessions.map((session) => ({
-        sessionId: session.sessionId,
-        workspaceId: session.sourceWorkspaceId,
-        workspaceName: session.workspaceName,
-        date: session.date,
-        updatedAt: session.updatedAt,
-        messageCount: session.messageCount,
-        preview: session.title ?? session.preview,
-        isPinned: session.pinned,
-        isCurrent: selectedSessionKey
-          === `${session.sourceWorkspaceId}:${session.sessionId}`,
-        running: selectedSessionKey !== `${session.sourceWorkspaceId}:${session.sessionId}`
-          && runningConversationKeys?.has(conversationKeyId({
-            storeId: session.sourceWorkspaceId, sessionId: session.sessionId,
-          })),
-        completionStatus: selectedSessionKey !== `${session.sourceWorkspaceId}:${session.sessionId}`
-          ? completionStatuses?.get(conversationKeyId({
-            storeId: session.sourceWorkspaceId,
-            sessionId: session.sessionId,
-          }))
-          : undefined,
-      })),
+      ...otherSessions.map((session) => {
+        const isCurrent = selectedSessionKey
+          === `${session.sourceWorkspaceId}:${session.sessionId}`;
+        const convKey = conversationKeyId({
+          storeId: session.sourceWorkspaceId,
+          sessionId: session.sessionId,
+        });
+        return {
+          sessionId: session.sessionId,
+          workspaceId: session.sourceWorkspaceId,
+          workspaceName: session.workspaceName,
+          date: session.date,
+          updatedAt: session.updatedAt,
+          messageCount: session.messageCount,
+          preview: session.title ?? session.preview,
+          isPinned: session.pinned,
+          isCurrent,
+          running: !isCurrent && runningConversationKeys?.has(convKey),
+          waitingApproval: !isCurrent && Boolean(waitingClarificationKeys?.has(convKey)),
+          completionStatus: !isCurrent ? completionStatuses?.get(convKey) : undefined,
+        };
+      }),
     ]);
     return unified.sort((left, right) => (
       (right.updatedAt ?? 0) - (left.updatedAt ?? 0)
       || right.date.localeCompare(left.date)
       || right.sessionId.localeCompare(left.sessionId)
     ));
-  }, [agentScope, allWorkspaces, completionStatuses, currentScopeName, otherSessions, runningConversationKeys, selectedSessionKey, sessions, sessionsStoreId, t]);
+  }, [agentScope, allWorkspaces, completionStatuses, currentScopeName, otherSessions, runningConversationKeys, selectedSessionKey, sessions, sessionsStoreId, t, waitingClarificationKeys]);
 
   return useMemo(() => {
     const nextScopeId = scopeSessionStoreId(agentScope);

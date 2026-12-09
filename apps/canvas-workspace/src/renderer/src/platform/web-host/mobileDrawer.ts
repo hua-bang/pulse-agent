@@ -8,11 +8,10 @@ import {
   type MobileWorkspaceItem,
 } from './mobileCardsRender';
 
+import { armTwoTapConfirm, showH5ActionToast } from './mobile/h5SafeDelete';
+
 const DRAWER_ID = 'pulse-h5-drawer-backdrop';
 const NODE_SHEET_ID = 'pulse-h5-node-sheet-backdrop';
-const TOAST_ID = 'pulse-h5-toast';
-
-let toastTimer: number | null = null;
 let openModalCount = 0;
 
 function syncModalScrollLock(): void {
@@ -33,11 +32,18 @@ export function mountAnimatedBackdrop(
   panel: HTMLElement | null,
   axis: 'x' | 'y',
 ): () => void {
+  const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  if (panel) {
+    if (!panel.hasAttribute('role')) panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-modal', 'true');
+    if (!panel.hasAttribute('tabindex')) panel.setAttribute('tabindex', '-1');
+  }
   document.body.appendChild(backdrop);
   openModalCount += 1;
   syncModalScrollLock();
   window.requestAnimationFrame(() => {
     backdrop.classList.add('is-open');
+    panel?.focus({ preventScroll: true });
   });
 
   let closed = false;
@@ -47,7 +53,24 @@ export function mountAnimatedBackdrop(
     openModalCount = Math.max(0, openModalCount - 1);
     syncModalScrollLock();
     backdrop.classList.remove('is-open');
-    window.setTimeout(() => backdrop.remove(), 230);
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const shouldRestoreFocus = backdrop.contains(document.activeElement);
+    const cleanup = () => {
+      backdrop.remove();
+      if (shouldRestoreFocus && previousFocus?.isConnected) {
+        previousFocus.focus({ preventScroll: true });
+      }
+    };
+    if (reduced) cleanup();
+    else window.setTimeout(cleanup, 230);
+  };
+
+  backdrop.onkeydown = (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    }
   };
 
   backdrop.addEventListener('click', (e) => {
@@ -60,56 +83,41 @@ export function mountAnimatedBackdrop(
     let delta = 0;
     let dragging = false;
 
-    panel.addEventListener(
-      'touchstart',
-      (e) => {
-        if (e.touches.length !== 1) return;
-        startX = e.touches[0].clientX;
-        startY = e.touches[0].clientY;
-        delta = 0;
-        dragging = false;
-      },
-      { passive: true },
-    );
+    panel.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1) return;
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      delta = 0;
+      dragging = false;
+    }, { passive: true });
 
-    panel.addEventListener(
-      'touchmove',
-      (e) => {
-        if (e.touches.length !== 1) return;
-        const dx = e.touches[0].clientX - startX;
-        const dy = e.touches[0].clientY - startY;
-        if (!dragging) {
-          if (axis === 'x' && dx < -10 && Math.abs(dx) > Math.abs(dy) * 1.2) {
-            dragging = true;
-            panel.style.transition = 'none';
-          } else if (axis === 'y' && dy > 10 && Math.abs(dy) > Math.abs(dx) * 1.2 && panel.scrollTop <= 0) {
-            dragging = true;
-            panel.style.transition = 'none';
-          } else {
-            return;
-          }
-        }
-        if (axis === 'x') {
-          delta = Math.min(0, dx);
-          panel.style.transform = `translate3d(${delta}px, 0, 0)`;
+    panel.addEventListener('touchmove', (e) => {
+      if (e.touches.length !== 1) return;
+      const dx = e.touches[0].clientX - startX;
+      const dy = e.touches[0].clientY - startY;
+      if (!dragging) {
+        if (axis === 'x' && dx < -10 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+          dragging = true;
+          panel.style.transition = 'none';
+        } else if (axis === 'y' && dy > 10 && Math.abs(dy) > Math.abs(dx) * 1.2 && panel.scrollTop <= 0) {
+          dragging = true;
+          panel.style.transition = 'none';
         } else {
-          delta = Math.max(0, dy);
-          panel.style.transform = `translate3d(0, ${delta}px, 0)`;
+          return;
         }
-      },
-      { passive: true },
-    );
+      }
+      delta = axis === 'x' ? Math.min(0, dx) : Math.max(0, dy);
+      panel.style.transform = axis === 'x'
+        ? `translate3d(${delta}px, 0, 0)`
+        : `translate3d(0, ${delta}px, 0)`;
+    }, { passive: true });
 
     const endDrag = () => {
       if (!dragging) return;
       dragging = false;
       panel.style.transition = '';
-      if (Math.abs(delta) > 72) {
-        panel.style.transform = '';
-        close();
-      } else {
-        panel.style.transform = '';
-      }
+      panel.style.transform = '';
+      if (Math.abs(delta) > 72) close();
       delta = 0;
     };
     panel.addEventListener('touchend', endDrag, { passive: true });
@@ -121,20 +129,7 @@ export function mountAnimatedBackdrop(
 
 /** Show a lightweight floating toast at the top of the mobile screen. */
 export function showH5Toast(message: string): void {
-  let el = document.getElementById(TOAST_ID);
-  if (!el) {
-    el = document.createElement('div');
-    el.id = TOAST_ID;
-    el.className = 'pulse-h5-toast';
-    document.body.appendChild(el);
-  }
-  el.textContent = message;
-  el.classList.add('is-visible');
-  if (toastTimer !== null) window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => {
-    toastTimer = null;
-    el?.classList.remove('is-visible');
-  }, 2200);
+  showH5ActionToast(message);
 }
 
 export interface MobileDrawerOptions {
@@ -220,6 +215,7 @@ export function openMobileDrawer(opts: MobileDrawerOptions): void {
   backdrop.querySelectorAll<HTMLButtonElement>('[data-drawer-remove-ws]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (!armTwoTapConfirm(btn)) return;
       const id = btn.dataset.drawerRemoveWs;
       btn.disabled = true;
       close();

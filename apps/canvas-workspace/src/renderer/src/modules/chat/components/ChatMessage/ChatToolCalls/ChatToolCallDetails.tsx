@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useI18n, type I18nKey } from '../../../../../i18n';
+import { Button } from '../../../../../components/ui';
 import type { ToolCallStatus } from '../../../../../types';
 import { parseCodemodeResult } from './codemodeResult';
 import { CodemodeToolSections } from './CodemodeToolSections';
@@ -104,13 +105,58 @@ const parseSessionRefs = (tool: ToolCallStatus): SessionRef[] | null => {
   }
 };
 
+const extractCanvasNodeRef = (tool: ToolCallStatus): { nodeId: string; title?: string } | null => {
+  if (!/canvas|node/i.test(tool.name)) return null;
+  const fromArgs = tool.args && typeof tool.args === 'object' ? (tool.args as Record<string, unknown>) : null;
+  const argNodeId = typeof fromArgs?.nodeId === 'string'
+    ? fromArgs.nodeId
+    : typeof fromArgs?.id === 'string'
+      ? fromArgs.id
+      : undefined;
+  const argTitle = typeof fromArgs?.title === 'string' ? fromArgs.title : undefined;
+  if (tool.result) {
+    try {
+      const parsed = JSON.parse(tool.result) as Record<string, unknown>;
+      const nestedNode = parsed.node && typeof parsed.node === 'object'
+        ? (parsed.node as Record<string, unknown>)
+        : null;
+      const resId = typeof parsed.nodeId === 'string'
+        ? parsed.nodeId
+        : typeof parsed.id === 'string'
+          ? parsed.id
+          : typeof nestedNode?.id === 'string'
+            ? nestedNode.id
+            : undefined;
+      const resTitle = typeof parsed.title === 'string'
+        ? parsed.title
+        : typeof nestedNode?.title === 'string'
+          ? nestedNode.title
+          : argTitle;
+      if (resId) return { nodeId: resId, title: resTitle };
+    } catch {
+      // Non-JSON tool result.
+    }
+  }
+  return argNodeId ? { nodeId: argNodeId, title: argTitle } : null;
+};
+
 export const ChatToolCallDetails = ({ tool, expanded }: Props) => {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const errorText = approvalErrorText(tool, t);
   const sessionRefs = parseSessionRefs(tool);
+  const canvasNodeRef = useMemo(() => extractCanvasNodeRef(tool), [tool]);
   const codemode = parseCodemodeResult(tool);
   const hasDetails = Boolean(tool.result || tool.error || tool.args !== undefined || tool.partialInput);
   const [shouldRenderDetails, setShouldRenderDetails] = useState(() => expanded);
+  const [showFullOutput, setShowFullOutput] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const handleCopy = (key: string, text: string) => {
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey((curr) => (curr === key ? null : curr)), 1600);
+    });
+  };
 
   useEffect(() => {
     if (expanded) {
@@ -128,9 +174,31 @@ export const ChatToolCallDetails = ({ tool, expanded }: Props) => {
     () => (renderDetails && tool.result ? formatResult(tool.result) : ''),
     [renderDetails, tool.result],
   );
+  const inputText = tool.args !== undefined ? formatArgs(tool.args) : (tool.partialInput ?? '');
+  const isTruncated = formattedResult.length > RESULT_PREVIEW_LIMIT && !showFullOutput;
 
   return (
     <>
+      {canvasNodeRef && (
+        <div className="chat-session-refs">
+          <Button
+            variant="secondary"
+            size="xs"
+            className="chat-session-ref-chip chat-mention-chip--clickable chat-tool-node-chip"
+            data-node-id={canvasNodeRef.nodeId}
+            title={canvasNodeRef.title || canvasNodeRef.nodeId}
+          >
+            <span className="chat-session-ref-name">
+              {language === 'zh' ? '定位节点' : 'Locate node'}
+            </span>
+            {canvasNodeRef.title && (
+              <span className="chat-session-ref-preview">
+                {canvasNodeRef.title.length > 36 ? `${canvasNodeRef.title.slice(0, 34)}…` : canvasNodeRef.title}
+              </span>
+            )}
+          </Button>
+        </div>
+      )}
       {sessionRefs && (
         <div className="chat-session-refs">
           {sessionRefs.map(ref => (
@@ -173,25 +241,73 @@ export const ChatToolCallDetails = ({ tool, expanded }: Props) => {
               {codemode ? <CodemodeToolSections tool={tool} view={codemode} /> : null}
               {!codemode && (tool.args !== undefined || tool.partialInput) && (
                 <div className="chat-tool-call-section">
-                  <div className="chat-tool-call-section-label">
-                    {tool.name} · {t('chat.toolCalls.input')}
+                  <div className="chat-tool-call-section-header">
+                    <div className="chat-tool-call-section-label">
+                      {tool.name} · {t('chat.toolCalls.input')}
+                    </div>
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      className="chat-tool-call-copy-btn"
+                      onClick={() => handleCopy('input', inputText)}
+                    >
+                      {copiedKey === 'input'
+                        ? (language === 'zh' ? '已复制' : 'Copied')
+                        : (language === 'zh' ? '复制' : 'Copy')}
+                    </Button>
                   </div>
-                  <pre>{tool.args !== undefined ? formatArgs(tool.args) : tool.partialInput}</pre>
+                  <pre>{inputText}</pre>
                 </div>
               )}
               {!codemode && tool.result && (
                 <div className="chat-tool-call-section">
-                  <div className="chat-tool-call-section-label">{t('chat.toolCalls.output')}</div>
+                  <div className="chat-tool-call-section-header">
+                    <div className="chat-tool-call-section-label">{t('chat.toolCalls.output')}</div>
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      className="chat-tool-call-copy-btn"
+                      onClick={() => handleCopy('output', formattedResult)}
+                    >
+                      {copiedKey === 'output'
+                        ? (language === 'zh' ? '已复制' : 'Copied')
+                        : (language === 'zh' ? '复制' : 'Copy')}
+                    </Button>
+                  </div>
                   <pre>
-                    {formattedResult.length > RESULT_PREVIEW_LIMIT
+                    {isTruncated
                       ? `${formattedResult.slice(0, RESULT_PREVIEW_LIMIT)}\n${t('chat.toolCalls.truncated')}`
                       : formattedResult}
                   </pre>
+                  {formattedResult.length > RESULT_PREVIEW_LIMIT && (
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      className="chat-tool-call-expand-btn"
+                      onClick={() => setShowFullOutput((prev) => !prev)}
+                    >
+                      {showFullOutput
+                        ? (language === 'zh' ? '收起输出' : 'Show less')
+                        : (language === 'zh' ? `展开全部（${formattedResult.length} 字符）` : `Show full output (${formattedResult.length} chars)`)}
+                    </Button>
+                  )}
                 </div>
               )}
               {!codemode && tool.error && tool.error !== tool.result && (
                 <div className="chat-tool-call-section chat-tool-call-section--error">
-                  <div className="chat-tool-call-section-label">{t('chat.toolCalls.error')}</div>
+                  <div className="chat-tool-call-section-header">
+                    <div className="chat-tool-call-section-label">{t('chat.toolCalls.error')}</div>
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      className="chat-tool-call-copy-btn"
+                      onClick={() => handleCopy('error', errorText ?? '')}
+                    >
+                      {copiedKey === 'error'
+                        ? (language === 'zh' ? '已复制' : 'Copied')
+                        : (language === 'zh' ? '复制' : 'Copy')}
+                    </Button>
+                  </div>
                   <pre>{errorText}</pre>
                 </div>
               )}

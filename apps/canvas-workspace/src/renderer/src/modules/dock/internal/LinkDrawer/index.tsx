@@ -482,6 +482,10 @@ export const LinkTabView = ({
             openLink: (target, options) => onOpenLink(target, options),
             openExternal: (target) => void window.canvasWorkspace.shell.openExternal(target),
             copyText: (text) => void navigator.clipboard?.writeText(text).catch(() => undefined),
+            askSelection: activeWorkspaceId && tabId ? (text) => void onAddDomSelectionToChat({
+              id: `sel-${Date.now()}`, workspaceId: activeWorkspaceId, nodeId: tabId, nodeTitle: title || browser.currentUrl || url || '',
+              url: browser.currentUrl || url || '', selector: 'selection', tagName: 'text', label: text.slice(0, 48), text,
+            }).then((receipt) => notifyChatDelivery(receipt, text.slice(0, 32))) : undefined,
             goBack: browser.goBack,
             goForward: browser.goForward,
             reload: browser.reload,

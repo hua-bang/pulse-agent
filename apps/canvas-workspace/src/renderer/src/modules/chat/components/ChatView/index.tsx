@@ -38,7 +38,7 @@ export const ChatView = ({ chrome, thread, context, composer }: ChatViewProps) =
     onSelectMention, onMentionIndexChange, onInput, onKeyDown, onPaste, onAttachFiles, onInsertFile,
     onRemoveAttachment, onRetryAttachment, sendDisabled = false, interactionDisabled = false,
     runInputDisabled = false, onSubmit, onQueue, queuedInputs, steeringInputId, onSteerQueued,
-    onRemoveQueued, onAbort, contextComposer = false, modelStatus, modelSelection, modelLabel,
+    onRemoveQueued, onEditQueued, onReorderQueued, onAbort, contextComposer = false, modelStatus, modelSelection, modelLabel,
     onSelectModel, onOpenModelSettings,
   } = composer;
   const mcpAppScope = agentScope ?? { kind: 'workspace' as const, workspaceId };
@@ -58,11 +58,17 @@ export const ChatView = ({ chrome, thread, context, composer }: ChatViewProps) =
     scopeId: workspaceId,
     onStageError: handleStageError,
   });
+  const handleRejectApproval = useCallback(() => {
+    void onAnswerClarification('No');
+  }, [onAnswerClarification]);
   const handleShortcutKeyDown = useChatShortcuts({
     rootRef,
     editableRef,
     running: loading,
     onAbort,
+    onRejectApproval: pendingClarify?.kind === 'approval' && !clarificationAnswering && !interactionDisabled
+      ? handleRejectApproval
+      : undefined,
     onNewSession,
     composerDisabled: interactionDisabled || sessionLoading,
     ownsPageFocus,
@@ -211,6 +217,8 @@ export const ChatView = ({ chrome, thread, context, composer }: ChatViewProps) =
         steeringInputId={steeringInputId}
         onSteerQueued={onSteerQueued}
         onRemoveQueued={onRemoveQueued}
+        onEditQueued={onEditQueued}
+        onReorderQueued={onReorderQueued}
         onAbort={onAbort}
       />
     </div>

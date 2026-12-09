@@ -50,6 +50,31 @@
   pointer-events: auto;
 }
 
+@media (hover: none), (pointer: coarse) {
+  .chat-message-toolbar {
+    position: static;
+    margin-top: 4px;
+    opacity: 0.92;
+    pointer-events: auto;
+  }
+
+  .chat-message-user .chat-message-toolbar {
+    order: 3;
+    justify-content: flex-end;
+  }
+
+  .chat-message-assistant .chat-message-toolbar {
+    justify-content: flex-end;
+  }
+
+  .chat-message-toolbar-btn,
+  .chat-message-toolbar-btn.ui-btn--icon {
+    min-height: 32px;
+    min-width: 32px;
+    pointer-events: auto;
+  }
+}
+
 .chat-message-timestamp {
   font-size: 11px;
   color: rgba(var(--ink-rgb), 0.42);

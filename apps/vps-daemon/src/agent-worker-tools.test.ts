@@ -43,6 +43,7 @@ describe('createVpsWorkerTools', () => {
         agentType: 'claude-code',
         title: 'Run unit tests',
         prompt: 'check failing tests',
+        mode: 'terminal',
       }),
     );
     const dispatched = JSON.parse(dispatchRaw) as {
@@ -67,16 +68,24 @@ describe('createVpsWorkerTools', () => {
       }),
     );
     expect(JSON.parse(sendRaw)).toMatchObject({ ok: true, sent: true });
-    expect(writes[1]).toBe('continue with fix\r');
+    expect(writes[1]).toBe('continue with fix');
+    expect(writes[2]).toBe('\r');
 
     const readRaw = String(
       await tools.worker_read_output.execute({
         ptySessionId: dispatched.ptySessionId,
       }),
     );
-    const readRes = JSON.parse(readRaw) as { ok: boolean; alive: boolean; output: string };
+    const readRes = JSON.parse(readRaw) as {
+      ok: boolean;
+      alive: boolean;
+      state: string;
+      summaryLine: string;
+      output: string;
+    };
     expect(readRes.ok).toBe(true);
     expect(readRes.alive).toBe(true);
+    expect(readRes.state).toBe('running');
     expect(readRes.output).toContain('continue with fix');
     expect(readRes.output).not.toContain('\x1b[');
   });

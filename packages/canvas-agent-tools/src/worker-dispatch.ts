@@ -152,6 +152,271 @@ export function stripAnsiControlChars(raw: string): string {
   return withoutSingleEsc.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 }
 
+export type WorkerLiveState =
+  | 'starting'
+  | 'running'
+  | 'needs_attention'
+  | 'idle'
+  | 'completed'
+  | 'stopped'
+  | 'exited'
+  | 'error';
+
+export interface StructuredWorkerSnapshot {
+  dispatchId: string;
+  ptySessionId: string;
+  agentType: WorkerAgentType;
+  title: string;
+  cwd: string;
+  mode: 'structured';
+  state: WorkerLiveState;
+  startedAt: number;
+  finishedAt?: number;
+  exitCode?: number | null;
+  cliSessionId?: string;
+  codexSessionId?: string;
+  stepCount: number;
+  currentTool?: string;
+  summaryLine: string;
+  finalResult?: string;
+  error?: string;
+  logLines: string[];
+}
+
+export const STRUCTURED_WORKER_SNAPSHOT_PREFIX = '__PULSE_WORKER_SNAPSHOT__:';
+
+export function encodeStructuredWorkerSnapshot(snapshot: StructuredWorkerSnapshot): string {
+  return `${STRUCTURED_WORKER_SNAPSHOT_PREFIX}${JSON.stringify(snapshot)}`;
+}
+
+export function decodeStructuredWorkerSnapshot(raw: string | undefined): StructuredWorkerSnapshot | null {
+  if (!raw || !raw.startsWith(STRUCTURED_WORKER_SNAPSHOT_PREFIX)) return null;
+  try {
+    const parsed = JSON.parse(raw.slice(STRUCTURED_WORKER_SNAPSHOT_PREFIX.length));
+    if (parsed && typeof parsed === 'object' && parsed.mode === 'structured' && typeof parsed.ptySessionId === 'string') {
+      return parsed as StructuredWorkerSnapshot;
+    }
+  } catch {
+    // Fall back to plain terminal scrollback parsing.
+  }
+  return null;
+}
+
+export interface StructuredWorkerArgsInput {
+  agentType: WorkerAgentType;
+  cliSessionId?: string;
+  codexSessionId?: string;
+  resume?: boolean;
+  dangerousMode?: boolean;
+  commandOverride?: string;
+}
+
+export function buildStructuredWorkerSpec(input: StructuredWorkerArgsInput): {
+  command: string;
+  args: string[];
+} {
+  const command = input.commandOverride?.trim() || getWorkerCliCommand(input.agentType);
+  if (input.agentType === 'claude-code') {
+    const args = ['-p', '--output-format', 'stream-json', '--verbose'];
+    if (input.resume && input.cliSessionId) {
+      args.push('--resume', input.cliSessionId);
+    } else if (input.cliSessionId) {
+      args.push('--session-id', input.cliSessionId);
+    }
+    if (input.dangerousMode) {
+      args.push('--dangerously-skip-permissions');
+    }
+    return { command, args };
+  }
+  const args =
+    input.resume && input.codexSessionId
+      ? ['exec', 'resume', input.codexSessionId, '--json', '--skip-git-repo-check']
+      : ['exec', '--json', '--skip-git-repo-check'];
+  if (input.dangerousMode) {
+    args.push('--dangerously-bypass-approvals-and-sandbox');
+  }
+  args.push('-');
+  return { command, args };
+}
+
+export type StructuredWorkerDelta =
+  | { kind: 'session'; sessionId: string }
+  | { kind: 'tool_start'; toolName: string; detail?: string }
+  | { kind: 'tool_end'; toolName?: string; failed?: boolean }
+  | { kind: 'text'; text: string }
+  | { kind: 'result'; text: string; isError?: boolean }
+  | { kind: 'error'; message: string };
+
+function compactToolDetail(input: unknown): string | undefined {
+  if (!input || typeof input !== 'object') return undefined;
+  const rec = input as Record<string, unknown>;
+  const raw =
+    typeof rec.command === 'string'
+      ? rec.command
+      : typeof rec.file_path === 'string'
+        ? rec.file_path
+        : typeof rec.path === 'string'
+          ? rec.path
+          : typeof rec.pattern === 'string'
+            ? rec.pattern
+            : typeof rec.query === 'string'
+              ? rec.query
+              : undefined;
+  if (!raw) return undefined;
+  const clean = raw.replace(/\s+/g, ' ').trim();
+  return clean.length > 72 ? `${clean.slice(0, 70)}…` : clean;
+}
+
+/**
+ * Parse a single JSONL line from headless Claude Code (`--output-format stream-json`)
+ * or Codex (`codex exec --json`) into normalized worker deltas.
+ */
+export function parseStructuredWorkerJsonlLine(
+  agentType: WorkerAgentType,
+  rawLine: string,
+): StructuredWorkerDelta[] {
+  const trimmed = rawLine.trim();
+  if (!trimmed || !trimmed.startsWith('{')) return [];
+  let event: Record<string, unknown>;
+  try {
+    event = JSON.parse(trimmed) as Record<string, unknown>;
+  } catch {
+    return [];
+  }
+
+  const deltas: StructuredWorkerDelta[] = [];
+
+  if (agentType === 'claude-code') {
+    if (typeof event.session_id === 'string' && event.session_id) {
+      deltas.push({ kind: 'session', sessionId: event.session_id });
+    }
+    if (event.type === 'assistant') {
+      const msg = event.message as { content?: unknown } | undefined;
+      if (Array.isArray(msg?.content)) {
+        for (const block of msg.content) {
+          if (!block || typeof block !== 'object') continue;
+          const b = block as Record<string, unknown>;
+          if (b.type === 'tool_use') {
+            deltas.push({
+              kind: 'tool_start',
+              toolName: String(b.name ?? 'tool'),
+              detail: compactToolDetail(b.input),
+            });
+          } else if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
+            deltas.push({ kind: 'text', text: b.text.trim() });
+          }
+        }
+      }
+    } else if (event.type === 'user') {
+      const msg = event.message as { content?: unknown } | undefined;
+      if (Array.isArray(msg?.content)) {
+        for (const block of msg.content) {
+          if (block && typeof block === 'object' && (block as Record<string, unknown>).type === 'tool_result') {
+            deltas.push({ kind: 'tool_end', failed: Boolean((block as Record<string, unknown>).is_error) });
+          }
+        }
+      }
+    } else if (event.type === 'result') {
+      const text = typeof event.result === 'string' ? event.result.trim() : '';
+      deltas.push({ kind: 'result', text, isError: Boolean(event.is_error) });
+    }
+    return deltas;
+  }
+
+  // Codex JSONL dialects (`thread.started` / `item.*` and legacy `msg` form)
+  if (typeof event.thread_id === 'string' && event.thread_id) {
+    deltas.push({ kind: 'session', sessionId: event.thread_id });
+  }
+  const item = event.item && typeof event.item === 'object' ? (event.item as Record<string, unknown>) : null;
+  if (event.type === 'item.started' && item) {
+    const itemType = String(item.type ?? '');
+    if (itemType === 'command_execution') {
+      deltas.push({ kind: 'tool_start', toolName: 'Bash', detail: compactToolDetail(item) });
+    } else if (itemType === 'file_change') {
+      deltas.push({ kind: 'tool_start', toolName: 'ApplyPatch' });
+    } else if (itemType === 'mcp_tool_call' || itemType === 'web_search') {
+      deltas.push({ kind: 'tool_start', toolName: itemType, detail: compactToolDetail(item) });
+    }
+  } else if (event.type === 'item.completed' && item) {
+    const itemType = String(item.type ?? '');
+    if (itemType === 'agent_message' && typeof item.text === 'string' && item.text.trim()) {
+      deltas.push({ kind: 'text', text: item.text.trim() });
+    } else if (itemType === 'command_execution' || itemType === 'file_change' || itemType === 'mcp_tool_call') {
+      const failed = item.status === 'failed' || (typeof item.exit_code === 'number' && item.exit_code !== 0);
+      deltas.push({ kind: 'tool_end', toolName: itemType, failed });
+    }
+  } else if (event.type === 'error' || event.type === 'turn.failed') {
+    const msg =
+      typeof event.message === 'string'
+        ? event.message
+        : typeof (event.error as Record<string, unknown> | undefined)?.message === 'string'
+          ? String((event.error as Record<string, unknown>).message)
+          : 'Codex worker failed';
+    deltas.push({ kind: 'error', message: msg });
+  }
+  return deltas;
+}
+
+export interface WorkerOutputSummary {
+  state: WorkerLiveState;
+  summaryLine: string;
+  tailLines: string[];
+}
+
+const DECORATIVE_LINE_RE =
+  /^[\s─━│┃┌┐└┘├┤┬┴┼╭╮╰╯═║╔╗╚╝╠╣╦╩╬⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⠁⠂⠄⡀⢀⠠⠐⠈·•*+=-]+$/;
+const NEEDS_ATTENTION_RE =
+  /do you trust|yes,\s*proceed|allow once|allow always|approve|proceed\?|\[y\/n\]|\(y\/n\)|press enter to|waiting for permission|confirm to continue/i;
+const FATAL_ERROR_RE =
+  /command not found|enoent|authentication failed|invalid api key|unauthorized|permission denied|fatal error|syntax error/i;
+const IDLE_PROMPT_RE = /^(?:[❯›>$]|(?:claude|codex)>)\s*$/i;
+
+/**
+ * Extract clean readable lines and infer real-time worker lifecycle state from
+ * raw PTY scrollback so both the Router LLM and Chat Worker Card stay accurate.
+ */
+export function summarizeWorkerTerminalOutput(
+  rawOutput: string,
+  alive: boolean,
+  maxTailLines = 10,
+): WorkerOutputSummary {
+  const cleaned = stripAnsiControlChars(rawOutput ?? '');
+  const lines: string[] = [];
+  for (const rawLine of cleaned.split('\n')) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    if (DECORATIVE_LINE_RE.test(trimmed)) continue;
+    if (lines[lines.length - 1] === trimmed) continue;
+    lines.push(trimmed);
+  }
+
+  const tailLines = lines.slice(-Math.max(1, maxTailLines));
+  const recentWindow = tailLines.slice(-6).join('\n');
+  const lastLine = tailLines[tailLines.length - 1] ?? '';
+  const meaningfulLine =
+    [...tailLines].reverse().find((line) => !IDLE_PROMPT_RE.test(line)) ?? lastLine;
+  const summaryLine =
+    meaningfulLine.length > 120 ? `${meaningfulLine.slice(0, 118)}…` : meaningfulLine;
+
+  if (!alive) {
+    const state: WorkerLiveState = FATAL_ERROR_RE.test(recentWindow) ? 'error' : 'exited';
+    return { state, summaryLine, tailLines };
+  }
+  if (tailLines.length === 0) {
+    return { state: 'starting', summaryLine: '', tailLines: [] };
+  }
+  if (NEEDS_ATTENTION_RE.test(recentWindow)) {
+    return { state: 'needs_attention', summaryLine, tailLines };
+  }
+  if (FATAL_ERROR_RE.test(tailLines.slice(-3).join('\n'))) {
+    return { state: 'error', summaryLine, tailLines };
+  }
+  if (IDLE_PROMPT_RE.test(lastLine)) {
+    return { state: 'idle', summaryLine, tailLines };
+  }
+  return { state: 'running', summaryLine, tailLines };
+}
+
 export const WORKER_MENTION_PREFIX = 'worker:';
 
 export type WorkerMentionRef =

@@ -96,6 +96,12 @@
   background: rgba(var(--shade-rgb), 0.05);
 }
 
+.shell-toast__close:focus-visible,
+.shell-toast__action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .shell-toast__action {
   flex-shrink: 0;
   border: none;
@@ -120,6 +126,13 @@
   border: 1.6px solid rgba(35, 131, 226, 0.22);
   border-top-color: currentColor;
   animation: spin 0.7s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell-toast,
+  .shell-spinner {
+    animation: none;
+  }
 }
 
 /* The centered dialog shell (backdrop, card, sizing, entrance animation)

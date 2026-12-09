@@ -1,0 +1,127 @@
+/* Token-clean H5 touch targets, Undo toast action, remote status banner, and reduced-motion rules. */
+@media (max-width: 768px) {
+  html[data-pulse-web='true'] .pulse-h5-canvas-chat-handle__btn {
+    min-height: 36px;
+    min-width: 44px;
+    padding: 0 12px;
+  }
+
+  html[data-pulse-web='true'] .pulse-h5-circle-btn,
+  html[data-pulse-web='true'] .pulse-h5-pill-icon-btn,
+  html[data-pulse-web='true'] .pulse-h5-sheet-close {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  html[data-pulse-web='true'] .pulse-h5-ws-action,
+  html[data-pulse-web='true'] .pulse-h5-chip {
+    min-height: 40px;
+  }
+
+  .pulse-h5-toast {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    pointer-events: auto;
+  }
+
+  .pulse-h5-toast__action {
+    border: 0;
+    background: color-mix(in srgb, var(--ink-contrast) 18%, transparent);
+    color: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    padding: 4px 10px;
+    border-radius: var(--radius-pill);
+    cursor: pointer;
+    min-height: 30px;
+  }
+
+  .pulse-h5-toast__action:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+.pulse-remote-status-banner {
+  position: fixed;
+  top: calc(8px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translate(-50%, -120%);
+  z-index: var(--layer-toast);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 24px);
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--ink);
+  color: var(--ink-contrast);
+  font-size: 12.5px;
+  box-shadow: var(--shadow-float);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 0.2s ease, opacity 0.2s ease;
+}
+
+@media (max-width: 768px) {
+  .pulse-remote-status-banner {
+    top: calc(56px + env(safe-area-inset-top));
+  }
+}
+
+.pulse-remote-status-banner.is-visible {
+  transform: translate(-50%, 0);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.pulse-remote-status-banner__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: var(--warning);
+  flex-shrink: 0;
+}
+
+.pulse-remote-status-banner__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pulse-remote-status-banner[data-status='auth-expired'] .pulse-remote-status-banner__dot,
+.pulse-remote-status-banner[data-status='offline'] .pulse-remote-status-banner__dot {
+  background: var(--error);
+}
+
+.pulse-remote-status-banner__action {
+  flex-shrink: 0;
+  white-space: nowrap;
+  border: 0;
+  border-radius: var(--radius-pill);
+  padding: 3px 9px;
+  background: color-mix(in srgb, var(--ink-contrast) 18%, transparent);
+  color: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.pulse-remote-status-banner__action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse-remote-status-banner,
+  .pulse-h5-drawer-backdrop,
+  .pulse-h5-drawer,
+  .pulse-h5-sheet-backdrop,
+  .pulse-h5-sheet,
+  .pulse-h5-toast {
+    animation: none;
+    transition: none;
+  }
+}

@@ -13,7 +13,7 @@ import {
   type ArtifactCapabilityName,
 } from '../../../../../../shared/artifact-capabilities';
 import { useAppShell } from '../../../../shared/appShell';
-import { Select } from '../../../../components/ui';
+import { Button, SegmentedControl, Select } from '../../../../components/ui';
 import { renderMermaidSource, type MermaidRenderResult } from '../../../../utils/mermaid';
 import { useResolvedTheme } from '../../../../shared/theme';
 import { buildCapabilityBridgeScript } from '../capabilityBridge';
@@ -156,12 +156,42 @@ export const ArtifactTabView = ({ workspaceId, artifactId, onTitleChange }: Arti
     void window.canvasWorkspace.artifacts.update(workspaceId, artifactId, { currentVersionId: versionId });
   }, [workspaceId, artifactId]);
 
+  const [viewMode, setViewMode] = useState<'preview' | 'code'>('preview');
+  const [copied, setCopied] = useState(false);
+
+  const handleCopySource = () => {
+    if (!viewedVersion) return;
+    void navigator.clipboard?.writeText(viewedVersion.content).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    });
+  };
+
+  const handleDownloadSource = () => {
+    if (!artifact || !viewedVersion) return;
+    const ext = artifact.type === 'svg' ? 'svg' : artifact.type === 'mermaid' ? 'mmd' : 'html';
+    const blob = new Blob([viewedVersion.content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${(artifact.title || 'artifact').replace(/[^\w\u4e00-\u9fa5.-]+/g, '_')}.${ext}`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
   const renderBody = () => {
     if (error) {
       return <div className="artifact-drawer__empty">{error}</div>;
     }
     if (!artifact || !viewedVersion) {
       return <div className="artifact-drawer__empty">Loading…</div>;
+    }
+    if (viewMode === 'code') {
+      return (
+        <pre className="artifact-drawer__code-host">
+          <code>{viewedVersion.content}</code>
+        </pre>
+      );
     }
     if (artifact.type === 'html') {
       const srcDoc = artifact.capabilities?.length
@@ -202,7 +232,39 @@ export const ArtifactTabView = ({ workspaceId, artifactId, onTitleChange }: Arti
       {artifact && (
         <div className="artifact-drawer__toolbar">
           <span className="artifact-drawer__type-badge">{TYPE_LABEL[artifact.type] ?? artifact.type}</span>
+          {viewedVersion && (
+            <SegmentedControl
+              ariaPattern="tab"
+              ariaLabel="Artifact view mode"
+              value={viewMode}
+              options={[
+                { id: 'preview', label: 'Preview' },
+                { id: 'code', label: 'Code' },
+              ]}
+              onChange={(next) => setViewMode(next as 'preview' | 'code')}
+            />
+          )}
           <div className="artifact-drawer__toolbar-spacer" />
+          {viewedVersion && (
+            <>
+              <Button
+                variant="secondary"
+                size="xs"
+                className="artifact-drawer__action"
+                onClick={handleCopySource}
+              >
+                {copied ? 'Copied' : 'Copy'}
+              </Button>
+              <Button
+                variant="secondary"
+                size="xs"
+                className="artifact-drawer__action"
+                onClick={handleDownloadSource}
+              >
+                Export
+              </Button>
+            </>
+          )}
           {artifact.versions.length > 1 && viewedVersion && (
             <Select
               className="artifact-drawer__version-select"
@@ -214,7 +276,18 @@ export const ArtifactTabView = ({ workspaceId, artifactId, onTitleChange }: Arti
           )}
           {artifact.versions.length > 0 && (
             artifact.pinnedNodeId ? (
-              <span className="artifact-drawer__pinned-badge">Pinned to canvas</span>
+              <Button
+                variant="secondary"
+                size="xs"
+                className="artifact-drawer__action"
+                onClick={() => {
+                  window.dispatchEvent(new CustomEvent('pulse-h5-focus-node', {
+                    detail: { workspaceId, nodeId: artifact.pinnedNodeId },
+                  }));
+                }}
+              >
+                Show on canvas
+              </Button>
             ) : (
               <button
                 type="button"

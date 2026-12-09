@@ -223,7 +223,18 @@ export const ChatSessionRailItem = ({
           <span className="chat-page-rail-item-text">
             {session.preview ? <SessionTitle value={session.preview} /> : session.date}
           </span>
-          {session.running && (
+          {session.waitingApproval && (
+            <span
+              className="chat-page-rail-item-waiting"
+              title={t('chat.session.waitingApproval')}
+              aria-label={t('chat.session.waitingApproval')}
+              role="status"
+            >
+              <span className="chat-page-rail-item-waiting-dot" aria-hidden="true" />
+              {t('chat.session.waitingApproval')}
+            </span>
+          )}
+          {!session.waitingApproval && session.running && (
             <span
               className="chat-page-rail-item-running"
               title={t('chat.sessionRunning')}
@@ -233,7 +244,7 @@ export const ChatSessionRailItem = ({
               <SpinnerIcon size={11} className="chat-page-rail-item-running-spinner" />
             </span>
           )}
-          {!session.running && session.completionStatus && (
+          {!session.waitingApproval && !session.running && session.completionStatus && (
             <span
               className={`chat-page-rail-item-completion chat-page-rail-item-completion--${session.completionStatus}`}
               title={t(`chat.session.${session.completionStatus}`)}

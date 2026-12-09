@@ -32,12 +32,13 @@ export function useChatRunQueue(options: {
   busyElsewhere: boolean;
   abort: () => Promise<boolean>;
   getConversationSessionId: () => string | null | undefined;
+  onRestoreDraft?: (text: string) => void;
   sendMessage: (
     text: string,
     context?: AgentRequestContext,
   ) => Promise<'accepted' | 'blocked' | 'failed'>;
 }) {
-  const { abort, busyElsewhere, getConversationSessionId, loading, scopeKey, sendMessage } = options;
+  const { abort, busyElsewhere, getConversationSessionId, loading, onRestoreDraft, scopeKey, sendMessage } = options;
   const [revision, setRevision] = useState(0);
   const [steeringInputId, setSteeringInputId] = useState<number>();
   const retryRef = useRef<number>();
@@ -65,16 +66,45 @@ export function useChatRunQueue(options: {
   }, [abort, getConversationSessionId, loading, scopeKey]);
 
   const abortAndClearQueue = useCallback(async () => {
-    clear(conversationQueueKey(scopeKey, getConversationSessionId()));
+    const queueKey = conversationQueueKey(scopeKey, getConversationSessionId());
+    const cleared = queues.get(queueKey) ?? [];
+    clear(queueKey);
+    if (cleared.length > 0 && onRestoreDraft) {
+      onRestoreDraft(cleared.map(item => item.text).join('\n\n'));
+    }
     refresh();
     return abort();
-  }, [abort, getConversationSessionId, scopeKey]);
+  }, [abort, getConversationSessionId, onRestoreDraft, scopeKey]);
 
   const removeQueuedInput = useCallback((id: number) => {
     const queueKey = conversationQueueKey(scopeKey, getConversationSessionId());
     const rest = (queues.get(queueKey) ?? []).filter(input => input.id !== id);
     if (rest.length > 0) queues.set(queueKey, rest);
     else clear(queueKey);
+    refresh();
+  }, [getConversationSessionId, scopeKey]);
+
+  const popQueuedInputForEdit = useCallback((id: number) => {
+    const queueKey = conversationQueueKey(scopeKey, getConversationSessionId());
+    const current = queues.get(queueKey) ?? [];
+    const target = current.find(input => input.id === id);
+    if (!target) return;
+    const rest = current.filter(input => input.id !== id);
+    if (rest.length > 0) queues.set(queueKey, rest);
+    else clear(queueKey);
+    refresh();
+    onRestoreDraft?.(target.text);
+  }, [getConversationSessionId, onRestoreDraft, scopeKey]);
+
+  const reorderQueuedInput = useCallback((id: number, direction: 'up' | 'down') => {
+    const queueKey = conversationQueueKey(scopeKey, getConversationSessionId());
+    const current = [...(queues.get(queueKey) ?? [])];
+    const index = current.findIndex(input => input.id === id);
+    if (index < 0) return;
+    const targetIndex = direction === 'up' ? index - 1 : index + 1;
+    if (targetIndex < 0 || targetIndex >= current.length) return;
+    [current[index], current[targetIndex]] = [current[targetIndex], current[index]];
+    queues.set(queueKey, current);
     refresh();
   }, [getConversationSessionId, scopeKey]);
 
@@ -124,8 +154,10 @@ export function useChatRunQueue(options: {
   const queueKey = conversationQueueKey(scopeKey, getConversationSessionId());
   return {
     abortAndClearQueue,
+    popQueuedInputForEdit,
     queuedInputs: queues.get(queueKey) ?? [],
     removeQueuedInput,
+    reorderQueuedInput,
     steeringInputId,
     steerQueuedInput,
     submitRunInput,
