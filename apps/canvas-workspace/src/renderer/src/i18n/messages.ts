@@ -1082,6 +1082,7 @@ export const enMessages = {
   'chat.turn.tabs': 'Tabs',
   'chat.copied': 'Copied',
   'chat.copy': 'Copy',
+  'chat.messageActions': 'Message actions',
   'chat.copyMessage': 'Copy message',
   'chat.copyMessageMarkdown': 'Copy message (Markdown source)',
   'chat.jumpToLatest': 'Jump to latest',

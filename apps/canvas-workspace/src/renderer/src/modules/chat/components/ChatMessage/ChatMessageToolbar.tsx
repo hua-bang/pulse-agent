@@ -1,6 +1,8 @@
 import { GitBranch, NotePencil } from '@phosphor-icons/react';
-import { PencilIcon, RefreshIcon } from '../../../../components/icons';
+import { useRef, useState } from 'react';
+import { MoreIcon, PencilIcon, RefreshIcon } from '../../../../components/icons';
 import { Button } from '../../../../components/ui';
+import { useClickOutside } from '../../../../hooks/useClickOutside';
 import { useI18n } from '../../../../i18n';
 import { CopyMessageButton } from './ChatMessageActions';
 
@@ -31,10 +33,39 @@ export const ChatMessageToolbar = ({
   onAddToCanvas,
 }: Props) => {
   const { t } = useI18n();
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  useClickOutside(toolbarRef, () => setExpanded(false), expanded);
   const hasAction = showCopy || onEdit || onRegenerate || onFork || onAddToCanvas;
   if (!hasAction && (isStreaming || !relativeTime)) return null;
   return (
-    <div className="chat-message-toolbar">
+    <div
+      ref={toolbarRef}
+      className="chat-message-toolbar"
+      data-expanded={expanded}
+      onKeyDown={(event) => {
+        if (expanded && event.key === 'Escape') {
+          event.stopPropagation();
+          setExpanded(false);
+          triggerRef.current?.focus();
+        }
+      }}
+    >
+      {hasAction && (
+        <Button
+          ref={triggerRef}
+          variant="icon"
+          size="xs"
+          className="chat-message-toolbar-trigger"
+          aria-label={t('chat.messageActions')}
+          aria-expanded={expanded}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => setExpanded((open) => !open)}
+        >
+          <MoreIcon size={12} />
+        </Button>
+      )}
       {!isStreaming && relativeTime && (
         <time className="chat-message-timestamp" dateTime={new Date(timestamp).toISOString()} title={absoluteTime}>
           {relativeTime}

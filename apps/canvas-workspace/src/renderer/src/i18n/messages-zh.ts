@@ -1068,6 +1068,7 @@ export const zhMessages: MessageCatalog = {
   'chat.turn.tabs': '标签页',
   'chat.copied': '已复制',
   'chat.copy': '复制',
+  'chat.messageActions': '消息操作',
   'chat.copyMessage': '复制消息',
   'chat.copyMessageMarkdown': '复制消息（Markdown 源文）',
   'chat.jumpToLatest': '回到最新',

@@ -92,3 +92,25 @@ describe('ChatMessage Markdown render ownership', () => {
     expect(host?.querySelector('strong')?.textContent).toBe('Legacy');
   });
 });
+
+describe('message actions beside Markdown content', () => {
+  it.each(['assistant', 'user'] as const)('opens from the %s action button and dismisses outside', async role => {
+    await renderMessage({ role, content: 'Read **this**', timestamp: 1 });
+    const trigger = host!.querySelector<HTMLButtonElement>('.chat-message-toolbar-trigger')!;
+    const text = host!.querySelector('strong')!;
+    act(() => text.click());
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    act(() => trigger.click());
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    act(() => {
+      text.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    });
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    act(() => trigger.click());
+    act(() => {
+      trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(trigger);
+  });
+});
