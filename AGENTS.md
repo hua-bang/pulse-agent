@@ -55,7 +55,7 @@ Before code/review: owning AGENTS + local validation. Before contract changes: a
 
 After creating or entering a linked git worktree, run `pnpm bootstrap:worktree` before build/test. It keeps each worktree's `node_modules` layout local while reusing the shared pnpm store, and refuses dependency links that resolve into another checkout.
 
-Performance, harness-integrity, and quality CI are defined. Quality runs repo-wide Biome lint, core package tests, `vps-daemon` typecheck/test/build, real-daemon Web/H5 E2E verification (Chromium + WebKit), and Canvas typecheck, harness tool typechecks, dead-code check, renderer structure check, contract snapshot, build, tests with coverage, Feishu replay, and Linux UI showcase visual checks on every PR; other bound workspace acceptance still runs manually, and the integrity workflow only checks harness code/data and plans commands. See `harness/validate/README.md`. Qualify further enforcement before enabling it.
+CI uses a 3-tier layout. Tier 1 (`quality.yml` required gates) runs path-filtered Biome lint, affected core/`vps-daemon`/Canvas typecheck, build, pure functional unit tests (`test:unit`), and Chromium real-daemon Web/H5 E2E on PRs and `master`. Tier 2 (`quality.yml` advisory jobs) reports Canvas governance baselines (`test:governance`), `knip` dead-code, renderer structure, contract snapshots, and UI visual showcase non-blockingly. Tier 3 (`nightly.yml`, `perf.yml`) runs daily coverage, Chromium+WebKit E2E, and performance reports (plus opt-in `performance` PR label). See `harness/validate/README.md`.
 
 Repo protocols live in harness/skills; product skills in .pulse-coder/skills. Use existing protocols; add one only for stable recurring work.
 

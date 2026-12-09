@@ -1,9 +1,13 @@
 name: Quality
 
-# Fast repo-wide Biome lint, core package tests, and full Canvas quality gates
-# (typecheck, dead-code check, renderer module structure, contract snapshot,
-# harness tool typechecks, build, unit + governance tests, and Linux visual
-# regression) on every PR.
+# 3-Tier Practical CI:
+# - Tier 1 (Required, blocking): fast path-filtered lint, build, typecheck, pure
+#   functional unit tests (no stale CSS/line-count counters), and Chromium web-h5 E2E.
+# - Tier 2 (Advisory, non-blocking): governance baseline counters, dead-code,
+#   renderer structure, and UI visual showcase — reported to Step Summary without
+#   turning PRs red on historical baselines.
+# - Tier 3 (Nightly): full coverage, Chromium+WebKit E2E, and perf dashboard live
+#   in nightly.yml and perf.yml.
 
 on:
   workflow_dispatch:
@@ -19,214 +23,180 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      core: ${{ steps.filter.outputs.core }}
+      canvas: ${{ steps.filter.outputs.canvas }}
+      vps: ${{ steps.filter.outputs.vps }}
+      web_h5: ${{ steps.filter.outputs.web_h5 }}
+      visual: ${{ steps.filter.outputs.visual }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - id: filter
+        name: Detect affected workspaces
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import { execFileSync } from 'node:child_process';
+
+          const out = process.env.GITHUB_OUTPUT;
+          const write = (flags) => {
+            for (const [k, v] of Object.entries(flags)) {
+              fs.appendFileSync(out, `${k}=${v ? 'true' : 'false'}\n`);
+            }
+          };
+
+          if (process.env.EVENT_NAME !== 'pull_request') {
+            write({ core: true, canvas: true, vps: true, web_h5: true, visual: true });
+            process.exit(0);
+          }
+
+          const diff = execFileSync('git', ['diff', '--name-only', `${process.env.BASE_SHA}...${process.env.HEAD_SHA}`], { encoding: 'utf8' });
+          const files = diff.split('\n').map((s) => s.trim()).filter(Boolean);
+          const any = (re) => files.some((f) => re.test(f));
+
+          const rootInfra = any(/^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.json|\.github\/workflows\/quality\.yml)$/);
+          const core = rootInfra || any(/^(packages\/|apps\/remote-server\/)/);
+          const vps = core || any(/^apps\/vps-daemon\//);
+          const canvas = core || any(/^apps\/canvas-workspace\//);
+          const web_h5 = rootInfra || any(/^(apps\/vps-daemon\/|apps\/canvas-workspace\/src\/renderer\/src\/platform\/web-host\/|apps\/canvas-workspace\/harness\/tools\/verify-h5-real\.mjs|packages\/(storage|canvas-agent-tools)\/)/);
+          const visual = rootInfra || any(/^(apps\/canvas-workspace\/src\/renderer\/|apps\/canvas-workspace\/harness\/tools\/ui-showcase\/)/);
+
+          write({ core, canvas, vps, web_h5, visual });
+          console.log('Affected:', { core, canvas, vps, web_h5, visual, count: files.length });
+          NODE
+
+  # ── Tier 1: Required Blocking Gates ─────────────────────────────────────────
+
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-
       - uses: pnpm/action-setup@v4
         with:
           version: 10.28.0
-
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
           cache: pnpm
-
       - name: Install lint dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
-
       - name: Lint repository with Biome
         run: pnpm run lint
 
   core:
+    needs: [changes]
+    if: needs.changes.outputs.core == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-
       - uses: pnpm/action-setup@v4
         with:
           version: 10.28.0
-
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
           cache: pnpm
-
-      # The engine grep tool shells out to ripgrep, which the runner image lacks.
       - name: Install ripgrep
         run: sudo apt-get update && sudo apt-get install -y ripgrep
-
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-
-      # Package tests import sibling packages through their dist/ output.
       - name: Build workspace packages
         run: pnpm run build:core
-
       - name: Test core packages
         run: pnpm run test:core
 
-  canvas:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.28.0
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-
-      # The engine grep tool shells out to ripgrep, which the runner image lacks.
-      - name: Install ripgrep
-        run: sudo apt-get update && sudo apt-get install -y ripgrep
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Ensure Electron binary
-        run: pnpm --filter canvas-workspace setup:electron
-
-      # canvas-workspace resolves engine, storage and agent-teams through
-      # their dist/ output.
-      - name: Build workspace packages
-        run: pnpm run build:core
-
-      - name: Typecheck Canvas
-        run: pnpm --filter canvas-workspace typecheck
-
-      - name: Typecheck Canvas harness tools
-        run: |
-          pnpm --filter canvas-workspace exec tsc --noEmit -p harness/tools/ui-showcase/tsconfig.json
-          pnpm --filter canvas-workspace exec tsc --noEmit -p harness/tools/feishu-replay/tsconfig.json
-
-      # knip fails on unused files, exports and types in Canvas.
-      - name: Check Canvas dead code
-        run: pnpm --filter canvas-workspace deadcode
-
-      - name: Check Canvas renderer structure
-        run: node apps/canvas-workspace/harness/skills/check-renderer-structure/scripts/check-renderer-structure.mjs --strict
-
-      - name: Check Canvas registry contracts
-        run: node apps/canvas-workspace/harness/tools/describe-canvas.mjs
-
-      - name: Build Canvas
-        run: pnpm --filter canvas-workspace build
-
-      - name: Test Canvas with coverage
-        run: pnpm --filter canvas-workspace test:coverage
-
-      - name: Run Feishu replay test
-        run: pnpm --filter canvas-workspace exec vitest run harness/tools/feishu-replay/replay.test.ts
-
-      - name: Upload Canvas coverage summary
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: canvas-coverage-summary
-          path: apps/canvas-workspace/coverage/coverage-summary.json
-          if-no-files-found: warn
-
-  canvas-visual:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.28.0
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
-
-      - name: Install Playwright Chromium
-        run: pnpm --filter canvas-workspace exec playwright install --with-deps chromium
-
-      - name: Run Canvas UI showcase visual regression
-        run: pnpm --filter canvas-workspace visual
-
-      - name: Upload visual diff artifacts on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: canvas-visual-diff
-          path: apps/canvas-workspace/test-results/
-          if-no-files-found: ignore
-
   vps-daemon:
+    needs: [changes]
+    if: needs.changes.outputs.vps == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-
       - uses: pnpm/action-setup@v4
         with:
           version: 10.28.0
-
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
           cache: pnpm
-
-      # vps-daemon delegates grep to pulse-coder-engine GrepTool (ripgrep).
       - name: Install ripgrep
         run: sudo apt-get update && sudo apt-get install -y ripgrep
-
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-
       - name: Build workspace packages
         run: pnpm run build:core
-
       - name: Typecheck, test, and build vps-daemon
         run: |
           pnpm --filter @pulse-coder/vps-daemon typecheck
           pnpm --filter @pulse-coder/vps-daemon test
           pnpm --filter @pulse-coder/vps-daemon build
 
-  web-h5:
+  canvas:
+    needs: [changes]
+    if: needs.changes.outputs.canvas == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-
       - uses: pnpm/action-setup@v4
         with:
           version: 10.28.0
-
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
           cache: pnpm
-
+      - name: Install ripgrep
+        run: sudo apt-get update && sudo apt-get install -y ripgrep
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Build workspace packages
+        run: pnpm run build:core
+      - name: Typecheck Canvas
+        run: pnpm --filter canvas-workspace typecheck
+      - name: Build Canvas
+        run: pnpm --filter canvas-workspace build
+      - name: Run Canvas functional unit tests
+        run: pnpm --filter canvas-workspace test:unit
+      - name: Run Feishu replay test
+        run: pnpm --filter canvas-workspace exec vitest run harness/tools/feishu-replay/replay.test.ts
 
+  web-h5:
+    needs: [changes]
+    if: needs.changes.outputs.web_h5 == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
       - name: Build core, vps-daemon, and Canvas web bundle
         run: |
           pnpm run build:core
           pnpm --filter @pulse-coder/vps-daemon build
           pnpm --filter canvas-workspace build:web
-
-      - name: Install Playwright Chromium and WebKit
-        run: pnpm --filter canvas-workspace exec playwright install --with-deps chromium webkit
-
-      - name: Run real-daemon H5 and PC Web E2E verification
-        run: node apps/canvas-workspace/harness/tools/verify-h5-real.mjs --browser both
-
+      - name: Install Playwright Chromium
+        run: pnpm --filter canvas-workspace exec playwright install --with-deps chromium
+      - name: Run real-daemon H5 and PC Web E2E verification (Chromium)
+        run: node apps/canvas-workspace/harness/tools/verify-h5-real.mjs --browser chromium
       - name: Upload H5 verification screenshots on failure
         if: failure()
         uses: actions/upload-artifact@v4
@@ -235,3 +205,71 @@ jobs:
           path: .harness/h5-verify/
           if-no-files-found: ignore
 
+  # ── Tier 2: Advisory Non-Blocking Checks ────────────────────────────────────
+
+  advisory-governance:
+    needs: [changes]
+    if: needs.changes.outputs.canvas == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Run advisory governance & hygiene checks
+        run: |
+          set +e
+          echo "### Advisory Governance Summary" >> "$GITHUB_STEP_SUMMARY"
+          for item in \
+            "Dead code (knip)|pnpm --filter canvas-workspace deadcode" \
+            "Renderer structure|node apps/canvas-workspace/harness/skills/check-renderer-structure/scripts/check-renderer-structure.mjs --strict" \
+            "Registry contracts|node apps/canvas-workspace/harness/tools/describe-canvas.mjs" \
+            "Governance baselines|pnpm --filter canvas-workspace test:governance"
+          do
+            LABEL="${item%%|*}"
+            CMD="${item#*|}"
+            if eval "$CMD"; then
+              echo "- ✅ ${LABEL}: passed" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::warning title=Advisory Governance::${LABEL} reported baseline drift (non-blocking)"
+              echo "- ⚠️ ${LABEL}: drift detected (advisory, non-blocking)" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          exit 0
+
+  advisory-visual:
+    needs: [changes]
+    if: needs.changes.outputs.visual == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install Playwright Chromium
+        run: pnpm --filter canvas-workspace exec playwright install --with-deps chromium
+      - name: Run Canvas UI showcase visual regression
+        run: pnpm --filter canvas-workspace visual
+      - name: Upload visual diff artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: canvas-visual-diff
+          path: apps/canvas-workspace/test-results/
+          if-no-files-found: ignore

@@ -251,6 +251,7 @@ export const WorkerDispatchCard = ({ card, onOpenTerminal }: WorkerDispatchCardP
             size="xs"
             className="chat-worker-card__action-btn"
             data-action="worker-terminal-open"
+            data-worker-dispatch-id={card.dispatchId}
             data-pty-session-id={card.ptySessionId}
             onClick={() => onOpenTerminal(card)}
           >

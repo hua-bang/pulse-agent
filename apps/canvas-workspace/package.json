@@ -17,6 +17,8 @@
     "typecheck:renderer": "tsc --noEmit -p tsconfig.json",
     "typecheck:main": "tsc --noEmit -p tsconfig.node.json",
     "test": "vitest run",
+    "test:unit": "vitest run --exclude 'src/main/__tests__/*-governance.test.ts'",
+    "test:governance": "vitest run src/main/__tests__/*-governance.test.ts",
     "test:coverage": "vitest run --coverage",
     "deadcode": "knip",
     "harness": "node ./harness/tools/driver/cli.mjs",

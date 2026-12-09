@@ -698,6 +698,9 @@ describe('deferred tool partition', () => {
       'memory_save',
       'user_ask',
       'visual_render',
+      'worker_dispatch',
+      'worker_read_output',
+      'worker_send',
       'workspace_list',
     ]);
     expect(deferred).toEqual([
@@ -748,9 +751,6 @@ describe('deferred tool partition', () => {
       'session_summary',
       'skill_promote',
       'skill_save',
-      'worker_dispatch',
-      'worker_read_output',
-      'worker_send',
       'workspace_node_get',
       'workspace_node_list',
       'workspace_node_upsert',

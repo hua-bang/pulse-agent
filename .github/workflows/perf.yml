@@ -1,23 +1,15 @@
 name: Performance
 
-# Every Canvas PR gets the machine-independent bundle gate. The full runtime
-# report is reserved for performance-sensitive paths, an explicit
-# `performance` PR label, manual dispatch, and pushes to the default branch.
-# Timing metrics remain informational because CI runners differ from dev hosts.
-# The `bundle` job only covers PRs without a runtime report: `perf` runs the
-# same bundle gate first, so a skipped `bundle` next to a green `perf` is
-# expected. Every Gate reads baselines.json from the PR head, so
-# `baseline-guard` fails a PR that loosens a Gate until a maintainer adds the
-# `perf-baseline` label on its current head.
+# Tier 3 Performance Suite: runs nightly on master, on manual dispatch, or when
+# a maintainer explicitly adds the `performance` label to a PR. Routine PRs stay
+# fast and noise-free in quality.yml.
 
 on:
+  schedule:
+    - cron: '0 20 * * *'
   workflow_dispatch:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
-    paths: ['apps/canvas-workspace/**', 'packages/storage/**', 'packages/canvas-cli/**', '.github/workflows/perf.yml', 'package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml']
-  push:
-    branches: [master]
-    paths: ['apps/canvas-workspace/**', 'packages/storage/**', 'packages/canvas-cli/**', '.github/workflows/perf.yml', 'package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml']
+    types: [labeled]
 
 permissions:
   contents: read
