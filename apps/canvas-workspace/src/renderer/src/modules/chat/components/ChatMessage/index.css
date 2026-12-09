@@ -125,54 +125,39 @@
   cursor: not-allowed;
 }
 
+.chat-message-toolbar-trigger.ui-btn--icon {
+  display: none;
+}
+
 @media (hover: none), (pointer: coarse) {
   .chat-message-toolbar {
     position: static;
+    width: fit-content;
     max-width: 100%;
     flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 0 2px;
-    padding-top: 0;
     opacity: 1;
-    pointer-events: auto;
   }
 
   .chat-message-user .chat-message-toolbar {
     order: 3;
+    justify-content: flex-end;
   }
 
-  .chat-message-toolbar .chat-message-timestamp {
+  .chat-message-toolbar-trigger.ui-btn--icon {
+    display: inline-flex;
+    order: 1;
+    min-width: 32px;
+    min-height: 32px;
     color: var(--text-tertiary);
+    pointer-events: auto;
   }
 
-  /* Touch browsers can keep :hover after a tap, including on the shared Button. */
-  .chat-message-toolbar .chat-message-toolbar-btn,
-  .chat-message-toolbar .chat-message-toolbar-btn.ui-btn--icon:hover {
-    min-width: 44px;
-    min-height: 44px;
-    flex: none;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: var(--text-secondary);
+  .chat-message-toolbar[data-expanded='false']:has(.chat-message-toolbar-trigger) > :not(.chat-message-toolbar-trigger) {
+    display: none;
   }
 
-  .chat-message-toolbar .chat-message-toolbar-btn svg {
-    width: 16px;
-    height: 16px;
-  }
-
-  .chat-message-toolbar .chat-message-toolbar-btn:enabled:active {
-    background: rgba(var(--ink-rgb), 0.08);
-  }
-
-  .chat-message-toolbar .chat-message-toolbar-btn--copied {
-    color: var(--success);
-  }
-
-  .chat-message-toolbar .chat-message-toolbar-btn:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
+  .chat-message-toolbar[data-expanded='true'] .chat-message-toolbar-btn {
+    pointer-events: auto;
   }
 }
 
