@@ -39,6 +39,7 @@ interface ManagedStructuredRun {
   child: ChildProcess | null;
   timer?: ReturnType<typeof setTimeout>;
   stderrTail: string[];
+  takeoverConsumed?: boolean;
 }
 
 function appendLog(lines: string[], line: string): void {
@@ -402,7 +403,7 @@ export class StructuredWorkerManager {
 
   buildTakeoverCommand(ptySessionId: string): string | null {
     const run = this.runs.get(ptySessionId);
-    if (!run) return null;
+    if (!run || run.takeoverConsumed) return null;
     const plan = planWorkerLaunchCommand({
       agentType: run.snapshot.agentType,
       cliSessionId: run.snapshot.cliSessionId,
@@ -412,6 +413,11 @@ export class StructuredWorkerManager {
       commandOverride: run.commandOverride,
     });
     return 'commandLine' in plan ? plan.commandLine : null;
+  }
+
+  markTakeoverConsumed(ptySessionId: string): void {
+    const run = this.runs.get(ptySessionId);
+    if (run) run.takeoverConsumed = true;
   }
 }
 

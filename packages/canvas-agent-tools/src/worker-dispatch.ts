@@ -410,6 +410,8 @@ const NEEDS_ATTENTION_RE =
 const FATAL_ERROR_RE =
   /command not found|enoent|authentication failed|invalid api key|unauthorized|permission denied|fatal error|syntax error/i;
 const IDLE_PROMPT_RE = /^(?:[❯›>$]|(?:claude|codex)>)\s*$/i;
+const IDLE_FOOTER_RE =
+  /(?:worked for \d+[smh]|^\?\s+for shortcuts|shift\+tab to cycle|f2 to view|tab to queue|press enter to send|waiting for input)/im;
 
 /**
  * Extract clean readable lines and infer real-time worker lifecycle state from
@@ -433,8 +435,11 @@ export function summarizeWorkerTerminalOutput(
   const tailLines = lines.slice(-Math.max(1, maxTailLines));
   const recentWindow = tailLines.slice(-6).join('\n');
   const lastLine = tailLines[tailLines.length - 1] ?? '';
+  const trailingLines = tailLines.slice(-5);
   const meaningfulLine =
-    [...tailLines].reverse().find((line) => !IDLE_PROMPT_RE.test(line)) ?? lastLine;
+    [...tailLines]
+      .reverse()
+      .find((line) => !IDLE_PROMPT_RE.test(line) && !IDLE_FOOTER_RE.test(line)) ?? lastLine;
   const summaryLine =
     meaningfulLine.length > 120 ? `${meaningfulLine.slice(0, 118)}…` : meaningfulLine;
 
@@ -451,7 +456,10 @@ export function summarizeWorkerTerminalOutput(
   if (FATAL_ERROR_RE.test(tailLines.slice(-3).join('\n'))) {
     return { state: 'error', summaryLine, tailLines };
   }
-  if (IDLE_PROMPT_RE.test(lastLine)) {
+  if (
+    trailingLines.some((line) => IDLE_PROMPT_RE.test(line)) ||
+    IDLE_FOOTER_RE.test(trailingLines.join('\n'))
+  ) {
     return { state: 'idle', summaryLine, tailLines };
   }
   return { state: 'running', summaryLine, tailLines };
