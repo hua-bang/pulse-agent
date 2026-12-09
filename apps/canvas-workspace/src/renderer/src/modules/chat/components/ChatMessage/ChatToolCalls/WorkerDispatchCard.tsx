@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   decodeStructuredWorkerSnapshot,
+  stripAnsiControlChars,
   summarizeWorkerTerminalOutput,
   type StructuredWorkerSnapshot,
   type WorkerLiveState,
@@ -88,7 +89,9 @@ export const WorkerDispatchCard = ({
   );
   const [structuredSnap, setStructuredSnap] = useState<StructuredWorkerSnapshot | null>(null);
   const [summaryLine, setSummaryLine] = useState('');
-  const [tailLines, setTailLines] = useState<string[]>([]);
+  const [logText, setLogText] = useState('');
+  const logId = useId();
+  const followLog = useRef(true);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [replyText, setReplyText] = useState('');
   const [sending, setSending] = useState(false);
@@ -118,14 +121,14 @@ export const WorkerDispatchCard = ({
         setStructuredSnap(structured);
         setLiveState(structured.state);
         setSummaryLine(structured.error || structured.summaryLine);
-        setTailLines(structured.logLines.slice(-16));
+        setLogText(structured.logLines.join('\n'));
         return;
       }
       setStructuredSnap(null);
       const parsed = summarizeWorkerTerminalOutput(res.text ?? '', true, 12);
       setLiveState(parsed.state);
-      setSummaryLine(parsed.summaryLine);
-      setTailLines(parsed.tailLines);
+      setSummaryLine(parsed.state === 'running' ? '' : parsed.summaryLine);
+      setLogText(stripAnsiControlChars(res.text ?? ''));
     } catch {
       // Transient polling errors should not kill the card state.
     }
@@ -161,10 +164,10 @@ export const WorkerDispatchCard = ({
 
   // Auto-scroll live log drawer to the newest line.
   useEffect(() => {
-    if (previewOpen && logRef.current) {
+    if (previewOpen && followLog.current && logRef.current) {
       logRef.current.scrollTop = logRef.current.scrollHeight;
     }
-  }, [previewOpen, tailLines]);
+  }, [previewOpen, logText]);
 
   const sendInput = useCallback(
     async (text: string, submit = true) => {
@@ -203,7 +206,7 @@ export const WorkerDispatchCard = ({
   };
 
   const handleCopyResult = () => {
-    const text = structuredSnap?.finalResult || tailLines.join('\n');
+    const text = structuredSnap?.finalResult || logText;
     if (!text) return;
     void navigator.clipboard?.writeText(text).then(() => {
       setCopiedResult(true);
@@ -214,6 +217,7 @@ export const WorkerDispatchCard = ({
   const togglePreview = () => {
     if (!canInteract) return;
     const next = !previewOpen;
+    followLog.current = true;
     setPreviewOpen(next);
     if (next) void pollOutput();
   };
@@ -249,6 +253,8 @@ export const WorkerDispatchCard = ({
     canInteract ? () => onOpenTerminal(card) : undefined,
   );
 
+  const Header = canInteract ? Button : 'div';
+
   return (
     <div
       className={`chat-worker-card chat-worker-card--${liveState}${isFailed ? ' chat-worker-card--failed' : ''}`}
@@ -257,22 +263,11 @@ export const WorkerDispatchCard = ({
       data-worker-state={liveState}
       data-worker-mode={structuredSnap ? 'structured' : 'terminal'}
     >
-      <div
-        className={`chat-worker-card__header${canInteract ? ' chat-worker-card__header--clickable' : ''}`}
-        role={canInteract ? 'button' : undefined}
-        tabIndex={canInteract ? 0 : undefined}
+      <Header
+        className="chat-worker-card__header"
         aria-expanded={canInteract ? previewOpen : undefined}
+        aria-controls={previewOpen ? logId : undefined}
         onClick={canInteract ? togglePreview : undefined}
-        onKeyDown={
-          canInteract
-            ? (e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  togglePreview();
-                }
-              }
-            : undefined
-        }
       >
         <span className="chat-worker-card__icon" aria-hidden="true">
           <AgentIcon id={card.agentType} size={15} />
@@ -292,19 +287,22 @@ export const WorkerDispatchCard = ({
           )}
           <span>{getStatusLabel(liveState, zh, stepCount, durationLabel)}</span>
         </span>
-      </div>
+        {canInteract && (
+          <span className="chat-worker-card__disclosure">
+            {zh ? '日志' : 'Log'} <span aria-hidden="true">{previewOpen ? '▴' : '▾'}</span>
+          </span>
+        )}
+      </Header>
 
       {summaryLine && !isFailed && liveState !== 'completed' && (
-        <div className="chat-worker-card__summary" title={summaryLine}>
+        <div className="chat-worker-card__summary">
           {summaryLine}
         </div>
       )}
 
       {liveState === 'completed' && structuredSnap?.finalResult && (
         <div className="chat-worker-card__result">
-          {structuredSnap.finalResult.length > 360
-            ? `${structuredSnap.finalResult.slice(0, 358)}…`
-            : structuredSnap.finalResult}
+          {structuredSnap.finalResult}
         </div>
       )}
 
@@ -348,14 +346,6 @@ export const WorkerDispatchCard = ({
             variant="secondary"
             size="xs"
             className="chat-worker-card__action-btn"
-            onClick={togglePreview}
-          >
-            {previewOpen ? (zh ? '收起日志' : 'Hide log') : zh ? '实时日志' : 'Live log'}
-          </Button>
-          <Button
-            variant="secondary"
-            size="xs"
-            className="chat-worker-card__action-btn"
             data-action="worker-terminal-open"
             data-worker-dispatch-id={card.dispatchId}
             data-pty-session-id={card.ptySessionId}
@@ -363,7 +353,7 @@ export const WorkerDispatchCard = ({
           >
             {zh ? '接管终端' : 'Open terminal'}
           </Button>
-          {liveState === 'completed' && (structuredSnap?.finalResult || tailLines.length > 0) && (
+          {liveState === 'completed' && (structuredSnap?.finalResult || logText) && (
             <Button
               variant="secondary"
               size="xs"
@@ -386,7 +376,7 @@ export const WorkerDispatchCard = ({
               {zh ? '刷新' : 'Refresh'}
             </Button>
           )}
-          {isActivelyRunning && (
+          {previewOpen && isActivelyRunning && (
             <Button
               variant="secondary"
               size="xs"
@@ -400,13 +390,18 @@ export const WorkerDispatchCard = ({
       )}
 
       {previewOpen && canInteract && (
-        <div className="chat-worker-card__preview">
-          <pre ref={logRef} className="chat-worker-card__log">
-            {tailLines.length > 0
-              ? tailLines.join('\n')
-              : zh
-                ? '正在等待 Worker 输出…'
-                : 'Waiting for worker output…'}
+        <div id={logId} className="chat-worker-card__preview">
+          <pre
+            ref={logRef}
+            className="chat-worker-card__log"
+            tabIndex={0}
+            aria-label={zh ? '运行日志' : 'Worker log'}
+            onScroll={({ currentTarget }) => {
+              const remaining = currentTarget.scrollHeight - currentTarget.clientHeight - currentTarget.scrollTop;
+              followLog.current = remaining < 2;
+            }}
+          >
+            {logText || (zh ? '正在等待 Worker 输出…' : 'Waiting for worker output…')}
           </pre>
           {canSendFollowUp && (
             <div className="chat-worker-card__reply">
