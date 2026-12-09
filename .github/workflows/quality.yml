@@ -227,7 +227,6 @@ jobs:
       - name: Run advisory governance & hygiene checks
         run: |
           set +e
-          STATUS=0
           echo "### Advisory Governance Summary" >> "$GITHUB_STEP_SUMMARY"
           for item in \
             "Dead code (knip)|pnpm --filter canvas-workspace deadcode" \
@@ -240,11 +239,11 @@ jobs:
             if eval "$CMD"; then
               echo "- ✅ ${LABEL}: passed" >> "$GITHUB_STEP_SUMMARY"
             else
+              echo "::warning title=Advisory Governance::${LABEL} reported baseline drift (non-blocking)"
               echo "- ⚠️ ${LABEL}: drift detected (advisory, non-blocking)" >> "$GITHUB_STEP_SUMMARY"
-              STATUS=1
             fi
           done
-          exit "$STATUS"
+          exit 0
 
   advisory-visual:
     needs: [changes]

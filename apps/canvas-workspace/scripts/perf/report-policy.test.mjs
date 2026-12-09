@@ -100,14 +100,12 @@ describe('performance change classification', () => {
   const electronNative = 'apps/canvas-workspace/scripts/setup/prepare-sqlite-native.mjs';
   const workflow = () => parse(fs.readFileSync(path.join(repoRoot, '.github/workflows/perf.yml'), 'utf8'));
 
-  it('subscribes to label additions without changing the existing path policy', () => {
+  it('runs perf.yml on nightly schedule, manual dispatch, and opt-in PR label', () => {
     const config = workflow();
-    expect(config.on.pull_request.types).toEqual(['opened', 'synchronize', 'reopened', 'labeled']);
-    expect(config.on.pull_request.paths).toEqual([
-      'apps/canvas-workspace/**', 'packages/storage/**', 'packages/canvas-cli/**',
-      '.github/workflows/perf.yml', 'package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml',
-    ]);
-    expect(config.on.push.paths).toEqual(config.on.pull_request.paths);
+    expect(Array.isArray(config.on.schedule)).toBe(true);
+    expect(config.on.schedule.length).toBeGreaterThan(0);
+    expect(config.on.workflow_dispatch).toBeDefined();
+    expect(config.on.pull_request.types).toEqual(['labeled']);
   });
 
   it.each([
@@ -168,23 +166,19 @@ describe('performance change classification', () => {
     expect(classifyPerformanceChanges({ paths: [file] })).toEqual({ runtime: true, packaging: false });
   });
 
-  it.each(['package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml'])('runs compatibility checks for %s and exposes it to CI', (file) => {
+  it.each(['package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml'])('runs compatibility checks for %s', (file) => {
     expect(classifyPerformanceChanges({ paths: [file] })).toEqual({ runtime: true, packaging: true });
-    expect(workflow().on.pull_request.paths).toContain(file);
-    expect(workflow().on.push.paths).toContain(file);
   });
 
   it.each([
-    [storage, 'packages/storage/**'],
-    ['packages/storage/package.json', 'packages/storage/**'],
-    ['packages/canvas-cli/src/core/sqlite-store.ts', 'packages/canvas-cli/**'],
-    [cliNative, 'packages/canvas-cli/**'],
-    [electronNative, 'apps/canvas-workspace/**'],
-  ])('runs runtime and packaging checks for %s', (file, trigger) => {
+    storage,
+    'packages/storage/package.json',
+    'packages/canvas-cli/src/core/sqlite-store.ts',
+    cliNative,
+    electronNative,
+  ])('runs runtime and packaging checks for %s', (file) => {
     expect(fs.existsSync(path.join(repoRoot, file)), file).toBe(true);
     expect(classifyPerformanceChanges({ paths: [file] })).toEqual({ runtime: true, packaging: true });
-    expect(workflow().on.pull_request.paths).toContain(trigger);
-    expect(workflow().on.push.paths).toContain(trigger);
   });
 
   it('runs runtime checks for the Canvas storage adapter without forcing a package build', () => {
