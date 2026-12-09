@@ -836,10 +836,7 @@
 }
 
 @media (pointer: coarse) {
-  .chat-worker-card .chat-worker-card__action-btn,
-  .chat-tool-call-header--expandable,
-  .chat-tool-calls--collapsed,
-  .chat-tool-calls-section-header {
+  .chat-worker-card .chat-worker-card__action-btn {
     min-height: 36px;
   }
 }
