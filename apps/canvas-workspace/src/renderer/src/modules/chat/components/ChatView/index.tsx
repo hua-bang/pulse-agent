@@ -5,6 +5,8 @@ import { ChatInput } from '../ChatInput';
 import { useChatFileDrop } from '../ChatInput/useChatFileDrop';
 import { ChatMentionPopup } from '../ChatMentionPopup';
 import { ChatMessages } from '../ChatMessages';
+import { ChatWorkerOverview } from '../ChatWorkerOverview';
+import { ChatWorkerOverviewProvider } from '../ChatWorkerOverview/context';
 import { RelayBar } from './RelayBar';
 import { useChatShortcuts } from './useChatShortcuts';
 import { restoreComposerFocusAfterRender } from '../utils/focusRecovery';
@@ -21,36 +23,101 @@ import type { ChatViewProps } from './types';
 export const ChatView = ({ chrome, thread, context, composer }: ChatViewProps) => {
   const appShell = useOptionalAppShell();
   const { language } = useI18n();
-  const { className, header, beforeHeader, banner, onResizeStart, onNewSession, ownsPageFocus } = chrome;
+  const { className, header, beforeHeader, banner, onResizeStart, onNewSession, ownsPageFocus } =
+    chrome;
   const {
-    pendingLabel, messages, agentScope, loading, peerStreaming = false, sessionLoading = false, workspaceId, rootFolder,
-    streamingTools, messageTools, collapsedSections, expandedTools, pendingClarify, clarifyInput,
-    clarificationAnswering = false, clarificationError = null, onClarifyInputChange,
-    onAnswerClarification, relay, onStopRelay, onToggleSection, onToggleToolExpand,
-    onAddImageToCanvas, onAddReplyToCanvas, onNodeFocus, onEditUserMessage, onRegenerate, onFork, onSessionJump, conversationKey, anchorSurface,
+    pendingLabel,
+    messages,
+    agentScope,
+    loading,
+    peerStreaming = false,
+    sessionLoading = false,
+    workspaceId,
+    rootFolder,
+    streamingTools,
+    messageTools,
+    collapsedSections,
+    expandedTools,
+    pendingClarify,
+    clarifyInput,
+    clarificationAnswering = false,
+    clarificationError = null,
+    onClarifyInputChange,
+    onAnswerClarification,
+    relay,
+    onStopRelay,
+    onToggleSection,
+    onToggleToolExpand,
+    onAddImageToCanvas,
+    onAddReplyToCanvas,
+    onNodeFocus,
+    onEditUserMessage,
+    onRegenerate,
+    onFork,
+    onSessionJump,
+    conversationKey,
+    anchorSurface,
   } = thread;
   const {
-    nodes, selectedContext, onRemoveContext, onQuickAction, emptyState,
-    knowledgeMode = false, emptyStateVariant,
+    nodes,
+    selectedContext,
+    onRemoveContext,
+    onQuickAction,
+    emptyState,
+    knowledgeMode = false,
+    emptyStateVariant,
   } = context;
   const {
-    inputPlaceholder, input, attachments, editableRef, mentionOpen, mentionItems, mentionLoading = false, mentionIndex,
-    onSelectMention, onMentionIndexChange, onInput, onKeyDown, onPaste, onAttachFiles, onInsertFile,
-    onRemoveAttachment, onRetryAttachment, sendDisabled = false, interactionDisabled = false,
-    runInputDisabled = false, onSubmit, onQueue, queuedInputs, steeringInputId, onSteerQueued,
-    onRemoveQueued, onEditQueued, onReorderQueued, onAbort, contextComposer = false, modelStatus, modelSelection, modelLabel,
-    onSelectModel, onOpenModelSettings,
+    inputPlaceholder,
+    input,
+    attachments,
+    editableRef,
+    mentionOpen,
+    mentionItems,
+    mentionLoading = false,
+    mentionIndex,
+    onSelectMention,
+    onMentionIndexChange,
+    onInput,
+    onKeyDown,
+    onPaste,
+    onAttachFiles,
+    onInsertFile,
+    onRemoveAttachment,
+    onRetryAttachment,
+    sendDisabled = false,
+    interactionDisabled = false,
+    runInputDisabled = false,
+    onSubmit,
+    onQueue,
+    queuedInputs,
+    steeringInputId,
+    onSteerQueued,
+    onRemoveQueued,
+    onEditQueued,
+    onReorderQueued,
+    onAbort,
+    contextComposer = false,
+    modelStatus,
+    modelSelection,
+    modelLabel,
+    onSelectModel,
+    onOpenModelSettings,
   } = composer;
   const mcpAppScope = agentScope ?? { kind: 'workspace' as const, workspaceId };
-  const hasMessages = messages.length > 0 || loading || peerStreaming || sessionLoading || Boolean(pendingLabel);
+  const hasMessages =
+    messages.length > 0 || loading || peerStreaming || sessionLoading || Boolean(pendingLabel);
   const rootRef = useRef<HTMLDivElement>(null);
-  const handleStageError = useCallback((fileName: string, message: string) => {
-    appShell?.notify({
-      tone: 'error',
-      title: language === 'zh' ? `无法导入文件：${fileName}` : `Could not attach ${fileName}`,
-      description: message,
-    });
-  }, [appShell, language]);
+  const handleStageError = useCallback(
+    (fileName: string, message: string) => {
+      appShell?.notify({
+        tone: 'error',
+        title: language === 'zh' ? `无法导入文件：${fileName}` : `Could not attach ${fileName}`,
+        description: message,
+      });
+    },
+    [appShell, language],
+  );
   const viewFileDrop = useChatFileDrop({
     disabled: interactionDisabled || sessionLoading,
     onAttachFiles,
@@ -66,34 +133,40 @@ export const ChatView = ({ chrome, thread, context, composer }: ChatViewProps) =
     editableRef,
     running: loading,
     onAbort,
-    onRejectApproval: pendingClarify?.kind === 'approval' && !clarificationAnswering && !interactionDisabled
-      ? handleRejectApproval
-      : undefined,
+    onRejectApproval:
+      pendingClarify?.kind === 'approval' && !clarificationAnswering && !interactionDisabled
+        ? handleRejectApproval
+        : undefined,
     onNewSession,
     composerDisabled: interactionDisabled || sessionLoading,
     ownsPageFocus,
   });
-  const runRecoveryAction = useCallback(async (
-    action: () => Promise<boolean | void> | boolean | void,
-  ) => {
-    const trigger = document.activeElement;
-    const result = await action();
-    const succeeded = result !== false;
-    if (succeeded) {
-      restoreComposerFocusAfterRender(() => editableRef.current?.focus(), trigger);
-    }
-    return succeeded;
-  }, [editableRef]);
-  const handleEditUserMessage = useCallback((index: number, newContent: string) => (
-    runRecoveryAction(() => onEditUserMessage?.(index, newContent))
-  ), [onEditUserMessage, runRecoveryAction]);
-  const handleRegenerate = useCallback((index: number) => (
-    runRecoveryAction(() => onRegenerate?.(index))
-  ), [onRegenerate, runRecoveryAction]);
+  const runRecoveryAction = useCallback(
+    async (action: () => Promise<boolean | void> | boolean | void) => {
+      const trigger = document.activeElement;
+      const result = await action();
+      const succeeded = result !== false;
+      if (succeeded) {
+        restoreComposerFocusAfterRender(() => editableRef.current?.focus(), trigger);
+      }
+      return succeeded;
+    },
+    [editableRef],
+  );
+  const handleEditUserMessage = useCallback(
+    (index: number, newContent: string) =>
+      runRecoveryAction(() => onEditUserMessage?.(index, newContent)),
+    [onEditUserMessage, runRecoveryAction],
+  );
+  const handleRegenerate = useCallback(
+    (index: number) => runRecoveryAction(() => onRegenerate?.(index)),
+    [onRegenerate, runRecoveryAction],
+  );
 
-  const handleFork = useCallback((index: number) => (
-    runRecoveryAction(() => onFork?.(index))
-  ), [onFork, runRecoveryAction]);
+  const handleFork = useCallback(
+    (index: number) => runRecoveryAction(() => onFork?.(index)),
+    [onFork, runRecoveryAction],
+  );
 
   return (
     <div
@@ -112,57 +185,58 @@ export const ChatView = ({ chrome, thread, context, composer }: ChatViewProps) =
           </div>
         </div>
       )}
-      {onResizeStart && (
-        <div className="chat-panel-resize" onMouseDown={onResizeStart} />
-      )}
+      {onResizeStart && <div className="chat-panel-resize" onMouseDown={onResizeStart} />}
       {beforeHeader}
       {header}
       {banner}
       {hasMessages ? (
-        <McpAppsProvider scope={mcpAppScope}>
-          <ChatMessages
-            messages={messages}
-            loading={loading}
-            peerStreaming={peerStreaming}
-            sessionLoading={sessionLoading}
-            nodes={nodes}
-            workspaceId={workspaceId}
-            rootFolder={rootFolder}
-            streamingTools={streamingTools}
-            messageTools={messageTools}
-            collapsedSections={collapsedSections}
-            expandedTools={expandedTools}
-            pendingClarify={pendingClarify}
-            clarifyInput={clarifyInput}
-            clarificationAnswering={clarificationAnswering}
-            interactionDisabled={interactionDisabled || sessionLoading}
-            clarificationError={clarificationError}
-            onClarifyInputChange={onClarifyInputChange}
-            onAnswerClarification={onAnswerClarification}
-            onToggleSection={onToggleSection}
-            onToggleToolExpand={onToggleToolExpand}
-            onAddImageToCanvas={onAddImageToCanvas}
-            onAddReplyToCanvas={onAddReplyToCanvas}
-            onNodeFocus={onNodeFocus}
-            onEditUserMessage={onEditUserMessage ? handleEditUserMessage : undefined}
-            onRegenerate={onRegenerate ? handleRegenerate : undefined}
-            onFork={onFork ? handleFork : undefined}
-            onSessionJump={onSessionJump}
-            pendingLabel={pendingLabel}
-            conversationKey={conversationKey}
-            anchorSurface={anchorSurface}
-          />
-        </McpAppsProvider>
-      ) : emptyState !== undefined ? emptyState : (
+        <ChatWorkerOverviewProvider rootRef={rootRef} conversationKey={conversationKey}>
+          <ChatWorkerOverview />
+          <McpAppsProvider scope={mcpAppScope}>
+            <ChatMessages
+              messages={messages}
+              loading={loading}
+              peerStreaming={peerStreaming}
+              sessionLoading={sessionLoading}
+              nodes={nodes}
+              workspaceId={workspaceId}
+              rootFolder={rootFolder}
+              streamingTools={streamingTools}
+              messageTools={messageTools}
+              collapsedSections={collapsedSections}
+              expandedTools={expandedTools}
+              pendingClarify={pendingClarify}
+              clarifyInput={clarifyInput}
+              clarificationAnswering={clarificationAnswering}
+              interactionDisabled={interactionDisabled || sessionLoading}
+              clarificationError={clarificationError}
+              onClarifyInputChange={onClarifyInputChange}
+              onAnswerClarification={onAnswerClarification}
+              onToggleSection={onToggleSection}
+              onToggleToolExpand={onToggleToolExpand}
+              onAddImageToCanvas={onAddImageToCanvas}
+              onAddReplyToCanvas={onAddReplyToCanvas}
+              onNodeFocus={onNodeFocus}
+              onEditUserMessage={onEditUserMessage ? handleEditUserMessage : undefined}
+              onRegenerate={onRegenerate ? handleRegenerate : undefined}
+              onFork={onFork ? handleFork : undefined}
+              onSessionJump={onSessionJump}
+              pendingLabel={pendingLabel}
+              conversationKey={conversationKey}
+              anchorSurface={anchorSurface}
+            />
+          </McpAppsProvider>
+        </ChatWorkerOverviewProvider>
+      ) : emptyState !== undefined ? (
+        emptyState
+      ) : (
         <ChatEmptyState
           selectedCount={selectedContext?.length ?? 0}
           onQuickAction={onQuickAction}
           variant={emptyStateVariant ?? (knowledgeMode ? 'knowledge' : 'canvas')}
         />
       )}
-      {relay && relay.total > 1 && onStopRelay && (
-        <RelayBar relay={relay} onStop={onStopRelay} />
-      )}
+      {relay && relay.total > 1 && onStopRelay && <RelayBar relay={relay} onStop={onStopRelay} />}
       <ChatInput
         composerAccessory={chrome.composerAccessory}
         loading={loading}
@@ -190,15 +264,17 @@ export const ChatView = ({ chrome, thread, context, composer }: ChatViewProps) =
         editableRef={editableRef}
         mentionOpen={mentionOpen}
         mentionIndex={mentionLoading || mentionItems.length === 0 ? -1 : mentionIndex}
-        mentionPopup={mentionOpen ? (
-          <ChatMentionPopup
-            mentionItems={mentionItems}
-            mentionIndex={mentionIndex}
-            isLoading={mentionLoading}
-            onSelectMention={onSelectMention}
-            onMentionIndexChange={onMentionIndexChange}
-          />
-        ) : undefined}
+        mentionPopup={
+          mentionOpen ? (
+            <ChatMentionPopup
+              mentionItems={mentionItems}
+              mentionIndex={mentionIndex}
+              isLoading={mentionLoading}
+              onSelectMention={onSelectMention}
+              onMentionIndexChange={onMentionIndexChange}
+            />
+          ) : undefined
+        }
         onInput={onInput}
         onKeyDown={onKeyDown}
         onPaste={onPaste}

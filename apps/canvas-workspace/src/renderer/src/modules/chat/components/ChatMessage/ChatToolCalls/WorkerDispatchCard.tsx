@@ -9,6 +9,7 @@ import { useI18n } from '../../../../../i18n';
 import { SpinnerIcon } from '../../../../../components/icons';
 import { Button, TextField } from '../../../../../components/ui';
 import { AgentIcon } from '../../../../coding-agent/icon';
+import { useReportWorkerCard } from '../../ChatWorkerOverview/context';
 import type { WorkerDispatchCardData } from './DelegationCards';
 
 const WORKER_LABELS: Record<string, string> = {
@@ -222,15 +223,31 @@ export const WorkerDispatchCard = ({
   const isActivelyRunning = canInteract && ACTIVE_STATES.has(liveState);
   const canSendFollowUp =
     canInteract &&
-    (isActivelyRunning || liveState === 'idle' || Boolean(structuredSnap && liveState !== 'starting'));
+    (isActivelyRunning ||
+      liveState === 'idle' ||
+      Boolean(structuredSnap && liveState !== 'starting'));
   const stepCount = structuredSnap?.stepCount ?? 0;
   const effectiveStart = structuredSnap?.startedAt ?? mountedAtRef.current;
-  const durationLabel =
-    isActivelyRunning
-      ? formatDuration(effectiveStart, nowTick)
-      : structuredSnap?.finishedAt
-        ? formatDuration(effectiveStart, structuredSnap.finishedAt)
-        : undefined;
+  const durationLabel = isActivelyRunning
+    ? formatDuration(effectiveStart, nowTick)
+    : structuredSnap?.finishedAt
+      ? formatDuration(effectiveStart, structuredSnap.finishedAt)
+      : undefined;
+
+  useReportWorkerCard(
+    {
+      dispatchId: card.dispatchId,
+      agentType: card.agentType,
+      agentLabel,
+      title: detailText,
+      state: liveState,
+      startedAt: effectiveStart,
+      finishedAt: structuredSnap?.finishedAt,
+      ptySessionId: card.ptySessionId,
+      workspaceId: card.workspaceId,
+    },
+    canInteract ? () => onOpenTerminal(card) : undefined,
+  );
 
   return (
     <div
@@ -297,13 +314,28 @@ export const WorkerDispatchCard = ({
             {zh ? 'Worker 正在等待确认：' : 'Worker is waiting for confirmation:'}
           </span>
           <div className="chat-worker-card__attention-actions">
-            <Button variant="primary" size="xs" disabled={sending} onClick={() => void sendInput('y', true)}>
+            <Button
+              variant="primary"
+              size="xs"
+              disabled={sending}
+              onClick={() => void sendInput('y', true)}
+            >
               {zh ? '允许 (y)' : 'Allow (y)'}
             </Button>
-            <Button variant="secondary" size="xs" disabled={sending} onClick={() => void sendInput('n', true)}>
+            <Button
+              variant="secondary"
+              size="xs"
+              disabled={sending}
+              onClick={() => void sendInput('n', true)}
+            >
               {zh ? '拒绝 (n)' : 'Deny (n)'}
             </Button>
-            <Button variant="secondary" size="xs" disabled={sending} onClick={() => void sendInput('\r', false)}>
+            <Button
+              variant="secondary"
+              size="xs"
+              disabled={sending}
+              onClick={() => void sendInput('\r', false)}
+            >
               Enter
             </Button>
           </div>
@@ -318,7 +350,7 @@ export const WorkerDispatchCard = ({
             className="chat-worker-card__action-btn"
             onClick={togglePreview}
           >
-            {previewOpen ? (zh ? '收起日志' : 'Hide log') : (zh ? '实时日志' : 'Live log')}
+            {previewOpen ? (zh ? '收起日志' : 'Hide log') : zh ? '实时日志' : 'Live log'}
           </Button>
           <Button
             variant="secondary"
@@ -338,7 +370,7 @@ export const WorkerDispatchCard = ({
               className="chat-worker-card__action-btn"
               onClick={handleCopyResult}
             >
-              {copiedResult ? (zh ? '已复制' : 'Copied') : (zh ? '复制结论' : 'Copy result')}
+              {copiedResult ? (zh ? '已复制' : 'Copied') : zh ? '复制结论' : 'Copy result'}
             </Button>
           )}
           {TERMINAL_STATES.has(liveState) && (
@@ -372,7 +404,9 @@ export const WorkerDispatchCard = ({
           <pre ref={logRef} className="chat-worker-card__log">
             {tailLines.length > 0
               ? tailLines.join('\n')
-              : (zh ? '正在等待 Worker 输出…' : 'Waiting for worker output…')}
+              : zh
+                ? '正在等待 Worker 输出…'
+                : 'Waiting for worker output…'}
           </pre>
           {canSendFollowUp && (
             <div className="chat-worker-card__reply">
@@ -380,8 +414,12 @@ export const WorkerDispatchCard = ({
                 value={replyText}
                 placeholder={
                   structuredSnap && !isActivelyRunning
-                    ? (zh ? '继续追问此 Worker（自动 --resume 续跑）…' : 'Send follow-up (--resume session)…')
-                    : (zh ? '直接给 Worker 发送指令，按 Enter 提交…' : 'Send follow-up to worker, press Enter…')
+                    ? zh
+                      ? '继续追问此 Worker（自动 --resume 续跑）…'
+                      : 'Send follow-up (--resume session)…'
+                    : zh
+                      ? '直接给 Worker 发送指令，按 Enter 提交…'
+                      : 'Send follow-up to worker, press Enter…'
                 }
                 onChange={(e) => setReplyText(e.target.value)}
                 onKeyDown={(e) => {
@@ -391,7 +429,12 @@ export const WorkerDispatchCard = ({
                   }
                 }}
               />
-              <Button variant="primary" size="xs" disabled={!replyText.trim() || sending} onClick={handleReplySubmit}>
+              <Button
+                variant="primary"
+                size="xs"
+                disabled={!replyText.trim() || sending}
+                onClick={handleReplySubmit}
+              >
                 {zh ? '发送' : 'Send'}
               </Button>
             </div>

@@ -858,3 +858,19 @@
   flex: 1;
   min-width: 0;
 }
+
+@keyframes chat-worker-card-locate-flash {
+  0% {
+    box-shadow: 0 0 0 0 var(--accent);
+  }
+  35% {
+    box-shadow: 0 0 0 3px var(--accent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.chat-worker-card--located {
+  animation: chat-worker-card-locate-flash 1.1s ease-out;
+}
