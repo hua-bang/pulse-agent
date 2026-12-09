@@ -18,6 +18,7 @@ export interface ChatRoomToolPreview {
   name: string;
   status: 'running' | 'succeeded' | 'failed';
   args?: Record<string, unknown>;
+  result?: string;
   startedAt?: number;
   finishedAt?: number;
 }
@@ -123,6 +124,7 @@ export function sanitizeToolPreviews(raw: unknown): ChatRoomToolPreview[] | unde
       name,
       status,
       ...(args ? { args } : {}),
+      ...(typeof rec.result === 'string' && rec.result.trim() ? { result: rec.result.slice(0, 800) } : {}),
       ...(typeof rec.startedAt === 'number' && Number.isFinite(rec.startedAt) ? { startedAt: rec.startedAt } : {}),
       ...(typeof rec.finishedAt === 'number' && Number.isFinite(rec.finishedAt)
         ? { finishedAt: rec.finishedAt }

@@ -1,3 +1,5 @@
+import { useCallback, useState } from 'react';
+import type { WorkerLiveState } from '@pulse-coder/canvas-agent-tools/worker-dispatch';
 import { useI18n } from '../../../../../i18n';
 import { SpinnerIcon } from '../../../../../components/icons';
 import { Button } from '../../../../../components/ui';
@@ -144,7 +146,13 @@ interface DelegationCardsProps {
 }
 
 export const DelegationCards = ({ items }: DelegationCardsProps) => {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const zh = language === 'zh';
+  const [workerStates, setWorkerStates] = useState<Record<string, WorkerLiveState>>({});
+  const handleWorkerStateChange = useCallback((dispatchId: string, state: WorkerLiveState) => {
+    setWorkerStates((prev) => (prev[dispatchId] === state ? prev : { ...prev, [dispatchId]: state }));
+  }, []);
+
   const cards = items
     .map(({ tool, status }) => parseDelegationCard(tool, status))
     .filter((card): card is DelegationCardData => card !== null);
@@ -153,6 +161,16 @@ export const DelegationCards = ({ items }: DelegationCardsProps) => {
     .filter((card): card is WorkerDispatchCardData => card !== null);
 
   if (cards.length === 0 && workerCards.length === 0) return null;
+
+  const runningWorkers = workerCards.filter((c) => {
+    const s = workerStates[c.dispatchId];
+    return s === 'starting' || s === 'running' || s === 'needs_attention';
+  }).length;
+  const completedWorkers = workerCards.filter((c) => {
+    const s = workerStates[c.dispatchId];
+    return s === 'completed' || s === 'idle';
+  }).length;
+  const failedWorkers = workerCards.filter((c) => workerStates[c.dispatchId] === 'error').length;
 
   const handleOpenWorker = (card: WorkerDispatchCardData) => {
     if (!card.ptySessionId) return;
@@ -254,11 +272,26 @@ export const DelegationCards = ({ items }: DelegationCardsProps) => {
           </div>
         );
       })}
+      {workerCards.length >= 2 && (
+        <div className="chat-worker-group-bar">
+          <span className="chat-worker-group-bar__title">
+            {zh ? `${workerCards.length} 个并行 Worker` : `${workerCards.length} Parallel Workers`}
+          </span>
+          <span className="chat-worker-group-bar__stats">
+            {runningWorkers > 0 && (zh ? `${runningWorkers} 运行中` : `${runningWorkers} running`)}
+            {runningWorkers > 0 && (completedWorkers > 0 || failedWorkers > 0) ? ' · ' : ''}
+            {completedWorkers > 0 && (zh ? `${completedWorkers} 已就绪` : `${completedWorkers} done`)}
+            {completedWorkers > 0 && failedWorkers > 0 ? ' · ' : ''}
+            {failedWorkers > 0 && (zh ? `${failedWorkers} 异常` : `${failedWorkers} error`)}
+          </span>
+        </div>
+      )}
       {workerCards.map((card) => (
         <WorkerDispatchCard
           key={`worker-${card.id}`}
           card={card}
           onOpenTerminal={handleOpenWorker}
+          onStateChange={handleWorkerStateChange}
         />
       ))}
     </div>

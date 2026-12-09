@@ -687,7 +687,10 @@ export class PtyHub {
       if (takeoverCmd) sharedStructuredWorkerManager.stop(body.id);
       const result = await this.spawnOrReuse(body, principal);
       if (result.ok && takeoverCmd) {
-        setTimeout(() => this.write(body.id, takeoverCmd), 220);
+        sharedStructuredWorkerManager.markTakeoverConsumed(body.id);
+        if (!result.reused) {
+          setTimeout(() => this.write(body.id, takeoverCmd), 220);
+        }
       }
       const status = result.ok ? 200 : result.forbidden ? 403 : 400;
       sendJson(res, status, result);

@@ -18,7 +18,7 @@ export const createPtyApi = (ipcRenderer: IpcRenderer): CanvasWorkspaceApi["pty"
 
   publishSnapshot: (id, text) => ipcRenderer.send("pty:snapshot", { id, text }),
 
-  getScrollback: (id, maxChars) => ipcRenderer.invoke("pty:getScrollback", { id, maxChars }),
+  getScrollback: (id, maxChars, workspaceId) => ipcRenderer.invoke("pty:getScrollback", { id, maxChars, workspaceId }),
 
   checkCommand: (command) => ipcRenderer.invoke("pty:checkCommand", { command }),
 

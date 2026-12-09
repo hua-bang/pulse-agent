@@ -97,6 +97,7 @@ export interface RemoteVpsChatRoomToolPreview {
   name: string;
   status: 'running' | 'succeeded' | 'failed';
   args?: Record<string, unknown>;
+  result?: string;
   startedAt?: number;
   finishedAt?: number;
 }

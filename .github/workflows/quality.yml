@@ -175,7 +175,7 @@ jobs:
   web-h5:
     needs: [changes]
     if: needs.changes.outputs.web_h5 == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -248,7 +248,7 @@ jobs:
   advisory-visual:
     needs: [changes]
     if: needs.changes.outputs.visual == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     continue-on-error: true
     steps:

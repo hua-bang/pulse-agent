@@ -322,7 +322,10 @@ export const setupPtyIpc = () => {
     if (takeoverCmd) sharedStructuredWorkerManager.stop(payload.id);
     const res = await spawnPtyInternal(payload, _event.sender, false);
     if (res.ok && takeoverCmd) {
-      setTimeout(() => writeToSession(payload.id, takeoverCmd), 220);
+      sharedStructuredWorkerManager.markTakeoverConsumed(payload.id);
+      if (!res.reused) {
+        setTimeout(() => writeToSession(payload.id, takeoverCmd), 220);
+      }
     }
     return res;
   });

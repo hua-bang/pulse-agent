@@ -71,7 +71,7 @@ export interface CanvasWorkspaceApi {
     /** Hand main the rendered text of a session; it is kept in memory, never saved. */
     publishSnapshot: (id: string, text: string) => void;
     /** Plain-text tail of a session's output held by main. */
-    getScrollback: (id: string, maxChars?: number) => Promise<{ ok: boolean; text?: string; error?: string }>;
+    getScrollback: (id: string, maxChars?: number, workspaceId?: string) => Promise<{ ok: boolean; text?: string; error?: string }>;
     checkCommand: (command: string) => Promise<{ ok: boolean; available: boolean; path?: string; error?: string }>;
     onData: (id: string, callback: (data: string) => void) => () => void;
     onExit: (id: string, callback: (exitCode: number) => void) => () => void;

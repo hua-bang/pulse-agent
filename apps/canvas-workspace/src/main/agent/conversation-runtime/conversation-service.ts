@@ -22,6 +22,11 @@ import {
   type RemoteRunAttachment,
   type VpsRunnerDeps,
 } from './vps-conversation-runner';
+import {
+  formatWorkerCompletionPrompt,
+  sharedStructuredWorkerManager,
+} from '@pulse-coder/canvas-agent-tools';
+import { setActiveWorkerDispatchSession } from '../tools/workers';
 import type { VpsRunHandlers } from '../../../shared/vps-agent/run-stream';
 import { resolveRemoteWorkspaceSenderName } from '../../remote/config';
 
@@ -46,6 +51,7 @@ export class ConversationRuntimeService {
   private readonly stores = new Map<string, ConversationStoreAdapter>();
   /** Scopes whose chat turns run on the VPS daemon. */
   private readonly vpsChat = new Map<string, VpsRunnerDeps>();
+  private readonly scopeBySessionId = new Map<string, AgentScope>();
 
   constructor(
     private readonly getAgent: (scope: AgentScope) => CanvasAgent | undefined,
@@ -62,7 +68,15 @@ export class ConversationRuntimeService {
     private readonly assertScopeAvailable: (scope: AgentScope) => Promise<void> = async () => undefined,
     /** Resolves VPS runner deps when a workspace's chat runs on its daemon. */
     private readonly resolveVpsChat: (scope: AgentScope) => Promise<VpsRunnerDeps | null> = async () => null,
-  ) {}
+  ) {
+    sharedStructuredWorkerManager.onDidFinish((snapshot) => {
+      if (!snapshot.sessionId) return;
+      const scope = this.scopeBySessionId.get(snapshot.sessionId);
+      if (!scope || this.vpsChat.has(scopeKey(scope))) return;
+      if (!sharedStructuredWorkerManager.consumeAutoRelayBudget(snapshot.sessionId, 5)) return;
+      void this.chat(scope, snapshot.sessionId, formatWorkerCompletionPrompt(snapshot));
+    });
+  }
 
   private async registryFor(scope: AgentScope): Promise<ConversationRuntimeRegistry> {
     await this.assertScopeAvailable(scope);
@@ -196,6 +210,11 @@ export class ConversationRuntimeService {
     external?: ConversationTurnExternal,
     input?: Omit<ConversationSendInput, 'message'>,
   ): Promise<ChatResponse> {
+    this.scopeBySessionId.set(sessionId, scope);
+    setActiveWorkerDispatchSession(scope.kind === 'workspace' ? scope.workspaceId : '__global__', sessionId);
+    if (!message.startsWith('[Worker Event]')) {
+      sharedStructuredWorkerManager.resetAutoRelayCount(sessionId);
+    }
     const timing = beginCanvasHostRun(scope.kind, input?.trace?.runId, sessionId);
     timing.deferCompletion = true;
     if (input?.trace) {

@@ -12,13 +12,21 @@ export function setupScrollbackIpc(): void {
     if (typeof payload?.id !== 'string' || !payload.id || typeof payload.text !== 'string') return;
     publishSessionSnapshot(payload.id, payload.text);
   });
-  ipcMain.handle('pty:getScrollback', (_event, payload: { id?: unknown; maxChars?: unknown }) => {
-    if (typeof payload?.id !== 'string' || !payload.id) return { ok: false, error: 'Expected a session id' };
-    const maxChars = typeof payload.maxChars === 'number' && payload.maxChars > 0 ? payload.maxChars : undefined;
-    const ptySnap = getSessionScrollback(payload.id, maxChars);
-    if (ptySnap.ok) return ptySnap;
-    const structured = sharedStructuredWorkerManager.getEncodedScrollback(payload.id);
-    if (structured !== null) return { ok: true, text: structured };
-    return ptySnap;
-  });
+  ipcMain.handle(
+    'pty:getScrollback',
+    async (_event, payload: { id?: unknown; maxChars?: unknown; workspaceId?: unknown }) => {
+      if (typeof payload?.id !== 'string' || !payload.id) return { ok: false, error: 'Expected a session id' };
+      const maxChars = typeof payload.maxChars === 'number' && payload.maxChars > 0 ? payload.maxChars : undefined;
+      const ptySnap = getSessionScrollback(payload.id, maxChars);
+      if (ptySnap.ok) return ptySnap;
+      const structured = sharedStructuredWorkerManager.getEncodedScrollback(payload.id);
+      if (structured !== null) return { ok: true, text: structured };
+      if (typeof payload.workspaceId === 'string' && payload.workspaceId) {
+        const { tryGetRemotePtyScrollback } = await import('../remote/pty-bridge');
+        const remote = await tryGetRemotePtyScrollback(payload.workspaceId, payload.id, maxChars);
+        if (remote) return remote;
+      }
+      return ptySnap;
+    },
+  );
 }

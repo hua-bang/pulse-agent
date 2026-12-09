@@ -144,3 +144,24 @@ export async function tryGetRemotePtyCwd(workspaceId: string, sessionId: string)
     return null;
   }
 }
+
+export async function tryGetRemotePtyScrollback(
+  workspaceId: string,
+  sessionId: string,
+  maxChars?: number,
+): Promise<{ ok: true; text: string } | null> {
+  try {
+    const target = await resolvePtyTarget(workspaceId, 'any');
+    if (!target) return null;
+    const qs = maxChars ? `?maxChars=${maxChars}` : '';
+    const res = await fetch(`${target.endpoint}/v1/pty/${encodeURIComponent(sessionId)}/scrollback${qs}`, {
+      headers: { Authorization: `Bearer ${target.token}` },
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { ok?: boolean; text?: string };
+    return json.ok && typeof json.text === 'string' ? { ok: true, text: json.text } : null;
+  } catch {
+    return null;
+  }
+}

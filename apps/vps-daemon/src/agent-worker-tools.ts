@@ -21,6 +21,7 @@ import { GLOBAL_CHAT_SCOPE_ID, type AuthPrincipal } from './shares.js';
 export interface VpsWorkerToolsContext {
   ptyHub: PtyHub;
   workspaceId: string;
+  sessionId?: string;
   workDir: string;
   principal?: AuthPrincipal;
 }
@@ -37,7 +38,7 @@ async function waitForVpsShellReady(ptyHub: PtyHub, ptySessionId: string, timeou
 }
 
 export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string, Tool> {
-  const { ptyHub, workspaceId, workDir, principal } = ctx;
+  const { ptyHub, workspaceId, sessionId, workDir, principal } = ctx;
   const effectiveWorkspaceId =
     workspaceId && workspaceId !== GLOBAL_CHAT_SCOPE_ID ? workspaceId : undefined;
 
@@ -46,7 +47,7 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
       name: 'worker_dispatch',
       description:
         'Asynchronously dispatch a coding worker agent (Claude Code or Codex). ' +
-        'Defaults to structured stream-json mode for exact live progress, step tracking, and clean results, with one-click interactive terminal takeover.',
+        'Defaults to structured stream-json mode for exact live progress, step tracking, and clean results, with automatic Router wake-up on completion and one-click interactive terminal takeover.',
       inputSchema: z.object({
         agentType: z
           .enum(WORKER_AGENT_TYPES)
@@ -58,6 +59,10 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
           .enum(['structured', 'terminal'])
           .optional()
           .describe('Execution mode: "structured" (default, headless JSON stream) or "terminal" (interactive PTY).'),
+        notifyOnComplete: z
+          .boolean()
+          .optional()
+          .describe('Whether to automatically wake up the Router with the worker result when done (default true).'),
         cwd: z
           .string()
           .optional()
@@ -75,6 +80,7 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
         const title = String(input.title ?? '').trim() || `${agentType} task`;
         const prompt = String(input.prompt ?? '').trim();
         const mode = input.mode === 'terminal' ? 'terminal' : 'structured';
+        const notifyOnComplete = input.notifyOnComplete !== false;
         if (!prompt) {
           return JSON.stringify({ ok: false, error: 'prompt is required' });
         }
@@ -97,6 +103,9 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
             title,
             prompt,
             cwd,
+            workspaceId: effectiveWorkspaceId ?? GLOBAL_CHAT_SCOPE_ID,
+            sessionId,
+            notifyOnComplete,
             cliSessionId: ids.cliSessionId,
             dangerousMode: Boolean(input.dangerousMode),
             env: effectiveWorkspaceId

@@ -168,6 +168,9 @@ export interface StructuredWorkerSnapshot {
   agentType: WorkerAgentType;
   title: string;
   cwd: string;
+  workspaceId?: string;
+  sessionId?: string;
+  notifyOnComplete?: boolean;
   mode: 'structured';
   state: WorkerLiveState;
   startedAt: number;
@@ -181,6 +184,41 @@ export interface StructuredWorkerSnapshot {
   finalResult?: string;
   error?: string;
   logLines: string[];
+}
+
+const MAX_COMPLETION_RESULT_CHARS = 3600;
+
+/**
+ * Build a concise system-injected follow-up prompt that wakes up the Router
+ * agent when an asynchronous worker finishes or fails.
+ */
+export function formatWorkerCompletionPrompt(snapshot: StructuredWorkerSnapshot): string {
+  const agentLabel = snapshot.agentType === 'claude-code' ? 'Claude Code' : 'Codex';
+  const durationSec = snapshot.finishedAt
+    ? Math.max(1, Math.round((snapshot.finishedAt - snapshot.startedAt) / 1000))
+    : undefined;
+  const metaParts = [
+    `status: ${snapshot.state}`,
+    snapshot.stepCount > 0 ? `${snapshot.stepCount} steps` : null,
+    durationSec !== undefined ? `${durationSec}s` : null,
+  ].filter(Boolean);
+
+  const rawBody =
+    snapshot.state === 'error'
+      ? snapshot.error || snapshot.summaryLine || 'Worker exited with an error.'
+      : snapshot.finalResult || snapshot.logLines.slice(-12).join('\n') || snapshot.summaryLine || 'Completed.';
+  const body =
+    rawBody.length > MAX_COMPLETION_RESULT_CHARS
+      ? `${rawBody.slice(0, MAX_COMPLETION_RESULT_CHARS)}\n…[truncated]`
+      : rawBody;
+
+  return [
+    `[Worker Event] ${agentLabel} ("${snapshot.title}", dispatchId: ${snapshot.dispatchId}, ptySessionId: ${snapshot.ptySessionId}) finished (${metaParts.join(' · ')}).`,
+    '',
+    body,
+    '',
+    'Automatically decide the next step: if other dispatched workers are still running, briefly note this update and wait; if all work is complete, synthesize a clear final response for the user; if this worker failed, decide whether to retry via worker_send / worker_dispatch or report the error.',
+  ].join('\n');
 }
 
 export const STRUCTURED_WORKER_SNAPSHOT_PREFIX = '__PULSE_WORKER_SNAPSHOT__:';
@@ -345,6 +383,8 @@ export function parseStructuredWorkerJsonlLine(
       const failed = item.status === 'failed' || (typeof item.exit_code === 'number' && item.exit_code !== 0);
       deltas.push({ kind: 'tool_end', toolName: itemType, failed });
     }
+  } else if (event.type === 'turn.completed') {
+    deltas.push({ kind: 'result', text: '', isError: false });
   } else if (event.type === 'error' || event.type === 'turn.failed') {
     const msg =
       typeof event.message === 'string'
@@ -370,6 +410,8 @@ const NEEDS_ATTENTION_RE =
 const FATAL_ERROR_RE =
   /command not found|enoent|authentication failed|invalid api key|unauthorized|permission denied|fatal error|syntax error/i;
 const IDLE_PROMPT_RE = /^(?:[❯›>$]|(?:claude|codex)>)\s*$/i;
+const IDLE_FOOTER_RE =
+  /(?:worked for \d+[smh]|^\?\s+for shortcuts|shift\+tab to cycle|f2 to view|tab to queue|press enter to send|waiting for input)/im;
 
 /**
  * Extract clean readable lines and infer real-time worker lifecycle state from
@@ -393,8 +435,11 @@ export function summarizeWorkerTerminalOutput(
   const tailLines = lines.slice(-Math.max(1, maxTailLines));
   const recentWindow = tailLines.slice(-6).join('\n');
   const lastLine = tailLines[tailLines.length - 1] ?? '';
+  const trailingLines = tailLines.slice(-5);
   const meaningfulLine =
-    [...tailLines].reverse().find((line) => !IDLE_PROMPT_RE.test(line)) ?? lastLine;
+    [...tailLines]
+      .reverse()
+      .find((line) => !IDLE_PROMPT_RE.test(line) && !IDLE_FOOTER_RE.test(line)) ?? lastLine;
   const summaryLine =
     meaningfulLine.length > 120 ? `${meaningfulLine.slice(0, 118)}…` : meaningfulLine;
 
@@ -411,7 +456,10 @@ export function summarizeWorkerTerminalOutput(
   if (FATAL_ERROR_RE.test(tailLines.slice(-3).join('\n'))) {
     return { state: 'error', summaryLine, tailLines };
   }
-  if (IDLE_PROMPT_RE.test(lastLine)) {
+  if (
+    trailingLines.some((line) => IDLE_PROMPT_RE.test(line)) ||
+    IDLE_FOOTER_RE.test(trailingLines.join('\n'))
+  ) {
     return { state: 'idle', summaryLine, tailLines };
   }
   return { state: 'running', summaryLine, tailLines };
