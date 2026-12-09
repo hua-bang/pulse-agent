@@ -1,5 +1,6 @@
+import { useRef } from 'react';
 import './index.css';
-import { SegmentedControl } from '../../../../components/ui';
+import { SegmentedControl, useFocusTrap } from '../../../../components/ui';
 import { useEscapeClose } from '../../../../hooks/useEscapeClose';
 import { AGENT_REGISTRY } from '../../../../config/agentRegistry';
 import type { AgentTeamArtifactRecord } from '../../../../types';
@@ -34,6 +35,8 @@ export const AgentInspector = ({
   onSelectArtifact,
 }: Props) => {
   const { agent, tasks, artifacts, agentNode, activityLines, workspaceLabel } = detail;
+  const panelRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(true, panelRef);
   useEscapeClose(true, onClose, {
     shouldIgnore: (event) => (
       event.target instanceof Element && Boolean(event.target.closest('.xterm'))
@@ -43,12 +46,13 @@ export const AgentInspector = ({
     <div
       className="agent-team-agent-inspector"
       role="dialog"
+      aria-modal="true"
       aria-label="Agent detail"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="agent-team-agent-inspector__panel">
+      <div ref={panelRef} className="agent-team-agent-inspector__panel">
         <div className="agent-team-agent-inspector__head">
           <div>
             <span className="agent-team-panel-heading__label">Agent detail</span>

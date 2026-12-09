@@ -34,6 +34,7 @@ interface Options {
   toggleSessionPinned: (sessionId: string, pinned: boolean, scope: AgentScope) => Promise<unknown>;
   /** Store-qualified conversation keys with an active run across the rail. */
   runningConversationKeys?: ReadonlySet<string>;
+  waitingClarificationKeys?: ReadonlySet<string>;
   completionStatuses?: ReadonlyMap<string, ConversationCompletionStatus>;
 }
 
@@ -59,6 +60,7 @@ export const useChatPageSessionRail = ({
   deleteSession,
   toggleSessionPinned,
   runningConversationKeys,
+  waitingClarificationKeys,
   completionStatuses,
 }: Options): ChatSessionsRailProps => {
   const allSessions = useStableSessionRail({
@@ -71,6 +73,7 @@ export const useChatPageSessionRail = ({
     sessions,
     sessionsStoreId,
     runningConversationKeys,
+    waitingClarificationKeys,
     completionStatuses,
   });
   const onNewSession = useCallback(async () => {

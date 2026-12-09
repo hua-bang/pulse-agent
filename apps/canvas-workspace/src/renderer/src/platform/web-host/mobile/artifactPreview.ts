@@ -95,9 +95,26 @@ export function createMobileArtifactCache(api: CanvasWorkspaceApi): {
       cache.set(key, { status: 'loading' });
       void api.artifacts
         .get(wsId, id)
-        .then((res) => {
+        .then(async (res) => {
           if (res.ok && res.artifact) {
-            cache.set(key, { status: 'ready', srcdoc: buildArtifactSrcdoc(res.artifact) });
+            let srcdoc = buildArtifactSrcdoc(res.artifact);
+            if (res.artifact.type === 'mermaid') {
+              const version =
+                res.artifact.versions.find((v) => v.id === res.artifact?.currentVersionId)
+                ?? res.artifact.versions[res.artifact.versions.length - 1];
+              if (version?.content) {
+                try {
+                  const { renderMermaidSource } = await import('../../../utils/mermaid');
+                  const rendered = await renderMermaidSource(version.content);
+                  if (rendered.ok) {
+                    srcdoc = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;padding:12px;background:#fff;display:flex;align-items:center;justify-content:center;min-height:100vh;box-sizing:border-box}svg{max-width:100%;height:auto}</style></head><body>${rendered.svg}</body></html>`;
+                  }
+                } catch {
+                  // Keep source fallback srcdoc.
+                }
+              }
+            }
+            cache.set(key, { status: 'ready', srcdoc });
           } else {
             cache.set(key, { status: 'error', error: res.error || '未找到该产物' });
           }

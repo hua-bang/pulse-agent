@@ -12,6 +12,12 @@
   overscroll-behavior: contain;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .command-palette-overlay {
+    animation: none;
+  }
+}
+
 .command-palette {
   width: 540px;
   max-width: calc(100vw - 32px);

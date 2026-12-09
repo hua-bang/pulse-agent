@@ -17,6 +17,7 @@ import {
 import { createMobileArtifactCache, resolveArtifactPreviewForNode } from './mobile/artifactPreview';
 import { createCanvasChatDrawer } from './mobile/canvasChatDrawer';
 import { bindCanvasNodeClick } from './mobile/canvasNodeClick';
+import { resolveInitialH5NavState } from './mobile/h5UrlState';
 import {
   bindChatTopbarActions,
   bindMobileChatUx,
@@ -30,9 +31,9 @@ import {
   renderMobileShellHtml,
   showH5Toast,
 } from './mobileDrawer';
+import { deleteMobileNodeWithUndo } from './mobile/h5SafeDelete';
 import {
   bindReaderEdgeSwipe,
-  deleteMobileNode,
   openConnectionMenuSheet,
   openCreateWorkspaceSheet,
   openQuickCreateSheet,
@@ -83,12 +84,12 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   const cardsEl = host.querySelector<HTMLElement>('[data-h5-cards]')!;
   const tabButtons = Array.from(host.querySelectorAll<HTMLButtonElement>('[data-h5-tab]'));
 
-  const pendingNav = consumePendingWebNav();
-  let activeTab: MobileTab = pendingNav?.tab ?? (usesGlobalChat ? 'chat' : 'cards');
-  let chatScope: 'global' | 'workspace' = pendingNav ? pendingNav.chatScope : usesGlobalChat ? 'global' : 'workspace';
+  const initialNav = resolveInitialH5NavState(consumePendingWebNav(), usesGlobalChat, session.workspaceId);
+  let activeTab: MobileTab = initialNav.tab;
+  let chatScope: 'global' | 'workspace' = initialNav.chatScope;
   let workspaces: Array<{ id: string; name: string; folderId?: string; icon?: unknown }> = [];
   let workspaceFolders: Array<{ id: string; name: string; icon?: unknown; parentId?: string }> = [];
-  let activeWorkspaceId = pendingNav?.workspaceId || session.workspaceId || '';
+  let activeWorkspaceId = initialNav.workspaceId;
   let canvasData: CanvasSaveData | null = null;
   let searchQuery = '';
   let activeFilter: CardFilter = { kind: 'all' };
@@ -100,7 +101,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   let peerCount = 1;
 
   const getActiveWorkspaceName = () => workspaces.find((w) => w.id === activeWorkspaceId)?.name || '工作区';
-  const syncModeDataset = () => syncMobileModeDataset(activeTab, chatScope);
+  const syncModeDataset = () => syncMobileModeDataset(activeTab, chatScope, activeWorkspaceId || undefined);
 
   function renderWorkspaceOptions(): void {
     const activeName = getActiveWorkspaceName();
@@ -299,15 +300,13 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
       const targetId = selectedNodeId;
       delBtn.disabled = true;
       delBtn.textContent = '删除中...';
-      void deleteMobileNode(api, activeWorkspaceId, targetId).then(async (ok) => {
+      void deleteMobileNodeWithUndo(api, activeWorkspaceId, targetId, '已删除卡片', refreshCanvas).then((ok) => {
         if (!ok) {
           delBtn.disabled = false;
           delBtn.textContent = '删除卡片';
           return;
         }
         closeReader();
-        await refreshCanvas();
-        showH5Toast('已删除卡片');
       });
     }
   });
@@ -441,12 +440,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
       prefillChatComposer(`请帮我分析一下「${node.title || '当前节点'}」：`);
     },
     onDelete: (node) => {
-      void deleteMobileNode(api, activeWorkspaceId, node.id).then(async (ok) => {
-        if (ok) {
-          await refreshCanvas();
-          showH5Toast('已删除节点');
-        }
-      });
+      void deleteMobileNodeWithUndo(api, activeWorkspaceId, node.id, '已删除节点', refreshCanvas);
     },
   });
 
@@ -456,7 +450,9 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   };
   const unbindRunning = bindRunningTasksPolling(refreshRunningTasks);
 
-  searchInput.addEventListener('input', () => {
+  searchInput.addEventListener('input', (event) => {
+    if ((event as InputEvent).isComposing) return;
+    if (searchInput.value === searchQuery) return;
     searchQuery = searchInput.value;
     renderCardsGrid(false);
   });

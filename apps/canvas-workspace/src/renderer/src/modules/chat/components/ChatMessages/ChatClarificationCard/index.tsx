@@ -1,5 +1,5 @@
 import './index.css';
-import { lazy, Suspense, useId } from 'react';
+import { lazy, Suspense, useEffect, useId, useRef } from 'react';
 import { useI18n } from '../../../../../i18n';
 import { isImeComposing } from '../../../../../utils/ime';
 import { CANVAS_NODE_TYPE_LABEL_KEY } from '../../../../../utils/nodeTypeI18n';
@@ -11,6 +11,10 @@ import { SESSION_APPROVAL_ANSWER } from '../../../../../../../shared/agent-chat'
 import { loadApprovalNodePreview } from '../../../../../shared/approvalNodePreview';
 
 const CanvasApprovalNodePreview = lazy(loadApprovalNodePreview);
+
+const isMacPlatform = () => (
+  typeof navigator !== 'undefined' && /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent)
+);
 
 interface ChatClarificationCardProps {
   pendingClarify: PendingClarification;
@@ -34,6 +38,7 @@ export const ChatClarificationCard = ({
   const { t } = useI18n();
   const errorId = useId();
   const questionId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
   const approval = pendingClarify.kind === 'approval';
   const defaultAction = pendingClarify.defaultAnswer?.trim().toLowerCase() === 'yes'
     ? t('chat.approve')
@@ -48,6 +53,31 @@ export const ChatClarificationCard = ({
   const sessionLabel = pendingClarify.sessionApprovalScope === 'node-creation'
     ? t('chat.nodes')
     : t('chat.approveForSession');
+  const modKeyLabel = isMacPlatform() ? '⌘' : 'Ctrl+';
+
+  useEffect(() => {
+    if (approval || answering || disabled) return;
+    const frame = window.requestAnimationFrame(() => {
+      inputRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [approval, answering, disabled, pendingClarify.id]);
+
+  const handleCardKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!approval || answering || disabled || event.defaultPrevented || event.repeat || isImeComposing(event)) {
+      return;
+    }
+    const hasMod = isMacPlatform() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+    if (hasMod && !event.altKey && event.key === 'Enter') {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.shiftKey && pendingClarify.allowSessionApproval) {
+        void onAnswer(SESSION_APPROVAL_ANSWER);
+      } else if (!event.shiftKey) {
+        void onAnswer('Yes');
+      }
+    }
+  };
 
   return (
     <div
@@ -55,6 +85,7 @@ export const ChatClarificationCard = ({
       role="status"
       aria-live="polite"
       aria-busy={answering || undefined}
+      onKeyDown={handleCardKeyDown}
     >
       <div className="chat-message-avatar">
         <BotAvatarIcon size={18} />
@@ -95,6 +126,8 @@ export const ChatClarificationCard = ({
                   variant="primary"
                   size="sm"
                   disabled={answering || disabled}
+                  title={`${t('chat.approve')} (${modKeyLabel}↵)`}
+                  aria-keyshortcuts={isMacPlatform() ? 'Meta+Enter' : 'Control+Enter'}
                   onClick={() => void onAnswer('Yes')}
                 >
                   {t('chat.approve')}
@@ -113,6 +146,8 @@ export const ChatClarificationCard = ({
                   variant="secondary"
                   size="sm"
                   disabled={answering || disabled}
+                  title={`${t('chat.reject')} (Esc)`}
+                  aria-keyshortcuts="Escape"
                   onClick={() => void onAnswer('No')}
                 >
                   {t('chat.reject')}
@@ -126,6 +161,7 @@ export const ChatClarificationCard = ({
             </>
           ) : <div className="chat-clarify-form">
             <input
+              ref={inputRef}
               type="text"
               className="chat-clarify-input"
               value={clarifyInput}

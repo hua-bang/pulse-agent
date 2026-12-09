@@ -1,11 +1,14 @@
-import { useCallback, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { useCallback, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { CopyIcon, ExternalLinkIcon, ListLinesIcon, PencilIcon, PlusIcon, SpinnerIcon } from '../../../../components/icons';
 import type { OtherWorkspaceSession } from '../../../../types';
 import { useI18n } from '../../../../i18n';
 import { useMenuKeyboardNav } from '../../../../hooks/useMenuKeyboardNav';
 import { SessionTitle } from '../SessionTitle';
-import { Button } from '../../../../components/ui';
+import { Button, TextField } from '../../../../components/ui';
 import { ChatSessionRailItem } from '../ChatSessionsRail/ChatSessionRailItem';
+import { useConversationSnapshots } from '../../runtime/conversationStore';
+import { useConversationCompletions } from '../../runtime/conversationCompletionStore';
+import { conversationKeyId } from '../../../../../../shared/conversation-runtime';
 
 interface ChatHeaderProps {
   title: ReactNode;
@@ -79,9 +82,41 @@ export const ChatHeader = ({
   onClose,
   anchors,
 }: ChatHeaderProps) => {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const menuId = useId();
   const [editingSessionIds, setEditingSessionIds] = useState<Set<string>>(() => new Set());
+  const [sessionFilter, setSessionFilter] = useState('');
+  const liveSnapshots = useConversationSnapshots(scopeStoreId || undefined);
+  const completions = useConversationCompletions();
+  const liveStatusBySession = useMemo(() => {
+    const running = new Set<string>();
+    const waiting = new Set<string>();
+    for (const snapshot of liveSnapshots) {
+      if (snapshot.status === 'running') running.add(snapshot.key.sessionId);
+      if (snapshot.clarification !== null) waiting.add(snapshot.key.sessionId);
+    }
+    const done = new Map<string, (typeof completions)[number]['status']>();
+    for (const item of completions) {
+      if (!scopeStoreId || item.key.storeId === scopeStoreId) {
+        done.set(conversationKeyId(item.key), item.status);
+      }
+    }
+    return { running, waiting, done };
+  }, [completions, liveSnapshots, scopeStoreId]);
+  const showFilter = sessions.length + otherSessions.length > 6;
+  const normalizedFilter = sessionFilter.trim().toLowerCase();
+  const filteredSessions = useMemo(() => {
+    if (!normalizedFilter) return sessions;
+    return sessions.filter((s) =>
+      `${s.title ?? ''} ${s.preview ?? ''} ${s.date}`.toLowerCase().includes(normalizedFilter),
+    );
+  }, [normalizedFilter, sessions]);
+  const filteredOtherSessions = useMemo(() => {
+    if (!normalizedFilter) return otherSessions;
+    return otherSessions.filter((s) =>
+      `${s.title ?? ''} ${s.preview ?? ''} ${s.workspaceName} ${s.date}`.toLowerCase().includes(normalizedFilter),
+    );
+  }, [normalizedFilter, otherSessions]);
   const handleEditingChange = useCallback((sessionId: string, editing: boolean) => {
     setEditingSessionIds(current => {
       if (current.has(sessionId) === editing) return current;
@@ -95,6 +130,7 @@ export const ChatHeader = ({
   const menuRef = useRef<HTMLDivElement>(null);
 
   const closeSessionMenuAndRestoreFocus = useCallback(() => {
+    setSessionFilter('');
     onCloseSessionMenu();
     titleButtonRef.current?.focus();
   }, [onCloseSessionMenu]);
@@ -162,13 +198,26 @@ export const ChatHeader = ({
               <PlusIcon size={14} strokeWidth={1.3} />
               <span>{t('chat.newAiChat')}</span>
             </button>
+            {showFilter && (
+              <div className="chat-session-menu-search">
+                <TextField
+                  type="search"
+                  className="chat-session-menu-search-input"
+                  value={sessionFilter}
+                  onChange={(event) => setSessionFilter(event.target.value)}
+                  onKeyDown={(event) => event.stopPropagation()}
+                  placeholder={language === 'zh' ? '筛选会话…' : 'Filter chats…'}
+                  aria-label={language === 'zh' ? '筛选会话' : 'Filter chats'}
+                />
+              </div>
+            )}
             {sessionsLoading && sessions.length === 0 && otherSessions.length === 0 && (
               <div className="chat-session-menu-loading">
                 <SpinnerIcon size={14} className="chat-spin" />
                 <span>{t('chat.loadingSessions')}</span>
               </div>
             )}
-            {sessions.length > 0 && (
+            {filteredSessions.length > 0 && (
               <>
                 <div className="chat-session-menu-divider" />
                 <div className="chat-session-menu-label">
@@ -176,42 +225,52 @@ export const ChatHeader = ({
                   {scopeLabel && <span className="chat-session-menu-label-detail"> · {scopeLabel}</span>}
                 </div>
                 <div className="chat-session-menu-list">
-                  {sessions.map(session => (
-                    <ChatSessionRailItem
-                      key={session.sessionId}
-                      session={{
-                        ...session,
-                        preview: session.title || session.preview,
-                        workspaceId: scopeStoreId,
-                        workspaceName: scopeLabel ?? '',
-                      }}
-                      menuItem
-                      disabled={switchDisabled}
-                      onEditingChange={handleEditingChange}
-                      onSelectSession={() => {
-                        if (session.isCurrent) onCloseSessionMenu();
-                        else void onLoadSession(session.sessionId);
-                      }}
-                      onRenameSession={onRenameSession
-                        ? async (item, title) => { await onRenameSession(item.sessionId, title); }
-                        : undefined}
-                      onDeleteSession={onDeleteSession
-                        ? async item => { await onDeleteSession(item.sessionId); }
-                        : undefined}
-                      onTogglePinSession={onToggleSessionPinned
-                        ? async item => { await onToggleSessionPinned(item.sessionId, !item.isPinned); }
-                        : undefined}
-                    />
-                  ))}
+                  {filteredSessions.map(session => {
+                    const convKey = scopeStoreId
+                      ? conversationKeyId({ storeId: scopeStoreId, sessionId: session.sessionId })
+                      : '';
+                    return (
+                      <ChatSessionRailItem
+                        key={session.sessionId}
+                        session={{
+                          ...session,
+                          preview: session.title || session.preview,
+                          workspaceId: scopeStoreId ?? '',
+                          workspaceName: scopeLabel ?? '',
+                          running: !session.isCurrent && liveStatusBySession.running.has(session.sessionId),
+                          waitingApproval: !session.isCurrent && liveStatusBySession.waiting.has(session.sessionId),
+                          completionStatus: !session.isCurrent && convKey
+                            ? liveStatusBySession.done.get(convKey)
+                            : undefined,
+                        }}
+                        menuItem
+                        disabled={switchDisabled}
+                        onEditingChange={handleEditingChange}
+                        onSelectSession={() => {
+                          if (session.isCurrent) onCloseSessionMenu();
+                          else void onLoadSession(session.sessionId);
+                        }}
+                        onRenameSession={onRenameSession
+                          ? async (item, title) => { await onRenameSession(item.sessionId, title); }
+                          : undefined}
+                        onDeleteSession={onDeleteSession
+                          ? async item => { await onDeleteSession(item.sessionId); }
+                          : undefined}
+                        onTogglePinSession={onToggleSessionPinned
+                          ? async item => { await onToggleSessionPinned(item.sessionId, !item.isPinned); }
+                          : undefined}
+                      />
+                    );
+                  })}
                 </div>
               </>
             )}
-            {otherSessions.length > 0 && (onOpenOriginalSession || onCopyOtherSession) && (
+            {filteredOtherSessions.length > 0 && (onOpenOriginalSession || onCopyOtherSession) && (
               <>
                 <div className="chat-session-menu-divider" />
                 <div className="chat-session-menu-label">{t('chat.otherConversations')}</div>
                 <div className="chat-session-menu-list">
-                  {otherSessions.map(session => (
+                  {filteredOtherSessions.map(session => (
                     <div
                       key={session.sessionId}
                       className="chat-session-menu-item chat-session-menu-item--other-ws chat-session-menu-item--actions"

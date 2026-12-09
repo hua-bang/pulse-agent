@@ -12,6 +12,32 @@
   margin: 0 auto 24px;
 }
 
+.scheduled-page__skeleton {
+  max-width: 1120px;
+  margin: 0 auto;
+  display: grid;
+  gap: 12px;
+}
+
+.scheduled-page__skeleton-card {
+  height: 76px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(90deg, var(--surface-alt) 25%, var(--border) 50%, var(--surface-alt) 75%);
+  background-size: 200% 100%;
+  animation: scheduled-skeleton-shimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes scheduled-skeleton-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scheduled-page__skeleton-card {
+    animation: none;
+  }
+}
+
 .scheduled-editor__header > span {
   color: var(--text-muted);
   font-size: 10px;

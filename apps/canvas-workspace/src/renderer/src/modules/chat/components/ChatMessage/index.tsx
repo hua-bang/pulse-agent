@@ -343,8 +343,60 @@ const ChatMessageView = ({
   );
 };
 
+const hasExpandedToolChange = (
+  prevTools: ChatMessageProps['tools'],
+  nextTools: ChatMessageProps['tools'],
+  prevExpanded: ReadonlySet<number>,
+  nextExpanded: ReadonlySet<number>,
+): boolean => {
+  if (prevExpanded === nextExpanded) return false;
+  const tools = nextTools ?? prevTools;
+  if (!tools || tools.length === 0) return false;
+  for (const tool of tools) {
+    if (prevExpanded.has(tool.id) !== nextExpanded.has(tool.id)) return true;
+  }
+  return false;
+};
+
+const messageHasMentionSyntax = (content: string): boolean => (
+  content.includes('[[') || content.includes('@') || content.includes('data-node-id')
+);
+
 /**
- * Long threads mount every message; memoized rows keep composer keystrokes and
- * streaming deltas from re-rendering the whole history.
+ * Long threads mount every message; memoized rows keep composer keystrokes,
+ * unrelated tool toggles, and canvas node drags from re-rendering the whole history.
  */
-export const ChatMessage = memo(ChatMessageView);
+export const ChatMessage = memo(ChatMessageView, (prev, next) => {
+  if (
+    prev.index !== next.index
+    || prev.message !== next.message
+    || prev.isStreaming !== next.isStreaming
+    || prev.loading !== next.loading
+    || prev.tools !== next.tools
+    || prev.collapsed !== next.collapsed
+    || prev.workspaceId !== next.workspaceId
+    || prev.rootFolder !== next.rootFolder
+    || prev.anchorId !== next.anchorId
+    || prev.hideStoppedOutcome !== next.hideStoppedOutcome
+    || prev.hasLaterTurns !== next.hasLaterTurns
+    || prev.turnStartedAt !== next.turnStartedAt
+    || prev.onToggleSection !== next.onToggleSection
+    || prev.onToggleToolExpand !== next.onToggleToolExpand
+    || prev.onAddImageToCanvas !== next.onAddImageToCanvas
+    || prev.onAddReplyToCanvas !== next.onAddReplyToCanvas
+    || prev.onEditUserMessage !== next.onEditUserMessage
+    || prev.onRegenerate !== next.onRegenerate
+    || prev.onFork !== next.onFork
+    || prev.onSessionJump !== next.onSessionJump
+    || prev.getLaterMessageCount !== next.getLaterMessageCount
+  ) {
+    return false;
+  }
+  if (hasExpandedToolChange(prev.tools, next.tools, prev.expandedTools, next.expandedTools)) {
+    return false;
+  }
+  if (prev.nodes !== next.nodes && (next.isStreaming || messageHasMentionSyntax(next.message.content))) {
+    return false;
+  }
+  return true;
+});

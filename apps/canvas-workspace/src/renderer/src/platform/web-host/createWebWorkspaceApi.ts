@@ -18,6 +18,7 @@ import { webModelStatus } from './modelSettings';
 import { createWebAgentRuntime } from './webAgentClient';
 import { createNoopNamespace } from './clients/noopNamespace';
 import { createWebArtifactsClient } from './clients/webArtifactsClient';
+import { reportRemoteConnectionState } from './mobile/remoteConnectionState';
 import { createWebMcpAppsClient } from './clients/webMcpAppsClient';
 import { createWebReferencesClient } from './clients/webReferencesClient';
 import {
@@ -79,6 +80,7 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
     const stop = subscribeRemoteChanges(
       { ...remoteOptions, scopeId: workspaceId },
       (change) => {
+        reportRemoteConnectionState('canvas-sse', 'connected');
         if (webArtifacts.handleSseEvent(change)) return;
         const fileEv = change as unknown as { domain?: string; uri?: string };
         if (fileEv.domain === 'file' && fileEv.uri) {
@@ -97,6 +99,7 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
           source: 'remote-vps',
         });
       },
+      () => reportRemoteConnectionState('canvas-sse', 'reconnecting'),
     );
     activeStream = { workspaceId, stop };
   }

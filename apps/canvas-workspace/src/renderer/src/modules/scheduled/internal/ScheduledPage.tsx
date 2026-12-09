@@ -165,7 +165,13 @@ export const ScheduledPage = ({ onAskAi }: Props) => {
         )}
       />
 
-      {!loading && visibleTasks.length === 0 ? (
+      {loading && visibleTasks.length === 0 ? (
+        <div className="scheduled-page__skeleton" role="status" aria-busy="true" aria-label={t('scheduled.title')}>
+          <div className="scheduled-page__skeleton-card" />
+          <div className="scheduled-page__skeleton-card" />
+          <div className="scheduled-page__skeleton-card" />
+        </div>
+      ) : !loading && visibleTasks.length === 0 ? (
         <EmptyState
           icon={<CalendarBlank size={24} />}
           title={t('scheduled.emptyTitle')}

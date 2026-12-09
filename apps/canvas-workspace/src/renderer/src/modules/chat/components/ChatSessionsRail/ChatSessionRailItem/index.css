@@ -84,6 +84,27 @@
   animation: spin 1.05s linear infinite;
 }
 
+.chat-page-rail-item-waiting {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+}
+
+.chat-page-rail-item-waiting-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: currentColor;
+  animation: pulse 1.6s ease-in-out infinite;
+}
+
 .chat-page-rail-item-completion {
   display: inline-flex;
   align-items: center;
@@ -106,6 +127,12 @@
   height: 6px;
   border-radius: var(--radius-pill);
   background: currentColor;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-page-rail-item-waiting-dot {
+    animation: none;
+  }
 }
 
 .chat-page-rail-item-count {

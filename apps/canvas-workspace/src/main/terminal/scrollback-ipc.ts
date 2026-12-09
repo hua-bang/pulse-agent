@@ -4,6 +4,7 @@
  * Channels: `pty:snapshot` (send, renderer → main), `pty:getScrollback` (invoke).
  */
 import { ipcMain } from 'electron';
+import { sharedStructuredWorkerManager } from '@pulse-coder/canvas-agent-tools';
 import { getSessionScrollback, publishSessionSnapshot } from './session-output';
 
 export function setupScrollbackIpc(): void {
@@ -14,6 +15,10 @@ export function setupScrollbackIpc(): void {
   ipcMain.handle('pty:getScrollback', (_event, payload: { id?: unknown; maxChars?: unknown }) => {
     if (typeof payload?.id !== 'string' || !payload.id) return { ok: false, error: 'Expected a session id' };
     const maxChars = typeof payload.maxChars === 'number' && payload.maxChars > 0 ? payload.maxChars : undefined;
-    return getSessionScrollback(payload.id, maxChars);
+    const ptySnap = getSessionScrollback(payload.id, maxChars);
+    if (ptySnap.ok) return ptySnap;
+    const structured = sharedStructuredWorkerManager.getEncodedScrollback(payload.id);
+    if (structured !== null) return { ok: true, text: structured };
+    return ptySnap;
   });
 }

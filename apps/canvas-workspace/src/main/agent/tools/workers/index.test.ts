@@ -41,6 +41,7 @@ describe('main createWorkerTools', () => {
         agentType: 'codex',
         title: 'Fix types',
         prompt: 'run typecheck',
+        mode: 'terminal',
       }),
     );
     const dispatched = JSON.parse(raw) as {
@@ -68,11 +69,18 @@ describe('main createWorkerTools', () => {
       ),
     ) as { ok: boolean };
     expect(sendRes.ok).toBe(true);
-    expect(writeToSessionMock).toHaveBeenLastCalledWith(dispatched.ptySessionId, 'y\r');
+    expect(writeToSessionMock).toHaveBeenCalledWith(dispatched.ptySessionId, 'y');
+    expect(writeToSessionMock).toHaveBeenLastCalledWith(dispatched.ptySessionId, '\r');
 
     const readRes = JSON.parse(
       String(await tools.worker_read_output.execute({ ptySessionId: dispatched.ptySessionId })),
-    ) as { ok: boolean; alive: boolean; output: string };
-    expect(readRes).toMatchObject({ ok: true, alive: true, output: 'all tests passed' });
+    ) as { ok: boolean; alive: boolean; state: string; summaryLine: string; output: string };
+    expect(readRes).toMatchObject({
+      ok: true,
+      alive: true,
+      state: 'running',
+      summaryLine: 'all tests passed',
+      output: 'all tests passed',
+    });
   });
 });

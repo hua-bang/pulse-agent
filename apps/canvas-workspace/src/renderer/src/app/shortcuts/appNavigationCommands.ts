@@ -45,6 +45,18 @@ export const buildAppNavigationCommands = ({
     run: () => setLocation(routes[page.route]),
   })),
   {
+    id: 'page:nodes',
+    title: 'Knowledge',
+    aliases: ['knowledge', 'nodes', 'library', '知识库', '节点'],
+    run: () => setLocation('/nodes'),
+  },
+  {
+    id: 'page:graph',
+    title: 'Knowledge Graph',
+    aliases: ['graph', 'network', '图谱', '关系图'],
+    run: () => setLocation('/graph'),
+  },
+  {
     id: 'page:settings',
     title: t('app.palette.goSettings'),
     aliases: ['settings', 'preferences', '设置'],

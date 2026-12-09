@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import './index.css';
 import { useEscapeClose } from '../../../../hooks/useEscapeClose';
+import { useFocusTrap } from '../../../../components/ui';
 import type { AgentTeamArtifactRecord, FileApi } from '../../../../types';
 import { agentArtifactLabel } from '../AgentDetail';
 
@@ -33,6 +34,8 @@ const artifactFilePath = (artifact: AgentTeamArtifactRecord): string | undefined
 
 export const ArtifactViewer = ({ artifact, taskTitle, agentName, readFile, onClose }: Props) => {
   const [preview, setPreview] = useState<ArtifactPreview | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(true, panelRef);
   useEscapeClose(true, onClose);
 
   useEffect(() => {
@@ -59,12 +62,13 @@ export const ArtifactViewer = ({ artifact, taskTitle, agentName, readFile, onClo
     <div
       className="agent-team-artifact-viewer"
       role="dialog"
+      aria-modal="true"
       aria-label="Artifact viewer"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="agent-team-artifact-viewer__panel">
+      <div ref={panelRef} className="agent-team-artifact-viewer__panel">
         <div className="agent-team-artifact-viewer__header">
           <div><span className="agent-team-detail__section-title">{artifact.kind}</span><strong>{agentArtifactLabel(artifact)}</strong></div>
           <button type="button" className="agent-team-artifact-viewer__close" onClick={onClose}>Close</button>

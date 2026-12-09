@@ -200,6 +200,8 @@ export const ChatSessionsRail = ({
                 ? [...sessionPreview.slice(0, -1), currentSession]
                 : sessionPreview;
             const hiddenSessionCount = group.sessions.length - visibleSessions.length;
+            const folderHasWaiting = collapsed && group.sessions.some((session) => session.waitingApproval);
+            const folderHasRunning = collapsed && !folderHasWaiting && group.sessions.some((session) => session.running);
             return (
               <section
                 className={`chat-page-rail-group${isGlobalGroup ? ' chat-page-rail-group--global' : ''}`}
@@ -220,6 +222,13 @@ export const ChatSessionsRail = ({
                         className={`chat-page-rail-folder-chevron${collapsed ? '' : ' chat-page-rail-folder-chevron--expanded'}`}
                       />
                       <span className="chat-page-rail-folder-name">{group.name}</span>
+                      {(folderHasWaiting || folderHasRunning) && (
+                        <span
+                          className={`chat-page-rail-folder-status chat-page-rail-folder-status--${folderHasWaiting ? 'waiting' : 'running'}`}
+                          title={t(folderHasWaiting ? 'chat.session.waitingApproval' : 'chat.sessionRunning')}
+                          aria-label={t(folderHasWaiting ? 'chat.session.waitingApproval' : 'chat.sessionRunning')}
+                        />
+                      )}
                     </Button>
                     <span className="chat-page-rail-folder-action-slot">
                       {group.sessions.length > 0 && (

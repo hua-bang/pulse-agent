@@ -14,6 +14,7 @@ import {
 } from './authGate';
 import { WEB_HOST_ACTIVE_WS_KEY, type WebHostAuthSession } from './types';
 import { joinShareFromWeb } from './webJoinShare';
+import { reportRemoteConnectionState } from './mobile/remoteConnectionState';
 
 function isSelfClientId(candidate: string | undefined, selfId: string): boolean {
   return Boolean(candidate && (candidate === selfId || candidate.endsWith(`:${selfId}`)));
@@ -89,10 +90,16 @@ export function createWebRemoteVpsApi(session: WebHostAuthSession): RemoteVpsApi
             },
           );
           if (!res.ok || !res.body) {
-            if (res.status === 401 || res.status === 403 || res.status === 404) return;
+            if (res.status === 401 || res.status === 403) {
+              reportRemoteConnectionState('chat-room-sse', 'auth-expired');
+              return;
+            }
+            if (res.status === 404) return;
+            reportRemoteConnectionState('chat-room-sse', 'reconnecting');
             await new Promise((r) => setTimeout(r, 3_000));
             continue;
           }
+          reportRemoteConnectionState('chat-room-sse', 'connected');
           const reader = res.body.getReader();
           const decoder = new TextDecoder();
           let buffer = '';
@@ -139,6 +146,7 @@ export function createWebRemoteVpsApi(session: WebHostAuthSession): RemoteVpsApi
           }
         } catch {
           if (abort.signal.aborted) return;
+          reportRemoteConnectionState('chat-room-sse', 'reconnecting');
           await new Promise((r) => setTimeout(r, 3_000));
         }
       }

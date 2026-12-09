@@ -152,6 +152,28 @@
   text-align: left;
 }
 
+.chat-page-rail-folder-status {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+}
+
+.chat-page-rail-folder-status--waiting {
+  background: var(--warning);
+  animation: pulse 1.6s ease-in-out infinite;
+}
+
+.chat-page-rail-folder-status--running {
+  background: var(--accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-page-rail-folder-status--waiting {
+    animation: none;
+  }
+}
+
 .chat-page-rail-folder-action-slot {
   position: relative;
   width: 30px;

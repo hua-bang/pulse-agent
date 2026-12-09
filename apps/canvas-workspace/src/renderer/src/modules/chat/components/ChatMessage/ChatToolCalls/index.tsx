@@ -242,6 +242,12 @@ export const ChatToolCalls = ({
       || status === 'failed'
       || status === 'cancelled'
     );
+    const durationMs = tool.startedAt && tool.finishedAt && tool.finishedAt > tool.startedAt
+      ? tool.finishedAt - tool.startedAt
+      : 0;
+    const durationLabel = durationMs >= 100
+      ? (durationMs < 10_000 ? `${(durationMs / 1000).toFixed(1)}s` : `${Math.round(durationMs / 1000)}s`)
+      : null;
     const headerTitle = description ? `${description} · ${signature}` : signature;
     const headerContent = (
       <>
@@ -258,6 +264,11 @@ export const ChatToolCalls = ({
           <span className="chat-tool-call-label">{label}</span>
           {showRawName && <span className="chat-tool-call-name">{tool.name}</span>}
         </span>
+        {durationLabel && (
+          <span className="chat-tool-call-duration" aria-hidden="true">
+            {durationLabel}
+          </span>
+        )}
         {canToggle && (
           <span className={`chat-tool-call-chevron${expanded ? ' chat-tool-call-chevron--open' : ''}`}>
             {CHEVRON_SVG}

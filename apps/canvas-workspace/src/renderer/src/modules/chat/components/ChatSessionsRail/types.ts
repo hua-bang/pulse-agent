@@ -12,6 +12,7 @@ export interface UnifiedSession {
   isCurrent?: boolean;
   isPinned?: boolean;
   running?: boolean;
+  waitingApproval?: boolean;
   completionStatus?: ConversationCompletionStatus;
 }
 

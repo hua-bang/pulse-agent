@@ -19,6 +19,7 @@ export interface PageContextMenuActions {
   openLink: (url: string, options?: { background?: boolean }) => void;
   openExternal: (url: string) => void;
   copyText: (text: string) => void;
+  askSelection?: (text: string) => void;
   goBack: () => void;
   goForward: () => void;
   reload: () => void;
@@ -111,6 +112,11 @@ export const PageContextMenu = ({
       {selection && (
         <>
           <div className="context-menu-title">{t('linkDrawer.menu.selectionTitle')}</div>
+          {actions.askSelection && item(
+            'linkDrawer.menu.askSelection',
+            run(() => actions.askSelection?.(selection), false),
+            { query: truncate(selection) },
+          )}
           {item('linkDrawer.menu.copySelection', run(() => actions.copyText(selection)))}
           {item(
             'linkDrawer.menu.searchSelection',

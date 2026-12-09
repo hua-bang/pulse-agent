@@ -7,7 +7,9 @@ import {
   WORKER_INLINE_PROMPT_THRESHOLD,
   buildWorkerDispatchIds,
   planWorkerLaunchCommand,
+  sharedStructuredWorkerManager,
   stripAnsiControlChars,
+  summarizeWorkerTerminalOutput,
   type WorkerAgentType,
   type WorkerDispatchResult,
 } from '@pulse-coder/canvas-agent-tools';
@@ -23,6 +25,17 @@ export interface VpsWorkerToolsContext {
   principal?: AuthPrincipal;
 }
 
+const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitForVpsShellReady(ptyHub: PtyHub, ptySessionId: string, timeoutMs = 240): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const raw = ptyHub.getScrollback(ptySessionId, 128);
+    if (raw && raw.length > 0) return;
+    await delay(30);
+  }
+}
+
 export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string, Tool> {
   const { ptyHub, workspaceId, workDir, principal } = ctx;
   const effectiveWorkspaceId =
@@ -31,10 +44,9 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
   return {
     worker_dispatch: {
       name: 'worker_dispatch',
-      defer_loading: true,
       description:
-        'Asynchronously dispatch a coding worker agent (Claude Code or Codex) in a persistent backend PTY without creating a canvas node. ' +
-        'Returns immediately with dispatchId, ptySessionId, and cliSessionId/codexSessionMarker so the user can open an interactive terminal from chat at any time.',
+        'Asynchronously dispatch a coding worker agent (Claude Code or Codex). ' +
+        'Defaults to structured stream-json mode for exact live progress, step tracking, and clean results, with one-click interactive terminal takeover.',
       inputSchema: z.object({
         agentType: z
           .enum(WORKER_AGENT_TYPES)
@@ -42,6 +54,10 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
           .describe('Worker CLI to launch: "claude-code" or "codex".'),
         title: z.string().min(1).describe('Short task title shown on the chat worker card.'),
         prompt: z.string().min(1).describe('Initial task instructions and context for the worker.'),
+        mode: z
+          .enum(['structured', 'terminal'])
+          .optional()
+          .describe('Execution mode: "structured" (default, headless JSON stream) or "terminal" (interactive PTY).'),
         cwd: z
           .string()
           .optional()
@@ -58,6 +74,7 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
         const agentType = (input.agentType as WorkerAgentType | undefined) ?? 'claude-code';
         const title = String(input.title ?? '').trim() || `${agentType} task`;
         const prompt = String(input.prompt ?? '').trim();
+        const mode = input.mode === 'terminal' ? 'terminal' : 'structured';
         if (!prompt) {
           return JSON.stringify({ ok: false, error: 'prompt is required' });
         }
@@ -71,6 +88,35 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
         }
         const cwd = resolveSpawnCwd([explicitCwd || undefined], workDir);
         const ids = buildWorkerDispatchIds(agentType);
+
+        if (mode === 'structured') {
+          sharedStructuredWorkerManager.start({
+            dispatchId: ids.dispatchId,
+            ptySessionId: ids.ptySessionId,
+            agentType,
+            title,
+            prompt,
+            cwd,
+            cliSessionId: ids.cliSessionId,
+            dangerousMode: Boolean(input.dangerousMode),
+            env: effectiveWorkspaceId
+              ? { PULSE_CANVAS_WORKSPACE_ID: effectiveWorkspaceId }
+              : undefined,
+          });
+          const result: WorkerDispatchResult & { mode: 'structured' } = {
+            ok: true,
+            mode: 'structured',
+            dispatchId: ids.dispatchId,
+            ptySessionId: ids.ptySessionId,
+            agentType,
+            title,
+            cwd,
+            ...(ids.cliSessionId ? { cliSessionId: ids.cliSessionId } : {}),
+            ...(ids.codexSessionMarker ? { codexSessionMarker: ids.codexSessionMarker } : {}),
+            ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
+          };
+          return JSON.stringify(result);
+        }
 
         let promptFile: string | undefined;
         let inlinePrompt: string | undefined = prompt;
@@ -112,6 +158,7 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
           return JSON.stringify({ ok: false, error: spawnRes.error });
         }
 
+        await waitForVpsShellReady(ptyHub, ids.ptySessionId);
         const wrote = ptyHub.write(ids.ptySessionId, plan.commandLine);
         if (!wrote) {
           return JSON.stringify({
@@ -137,12 +184,11 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
 
     worker_send: {
       name: 'worker_send',
-      defer_loading: true,
       description:
-        'Send a follow-up prompt or input line to a running worker PTY session created by worker_dispatch. Automatically appends Enter (\\r).',
+        'Send a follow-up prompt or input line to a worker session created by worker_dispatch (resumes structured workers seamlessly or writes to PTY).',
       inputSchema: z.object({
         ptySessionId: z.string().min(1).describe('The ptySessionId returned by worker_dispatch.'),
-        input: z.string().min(1).describe('Text to send to the worker PTY.'),
+        input: z.string().min(1).describe('Text to send to the worker.'),
       }),
       execute: async (input) => {
         const ptySessionId = String(input.ptySessionId ?? '').trim();
@@ -150,22 +196,27 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
         if (!ptySessionId) {
           return JSON.stringify({ ok: false, error: 'ptySessionId is required' });
         }
-        const ok = ptyHub.write(ptySessionId, `${text}\r`);
+        if (sharedStructuredWorkerManager.has(ptySessionId) && ptyHub.getScrollback(ptySessionId, 16) === null) {
+          const res = sharedStructuredWorkerManager.sendFollowUp(ptySessionId, text);
+          return JSON.stringify({ ...res, ptySessionId, sent: res.ok });
+        }
+        const ok = ptyHub.write(ptySessionId, text);
         if (!ok) {
           return JSON.stringify({
             ok: false,
             error: `Worker PTY session is not running: ${ptySessionId}`,
           });
         }
+        await delay(40);
+        ptyHub.write(ptySessionId, '\r');
         return JSON.stringify({ ok: true, ptySessionId, sent: true });
       },
     },
 
     worker_read_output: {
       name: 'worker_read_output',
-      defer_loading: true,
       description:
-        'Read recent terminal output from a running worker PTY session to inspect progress or summarize results.',
+        'Read structured progress, step count, final result, or terminal output from a worker session.',
       inputSchema: z.object({
         ptySessionId: z.string().min(1).describe('The ptySessionId returned by worker_dispatch.'),
         maxChars: z
@@ -179,19 +230,40 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
       execute: async (input) => {
         const ptySessionId = String(input.ptySessionId ?? '').trim();
         const maxChars = typeof input.maxChars === 'number' ? input.maxChars : 6000;
+        const structured = sharedStructuredWorkerManager.getSnapshot(ptySessionId);
+        if (structured && ptyHub.getScrollback(ptySessionId, 16) === null) {
+          const text = structured.finalResult || structured.logLines.join('\n');
+          return JSON.stringify({
+            ok: true,
+            mode: 'structured',
+            alive: sharedStructuredWorkerManager.isRunning(ptySessionId),
+            state: structured.state,
+            stepCount: structured.stepCount,
+            currentTool: structured.currentTool,
+            summaryLine: structured.summaryLine,
+            finalResult: structured.finalResult,
+            error: structured.error,
+            ptySessionId,
+            output: text.slice(-maxChars),
+          });
+        }
         const raw = ptyHub.getScrollback(ptySessionId, maxChars * 2);
         if (raw === null) {
           return JSON.stringify({
             ok: false,
             alive: false,
+            state: 'exited',
             ptySessionId,
             error: `Worker PTY session is not active: ${ptySessionId}`,
           });
         }
         const cleaned = stripAnsiControlChars(raw).slice(-maxChars).trim();
+        const summary = summarizeWorkerTerminalOutput(raw, true);
         return JSON.stringify({
           ok: true,
           alive: true,
+          state: summary.state,
+          summaryLine: summary.summaryLine,
           ptySessionId,
           output: cleaned,
         });

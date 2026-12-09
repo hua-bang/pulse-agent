@@ -1,9 +1,9 @@
 import { useI18n } from '../../../../../i18n';
 import { SpinnerIcon } from '../../../../../components/icons';
 import { Button } from '../../../../../components/ui';
-import { AgentIcon } from '../../../../coding-agent/icon';
 import { requestOpenWorkerTerminal } from '../../../../../shared/workerTerminalEvents';
 import type { ToolCallStatus } from '../../../../../types';
+import { WorkerDispatchCard } from './WorkerDispatchCard';
 
 export interface DelegationCardData {
   id: number;
@@ -139,11 +139,6 @@ export function parseWorkerDispatchCard(
   };
 }
 
-const WORKER_LABELS: Record<string, string> = {
-  'claude-code': 'Claude Code',
-  codex: 'Codex',
-};
-
 interface DelegationCardsProps {
   items: ReadonlyArray<{ tool: ToolCallStatus; status: ToolCallStatus['status'] }>;
 }
@@ -259,51 +254,13 @@ export const DelegationCards = ({ items }: DelegationCardsProps) => {
           </div>
         );
       })}
-      {workerCards.map((card) => {
-        const isLive = card.status === 'running' || card.status === 'queued';
-        const isFailed = card.status === 'failed' || Boolean(card.error);
-        const agentLabel = WORKER_LABELS[card.agentType] ?? card.agentType;
-        const canOpen = Boolean(card.ptySessionId && !card.error);
-        const detailText = card.error || card.title;
-
-        return (
-          <Button
-            key={`worker-${card.id}`}
-            variant="secondary"
-            size="sm"
-            disabled={!canOpen}
-            className={`chat-worker-card${isFailed ? ' chat-worker-card--failed' : ''}`}
-            data-worker-dispatch-id={card.dispatchId}
-            data-action={canOpen ? 'worker-terminal-open' : undefined}
-            data-pty-session-id={card.ptySessionId || undefined}
-            title={`${agentLabel} · ${detailText} (${card.dispatchId})`}
-            onClick={() => handleOpenWorker(card)}
-          >
-            <span className="chat-worker-card__icon" aria-hidden="true">
-              <AgentIcon id={card.agentType} size={15} />
-            </span>
-            <span className="chat-worker-card__name">{agentLabel}</span>
-            <span className={`chat-worker-card__title${isFailed ? ' chat-worker-card__title--error' : ''}`}>
-              {detailText}
-            </span>
-            <span className="chat-worker-card__meta">
-              {isLive ? (
-                <SpinnerIcon size={11} className="chat-tool-call-spinner" />
-              ) : canOpen ? (
-                <svg className="chat-worker-card__chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                  <path
-                    d="M4.5 3L7.5 6L4.5 9"
-                    stroke="currentColor"
-                    strokeWidth="1.3"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              ) : null}
-            </span>
-          </Button>
-        );
-      })}
+      {workerCards.map((card) => (
+        <WorkerDispatchCard
+          key={`worker-${card.id}`}
+          card={card}
+          onOpenTerminal={handleOpenWorker}
+        />
+      ))}
     </div>
   );
 };
