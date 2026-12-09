@@ -19,6 +19,14 @@ import type { CanvasTool } from '../types';
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
+const activeDispatchSessionByWorkspace = new Map<string, string>();
+
+/** Record the active conversation sessionId for a scope so async workers know which Router session to wake on completion. */
+export function setActiveWorkerDispatchSession(workspaceId: string, sessionId: string): void {
+  const key = workspaceId || '__global__';
+  if (sessionId) activeDispatchSessionByWorkspace.set(key, sessionId);
+}
+
 /** Wait briefly for login shell prompt output so the launch command is not swallowed during shell init. */
 async function waitForPtyShellReady(ptySessionId: string, timeoutMs = 240): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -35,7 +43,7 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
       name: 'worker_dispatch',
       description:
         'Asynchronously dispatch a coding worker agent (Claude Code or Codex). ' +
-        'Defaults to structured stream-json mode for exact live progress, step tracking, and clean results, with one-click interactive terminal takeover.',
+        'Defaults to structured stream-json mode for exact live progress, step tracking, and clean results, with automatic Router wake-up on completion and one-click interactive terminal takeover.',
       inputSchema: z.object({
         agentType: z
           .enum(WORKER_AGENT_TYPES)
@@ -47,6 +55,10 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
           .enum(['structured', 'terminal'])
           .optional()
           .describe('Execution mode: "structured" (default, headless JSON stream) or "terminal" (interactive PTY).'),
+        notifyOnComplete: z
+          .boolean()
+          .optional()
+          .describe('Whether to automatically wake up the Router with the worker result when done (default true).'),
         cwd: z
           .string()
           .optional()
@@ -64,6 +76,7 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
         const title = String(input.title ?? '').trim() || `${agentType} task`;
         const prompt = String(input.prompt ?? '').trim();
         const mode = input.mode === 'terminal' ? 'terminal' : 'structured';
+        const notifyOnComplete = input.notifyOnComplete !== false;
         if (!prompt) return JSON.stringify({ ok: false, error: 'prompt is required' });
 
         const explicitCwd = typeof input.cwd === 'string' ? input.cwd.trim() : '';
@@ -76,6 +89,7 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
         const wsRoot = workspaceId ? (await readWorkspaceMeta(workspaceId)).rootFolder : '';
         const cwd = explicitCwd || (wsRoot && existsSync(wsRoot) ? wsRoot : homedir());
         const ids = buildWorkerDispatchIds(agentType);
+        const sessionId = activeDispatchSessionByWorkspace.get(workspaceId || '__global__');
 
         if (mode === 'structured') {
           sharedStructuredWorkerManager.start({
@@ -85,6 +99,9 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
             title,
             prompt,
             cwd,
+            workspaceId: workspaceId || undefined,
+            sessionId,
+            notifyOnComplete,
             cliSessionId: ids.cliSessionId,
             dangerousMode: Boolean(input.dangerousMode),
             env: workspaceId ? { PULSE_CANVAS_WORKSPACE_ID: workspaceId } : undefined,

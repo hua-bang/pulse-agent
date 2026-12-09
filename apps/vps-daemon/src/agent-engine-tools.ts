@@ -28,6 +28,7 @@ export interface VpsEngineToolsContext {
   storage: PulseStorage;
   dataDir?: string;
   workspaceId: string;
+  sessionId?: string;
   workDir: string;
   ptyHub?: PtyHub;
   principal?: AuthPrincipal;
@@ -522,6 +523,7 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
       ? createVpsWorkerTools({
           ptyHub: ctx.ptyHub,
           workspaceId,
+          sessionId: ctx.sessionId,
           workDir,
           principal: ctx.principal,
         })

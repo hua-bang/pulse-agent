@@ -20,6 +20,9 @@ export interface StartStructuredWorkerInput {
   title: string;
   prompt: string;
   cwd: string;
+  workspaceId?: string;
+  sessionId?: string;
+  notifyOnComplete?: boolean;
   cliSessionId?: string;
   codexSessionId?: string;
   dangerousMode?: boolean;
@@ -111,8 +114,45 @@ function applyDelta(run: ManagedStructuredRun, delta: StructuredWorkerDelta): vo
   }
 }
 
+export type WorkerFinishListener = (snapshot: StructuredWorkerSnapshot) => void;
+
 export class StructuredWorkerManager {
   private readonly runs = new Map<string, ManagedStructuredRun>();
+  private readonly finishListeners = new Set<WorkerFinishListener>();
+  private readonly autoRelayCounts = new Map<string, number>();
+
+  onDidFinish(listener: WorkerFinishListener): () => void {
+    this.finishListeners.add(listener);
+    return () => {
+      this.finishListeners.delete(listener);
+    };
+  }
+
+  /** Reset consecutive auto-relay counter whenever a real human user turn starts. */
+  resetAutoRelayCount(sessionKey: string): void {
+    if (sessionKey) this.autoRelayCounts.delete(sessionKey);
+  }
+
+  /** Consume one auto-relay slot for a session; returns false once the anti-loop cap is reached. */
+  consumeAutoRelayBudget(sessionKey: string, maxConsecutive = 5): boolean {
+    if (!sessionKey) return false;
+    const next = (this.autoRelayCounts.get(sessionKey) ?? 0) + 1;
+    if (next > maxConsecutive) return false;
+    this.autoRelayCounts.set(sessionKey, next);
+    return true;
+  }
+
+  private emitFinished(snapshot: StructuredWorkerSnapshot): void {
+    if (snapshot.notifyOnComplete === false || snapshot.state === 'stopped') return;
+    const copy: StructuredWorkerSnapshot = { ...snapshot, logLines: [...snapshot.logLines] };
+    for (const listener of this.finishListeners) {
+      try {
+        listener(copy);
+      } catch {
+        // Never let a subscriber error break worker lifecycle cleanup.
+      }
+    }
+  }
 
   private pruneOldRuns(): void {
     while (this.runs.size > MAX_RETAINED_RUNS) {
@@ -168,6 +208,7 @@ export class StructuredWorkerManager {
       s.summaryLine = 'Worker timed out';
       s.finishedAt = Date.now();
       run.child = null;
+      this.emitFinished(s);
     }, DEFAULT_RUN_TIMEOUT_MS);
     run.timer.unref?.();
 
@@ -184,6 +225,7 @@ export class StructuredWorkerManager {
       s.summaryLine = msg;
       s.finishedAt = Date.now();
       appendLog(s.logLines, `✗ ${msg}`);
+      this.emitFinished(s);
     });
 
     child.stdout?.setEncoding('utf8');
@@ -208,7 +250,7 @@ export class StructuredWorkerManager {
       if (run.stderrTail.length > 16) run.stderrTail.shift();
     });
 
-    child.on('close', (code) => {
+    const finalize = (code: number | null) => {
       if (run.child !== child) return;
       clearTimer();
       run.child = null;
@@ -216,21 +258,40 @@ export class StructuredWorkerManager {
         for (const delta of parseStructuredWorkerJsonlLine(s.agentType, stdoutRest)) {
           applyDelta(run, delta);
         }
+        stdoutRest = '';
       }
+      child.stdout?.destroy();
+      child.stderr?.destroy();
       s.exitCode = code;
       s.finishedAt = Date.now();
       s.currentTool = undefined;
-      if (s.state === 'stopped' || s.state === 'error') return;
-      if (code === 0) {
-        s.state = 'completed';
-        if (!s.summaryLine) s.summaryLine = s.finalResult?.split('\n')[0]?.slice(0, 120) || 'Completed';
-      } else {
-        const errTail = run.stderrTail.join('').trim().slice(-240);
-        s.state = 'error';
-        s.error = errTail || `Worker exited with code ${code ?? 'unknown'}`;
-        s.summaryLine = s.error.slice(0, 120);
-        appendLog(s.logLines, `✗ ${s.summaryLine}`);
+      if (s.state === 'stopped') return;
+      if (s.state !== 'error') {
+        if (code === 0 || s.state === 'completed') {
+          s.state = 'completed';
+          if (!s.summaryLine) s.summaryLine = s.finalResult?.split('\n')[0]?.slice(0, 120) || 'Completed';
+        } else {
+          const errTail = run.stderrTail.join('').trim().slice(-240);
+          s.state = 'error';
+          s.error = errTail || `Worker exited with code ${code ?? 'unknown'}`;
+          s.summaryLine = s.error.slice(0, 120);
+          appendLog(s.logLines, `✗ ${s.summaryLine}`);
+        }
       }
+      this.emitFinished(s);
+    };
+
+    // If a child spawned a background subprocess that inherits stdout/stderr,
+    // `exit` fires immediately while `close` can hang indefinitely. Drain briefly
+    // then finalize so the worker never stays stuck in `running`.
+    child.on('exit', (code) => {
+      if (run.child !== child) return;
+      const grace = setTimeout(() => finalize(code), 300);
+      grace.unref?.();
+    });
+
+    child.on('close', (code) => {
+      finalize(code);
     });
 
     if (prompt) child.stdin?.write(prompt);
@@ -260,6 +321,9 @@ export class StructuredWorkerManager {
       agentType: input.agentType,
       title: input.title,
       cwd: input.cwd,
+      workspaceId: input.workspaceId,
+      sessionId: input.sessionId,
+      notifyOnComplete: input.notifyOnComplete ?? true,
       mode: 'structured',
       state: 'starting',
       startedAt: Date.now(),

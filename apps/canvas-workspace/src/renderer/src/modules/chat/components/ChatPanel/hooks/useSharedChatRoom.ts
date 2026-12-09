@@ -185,14 +185,14 @@ export function useSharedChatRoom({
           return;
         }
         if (res.ok) {
-          const prevPeerTurn = activeTurnRef.current && !activeTurnRef.current.self ? activeTurnRef.current : null;
           setActiveTurn(res.activeTurn);
           setQueue(res.queue);
           if (res.activeTurn?.runId && !res.activeTurn.self && !loadingRef.current) {
             requestConversationAttach(conversationId);
           }
-          // If a peer turn finished while SSE was asleep/disconnected, reload persisted history.
-          if (reconcileMissedEnd && prevPeerTurn && !res.activeTurn && !loadingRef.current) {
+          // Reload persisted history on wake/focus/reconnect so messages completed while SSE
+          // was asleep or throttled (including idle peers and auto-woken worker relays) sync cleanly.
+          if (reconcileMissedEnd && !res.activeTurn && !loadingRef.current) {
             void reloadSessionRef.current(conversationId);
           }
         }

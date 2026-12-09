@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildStructuredWorkerSpec,
   decodeStructuredWorkerSnapshot,
+  formatWorkerCompletionPrompt,
   parseStructuredWorkerJsonlLine,
 } from './worker-dispatch.js';
 import { createStructuredWorkerManager } from './worker-stream.js';
@@ -31,7 +32,7 @@ describe('structured worker stream-json kernel', () => {
     expect(cdx.args).toEqual(['exec', 'resume', 'thr-9', '--json', '--skip-git-repo-check', '-']);
   });
 
-  it('parses Claude Code and Codex JSONL stream events into normalized deltas', () => {
+  it('parses Claude Code and Codex JSONL stream events including Codex turn.completed', () => {
     const ccDeltas = parseStructuredWorkerJsonlLine(
       'claude-code',
       JSON.stringify({
@@ -63,10 +64,19 @@ describe('structured worker stream-json kernel', () => {
       { kind: 'session', sessionId: 'thr-7' },
       { kind: 'tool_start', toolName: 'Bash', detail: 'vitest run' },
     ]);
+
+    expect(
+      parseStructuredWorkerJsonlLine('codex', JSON.stringify({ type: 'turn.completed' })),
+    ).toEqual([{ kind: 'result', text: '', isError: false }]);
   });
 
-  it('runs a real child process emitting stream-json, tracks steps/result, encodes scrollback, and plans --resume takeover', async () => {
+  it('runs a real child process, fires onDidFinish, enforces anti-loop budget, and plans --resume takeover', async () => {
     const mgr = createStructuredWorkerManager();
+    const finishedEvents: string[] = [];
+    const unsubscribe = mgr.onDidFinish((snap) => {
+      finishedEvents.push(formatWorkerCompletionPrompt(snap));
+    });
+
     const fakeCliScript = [
       'const fs = require("node:fs");',
       'const prompt = fs.readFileSync(0, "utf8").trim();',
@@ -75,8 +85,6 @@ describe('structured worker stream-json kernel', () => {
       'console.log(JSON.stringify({ type: "result", is_error: false, result: "Done: " + prompt }));',
     ].join(' ');
 
-    // Use a tiny node script via env override? buildStructuredWorkerSpec passes claude flags to commandOverride.
-    // Instead, test with `sh` or a temp executable script so node doesn't reject `-p --output-format`.
     const { writeFileSync, chmodSync, mkdtempSync, rmSync } = await import('node:fs');
     const { tmpdir } = await import('node:os');
     const { join } = await import('node:path');
@@ -93,6 +101,8 @@ describe('structured worker stream-json kernel', () => {
         title: 'Run tests',
         prompt: 'verify worker stream',
         cwd: dir,
+        workspaceId: 'ws-1',
+        sessionId: 'sess-99',
         cliSessionId: 'init-id',
         commandOverride: bin,
       });
@@ -109,6 +119,17 @@ describe('structured worker stream-json kernel', () => {
       expect(snap?.cliSessionId).toBe('real-cc-99');
       expect(snap?.finalResult).toBe('Done: verify worker stream');
 
+      expect(finishedEvents).toHaveLength(1);
+      expect(finishedEvents[0]).toContain('[Worker Event]');
+      expect(finishedEvents[0]).toContain('Done: verify worker stream');
+
+      for (let i = 0; i < 5; i++) {
+        expect(mgr.consumeAutoRelayBudget('ws-1:sess-99', 5)).toBe(true);
+      }
+      expect(mgr.consumeAutoRelayBudget('ws-1:sess-99', 5)).toBe(false);
+      mgr.resetAutoRelayCount('ws-1:sess-99');
+      expect(mgr.consumeAutoRelayBudget('ws-1:sess-99', 5)).toBe(true);
+
       const encoded = mgr.getEncodedScrollback('worker:w-cc-test01');
       const decoded = decodeStructuredWorkerSnapshot(encoded ?? undefined);
       expect(decoded?.finalResult).toBe('Done: verify worker stream');
@@ -117,6 +138,7 @@ describe('structured worker stream-json kernel', () => {
       const takeover = mgr.buildTakeoverCommand('worker:w-cc-test01');
       expect(takeover).toContain("--resume 'real-cc-99'");
     } finally {
+      unsubscribe();
       rmSync(dir, { recursive: true, force: true });
     }
   });

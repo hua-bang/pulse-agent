@@ -83,7 +83,7 @@ export const WorkerDispatchCard = ({ card, onOpenTerminal }: WorkerDispatchCardP
     const pty = window.canvasWorkspace?.pty;
     if (!pty?.getScrollback) return;
     try {
-      const res = await pty.getScrollback(card.ptySessionId, 8000);
+      const res = await pty.getScrollback(card.ptySessionId, 8000, card.workspaceId);
       if (stoppedRef.current) return;
       if (!res.ok) {
         setLiveState('exited');

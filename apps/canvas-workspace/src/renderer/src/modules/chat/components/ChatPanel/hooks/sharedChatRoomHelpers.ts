@@ -33,12 +33,17 @@ export function toToolPreviews(tools?: readonly ToolCallStatus[]): RemoteVpsChat
       }
       if (n > 0) args = compact;
     }
+    const compactResult =
+      (tc.name === 'worker_dispatch' || tc.name === 'delegate_to_workspace') && typeof tc.result === 'string' && tc.result.trim()
+        ? tc.result.slice(0, 800)
+        : undefined;
     return {
       id: tc.id,
       ...(tc.toolCallId ? { toolCallId: tc.toolCallId } : {}),
       name: tc.name,
       status: tc.status === 'running' ? 'running' : tc.status === 'succeeded' ? 'succeeded' : 'failed',
       ...(args ? { args } : {}),
+      ...(compactResult ? { result: compactResult } : {}),
       ...(tc.startedAt !== undefined ? { startedAt: tc.startedAt } : {}),
       ...(tc.finishedAt !== undefined ? { finishedAt: tc.finishedAt } : {}),
     };

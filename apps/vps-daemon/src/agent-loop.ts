@@ -4,6 +4,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import {
   buildWorkerMentionPromptGuidance,
+  formatWorkerCompletionPrompt,
+  sharedStructuredWorkerManager,
   type AgentCapabilityPort,
 } from '@pulse-coder/canvas-agent-tools';
 import type { PulseStorage, WorkspaceFiles } from '@pulse-coder/storage';
@@ -400,6 +402,11 @@ export function createVpsAgentController(options: {
         name: tool.name,
         status: tool.status === 'failed' ? ('failed' as const) : ('succeeded' as const),
         args: tool.args,
+        ...((tool.name === 'worker_dispatch' || tool.name === 'delegate_to_workspace') &&
+        typeof tool.result === 'string' &&
+        tool.result
+          ? { result: tool.result.slice(0, 800) }
+          : {}),
         startedAt: tool.toolCallId ? toolStartedById.get(tool.toolCallId) : undefined,
         finishedAt: tool.toolCallId ? toolFinishedById.get(tool.toolCallId) : undefined,
       }));
@@ -593,6 +600,7 @@ export function createVpsAgentController(options: {
         storage,
         dataDir,
         workspaceId: logicalWorkspaceId,
+        sessionId,
         workDir: runDir,
         ptyHub,
         principal: turnInput.principal,
@@ -804,6 +812,15 @@ export function createVpsAgentController(options: {
     }
 
     const runDir = await workspaceDirs.resolve(wantsGlobal && tokenWs ? tokenWs : workspaceId, body.cwd, principal);
+    const sessionKey = `${storageScopeId}:${sessionId}`;
+    sharedStructuredWorkerManager.resetAutoRelayCount(sessionKey);
+    lastWorkerSessionContext.set(sessionKey, {
+      llmConfig,
+      runDir,
+      storageScopeId,
+      principal,
+      isGlobalScope: wantsGlobal,
+    });
     const submitted = runs.submit({
       runId,
       workspaceId: storageScopeId,
@@ -837,6 +854,44 @@ export function createVpsAgentController(options: {
     // The response is only a subscriber: closing it never stops the run.
     runs.subscribe(req, res, runId, 0);
   }
+
+  const lastWorkerSessionContext = new Map<
+    string,
+    {
+      llmConfig: Parameters<typeof executeRun>[1];
+      runDir: string;
+      storageScopeId: string;
+      principal: AuthPrincipal;
+      isGlobalScope: boolean;
+    }
+  >();
+
+  const unsubscribeWorkerFinish = sharedStructuredWorkerManager.onDidFinish((snapshot) => {
+    if (!snapshot.sessionId) return;
+    const directKey = `${snapshot.workspaceId || GLOBAL_CHAT_SCOPE_ID}:${snapshot.sessionId}`;
+    const matchedEntry =
+      lastWorkerSessionContext.get(directKey) ??
+      [...lastWorkerSessionContext.entries()].find(([k]) => k.endsWith(`:${snapshot.sessionId}`))?.[1];
+    if (!matchedEntry) return;
+    const sessionKey = `${matchedEntry.storageScopeId}:${snapshot.sessionId}`;
+    if (!sharedStructuredWorkerManager.consumeAutoRelayBudget(sessionKey, 5)) return;
+    const wakeupPrompt = formatWorkerCompletionPrompt(snapshot);
+    runs.submit(
+      {
+        runId: randomUUID(),
+        workspaceId: matchedEntry.storageScopeId,
+        sessionId: snapshot.sessionId,
+        clientId: 'worker-auto-relay',
+        senderName: 'Worker Auto-Relay',
+        prompt: wakeupPrompt,
+      },
+      (ctx) =>
+        executeRun(ctx, matchedEntry.llmConfig, matchedEntry.runDir, {
+          principal: matchedEntry.principal,
+          isGlobalScope: matchedEntry.isGlobalScope,
+        }),
+    );
+  });
 
   function handleRuns(req: IncomingMessage, res: ServerResponse, url: URL, principal: AuthPrincipal): boolean {
     const tokenWs = tokenWorkspace(principal);
@@ -1142,6 +1197,7 @@ export function createVpsAgentController(options: {
       return false;
     },
     close: () => {
+      unsubscribeWorkerFinish();
       scheduled.close();
       runs.close();
       for (const entry of warmEngines.values()) {
