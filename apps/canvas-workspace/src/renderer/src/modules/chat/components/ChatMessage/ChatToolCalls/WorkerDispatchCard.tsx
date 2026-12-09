@@ -16,12 +16,23 @@ const WORKER_LABELS: Record<string, string> = {
   codex: 'Codex',
 };
 
-const POLL_INTERVAL_MS = 2000;
-const RUNNING_STATES = new Set<WorkerLiveState>(['starting', 'running', 'needs_attention', 'idle']);
+const ACTIVE_POLL_MS = 1500;
+const IDLE_POLL_MS = 6000;
+const ACTIVE_STATES = new Set<WorkerLiveState>(['starting', 'running', 'needs_attention']);
+const TERMINAL_STATES = new Set<WorkerLiveState>(['completed', 'stopped', 'exited', 'error']);
 
 interface WorkerDispatchCardProps {
   card: WorkerDispatchCardData;
   onOpenTerminal: (card: WorkerDispatchCardData) => void;
+  onStateChange?: (dispatchId: string, state: WorkerLiveState) => void;
+}
+
+/** Strip redundant leading agent name (e.g. "Claude Code：...") from Router-generated titles. */
+function cleanWorkerTitle(raw: string, agentLabel: string): string {
+  const trimmed = raw.trim();
+  const escaped = agentLabel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const stripped = trimmed.replace(new RegExp(`^${escaped}\\s*[:：\\-·—]\\s*`, 'i'), '').trim();
+  return stripped || trimmed;
 }
 
 function formatDuration(startedAt: number, finishedAt?: number): string {
@@ -39,12 +50,12 @@ function getStatusLabel(
   duration?: string,
 ): string {
   const steps = stepCount > 0 ? (zh ? ` · ${stepCount} 步` : ` · ${stepCount} steps`) : '';
-  const dur = duration ? ` (${duration})` : '';
+  const dur = duration ? ` · ${duration}` : '';
   switch (state) {
     case 'starting':
-      return zh ? '启动中' : 'Starting';
+      return `${zh ? '启动中' : 'Starting'}${dur}`;
     case 'running':
-      return `${zh ? '运行中' : 'Running'}${steps}`;
+      return `${zh ? '运行中' : 'Running'}${steps}${dur}`;
     case 'needs_attention':
       return zh ? '需确认' : 'Needs input';
     case 'idle':
@@ -60,7 +71,11 @@ function getStatusLabel(
   }
 }
 
-export const WorkerDispatchCard = ({ card, onOpenTerminal }: WorkerDispatchCardProps) => {
+export const WorkerDispatchCard = ({
+  card,
+  onOpenTerminal,
+  onStateChange,
+}: WorkerDispatchCardProps) => {
   const { language } = useI18n();
   const zh = language === 'zh';
   const isDispatching = card.status === 'running' || card.status === 'queued';
@@ -76,7 +91,15 @@ export const WorkerDispatchCard = ({ card, onOpenTerminal }: WorkerDispatchCardP
   const [previewOpen, setPreviewOpen] = useState(false);
   const [replyText, setReplyText] = useState('');
   const [sending, setSending] = useState(false);
+  const [copiedResult, setCopiedResult] = useState(false);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const mountedAtRef = useRef(Date.now());
   const stoppedRef = useRef(false);
+  const logRef = useRef<HTMLPreElement | null>(null);
+
+  useEffect(() => {
+    onStateChange?.(card.dispatchId, liveState);
+  }, [card.dispatchId, liveState, onStateChange]);
 
   const pollOutput = useCallback(async () => {
     if (!canInteract || stoppedRef.current) return;
@@ -94,19 +117,20 @@ export const WorkerDispatchCard = ({ card, onOpenTerminal }: WorkerDispatchCardP
         setStructuredSnap(structured);
         setLiveState(structured.state);
         setSummaryLine(structured.error || structured.summaryLine);
-        setTailLines(structured.logLines.slice(-14));
+        setTailLines(structured.logLines.slice(-16));
         return;
       }
       setStructuredSnap(null);
-      const parsed = summarizeWorkerTerminalOutput(res.text ?? '', true, 10);
+      const parsed = summarizeWorkerTerminalOutput(res.text ?? '', true, 12);
       setLiveState(parsed.state);
       setSummaryLine(parsed.summaryLine);
       setTailLines(parsed.tailLines);
     } catch {
       // Transient polling errors should not kill the card state.
     }
-  }, [canInteract, card.ptySessionId]);
+  }, [canInteract, card.ptySessionId, card.workspaceId]);
 
+  // Adaptive polling: fast while active, slow while idle, stopped once terminal.
   useEffect(() => {
     if (!canInteract || isFailed) {
       if (isFailed) setLiveState('error');
@@ -114,14 +138,32 @@ export const WorkerDispatchCard = ({ card, onOpenTerminal }: WorkerDispatchCardP
     }
     stoppedRef.current = false;
     void pollOutput();
+    if (TERMINAL_STATES.has(liveState)) return;
+    const intervalMs = liveState === 'idle' ? IDLE_POLL_MS : ACTIVE_POLL_MS;
     const timer = window.setInterval(() => {
       if (document.hidden || stoppedRef.current) return;
       void pollOutput();
-    }, POLL_INTERVAL_MS);
+    }, intervalMs);
     return () => {
       window.clearInterval(timer);
     };
-  }, [canInteract, isFailed, pollOutput]);
+  }, [canInteract, isFailed, liveState, pollOutput]);
+
+  // Live 1s elapsed timer while starting/running.
+  useEffect(() => {
+    if (!canInteract || !ACTIVE_STATES.has(liveState)) return;
+    const timer = window.setInterval(() => {
+      if (!document.hidden) setNowTick(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [canInteract, liveState]);
+
+  // Auto-scroll live log drawer to the newest line.
+  useEffect(() => {
+    if (previewOpen && logRef.current) {
+      logRef.current.scrollTop = logRef.current.scrollHeight;
+    }
+  }, [previewOpen, tailLines]);
 
   const sendInput = useCallback(
     async (text: string, submit = true) => {
@@ -159,16 +201,36 @@ export const WorkerDispatchCard = ({ card, onOpenTerminal }: WorkerDispatchCardP
     setLiveState('stopped');
   };
 
+  const handleCopyResult = () => {
+    const text = structuredSnap?.finalResult || tailLines.join('\n');
+    if (!text) return;
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopiedResult(true);
+      window.setTimeout(() => setCopiedResult(false), 1600);
+    });
+  };
+
+  const togglePreview = () => {
+    if (!canInteract) return;
+    const next = !previewOpen;
+    setPreviewOpen(next);
+    if (next) void pollOutput();
+  };
+
   const agentLabel = WORKER_LABELS[card.agentType] ?? card.agentType;
-  const detailText = card.error || card.title;
-  const isRunning = canInteract && RUNNING_STATES.has(liveState);
+  const detailText = card.error || cleanWorkerTitle(card.title, agentLabel);
+  const isActivelyRunning = canInteract && ACTIVE_STATES.has(liveState);
   const canSendFollowUp =
-    canInteract && (isRunning || Boolean(structuredSnap && liveState !== 'starting'));
+    canInteract &&
+    (isActivelyRunning || liveState === 'idle' || Boolean(structuredSnap && liveState !== 'starting'));
   const stepCount = structuredSnap?.stepCount ?? 0;
+  const effectiveStart = structuredSnap?.startedAt ?? mountedAtRef.current;
   const durationLabel =
-    structuredSnap && structuredSnap.finishedAt
-      ? formatDuration(structuredSnap.startedAt, structuredSnap.finishedAt)
-      : undefined;
+    isActivelyRunning
+      ? formatDuration(effectiveStart, nowTick)
+      : structuredSnap?.finishedAt
+        ? formatDuration(effectiveStart, structuredSnap.finishedAt)
+        : undefined;
 
   return (
     <div
@@ -178,7 +240,23 @@ export const WorkerDispatchCard = ({ card, onOpenTerminal }: WorkerDispatchCardP
       data-worker-state={liveState}
       data-worker-mode={structuredSnap ? 'structured' : 'terminal'}
     >
-      <div className="chat-worker-card__header">
+      <div
+        className={`chat-worker-card__header${canInteract ? ' chat-worker-card__header--clickable' : ''}`}
+        role={canInteract ? 'button' : undefined}
+        tabIndex={canInteract ? 0 : undefined}
+        aria-expanded={canInteract ? previewOpen : undefined}
+        onClick={canInteract ? togglePreview : undefined}
+        onKeyDown={
+          canInteract
+            ? (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  togglePreview();
+                }
+              }
+            : undefined
+        }
+      >
         <span className="chat-worker-card__icon" aria-hidden="true">
           <AgentIcon id={card.agentType} size={15} />
         </span>
@@ -207,8 +285,8 @@ export const WorkerDispatchCard = ({ card, onOpenTerminal }: WorkerDispatchCardP
 
       {liveState === 'completed' && structuredSnap?.finalResult && (
         <div className="chat-worker-card__result">
-          {structuredSnap.finalResult.length > 320
-            ? `${structuredSnap.finalResult.slice(0, 318)}…`
+          {structuredSnap.finalResult.length > 360
+            ? `${structuredSnap.finalResult.slice(0, 358)}…`
             : structuredSnap.finalResult}
         </div>
       )}
@@ -238,11 +316,7 @@ export const WorkerDispatchCard = ({ card, onOpenTerminal }: WorkerDispatchCardP
             variant="secondary"
             size="xs"
             className="chat-worker-card__action-btn"
-            onClick={() => {
-              const next = !previewOpen;
-              setPreviewOpen(next);
-              if (next) void pollOutput();
-            }}
+            onClick={togglePreview}
           >
             {previewOpen ? (zh ? '收起日志' : 'Hide log') : (zh ? '实时日志' : 'Live log')}
           </Button>
@@ -257,7 +331,30 @@ export const WorkerDispatchCard = ({ card, onOpenTerminal }: WorkerDispatchCardP
           >
             {zh ? '接管终端' : 'Open terminal'}
           </Button>
-          {isRunning && (
+          {liveState === 'completed' && (structuredSnap?.finalResult || tailLines.length > 0) && (
+            <Button
+              variant="secondary"
+              size="xs"
+              className="chat-worker-card__action-btn"
+              onClick={handleCopyResult}
+            >
+              {copiedResult ? (zh ? '已复制' : 'Copied') : (zh ? '复制结论' : 'Copy result')}
+            </Button>
+          )}
+          {TERMINAL_STATES.has(liveState) && (
+            <Button
+              variant="secondary"
+              size="xs"
+              className="chat-worker-card__action-btn"
+              onClick={() => {
+                stoppedRef.current = false;
+                void pollOutput();
+              }}
+            >
+              {zh ? '刷新' : 'Refresh'}
+            </Button>
+          )}
+          {isActivelyRunning && (
             <Button
               variant="secondary"
               size="xs"
@@ -272,7 +369,7 @@ export const WorkerDispatchCard = ({ card, onOpenTerminal }: WorkerDispatchCardP
 
       {previewOpen && canInteract && (
         <div className="chat-worker-card__preview">
-          <pre className="chat-worker-card__log">
+          <pre ref={logRef} className="chat-worker-card__log">
             {tailLines.length > 0
               ? tailLines.join('\n')
               : (zh ? '正在等待 Worker 输出…' : 'Waiting for worker output…')}
@@ -282,7 +379,7 @@ export const WorkerDispatchCard = ({ card, onOpenTerminal }: WorkerDispatchCardP
               <TextField
                 value={replyText}
                 placeholder={
-                  structuredSnap && !isRunning
+                  structuredSnap && !isActivelyRunning
                     ? (zh ? '继续追问此 Worker（自动 --resume 续跑）…' : 'Send follow-up (--resume session)…')
                     : (zh ? '直接给 Worker 发送指令，按 Enter 提交…' : 'Send follow-up to worker, press Enter…')
                 }
