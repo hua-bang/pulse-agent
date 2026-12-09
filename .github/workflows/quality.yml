@@ -65,7 +65,7 @@ jobs:
           const any = (re) => files.some((f) => re.test(f));
 
           const rootInfra = any(/^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.json|\.github\/workflows\/quality\.yml)$/);
-          const core = rootInfra || any(/^packages\//);
+          const core = rootInfra || any(/^(packages\/|apps\/remote-server\/)/);
           const vps = core || any(/^apps\/vps-daemon\//);
           const canvas = core || any(/^apps\/canvas-workspace\//);
           const web_h5 = rootInfra || any(/^(apps\/vps-daemon\/|apps\/canvas-workspace\/src\/renderer\/src\/platform\/web-host\/|apps\/canvas-workspace\/harness\/tools\/verify-h5-real\.mjs|packages\/(storage|canvas-agent-tools)\/)/);
