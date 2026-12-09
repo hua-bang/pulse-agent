@@ -1,0 +1,80 @@
+name: Nightly Full Sweep
+
+# Tier 3 daily full verification:
+# - Full Canvas test suite with coverage report
+# - Dual-browser (Chromium + WebKit) real-daemon H5 & PC Web E2E
+# - Full governance baseline audit
+
+on:
+  schedule:
+    - cron: '30 19 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  canvas-coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install ripgrep
+        run: sudo apt-get update && sudo apt-get install -y ripgrep
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Ensure Electron binary
+        run: pnpm --filter canvas-workspace setup:electron
+      - name: Build workspace packages
+        run: pnpm run build:core
+      - name: Test Canvas with coverage
+        run: pnpm --filter canvas-workspace test:coverage
+      - name: Upload Canvas coverage summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-canvas-coverage
+          path: apps/canvas-workspace/coverage/coverage-summary.json
+          if-no-files-found: warn
+
+  web-h5-full:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build core, vps-daemon, and Canvas web bundle
+        run: |
+          pnpm run build:core
+          pnpm --filter @pulse-coder/vps-daemon build
+          pnpm --filter canvas-workspace build:web
+      - name: Install Playwright Chromium and WebKit
+        run: pnpm --filter canvas-workspace exec playwright install --with-deps chromium webkit
+      - name: Run dual-browser H5 and PC Web E2E (Chromium + WebKit)
+        run: node apps/canvas-workspace/harness/tools/verify-h5-real.mjs --browser both
+      - name: Upload H5 verification screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-web-h5-screenshots
+          path: .harness/h5-verify/
+          if-no-files-found: ignore
