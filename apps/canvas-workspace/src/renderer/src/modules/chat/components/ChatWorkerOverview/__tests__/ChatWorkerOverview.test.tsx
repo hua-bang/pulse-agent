@@ -115,7 +115,7 @@ describe('ChatWorkerOverview', () => {
     expect(el.querySelector('.chat-worker-overview')).toBeNull();
   });
 
-  it('groups needs_attention first, opens native detail sheet without terminal takeover, and confirms explicit takeover', () => {
+  it('opens tab and locates card on desktop, and stops inline without opening tab', () => {
     const onOpenTerminal = vi.fn();
     const onStop = vi.fn();
     const scrollIntoView = vi.fn();
@@ -168,27 +168,65 @@ describe('ChatWorkerOverview', () => {
     });
     expect(onStop).toHaveBeenCalledTimes(1);
 
-    // Clicking a row opens the read-only WorkerDetailSheet and NEVER kills/takes over terminal.
+    // Clicking an active structured worker locates card and asks confirmation before interrupting it.
     act(() => {
       rows[0]?.click();
     });
     expect(onOpenTerminal).not.toHaveBeenCalled();
-    const detailSheet = document.body.querySelector('[data-worker-detail-id="w-wait"]');
-    expect(detailSheet).not.toBeNull();
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' });
+    expect(document.body.querySelector('[data-worker-detail-id="w-wait"]')).toBeNull();
 
-    // Explicit terminal takeover requires confirmation while worker is active.
-    const takeoverBtn = detailSheet?.querySelector<HTMLButtonElement>('[data-action="worker-terminal-open"]');
-    act(() => {
-      takeoverBtn?.click();
-    });
-    expect(onOpenTerminal).not.toHaveBeenCalled();
-    const confirmBtn = Array.from(detailSheet?.querySelectorAll('button') ?? []).find((b) =>
-      b.textContent?.includes('Take over'),
-    );
+    const confirmBtn = el.querySelector<HTMLButtonElement>('.chat-worker-overview__takeover-btn--primary');
+    expect(confirmBtn).not.toBeNull();
     act(() => {
       confirmBtn?.click();
     });
     expect(onOpenTerminal).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens native WorkerDetailSheet on mobile H5 without terminal takeover until confirmed', () => {
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockReturnValue({ matches: true }) as unknown as typeof window.matchMedia;
+    try {
+      const onOpenTerminal = vi.fn();
+      const el = mount([
+        {
+          dispatchId: 'w-wait',
+          agentType: 'claude-code',
+          agentLabel: 'Claude Code',
+          title: 'Fix PTY sync race',
+          state: 'needs_attention',
+          summaryLine: 'Waiting for permission',
+          onOpenTerminal,
+        },
+      ]);
+
+      act(() => {
+        el.querySelector<HTMLButtonElement>('.chat-worker-overview__trigger')?.click();
+      });
+      const row = document.body.querySelector<HTMLButtonElement>('.chat-worker-overview__row');
+      act(() => {
+        row?.click();
+      });
+      expect(onOpenTerminal).not.toHaveBeenCalled();
+      const detailSheet = document.body.querySelector('[data-worker-detail-id="w-wait"]');
+      expect(detailSheet).not.toBeNull();
+
+      const takeoverBtn = detailSheet?.querySelector<HTMLButtonElement>('[data-action="worker-terminal-open"]');
+      act(() => {
+        takeoverBtn?.click();
+      });
+      expect(onOpenTerminal).not.toHaveBeenCalled();
+      const confirmBtn = Array.from(detailSheet?.querySelectorAll('button') ?? []).find((b) =>
+        b.textContent?.includes('Take over'),
+      );
+      act(() => {
+        confirmBtn?.click();
+      });
+      expect(onOpenTerminal).toHaveBeenCalledTimes(1);
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
   });
 
   it('closes the overview dialog on Escape', () => {

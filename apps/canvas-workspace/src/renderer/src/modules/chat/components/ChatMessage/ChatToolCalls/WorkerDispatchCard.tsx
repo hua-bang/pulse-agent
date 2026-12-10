@@ -73,6 +73,7 @@ export const WorkerDispatchCard = ({
   const [nowTick, setNowTick] = useState(() => Date.now());
   const stoppedRef = useRef(false);
   const logRef = useRef<HTMLPreElement | null>(null);
+  const liveStreamRef = useRef<HTMLDivElement | null>(null);
 
   const isMobileViewport =
     typeof window !== 'undefined' &&
@@ -159,12 +160,15 @@ export const WorkerDispatchCard = ({
     return () => window.clearInterval(timer);
   }, [canInteract, liveState, structuredSnap?.startedAt]);
 
-  // Auto-scroll live log drawer to the newest line.
+  // Auto-scroll live log drawer and mini preview to the newest line.
   useEffect(() => {
     if (previewOpen && followLog.current && logRef.current) {
       logRef.current.scrollTop = logRef.current.scrollHeight;
     }
-  }, [previewOpen, logLines]);
+    if (!previewOpen && liveStreamRef.current) {
+      liveStreamRef.current.scrollTop = liveStreamRef.current.scrollHeight;
+    }
+  }, [previewOpen, logLines, summaryLine]);
 
   const sendInput = useCallback(
     async (text: string, submit = true) => {
@@ -321,8 +325,30 @@ export const WorkerDispatchCard = ({
         )}
       </Header>
 
-      {summaryLine && !isFailed && liveState !== 'completed' && (
-        <div className="chat-worker-card__summary">{summaryLine}</div>
+      {!isFailed && liveState !== 'completed' && !previewOpen && !isMobileViewport && (logLines.length > 0 || summaryLine) ? (
+        <div
+          ref={liveStreamRef}
+          className="chat-worker-card__live-stream"
+          aria-label={zh ? '实时运行过程' : 'Live worker progress'}
+        >
+          {(logLines.length > 0 ? logLines.slice(-16) : [summaryLine]).map((line, index) => {
+            const isTool = line.startsWith('▶ ') || line.startsWith('✓ ') || line.startsWith('✗ ');
+            return (
+              <div
+                key={`${index}-${line.slice(0, 24)}`}
+                className={
+                  isTool ? 'chat-worker-card__stream-line chat-worker-card__stream-line--tool' : 'chat-worker-card__stream-line'
+                }
+              >
+                {line}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        summaryLine &&
+        !isFailed &&
+        liveState !== 'completed' && <div className="chat-worker-card__summary">{summaryLine}</div>
       )}
 
       {liveState === 'completed' && structuredSnap?.finalResult && (

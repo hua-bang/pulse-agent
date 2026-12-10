@@ -91,10 +91,16 @@ function applyDelta(run: ManagedStructuredRun, delta: StructuredWorkerDelta): vo
     }
     case 'text': {
       s.state = 'running';
-      const firstLine = delta.text.split('\n')[0]?.trim() ?? '';
+      const lines = delta.text
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean);
+      const firstLine = lines[0] ?? '';
       if (firstLine) {
         s.summaryLine = firstLine.length > 120 ? `${firstLine.slice(0, 118)}…` : firstLine;
-        appendLog(s.logLines, firstLine);
+      }
+      for (const line of lines) {
+        appendLog(s.logLines, line);
       }
       s.finalResult = delta.text;
       return;
