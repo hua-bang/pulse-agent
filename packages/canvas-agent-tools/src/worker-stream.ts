@@ -164,6 +164,9 @@ export class StructuredWorkerManager {
         this.runs.set(snap.ptySessionId, {
           snapshot: normalized,
           dangerousMode: false,
+          env: normalized.workspaceId
+            ? { PULSE_CANVAS_WORKSPACE_ID: normalized.workspaceId }
+            : undefined,
           child: null,
           stderrTail: [],
         });
@@ -255,12 +258,12 @@ export class StructuredWorkerManager {
   }
 
   private pruneOldRuns(): void {
-    while (this.runs.size > MAX_RETAINED_RUNS) {
-      const oldestKey = this.runs.keys().next().value;
-      if (!oldestKey) break;
-      const oldest = this.runs.get(oldestKey);
-      if (oldest?.child) break;
-      this.runs.delete(oldestKey);
+    if (this.runs.size <= MAX_RETAINED_RUNS) return;
+    for (const [key, run] of this.runs) {
+      if (this.runs.size <= MAX_RETAINED_RUNS) break;
+      const isLiveTerminal = run.snapshot.mode === 'terminal' && ACTIVE_STATES.has(run.snapshot.state);
+      if (run.child || isLiveTerminal) continue;
+      this.runs.delete(key);
     }
   }
 
@@ -568,6 +571,7 @@ export class StructuredWorkerManager {
       run.snapshot.state = 'stopped';
       run.snapshot.finishedAt = Date.now();
       run.snapshot.currentTool = undefined;
+      if (run.snapshot.mode === 'terminal') run.takeoverConsumed = false;
       appendLog(run.snapshot.logLines, '■ Stopped by user');
       this.emitChanged(run.snapshot);
     }

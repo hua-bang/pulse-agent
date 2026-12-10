@@ -470,6 +470,7 @@ export class PtyHub {
     const record = this.sessions.get(id);
     if (!record || record.exited) return false;
     record.proc.write(data);
+    sharedStructuredWorkerManager.markTerminalInput(id, data);
     return true;
   }
 
@@ -727,9 +728,6 @@ export class PtyHub {
     if (req.method === 'POST' && action === 'write') {
       const body = await readJsonBody<{ data?: string }>(req);
       let ok = typeof body.data === 'string' && this.write(sessionId, body.data);
-      if (ok && typeof body.data === 'string') {
-        sharedStructuredWorkerManager.markTerminalInput(sessionId, body.data);
-      }
       if (!ok && typeof body.data === 'string' && sharedStructuredWorkerManager.has(sessionId)) {
         const trimmed = body.data.replace(/[\r\n]+$/, '').trim();
         ok = trimmed ? sharedStructuredWorkerManager.sendFollowUp(sessionId, trimmed).ok : true;

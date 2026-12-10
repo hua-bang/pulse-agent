@@ -166,7 +166,8 @@ describe('structured worker stream-json kernel', () => {
       const claudeHooks = prepareWorkerPtyHooks('claude-code', 'w-cc-hook1', 'worker:w-cc-hook1', dir);
       expect(claudeHooks.claudeSettingsFile).toContain('w-cc-hook1.claude-settings.json');
       const codexHooks = prepareWorkerPtyHooks('codex', 'w-cdx-hook1', 'worker:w-cdx-hook1', dir);
-      expect(codexHooks.codexNotifyCommand?.[1]).toContain('w-cdx-hook1.codex-notify.mjs');
+      expect(codexHooks.codexNotifyCommand?.slice(0, 2)).toEqual(['env', 'ELECTRON_RUN_AS_NODE=1']);
+      expect(codexHooks.codexNotifyCommand?.[3]).toContain('w-cdx-hook1.codex-notify.mjs');
 
       mgr1.applyHookEvent({
         dispatchId: 'w-cdx-hook1',

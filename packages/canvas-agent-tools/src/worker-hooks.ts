@@ -124,7 +124,7 @@ export function prepareWorkerPtyHooks(
   writeFileSync(tmp, scriptBody, 'utf-8');
   renameSync(tmp, notifyScript);
   return {
-    codexNotifyCommand: [process.execPath, notifyScript],
+    codexNotifyCommand: ['env', 'ELECTRON_RUN_AS_NODE=1', process.execPath, notifyScript],
     stateFile,
   };
 }

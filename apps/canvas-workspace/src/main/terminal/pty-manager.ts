@@ -375,7 +375,10 @@ export const setupPtyIpc = () => {
     const proc = sessions.get(payload.id);
     try {
       if (proc && isRemotePty(proc) && payload.leaseId) proc.detach();
-      else proc?.kill();
+      else {
+        proc?.kill();
+        if (!payload.leaseId) sharedStructuredWorkerManager.stop(payload.id);
+      }
     } catch { /* process already exited */ }
     sessions.delete(payload.id);
     sessionInfos.delete(payload.id);
