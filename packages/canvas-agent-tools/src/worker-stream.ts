@@ -52,6 +52,7 @@ interface ManagedStructuredRun {
   child: ChildProcess | null;
   timer?: ReturnType<typeof setTimeout>;
   stderrTail: string[];
+  pendingFollowUps?: string[];
   takeoverConsumed?: boolean;
 }
 
@@ -386,6 +387,15 @@ export class StructuredWorkerManager {
       }
       if (s.state !== 'error') {
         if (code === 0 || s.state === 'completed') {
+          const nextFollowUp = run.pendingFollowUps?.shift();
+          if (nextFollowUp) {
+            const canResume =
+              (s.agentType === 'claude-code' && Boolean(s.cliSessionId)) ||
+              (s.agentType === 'codex' && Boolean(s.codexSessionId));
+            this.launchTurn(run, nextFollowUp, canResume);
+            this.emitChanged(s);
+            return;
+          }
           s.state = 'completed';
           if (!s.summaryLine) s.summaryLine = s.finalResult?.split('\n')[0]?.slice(0, 120) || 'Completed';
         } else {
@@ -543,13 +553,21 @@ export class StructuredWorkerManager {
     return encodeStructuredWorkerSnapshot(snap);
   }
 
-  sendFollowUp(ptySessionId: string, text: string): { ok: boolean; error?: string } {
+  sendFollowUp(ptySessionId: string, text: string): { ok: boolean; queued?: boolean; error?: string } {
     const run = this.runs.get(ptySessionId);
     if (!run) return { ok: false, error: `Structured worker not found: ${ptySessionId}` };
     const clean = text.trim();
     if (!clean) return { ok: false, error: 'Follow-up text is empty' };
     if (run.child) {
-      return { ok: false, error: 'Worker is still running its current turn; wait for completion or stop it first.' };
+      run.pendingFollowUps ??= [];
+      if (run.pendingFollowUps.length >= 5) {
+        return { ok: false, error: 'Too many queued follow-up messages (max 5).' };
+      }
+      run.pendingFollowUps.push(clean);
+      const preview = clean.split('\n')[0]?.slice(0, 100) ?? clean.slice(0, 100);
+      appendLog(run.snapshot.logLines, `⏳ Queued follow-up: ${preview}`);
+      this.emitChanged(run.snapshot);
+      return { ok: true, queued: true };
     }
     run.snapshot.mode = 'structured';
     run.takeoverConsumed = false;
@@ -564,6 +582,7 @@ export class StructuredWorkerManager {
   stop(ptySessionId: string, silent = false): boolean {
     const run = this.runs.get(ptySessionId);
     if (!run) return false;
+    if (run.pendingFollowUps) run.pendingFollowUps.length = 0;
     if (run.timer) {
       clearTimeout(run.timer);
       run.timer = undefined;

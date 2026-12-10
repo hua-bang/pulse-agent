@@ -4,7 +4,7 @@ import {
   type ConversationSendInput,
   type ConversationSnapshot,
 } from '../../../shared/conversation-runtime';
-import { ipcMain, type WebContents } from 'electron';
+import { BrowserWindow, ipcMain, type WebContents } from 'electron';
 import { SessionStore } from '../sessions/store/session-store';
 import type { AgentScope, AgentScopeRef, ChatResponse } from '../types';
 import type { CanvasAgent } from '../canvas-agent';
@@ -55,6 +55,15 @@ export function getConversationRuntimeService(
       async (scope) => (scope.kind === 'workspace' ? resolveVpsRunnerDeps(scope.workspaceId) : null),
     );
     const activeService = service;
+    activeService.onBackgroundUpdate?.((scope, sessionId, messages) => {
+      const targets = new Set<WebContents>(subscribersFor(scope, sessionId));
+      if (typeof BrowserWindow?.getAllWindows === 'function') {
+        for (const win of BrowserWindow.getAllWindows()) {
+          if (!win.isDestroyed()) targets.add(win.webContents);
+        }
+      }
+      send(targets, 'conversation-updated', sessionId, { messages });
+    });
     setWorkspaceDelegationRunner(async (req) => {
       const existing = req.sessionId || delegatedWorkerSessions.get(req.workspaceId);
       const workerSessionId = existing || `conv-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;

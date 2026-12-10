@@ -201,4 +201,73 @@ describe('structured worker stream-json kernel', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('queues follow-up while running, chains it on completion before onDidFinish, and keeps multi-line text', async () => {
+    const { chmodSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const dir = mkdtempSync(join(tmpdir(), 'pulse-worker-queue-'));
+    try {
+      const fakeCli = join(dir, 'fake-claude-queue.mjs');
+      const stateFile = join(dir, 'turn-count.txt');
+      writeFileSync(
+        fakeCli,
+        [
+          '#!/usr/bin/env node',
+          'import { existsSync, readFileSync, writeFileSync } from "node:fs";',
+          `const sf = ${JSON.stringify(stateFile)};`,
+          'const turn = existsSync(sf) ? Number(readFileSync(sf, "utf8")) + 1 : 1;',
+          'writeFileSync(sf, String(turn));',
+          'let stdin = "";',
+          'process.stdin.on("data", (d) => (stdin += d.toString()));',
+          'process.stdin.on("end", () => {',
+          '  console.log(JSON.stringify({ type: "system", subtype: "init", session_id: "cc-q-1" }));',
+          '  if (turn === 1) {',
+          '    setTimeout(() => {',
+          '      console.log(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "Line one\\nLine two" }] } }));',
+          '      console.log(JSON.stringify({ type: "result", result: "Turn 1 done", is_error: false }));',
+          '    }, 180);',
+          '  } else {',
+          '    console.log(JSON.stringify({ type: "result", result: `Turn 2: ${stdin.trim()}`, is_error: false }));',
+          '  }',
+          '});',
+        ].join('\n'),
+      );
+      chmodSync(fakeCli, 0o755);
+
+      const mgr = createStructuredWorkerManager();
+      let finishCount = 0;
+      const done = new Promise<void>((resolve) => {
+        mgr.onDidFinish(() => {
+          finishCount += 1;
+          resolve();
+        });
+      });
+
+      mgr.start({
+        dispatchId: 'w-q-1',
+        ptySessionId: 'worker:w-q-1',
+        agentType: 'claude-code',
+        title: 'Queue test',
+        prompt: 'First prompt',
+        cwd: dir,
+        sessionId: 'sess-q',
+        commandOverride: fakeCli,
+      });
+
+      const queued = mgr.sendFollowUp('worker:w-q-1', 'Also run unit tests');
+      expect(queued).toEqual({ ok: true, queued: true });
+
+      await done;
+      expect(finishCount).toBe(1);
+      const snap = mgr.getSnapshot('worker:w-q-1');
+      expect(snap?.state).toBe('completed');
+      expect(snap?.finalResult).toBe('Turn 2: Also run unit tests');
+      expect(snap?.logLines).toContain('Line one');
+      expect(snap?.logLines).toContain('Line two');
+      expect(snap?.logLines.some((l) => l.includes('Queued follow-up: Also run unit tests'))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

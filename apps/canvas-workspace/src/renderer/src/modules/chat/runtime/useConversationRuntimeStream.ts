@@ -151,14 +151,26 @@ export function useConversationRuntimeStream({
   agentScopeRef.current = agentScope;
   useEffect(() => {
     if (!keyed || !key.sessionId) return;
+    const targetKey = { storeId: key.storeId, sessionId: key.sessionId };
     const attach = () => {
-      void attachConversationTurn(agentScopeRef.current, { storeId: key.storeId, sessionId: key.sessionId }, observerHooks);
+      void attachConversationTurn(agentScopeRef.current, targetKey, observerHooks);
     };
     attach();
     // A shared VPS room can report a run another member started after this opened.
-    return onConversationAttachRequest((sessionId) => {
+    const unsubAttach = onConversationAttachRequest((sessionId) => {
       if (sessionId === key.sessionId) attach();
     });
+    // Background worker wakeup turns persist to storage without colliding with foreground streams.
+    const unsubBg = window.canvasWorkspace?.agent?.onConversationUpdated?.(key.sessionId, (payload) => {
+      if (readConversationSnapshot(targetKey).status === 'running') return;
+      if (Array.isArray(payload?.messages)) {
+        setConversationMessages(targetKey, payload.messages);
+      }
+    });
+    return () => {
+      unsubAttach();
+      unsubBg?.();
+    };
   }, [key.sessionId, key.storeId, keyed, observerHooks]);
 
   useEffect(() => {
