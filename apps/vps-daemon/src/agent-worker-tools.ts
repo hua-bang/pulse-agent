@@ -7,6 +7,7 @@ import {
   WORKER_INLINE_PROMPT_THRESHOLD,
   buildWorkerDispatchIds,
   planWorkerLaunchCommand,
+  prepareWorkerPtyHooks,
   sharedStructuredWorkerManager,
   stripAnsiControlChars,
   summarizeWorkerTerminalOutput,
@@ -46,8 +47,8 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
     worker_dispatch: {
       name: 'worker_dispatch',
       description:
-        'Asynchronously dispatch a coding worker agent (Claude Code or Codex). ' +
-        'Defaults to structured stream-json mode for exact live progress, step tracking, and clean results, with automatic Router wake-up on completion and one-click interactive terminal takeover.',
+        'Dispatch a heavy/multi-file coding task asynchronously to a worker (Claude Code or Codex). ' +
+        'Handle small/single-file edits directly; reuse existing session workers via worker_send before spawning a new one.',
       inputSchema: z.object({
         agentType: z
           .enum(WORKER_AGENT_TYPES)
@@ -136,6 +137,7 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
           inlinePrompt = undefined;
         }
 
+        const hooks = prepareWorkerPtyHooks(agentType, ids.dispatchId, ids.ptySessionId);
         const plan = planWorkerLaunchCommand({
           agentType,
           prompt: inlinePrompt,
@@ -144,6 +146,8 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
           codexSessionMarker: ids.codexSessionMarker,
           dangerousMode: Boolean(input.dangerousMode),
           agentArgs: typeof input.agentArgs === 'string' ? input.agentArgs : undefined,
+          claudeSettingsFile: hooks.claudeSettingsFile,
+          codexNotifyCommand: hooks.codexNotifyCommand,
         });
         if ('error' in plan) {
           return JSON.stringify({
@@ -175,6 +179,19 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
             error: `PTY spawned (${ids.ptySessionId}) but failed to write launch command`,
           });
         }
+
+        sharedStructuredWorkerManager.registerTerminalWorker({
+          dispatchId: ids.dispatchId,
+          ptySessionId: ids.ptySessionId,
+          agentType,
+          title,
+          cwd,
+          workspaceId: effectiveWorkspaceId ?? GLOBAL_CHAT_SCOPE_ID,
+          sessionId,
+          notifyOnComplete: false,
+          cliSessionId: ids.cliSessionId,
+          dangerousMode: Boolean(input.dangerousMode),
+        });
 
         const result: WorkerDispatchResult = {
           ok: true,

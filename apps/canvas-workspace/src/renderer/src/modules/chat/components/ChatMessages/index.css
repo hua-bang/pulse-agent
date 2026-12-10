@@ -53,6 +53,11 @@
   background: var(--bg);
 }
 
+html[data-pulse-h5-worker-sheet='true'] .chat-jump-latest {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .chat-tab-navigation-feedback {
   position: absolute;
   top: 8px;

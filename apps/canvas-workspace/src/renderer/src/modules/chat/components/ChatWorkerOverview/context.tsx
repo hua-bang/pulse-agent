@@ -11,25 +11,52 @@ import {
 } from 'react';
 import type { WorkerLiveState } from '@pulse-coder/canvas-agent-tools/worker-dispatch';
 
+export type WorkerOverviewState = WorkerLiveState | 'unknown';
+
 export interface WorkerOverviewEntry {
   dispatchId: string;
   agentType: string;
   agentLabel: string;
   title: string;
-  state: WorkerLiveState;
-  startedAt: number;
+  mode?: 'structured' | 'terminal';
+  state: WorkerOverviewState;
+  startedAt?: number;
   finishedAt?: number;
+  stepCount?: number;
+  summaryLine?: string;
+  finalResult?: string;
+  error?: string;
+  logLines?: string[];
   ptySessionId: string;
+  cwd?: string;
   workspaceId?: string;
 }
 
-interface ChatWorkerOverviewActions {
-  reportWorker: (entry: WorkerOverviewEntry, onLocate?: () => void) => void;
-  removeWorker: (dispatchId: string) => void;
-  locateWorker: (dispatchId: string) => void;
+export interface WorkerOverviewCallbacks {
+  onOpenTerminal?: () => void;
+  onSendInput?: (text: string, submit?: boolean) => Promise<void>;
+  onStop?: () => void;
+  onRefresh?: () => Promise<void>;
 }
 
-const ChatWorkerOverviewEntriesContext = createContext<WorkerOverviewEntry[] | null>(null);
+interface ChatWorkerOverviewActions {
+  reportWorker: (entry: WorkerOverviewEntry, callbacks?: WorkerOverviewCallbacks | (() => void)) => void;
+  removeWorker: (dispatchId: string) => void;
+  locateWorker: (dispatchId: string) => void;
+  openWorkerDetail: (dispatchId: string) => void;
+  closeWorkerDetail: () => void;
+  openWorkerTerminal: (dispatchId: string) => void;
+  stopWorker: (dispatchId: string) => void;
+  sendWorkerInput: (dispatchId: string, text: string, submit?: boolean) => Promise<void>;
+  refreshWorker: (dispatchId: string) => Promise<void>;
+}
+
+interface ChatWorkerOverviewState {
+  entries: WorkerOverviewEntry[];
+  activeDetailId: string | null;
+}
+
+const ChatWorkerOverviewStateContext = createContext<ChatWorkerOverviewState | null>(null);
 const ChatWorkerOverviewActionsContext = createContext<ChatWorkerOverviewActions | null>(null);
 
 function escapeAttrValue(value: string): string {
@@ -37,6 +64,12 @@ function escapeAttrValue(value: string): string {
     return CSS.escape(value);
   }
   return value.replace(/["\\]/g, '\\$&');
+}
+
+function sameLogs(a?: string[], b?: string[]): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  return a[a.length - 1] === b[b.length - 1] && a[0] === b[0];
 }
 
 export const ChatWorkerOverviewProvider = ({
@@ -49,7 +82,8 @@ export const ChatWorkerOverviewProvider = ({
   children: ReactNode;
 }) => {
   const [entriesMap, setEntriesMap] = useState<Map<string, WorkerOverviewEntry>>(() => new Map());
-  const locateCallbacksRef = useRef<Map<string, () => void>>(new Map());
+  const [activeDetailId, setActiveDetailId] = useState<string | null>(null);
+  const callbacksRef = useRef<Map<string, WorkerOverviewCallbacks>>(new Map());
   const flashTimersRef = useRef<Map<string, number>>(new Map());
 
   const prevConversationKeyRef = useRef(conversationKey);
@@ -58,7 +92,8 @@ export const ChatWorkerOverviewProvider = ({
     if (prevConversationKeyRef.current === conversationKey) return;
     prevConversationKeyRef.current = conversationKey;
     setEntriesMap(new Map());
-    locateCallbacksRef.current.clear();
+    setActiveDetailId(null);
+    callbacksRef.current.clear();
   }, [conversationKey]);
 
   useEffect(
@@ -71,32 +106,45 @@ export const ChatWorkerOverviewProvider = ({
     [],
   );
 
-  const reportWorker = useCallback((entry: WorkerOverviewEntry, onLocate?: () => void) => {
-    if (!entry.dispatchId) return;
-    if (onLocate) {
-      locateCallbacksRef.current.set(entry.dispatchId, onLocate);
-    }
-    setEntriesMap((prev) => {
-      const existing = prev.get(entry.dispatchId);
-      if (
-        existing &&
-        existing.state === entry.state &&
-        existing.title === entry.title &&
-        existing.agentLabel === entry.agentLabel &&
-        existing.finishedAt === entry.finishedAt &&
-        existing.ptySessionId === entry.ptySessionId
-      ) {
-        return prev;
+  const reportWorker = useCallback(
+    (entry: WorkerOverviewEntry, callbacks?: WorkerOverviewCallbacks | (() => void)) => {
+      if (!entry.dispatchId) return;
+      if (typeof callbacks === 'function') {
+        callbacksRef.current.set(entry.dispatchId, { onOpenTerminal: callbacks });
+      } else if (callbacks) {
+        callbacksRef.current.set(entry.dispatchId, callbacks);
       }
-      const next = new Map(prev);
-      next.set(entry.dispatchId, entry);
-      return next;
-    });
-  }, []);
+      setEntriesMap((prev) => {
+        const existing = prev.get(entry.dispatchId);
+        if (
+          existing &&
+          existing.state === entry.state &&
+          existing.mode === entry.mode &&
+          existing.title === entry.title &&
+          existing.agentLabel === entry.agentLabel &&
+          existing.startedAt === entry.startedAt &&
+          existing.finishedAt === entry.finishedAt &&
+          existing.stepCount === entry.stepCount &&
+          existing.summaryLine === entry.summaryLine &&
+          existing.finalResult === entry.finalResult &&
+          existing.error === entry.error &&
+          existing.ptySessionId === entry.ptySessionId &&
+          sameLogs(existing.logLines, entry.logLines)
+        ) {
+          return prev;
+        }
+        const next = new Map(prev);
+        next.set(entry.dispatchId, entry);
+        return next;
+      });
+    },
+    [],
+  );
 
   const removeWorker = useCallback((dispatchId: string) => {
     if (!dispatchId) return;
-    locateCallbacksRef.current.delete(dispatchId);
+    callbacksRef.current.delete(dispatchId);
+    setActiveDetailId((prev) => (prev === dispatchId ? null : prev));
     setEntriesMap((prev) => {
       if (!prev.has(dispatchId)) return prev;
       const next = new Map(prev);
@@ -105,9 +153,9 @@ export const ChatWorkerOverviewProvider = ({
     });
   }, []);
 
+  /** Scroll to and flash the worker card in chat without triggering destructive terminal takeover. */
   const locateWorker = useCallback(
     (dispatchId: string) => {
-      locateCallbacksRef.current.get(dispatchId)?.();
       const container = rootRef.current;
       if (!container) return;
       const selector = `[data-worker-dispatch-id="${escapeAttrValue(dispatchId)}"]`;
@@ -132,54 +180,151 @@ export const ChatWorkerOverviewProvider = ({
     [rootRef],
   );
 
+  const openWorkerDetail = useCallback((dispatchId: string) => {
+    setActiveDetailId(dispatchId);
+    void callbacksRef.current.get(dispatchId)?.onRefresh?.();
+  }, []);
+
+  const closeWorkerDetail = useCallback(() => {
+    setActiveDetailId(null);
+  }, []);
+
+  const openWorkerTerminal = useCallback((dispatchId: string) => {
+    setActiveDetailId(null);
+    callbacksRef.current.get(dispatchId)?.onOpenTerminal?.();
+  }, []);
+
+  const stopWorker = useCallback((dispatchId: string) => {
+    callbacksRef.current.get(dispatchId)?.onStop?.();
+  }, []);
+
+  const sendWorkerInput = useCallback(async (dispatchId: string, text: string, submit = true) => {
+    await callbacksRef.current.get(dispatchId)?.onSendInput?.(text, submit);
+  }, []);
+
+  const refreshWorker = useCallback(async (dispatchId: string) => {
+    await callbacksRef.current.get(dispatchId)?.onRefresh?.();
+  }, []);
+
   const entries = useMemo(() => Array.from(entriesMap.values()), [entriesMap]);
+  const state = useMemo<ChatWorkerOverviewState>(
+    () => ({ entries, activeDetailId }),
+    [entries, activeDetailId],
+  );
   const actions = useMemo<ChatWorkerOverviewActions>(
-    () => ({ reportWorker, removeWorker, locateWorker }),
-    [locateWorker, removeWorker, reportWorker],
+    () => ({
+      reportWorker,
+      removeWorker,
+      locateWorker,
+      openWorkerDetail,
+      closeWorkerDetail,
+      openWorkerTerminal,
+      stopWorker,
+      sendWorkerInput,
+      refreshWorker,
+    }),
+    [
+      closeWorkerDetail,
+      locateWorker,
+      openWorkerDetail,
+      openWorkerTerminal,
+      refreshWorker,
+      removeWorker,
+      reportWorker,
+      sendWorkerInput,
+      stopWorker,
+    ],
   );
 
   return (
     <ChatWorkerOverviewActionsContext.Provider value={actions}>
-      <ChatWorkerOverviewEntriesContext.Provider value={entries}>
+      <ChatWorkerOverviewStateContext.Provider value={state}>
         {children}
-      </ChatWorkerOverviewEntriesContext.Provider>
+      </ChatWorkerOverviewStateContext.Provider>
     </ChatWorkerOverviewActionsContext.Provider>
   );
 };
 
 export function useChatWorkerOverview(): {
   entries: WorkerOverviewEntry[];
+  activeDetailId: string | null;
   locateWorker: (dispatchId: string) => void;
+  openWorkerDetail: (dispatchId: string) => void;
+  closeWorkerDetail: () => void;
+  openWorkerTerminal: (dispatchId: string) => void;
+  stopWorker: (dispatchId: string) => void;
+  sendWorkerInput: (dispatchId: string, text: string, submit?: boolean) => Promise<void>;
+  refreshWorker: (dispatchId: string) => Promise<void>;
 } | null {
-  const entries = useContext(ChatWorkerOverviewEntriesContext);
+  const state = useContext(ChatWorkerOverviewStateContext);
   const actions = useContext(ChatWorkerOverviewActionsContext);
-  if (!entries || !actions) return null;
-  return { entries, locateWorker: actions.locateWorker };
+  if (!state || !actions) return null;
+  return {
+    entries: state.entries,
+    activeDetailId: state.activeDetailId,
+    locateWorker: actions.locateWorker,
+    openWorkerDetail: actions.openWorkerDetail,
+    closeWorkerDetail: actions.closeWorkerDetail,
+    openWorkerTerminal: actions.openWorkerTerminal,
+    stopWorker: actions.stopWorker,
+    sendWorkerInput: actions.sendWorkerInput,
+    refreshWorker: actions.refreshWorker,
+  };
 }
 
-export function useReportWorkerCard(entry: WorkerOverviewEntry, onLocate?: () => void): void {
+export function useReportWorkerCard(
+  entry: WorkerOverviewEntry,
+  callbacks?: WorkerOverviewCallbacks | (() => void),
+): void {
   const actions = useContext(ChatWorkerOverviewActionsContext);
-  const onLocateRef = useRef(onLocate);
-  onLocateRef.current = onLocate;
-  const stableLocate = useCallback(() => {
-    onLocateRef.current?.();
-  }, []);
+  const callbacksRef = useRef(callbacks);
+  callbacksRef.current = callbacks;
+
+  const stableCallbacks = useMemo<WorkerOverviewCallbacks>(
+    () => ({
+      onOpenTerminal: () => {
+        const cb = callbacksRef.current;
+        if (typeof cb === 'function') cb();
+        else cb?.onOpenTerminal?.();
+      },
+      onSendInput: async (text: string, submit = true) => {
+        const cb = callbacksRef.current;
+        if (cb && typeof cb !== 'function') await cb.onSendInput?.(text, submit);
+      },
+      onStop: () => {
+        const cb = callbacksRef.current;
+        if (cb && typeof cb !== 'function') cb.onStop?.();
+      },
+      onRefresh: async () => {
+        const cb = callbacksRef.current;
+        if (cb && typeof cb !== 'function') await cb.onRefresh?.();
+      },
+    }),
+    [],
+  );
 
   useEffect(() => {
     if (!actions || !entry.dispatchId) return;
-    actions.reportWorker(entry, stableLocate);
+    actions.reportWorker(entry, stableCallbacks);
   }, [
     actions,
     entry.dispatchId,
     entry.agentType,
     entry.agentLabel,
     entry.title,
+    entry.mode,
     entry.state,
     entry.startedAt,
     entry.finishedAt,
+    entry.stepCount,
+    entry.summaryLine,
+    entry.finalResult,
+    entry.error,
+    entry.logLines,
     entry.ptySessionId,
+    entry.cwd,
     entry.workspaceId,
-    stableLocate,
+    stableCallbacks,
   ]);
 
   useEffect(() => {

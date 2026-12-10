@@ -254,6 +254,10 @@ export class PtyHub {
     private readonly workspaceDirs?: WorkspaceDirRegistry,
   ) {
     this.spawner = spawner ?? defaultPtySpawner;
+    if (this.dataDir) {
+      sharedStructuredWorkerManager.enablePersistence(join(this.dataDir, 'worker-snapshots.json'));
+    }
+    sharedStructuredWorkerManager.ensureHookWatcher();
   }
 
   private canAccessSession(id: string, principal: AuthPrincipal): boolean {
@@ -408,6 +412,7 @@ export class PtyHub {
         }
         record.wsSubscribers.clear();
         this.sessions.delete(id);
+        sharedStructuredWorkerManager.markTerminalExited(id, exitCode);
       });
 
       return { ok: true, pid: proc.pid, reused: false };
@@ -680,11 +685,9 @@ export class PtyHub {
         fallbackCwd?: string;
         env?: Record<string, string | undefined>;
       }>(req);
-      const takeoverCmd =
-        !this.sessions.has(body.id) && sharedStructuredWorkerManager.has(body.id)
-          ? sharedStructuredWorkerManager.buildTakeoverCommand(body.id)
-          : null;
-      if (takeoverCmd) sharedStructuredWorkerManager.stop(body.id);
+      const takeoverCmd = !this.sessions.has(body.id)
+        ? sharedStructuredWorkerManager.prepareTakeover(body.id)
+        : null;
       const result = await this.spawnOrReuse(body, principal);
       if (result.ok && takeoverCmd) {
         sharedStructuredWorkerManager.markTakeoverConsumed(body.id);
@@ -724,6 +727,9 @@ export class PtyHub {
     if (req.method === 'POST' && action === 'write') {
       const body = await readJsonBody<{ data?: string }>(req);
       let ok = typeof body.data === 'string' && this.write(sessionId, body.data);
+      if (ok && typeof body.data === 'string') {
+        sharedStructuredWorkerManager.markTerminalInput(sessionId, body.data);
+      }
       if (!ok && typeof body.data === 'string' && sharedStructuredWorkerManager.has(sessionId)) {
         const trimmed = body.data.replace(/[\r\n]+$/, '').trim();
         ok = trimmed ? sharedStructuredWorkerManager.sendFollowUp(sessionId, trimmed).ok : true;
@@ -757,11 +763,12 @@ export class PtyHub {
     }
     if (req.method === 'GET' && action === 'scrollback') {
       const maxChars = Number(url.searchParams.get('maxChars') ?? MAX_SCROLLBACK_CHARS);
+      const ptyText = this.getScrollback(
+        sessionId,
+        Number.isFinite(maxChars) ? maxChars : MAX_SCROLLBACK_CHARS,
+      );
       const text =
-        this.getScrollback(
-          sessionId,
-          Number.isFinite(maxChars) ? maxChars : MAX_SCROLLBACK_CHARS,
-        ) ?? sharedStructuredWorkerManager.getEncodedScrollback(sessionId);
+        sharedStructuredWorkerManager.getEncodedScrollback(sessionId, ptyText) ?? ptyText;
       if (text === null) sendJson(res, 404, { ok: false, error: 'PTY session not found' });
       else sendJson(res, 200, { ok: true, text });
       return true;

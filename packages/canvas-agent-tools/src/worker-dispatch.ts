@@ -28,6 +28,10 @@ export interface WorkerLaunchCommandInput {
   dangerousMode?: boolean;
   agentArgs?: string;
   commandOverride?: string;
+  /** Optional per-launch Claude Code `--settings <file>` path for lightweight PTY status hooks. */
+  claudeSettingsFile?: string;
+  /** Optional per-launch Codex `-c notify=[...]` command array for lightweight PTY status hooks. */
+  codexNotifyCommand?: string[];
 }
 
 export type WorkerLaunchCommandPlan =
@@ -97,8 +101,14 @@ export function planWorkerLaunchCommand(input: WorkerLaunchCommandInput): Worker
       : ' --dangerously-bypass-approvals-and-sandbox'
     : '';
   const canvasEnvFlags = input.agentType === 'codex' ? CODEX_CANVAS_ENV_FLAGS : '';
+  const hookFlags =
+    input.agentType === 'claude-code' && input.claudeSettingsFile
+      ? ` --settings ${shellQuote(input.claudeSettingsFile)}`
+      : input.agentType === 'codex' && input.codexNotifyCommand && input.codexNotifyCommand.length > 0
+        ? ` -c ${shellQuote(`notify=${JSON.stringify(input.codexNotifyCommand)}`)}`
+        : '';
   const extraArgs = input.agentArgs?.trim() ? ` ${input.agentArgs.trim()}` : '';
-  const commonFlags = `${canvasEnvFlags}${dangerousFlag}${extraArgs}`;
+  const commonFlags = `${canvasEnvFlags}${hookFlags}${dangerousFlag}${extraArgs}`;
 
   if (input.resume) {
     if (input.agentType === 'claude-code') {
@@ -171,10 +181,11 @@ export interface StructuredWorkerSnapshot {
   workspaceId?: string;
   sessionId?: string;
   notifyOnComplete?: boolean;
-  mode: 'structured';
+  mode: 'structured' | 'terminal';
   state: WorkerLiveState;
   startedAt: number;
   finishedAt?: number;
+  updatedAt?: number;
   exitCode?: number | null;
   cliSessionId?: string;
   codexSessionId?: string;
@@ -231,7 +242,12 @@ export function decodeStructuredWorkerSnapshot(raw: string | undefined): Structu
   if (!raw || !raw.startsWith(STRUCTURED_WORKER_SNAPSHOT_PREFIX)) return null;
   try {
     const parsed = JSON.parse(raw.slice(STRUCTURED_WORKER_SNAPSHOT_PREFIX.length));
-    if (parsed && typeof parsed === 'object' && parsed.mode === 'structured' && typeof parsed.ptySessionId === 'string') {
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      (parsed.mode === 'structured' || parsed.mode === 'terminal') &&
+      typeof parsed.ptySessionId === 'string'
+    ) {
       return parsed as StructuredWorkerSnapshot;
     }
   } catch {
@@ -552,4 +568,42 @@ export function buildWorkerMentionPromptGuidance(text: string): string | null {
     }
   }
   return lines.join('\n');
+}
+
+/**
+ * Build concise Router Agent policy for worker dispatch vs direct execution,
+ * plus the compact roster of existing workers in this session so the Router
+ * reuses them via `worker_send` instead of spawning duplicate workers.
+ */
+export function buildWorkerRoutingPromptGuidance(
+  userText: string,
+  existingWorkers: readonly Pick<
+    StructuredWorkerSnapshot,
+    'ptySessionId' | 'agentType' | 'title' | 'state' | 'startedAt'
+  >[] = [],
+): string {
+  const sections: string[] = [
+    [
+      '## Coding Worker Routing & Reuse Policy',
+      '- Handle small tasks directly (quick reads, single-file edits, minor CSS/UI tweaks, simple commands, questions) with built-in tools; do NOT call `worker_dispatch`.',
+      '- Call `worker_dispatch` only when the user explicitly requests/mentions Claude Code or Codex, or for genuinely heavy multi-file / long-running / parallel coding tasks.',
+      '- Before calling `worker_dispatch`, check existing workers in this session: for related follow-up work, reuse an existing completed/idle worker via `worker_send` (automatic `--resume`) instead of spawning a new one.',
+    ].join('\n'),
+  ];
+
+  if (existingWorkers.length > 0) {
+    const recent = [...existingWorkers]
+      .sort((a, b) => b.startedAt - a.startedAt)
+      .slice(0, 8);
+    const rows = recent.map(
+      (w) => `- \`${w.ptySessionId}\` (${w.agentType}, ${w.state}): "${w.title}"`,
+    );
+    sections.push(
+      ['## Existing Workers in This Session (prefer `worker_send` to reuse)', ...rows].join('\n'),
+    );
+  }
+
+  const mentionGuidance = buildWorkerMentionPromptGuidance(userText);
+  if (mentionGuidance) sections.push(mentionGuidance);
+  return sections.join('\n\n');
 }

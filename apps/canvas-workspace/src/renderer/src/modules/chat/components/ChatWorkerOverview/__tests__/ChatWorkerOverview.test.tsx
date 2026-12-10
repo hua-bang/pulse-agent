@@ -22,14 +22,18 @@ function FakeWorkerCard({
   agentLabel,
   title,
   state,
-  onLocate,
+  summaryLine,
+  onOpenTerminal,
+  onStop,
 }: {
   dispatchId: string;
   agentType: string;
   agentLabel: string;
   title: string;
   state: WorkerLiveState;
-  onLocate?: () => void;
+  summaryLine?: string;
+  onOpenTerminal?: () => void;
+  onStop?: () => void;
 }) {
   useReportWorkerCard(
     {
@@ -37,11 +41,13 @@ function FakeWorkerCard({
       agentType,
       agentLabel,
       title,
+      mode: 'structured',
       state,
+      summaryLine,
       startedAt: Date.now() - 12_000,
       ptySessionId: `pty-${dispatchId}`,
     },
-    onLocate,
+    { onOpenTerminal, onStop },
   );
   return <div data-worker-dispatch-id={dispatchId}>{title}</div>;
 }
@@ -55,7 +61,9 @@ function Harness({
     agentLabel: string;
     title: string;
     state: WorkerLiveState;
-    onLocate?: () => void;
+    summaryLine?: string;
+    onOpenTerminal?: () => void;
+    onStop?: () => void;
   }>;
 }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -81,7 +89,9 @@ function mount(
     agentLabel: string;
     title: string;
     state: WorkerLiveState;
-    onLocate?: () => void;
+    summaryLine?: string;
+    onOpenTerminal?: () => void;
+    onStop?: () => void;
   }>,
 ) {
   host = document.createElement('div');
@@ -97,6 +107,7 @@ describe('ChatWorkerOverview', () => {
     host?.remove();
     host = null;
     root = null;
+    delete document.documentElement.dataset.pulseH5WorkerSheet;
   });
 
   it('renders nothing when no workers exist in the chat', () => {
@@ -104,8 +115,9 @@ describe('ChatWorkerOverview', () => {
     expect(el.querySelector('.chat-worker-overview')).toBeNull();
   });
 
-  it('groups needs_attention first, then running, then completed, and locates card on click', () => {
-    const onLocatePty = vi.fn();
+  it('groups needs_attention first, opens native detail sheet without terminal takeover, and confirms explicit takeover', () => {
+    const onOpenTerminal = vi.fn();
+    const onStop = vi.fn();
     const scrollIntoView = vi.fn();
     Element.prototype.scrollIntoView = scrollIntoView;
 
@@ -123,6 +135,8 @@ describe('ChatWorkerOverview', () => {
         agentLabel: 'Claude Code',
         title: 'Architecture deep dive',
         state: 'running',
+        summaryLine: 'Reading pty-manager.ts',
+        onStop,
       },
       {
         dispatchId: 'w-wait',
@@ -130,12 +144,13 @@ describe('ChatWorkerOverview', () => {
         agentLabel: 'Claude Code',
         title: 'Fix PTY sync race',
         state: 'needs_attention',
-        onLocate: onLocatePty,
+        summaryLine: 'Waiting for permission',
+        onOpenTerminal,
       },
     ]);
 
     const trigger = el.querySelector<HTMLButtonElement>('.chat-worker-overview__trigger');
-    expect(trigger?.textContent).toContain('2 running · 1 needs input');
+    expect(trigger?.textContent).toContain('1 needs input');
     act(() => {
       trigger?.click();
     });
@@ -146,12 +161,34 @@ describe('ChatWorkerOverview', () => {
     expect(rows[1]?.textContent).toContain('Architecture deep dive');
     expect(rows[2]?.textContent).toContain('Engineering quality audit');
 
+    // Inline Stop button stops a single worker directly without opening terminal.
+    const stopBtns = Array.from(el.querySelectorAll<HTMLButtonElement>('.chat-worker-overview__row-stop'));
+    act(() => {
+      stopBtns[1]?.click();
+    });
+    expect(onStop).toHaveBeenCalledTimes(1);
+
+    // Clicking a row opens the read-only WorkerDetailSheet and NEVER kills/takes over terminal.
     act(() => {
       rows[0]?.click();
     });
-    expect(onLocatePty).toHaveBeenCalledTimes(1);
-    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' });
-    expect(el.querySelector('[role="dialog"]')).toBeNull();
+    expect(onOpenTerminal).not.toHaveBeenCalled();
+    const detailSheet = document.body.querySelector('[data-worker-detail-id="w-wait"]');
+    expect(detailSheet).not.toBeNull();
+
+    // Explicit terminal takeover requires confirmation while worker is active.
+    const takeoverBtn = detailSheet?.querySelector<HTMLButtonElement>('[data-action="worker-terminal-open"]');
+    act(() => {
+      takeoverBtn?.click();
+    });
+    expect(onOpenTerminal).not.toHaveBeenCalled();
+    const confirmBtn = Array.from(detailSheet?.querySelectorAll('button') ?? []).find((b) =>
+      b.textContent?.includes('Take over'),
+    );
+    act(() => {
+      confirmBtn?.click();
+    });
+    expect(onOpenTerminal).toHaveBeenCalledTimes(1);
   });
 
   it('closes the overview dialog on Escape', () => {

@@ -10,6 +10,7 @@ import {
   scheduleTerminalFit,
 } from '../../../coding-agent/terminal';
 import { AgentIcon } from '../../../coding-agent/icon';
+import { useI18n } from '../../../../i18n';
 import type { WorkerTerminalTarget } from '../../../../shared/workerTerminalEvents';
 import './index.css';
 
@@ -30,6 +31,8 @@ const MOBILE_KEYS: ReadonlyArray<{ label: string; data: string }> = [
 ];
 
 export const MobileWorkerTerminal = ({ target, onClose }: MobileWorkerTerminalProps) => {
+  const { language } = useI18n();
+  const zh = language === 'zh';
   const containerRef = useRef<HTMLDivElement | null>(null);
   const leaseIdRef = useRef<string | undefined>(undefined);
   const [exited, setExited] = useState(false);
@@ -133,7 +136,7 @@ export const MobileWorkerTerminal = ({ target, onClose }: MobileWorkerTerminalPr
         <div className="pulse-h5-worker-term__topbar">
           <Button variant="secondary" size="xs" className="pulse-h5-worker-term__back" onClick={onClose}>
             <span>‹</span>
-            <span>返回</span>
+            <span>{zh ? '返回' : 'Back'}</span>
           </Button>
           <div className="pulse-h5-worker-term__title" title={`${target.dispatchId} · ${target.title}`}>
             <AgentIcon id={target.agentType} size={14} />
@@ -141,7 +144,7 @@ export const MobileWorkerTerminal = ({ target, onClose }: MobileWorkerTerminalPr
           </div>
           {!exited && (
             <Button variant="danger" size="xs" className="pulse-h5-worker-term__stop" onClick={stopProcess}>
-              停止
+              {zh ? '停止' : 'Stop'}
             </Button>
           )}
         </div>

@@ -299,6 +299,7 @@ async function spawnPtyInternal(
       sessions.delete(id);
       sessionInfos.delete(id);
       sessionLeases.release(id);
+      sharedStructuredWorkerManager.markTerminalExited(id, exitCode);
       sendSessionExit(id, exitCode);
       notifyObservers((observer) => observer.onExit?.(info, exitCode));
     });
@@ -315,17 +316,11 @@ export const spawnBackendSession = (payload: SpawnPtyOptions) =>
 
 export const setupPtyIpc = () => {
   ipcMain.handle("pty:spawn", async (_event, payload: SpawnPtyOptions) => {
-    const takeoverCmd =
-      !sessions.has(payload.id) && sharedStructuredWorkerManager.has(payload.id)
-        ? sharedStructuredWorkerManager.buildTakeoverCommand(payload.id)
-        : null;
-    if (takeoverCmd) sharedStructuredWorkerManager.stop(payload.id);
+    const takeoverCmd = !sessions.has(payload.id) ? sharedStructuredWorkerManager.prepareTakeover(payload.id) : null;
     const res = await spawnPtyInternal(payload, _event.sender, false);
     if (res.ok && takeoverCmd) {
       sharedStructuredWorkerManager.markTakeoverConsumed(payload.id);
-      if (!res.reused) {
-        setTimeout(() => writeToSession(payload.id, takeoverCmd), 220);
-      }
+      if (!res.reused) setTimeout(() => writeToSession(payload.id, takeoverCmd), 220);
     }
     return res;
   });
@@ -352,6 +347,7 @@ export const setupPtyIpc = () => {
     const proc = sessions.get(payload.id);
     if (proc) {
       proc.write(payload.data);
+      sharedStructuredWorkerManager.markTerminalInput(payload.id, payload.data);
       return;
     }
     if (sharedStructuredWorkerManager.has(payload.id)) {
