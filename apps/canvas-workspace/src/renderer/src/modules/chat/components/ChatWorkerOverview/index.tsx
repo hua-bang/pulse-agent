@@ -149,7 +149,12 @@ export const ChatWorkerOverview = () => {
 
   const handleInspect = (dispatchId: string) => {
     setOpen(false);
-    ctx.openWorkerDetail(dispatchId);
+    if (isMobileSheet) {
+      ctx.openWorkerDetail(dispatchId);
+    } else {
+      ctx.locateWorker(dispatchId);
+      ctx.openWorkerTerminal(dispatchId);
+    }
   };
 
   const overlayContent = open ? (
@@ -182,7 +187,13 @@ export const ChatWorkerOverview = () => {
         </div>
         <div className="chat-worker-overview__head">
           <span className="chat-worker-overview__head-title">
-            {zh ? '任务概览 · 点击查看详情' : 'Workers · Tap for details'}
+            {isMobileSheet
+              ? zh
+                ? '任务概览 · 点击查看详情'
+                : 'Workers · Tap for details'
+              : zh
+                ? '任务概览 · 点击打开标签页'
+                : 'Workers · Open in tab'}
           </span>
           <button
             type="button"
