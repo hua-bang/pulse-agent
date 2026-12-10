@@ -43,6 +43,7 @@ export const ChatWorkerOverview = () => {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const touchStartYRef = useRef<number | null>(null);
   const [open, setOpen] = useState(false);
+  const [confirmTakeoverId, setConfirmTakeoverId] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const isMobileSheet =
     typeof window !== 'undefined' &&
@@ -147,14 +148,29 @@ export const ChatWorkerOverview = () => {
           ? `${visibleCount} 个 Worker 已就绪`
           : `${visibleCount} Workers ready`;
 
-  const handleInspect = (dispatchId: string) => {
-    setOpen(false);
+  const handleInspect = (entry: WorkerOverviewEntry) => {
     if (isMobileSheet) {
-      ctx.openWorkerDetail(dispatchId);
-    } else {
-      ctx.locateWorker(dispatchId);
-      ctx.openWorkerTerminal(dispatchId);
+      setOpen(false);
+      setConfirmTakeoverId(null);
+      ctx.openWorkerDetail(entry.dispatchId);
+      return;
     }
+    if (isActiveState(entry.state) && entry.mode !== 'terminal') {
+      ctx.locateWorker(entry.dispatchId);
+      setConfirmTakeoverId((prev) => (prev === entry.dispatchId ? null : entry.dispatchId));
+      return;
+    }
+    setOpen(false);
+    setConfirmTakeoverId(null);
+    ctx.locateWorker(entry.dispatchId);
+    ctx.openWorkerTerminal(entry.dispatchId);
+  };
+
+  const handleConfirmTakeover = (dispatchId: string) => {
+    setOpen(false);
+    setConfirmTakeoverId(null);
+    ctx.locateWorker(dispatchId);
+    ctx.openWorkerTerminal(dispatchId);
   };
 
   const overlayContent = open ? (
@@ -221,63 +237,90 @@ export const ChatWorkerOverview = () => {
                       ? '交互式终端运行中'
                       : 'Running in interactive terminal'
                     : '';
+                const confirmingTakeover = !isMobileSheet && confirmTakeoverId === entry.dispatchId;
                 return (
-                  <div
-                    key={entry.dispatchId}
-                    className={`chat-worker-overview__row-wrap${
-                      entry.state === 'needs_attention' ? ' chat-worker-overview__row-wrap--warning' : ''
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      className="chat-worker-overview__row"
-                      onClick={() => handleInspect(entry.dispatchId)}
+                  <div key={entry.dispatchId}>
+                    <div
+                      className={`chat-worker-overview__row-wrap${
+                        entry.state === 'needs_attention' ? ' chat-worker-overview__row-wrap--warning' : ''
+                      }`}
                     >
-                      <div className="chat-worker-overview__row-main">
-                        <span className="chat-worker-overview__row-status" aria-hidden="true">
-                          {entry.state === 'needs_attention' ? (
-                            <span className="chat-worker-overview__dot chat-worker-overview__dot--warning" />
-                          ) : (
-                            <SpinnerIcon size={12} className="chat-spin chat-worker-overview__spinner" />
-                          )}
-                        </span>
-                        <AgentIcon id={entry.agentType} size={13} />
-                        <span className="chat-worker-overview__row-agent">{entry.agentLabel}</span>
-                        <span className="chat-worker-overview__row-title">{entry.title}</span>
-                        <span
-                          className={`chat-worker-overview__row-meta${
-                            entry.state === 'needs_attention'
-                              ? ' chat-worker-overview__row-meta--warning'
-                              : ''
-                          }`}
-                        >
-                          {entry.state === 'needs_attention'
-                            ? zh
-                              ? '待确认'
-                              : 'Needs input'
-                            : elapsed}
-                        </span>
-                      </div>
-                      {subText && (
-                        <div className="chat-worker-overview__row-sub">
-                          <span className="chat-worker-overview__row-sub-text">{subText}</span>
-                          {entry.mode === 'terminal' && (
-                            <span className="chat-worker-overview__mode-tag">PTY</span>
-                          )}
+                      <button
+                        type="button"
+                        className="chat-worker-overview__row"
+                        onClick={() => handleInspect(entry)}
+                      >
+                        <div className="chat-worker-overview__row-main">
+                          <span className="chat-worker-overview__row-status" aria-hidden="true">
+                            {entry.state === 'needs_attention' ? (
+                              <span className="chat-worker-overview__dot chat-worker-overview__dot--warning" />
+                            ) : (
+                              <SpinnerIcon size={12} className="chat-spin chat-worker-overview__spinner" />
+                            )}
+                          </span>
+                          <AgentIcon id={entry.agentType} size={13} />
+                          <span className="chat-worker-overview__row-agent">{entry.agentLabel}</span>
+                          <span className="chat-worker-overview__row-title">{entry.title}</span>
+                          <span
+                            className={`chat-worker-overview__row-meta${
+                              entry.state === 'needs_attention'
+                                ? ' chat-worker-overview__row-meta--warning'
+                                : ''
+                            }`}
+                          >
+                            {entry.state === 'needs_attention'
+                              ? zh
+                                ? '待确认'
+                                : 'Needs input'
+                              : elapsed}
+                          </span>
                         </div>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      className="chat-worker-overview__row-stop"
-                      aria-label={zh ? `停止 ${entry.title}` : `Stop ${entry.title}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        ctx.stopWorker(entry.dispatchId);
-                      }}
-                    >
-                      {zh ? '停止' : 'Stop'}
-                    </button>
+                        {subText && (
+                          <div className="chat-worker-overview__row-sub">
+                            <span className="chat-worker-overview__row-sub-text">{subText}</span>
+                            {entry.mode === 'terminal' && (
+                              <span className="chat-worker-overview__mode-tag">PTY</span>
+                            )}
+                          </div>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        className="chat-worker-overview__row-stop"
+                        aria-label={zh ? `停止 ${entry.title}` : `Stop ${entry.title}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          ctx.stopWorker(entry.dispatchId);
+                        }}
+                      >
+                        {zh ? '停止' : 'Stop'}
+                      </button>
+                    </div>
+                    {confirmingTakeover && (
+                      <div className="chat-worker-overview__takeover-confirm">
+                        <span>
+                          {zh
+                            ? '接管终端会中断当前无头轮次并切入交互终端'
+                            : 'Opening terminal interrupts the active headless turn'}
+                        </span>
+                        <div className="chat-worker-overview__takeover-actions">
+                          <button
+                            type="button"
+                            className="chat-worker-overview__takeover-btn chat-worker-overview__takeover-btn--primary"
+                            onClick={() => handleConfirmTakeover(entry.dispatchId)}
+                          >
+                            {zh ? '接管终端' : 'Take over'}
+                          </button>
+                          <button
+                            type="button"
+                            className="chat-worker-overview__takeover-btn"
+                            onClick={() => setConfirmTakeoverId(null)}
+                          >
+                            {zh ? '取消' : 'Cancel'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -314,7 +357,7 @@ export const ChatWorkerOverview = () => {
                     key={entry.dispatchId}
                     type="button"
                     className="chat-worker-overview__row chat-worker-overview__row--done"
-                    onClick={() => handleInspect(entry.dispatchId)}
+                    onClick={() => handleInspect(entry)}
                   >
                     <div className="chat-worker-overview__row-main">
                       <span className="chat-worker-overview__row-status" aria-hidden="true">

@@ -168,13 +168,20 @@ describe('ChatWorkerOverview', () => {
     });
     expect(onStop).toHaveBeenCalledTimes(1);
 
-    // Desktop click opens the worker tab directly and scrolls to card.
+    // Clicking an active structured worker locates card and asks confirmation before interrupting it.
     act(() => {
       rows[0]?.click();
     });
-    expect(onOpenTerminal).toHaveBeenCalledTimes(1);
+    expect(onOpenTerminal).not.toHaveBeenCalled();
     expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' });
     expect(document.body.querySelector('[data-worker-detail-id="w-wait"]')).toBeNull();
+
+    const confirmBtn = el.querySelector<HTMLButtonElement>('.chat-worker-overview__takeover-btn--primary');
+    expect(confirmBtn).not.toBeNull();
+    act(() => {
+      confirmBtn?.click();
+    });
+    expect(onOpenTerminal).toHaveBeenCalledTimes(1);
   });
 
   it('opens native WorkerDetailSheet on mobile H5 without terminal takeover until confirmed', () => {
