@@ -111,6 +111,9 @@ export const createAgentApi = (ipcRenderer: IpcRenderer): AgentApi => ({
   onChatComplete: (sessionId, callback) =>
     subscribe(ipcRenderer, `canvas-agent:chat-complete:${sessionId}`, callback),
 
+  onConversationUpdated: (sessionId, callback) =>
+    subscribe(ipcRenderer, `canvas-agent:conversation-updated:${sessionId}`, callback),
+
   onToolCall: (sessionId, callback) =>
     subscribe(ipcRenderer, `canvas-agent:tool-call:${sessionId}`, callback),
 

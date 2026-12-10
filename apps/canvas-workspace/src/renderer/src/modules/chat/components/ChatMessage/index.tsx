@@ -176,6 +176,17 @@ const ChatMessageView = ({
       && selfSenderName
       && message.senderName.trim().toLowerCase() !== selfSenderName.trim().toLowerCase(),
     );
+  if (message.role === 'user' && message.content.startsWith('[Worker Event]')) {
+    const workerTitle = message.content.match(/\("([^"]+)"/)?.[1];
+    return (
+      <div className="chat-message-worker-event" id={anchorId} role="status">
+        <span className="chat-message-worker-event__dot" aria-hidden="true" />
+        <span className="chat-message-worker-event__text">
+          {workerTitle ? `Worker「${workerTitle}」已完成 · 自动汇报` : 'Worker 已完成 · 自动汇报'}
+        </span>
+      </div>
+    );
+  }
   return (
     <div
       className={`chat-message chat-message-${message.role}${isPeerUser ? ' chat-message-peer' : ''}`}

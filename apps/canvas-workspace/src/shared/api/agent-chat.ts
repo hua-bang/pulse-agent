@@ -286,6 +286,10 @@ export interface AgentApi {
       speakerRole?: { id: string; name: string; color: string };
     }) => void,
   ) => () => void;
+  onConversationUpdated?: (
+    sessionId: string,
+    callback: (payload: { messages: AgentChatMessage[] }) => void,
+  ) => () => void;
   onToolCall: (
     sessionId: string,
     callback: (data: { name: string; args: any; toolCallId?: string }) => void,

@@ -53,6 +53,19 @@ export class ConversationRuntimeService {
   private readonly vpsChat = new Map<string, VpsRunnerDeps>();
   private readonly scopeBySessionId = new Map<string, AgentScope>();
 
+  private readonly backgroundUpdateListeners = new Set<
+    (scope: AgentScope, sessionId: string, messages: CanvasAgentMessage[]) => void
+  >();
+
+  onBackgroundUpdate(
+    listener: (scope: AgentScope, sessionId: string, messages: CanvasAgentMessage[]) => void,
+  ): () => void {
+    this.backgroundUpdateListeners.add(listener);
+    return () => {
+      this.backgroundUpdateListeners.delete(listener);
+    };
+  }
+
   constructor(
     private readonly getAgent: (scope: AgentScope) => CanvasAgent | undefined,
     private readonly storeAdapterFactory: (
@@ -70,11 +83,20 @@ export class ConversationRuntimeService {
     private readonly resolveVpsChat: (scope: AgentScope) => Promise<VpsRunnerDeps | null> = async () => null,
   ) {
     sharedStructuredWorkerManager.onDidFinish((snapshot) => {
-      if (!snapshot.sessionId) return;
-      const scope = this.scopeBySessionId.get(snapshot.sessionId);
+      const sid = snapshot.sessionId;
+      if (!sid) return;
+      const scope = this.scopeBySessionId.get(sid);
       if (!scope || this.vpsChat.has(scopeKey(scope))) return;
-      if (!sharedStructuredWorkerManager.consumeAutoRelayBudget(snapshot.sessionId, 5)) return;
-      void this.chat(scope, snapshot.sessionId, formatWorkerCompletionPrompt(snapshot));
+      if (!sharedStructuredWorkerManager.consumeAutoRelayBudget(sid, 5)) return;
+      void this.chat(scope, sid, formatWorkerCompletionPrompt(snapshot)).then(async (res) => {
+        if (!res.ok || this.backgroundUpdateListeners.size === 0) return;
+        const store = this.stores.get(scopeKey(scope));
+        const messages = store ? await store.loadMessages(sid).catch(() => null) : null;
+        if (!messages) return;
+        for (const listener of this.backgroundUpdateListeners) {
+          listener(scope, sid, messages);
+        }
+      });
     });
   }
 

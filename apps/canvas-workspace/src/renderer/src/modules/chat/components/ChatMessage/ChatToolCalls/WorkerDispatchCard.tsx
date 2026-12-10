@@ -21,6 +21,7 @@ import {
   WORKER_ACTIVE_STATES,
   WORKER_TERMINAL_STATES,
 } from '../../ChatWorkerOverview/workerStatusFormat';
+import { MarkdownPreview } from '../MarkdownContent/MarkdownPreview';
 import type { WorkerDispatchCardData } from './DelegationCards';
 
 const WORKER_LABELS: Record<string, string> = {
@@ -28,7 +29,7 @@ const WORKER_LABELS: Record<string, string> = {
   codex: 'Codex',
 };
 
-const ACTIVE_POLL_MS = 1500;
+const ACTIVE_POLL_MS = 800;
 const IDLE_POLL_MS = 6000;
 
 interface WorkerDispatchCardProps {
@@ -352,7 +353,9 @@ export const WorkerDispatchCard = ({
       )}
 
       {liveState === 'completed' && structuredSnap?.finalResult && (
-        <div className="chat-worker-card__result">{structuredSnap.finalResult}</div>
+        <div className="chat-worker-card__result">
+          <MarkdownPreview content={structuredSnap.finalResult} />
+        </div>
       )}
 
       {liveState === 'needs_attention' && canInteract && (
@@ -457,10 +460,14 @@ export const WorkerDispatchCard = ({
               <TextField
                 value={replyText}
                 placeholder={
-                  structuredSnap && !isActivelyRunning
-                    ? zh
-                      ? '继续追问此 Worker（自动 --resume 续跑）…'
-                      : 'Send follow-up (--resume session)…'
+                  structuredSnap && structuredSnap.mode !== 'terminal'
+                    ? isActivelyRunning
+                      ? zh
+                        ? '运行中可排队追加指令（当前轮次结束后自动续跑）…'
+                        : 'Queue follow-up (auto-resumes after current turn)…'
+                      : zh
+                        ? '继续追问此 Worker（自动 --resume 续跑）…'
+                        : 'Send follow-up (--resume session)…'
                     : zh
                       ? '直接给 Worker 发送指令，按 Enter 提交…'
                       : 'Send follow-up to worker, press Enter…'
