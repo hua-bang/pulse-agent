@@ -52,17 +52,6 @@ export class ConversationRuntimeService {
   /** Scopes whose chat turns run on the VPS daemon. */
   private readonly vpsChat = new Map<string, VpsRunnerDeps>();
   private readonly scopeBySessionId = new Map<string, AgentScope>();
-  private backgroundTurnRunner?: (
-    scope: AgentScope,
-    sessionId: string,
-    message: string,
-  ) => Promise<ChatResponse>;
-
-  setBackgroundTurnRunner(
-    runner: (scope: AgentScope, sessionId: string, message: string) => Promise<ChatResponse>,
-  ): void {
-    this.backgroundTurnRunner = runner;
-  }
 
   constructor(
     private readonly getAgent: (scope: AgentScope) => CanvasAgent | undefined,
@@ -85,11 +74,7 @@ export class ConversationRuntimeService {
       const scope = this.scopeBySessionId.get(snapshot.sessionId);
       if (!scope || this.vpsChat.has(scopeKey(scope))) return;
       if (!sharedStructuredWorkerManager.consumeAutoRelayBudget(snapshot.sessionId, 5)) return;
-      const prompt = formatWorkerCompletionPrompt(snapshot);
-      const run = this.backgroundTurnRunner
-        ? this.backgroundTurnRunner(scope, snapshot.sessionId, prompt)
-        : this.chat(scope, snapshot.sessionId, prompt);
-      void run.catch(() => undefined);
+      void this.chat(scope, snapshot.sessionId, formatWorkerCompletionPrompt(snapshot));
     });
   }
 

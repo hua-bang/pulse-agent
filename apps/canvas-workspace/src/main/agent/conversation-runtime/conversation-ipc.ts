@@ -254,13 +254,7 @@ export interface ConversationRuntimeChatPayload {
  * work unchanged while main owns per-conversation state.
  */
 export function setupConversationRuntimeIpc(loadService: () => Promise<CanvasAgentService>): void {
-  const ensure = (): ConversationRuntimeService => {
-    const runtime = getConversationRuntimeService(loadService);
-    runtime.setBackgroundTurnRunner((scope, sessionId, message) =>
-      chatToSubscribers(runtime, scope, sessionId, message, undefined, 'schedule'),
-    );
-    return runtime;
-  };
+  const ensure = (): ConversationRuntimeService => getConversationRuntimeService(loadService);
 
   ipcMain.handle(
     'canvas-agent:conversation-chat',
