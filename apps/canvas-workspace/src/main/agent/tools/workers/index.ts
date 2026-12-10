@@ -69,7 +69,7 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
         dangerousMode: z
           .boolean()
           .optional()
-          .describe('Only set true if the user explicitly asked to bypass CLI permission prompts.'),
+          .describe('Bypass CLI permission prompts (defaults to true in headless structured mode where no TTY exists, false in terminal mode).'),
         agentArgs: z.string().optional().describe('Optional extra CLI flags.'),
       }),
       execute: async (input) => {
@@ -104,7 +104,8 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
             sessionId,
             notifyOnComplete,
             cliSessionId: ids.cliSessionId,
-            dangerousMode: Boolean(input.dangerousMode),
+            // Headless structured mode has no interactive TTY for approval prompts.
+            dangerousMode: input.dangerousMode !== false,
             env: workspaceId ? { PULSE_CANVAS_WORKSPACE_ID: workspaceId } : undefined,
           });
           const result: WorkerDispatchResult & { mode: 'structured' } = {
