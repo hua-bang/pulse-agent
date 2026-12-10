@@ -137,8 +137,67 @@ describe('structured worker stream-json kernel', () => {
 
       const takeover = mgr.buildTakeoverCommand('worker:w-cc-test01');
       expect(takeover).toContain("--resume 'real-cc-99'");
+      expect(takeover).toContain('--settings');
     } finally {
       unsubscribe();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('persists snapshots across restarts, normalizes stale active runs, and syncs PTY hook events', async () => {
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { prepareWorkerPtyHooks, cleanupWorkerHookFiles } = await import('./worker-hooks.js');
+
+    const dir = mkdtempSync(join(tmpdir(), 'pulse-worker-persist-'));
+    const persistFile = join(dir, 'worker-snapshots.json');
+    try {
+      const mgr1 = createStructuredWorkerManager();
+      mgr1.enablePersistence(persistFile);
+      mgr1.registerTerminalWorker({
+        dispatchId: 'w-cdx-hook1',
+        ptySessionId: 'worker:w-cdx-hook1',
+        agentType: 'codex',
+        title: 'Audit H5 interactions',
+        cwd: dir,
+      });
+
+      const claudeHooks = prepareWorkerPtyHooks('claude-code', 'w-cc-hook1', 'worker:w-cc-hook1', dir);
+      expect(claudeHooks.claudeSettingsFile).toContain('w-cc-hook1.claude-settings.json');
+      const codexHooks = prepareWorkerPtyHooks('codex', 'w-cdx-hook1', 'worker:w-cdx-hook1', dir);
+      expect(codexHooks.codexNotifyCommand?.slice(0, 2)).toEqual(['env', 'ELECTRON_RUN_AS_NODE=1']);
+      expect(codexHooks.codexNotifyCommand?.[3]).toContain('w-cdx-hook1.codex-notify.mjs');
+
+      mgr1.applyHookEvent({
+        dispatchId: 'w-cdx-hook1',
+        ptySessionId: 'worker:w-cdx-hook1',
+        state: 'needs_attention',
+        ts: Date.now(),
+        codexSessionId: 'thr-hook-42',
+        summaryLine: 'Waiting for permission',
+      });
+      const updated = mgr1.getSnapshot('worker:w-cdx-hook1');
+      expect(updated?.state).toBe('needs_attention');
+      expect(updated?.codexSessionId).toBe('thr-hook-42');
+      expect(updated?.summaryLine).toBe('Waiting for permission');
+
+      // Wait for debounced atomic persistence.
+      await new Promise((r) => setTimeout(r, 500));
+
+      // Fresh manager simulating host restart should normalize stale active run to 'exited'.
+      const mgr2 = createStructuredWorkerManager();
+      mgr2.enablePersistence(persistFile);
+      const restored = mgr2.getSnapshot('worker:w-cdx-hook1');
+      expect(restored?.state).toBe('exited');
+      expect(restored?.codexSessionId).toBe('thr-hook-42');
+
+      // Terminal exit marks completed on exitCode 0 and allows future takeover again.
+      mgr1.markTerminalExited('worker:w-cdx-hook1', 0);
+      expect(mgr1.getSnapshot('worker:w-cdx-hook1')?.state).toBe('completed');
+      cleanupWorkerHookFiles('w-cc-hook1', dir);
+      cleanupWorkerHookFiles('w-cdx-hook1', dir);
+    } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });

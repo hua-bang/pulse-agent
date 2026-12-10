@@ -1,0 +1,61 @@
+import type { WorkerOverviewState } from './context';
+
+export const WORKER_ACTIVE_STATES = new Set<WorkerOverviewState>([
+  'starting',
+  'running',
+  'needs_attention',
+]);
+
+export const WORKER_TERMINAL_STATES = new Set<WorkerOverviewState>([
+  'completed',
+  'stopped',
+  'exited',
+  'error',
+]);
+
+export function formatWorkerDuration(
+  startedAt: number | undefined,
+  finishedAt?: number,
+  now = Date.now(),
+): string | undefined {
+  if (!startedAt) return undefined;
+  const sec = Math.max(1, Math.round(((finishedAt ?? now) - startedAt) / 1000));
+  if (sec < 60) return `${sec}s`;
+  const min = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return rem > 0 ? `${min}m ${rem}s` : `${min}m`;
+}
+
+export function getWorkerStatusLabel(
+  state: WorkerOverviewState,
+  zh: boolean,
+  stepCount: number,
+  duration?: string,
+  mode?: 'structured' | 'terminal',
+): string {
+  const steps = stepCount > 0 ? (zh ? ` · ${stepCount} 步` : ` · ${stepCount} steps`) : '';
+  const dur = duration ? ` · ${duration}` : '';
+  if (mode === 'terminal' && WORKER_ACTIVE_STATES.has(state)) {
+    return `${zh ? '终端接管中' : 'Terminal'}${dur}`;
+  }
+  switch (state) {
+    case 'unknown':
+      return zh ? '同步中' : 'Syncing';
+    case 'starting':
+      return `${zh ? '启动中' : 'Starting'}${dur}`;
+    case 'running':
+      return `${zh ? '运行中' : 'Running'}${steps}${dur}`;
+    case 'needs_attention':
+      return zh ? '需确认' : 'Needs input';
+    case 'idle':
+      return zh ? '等待输入' : 'Ready';
+    case 'completed':
+      return `${zh ? '已完成' : 'Completed'}${steps}${dur}`;
+    case 'stopped':
+      return zh ? '已停止' : 'Stopped';
+    case 'exited':
+      return zh ? '已结束' : 'Exited';
+    case 'error':
+      return zh ? '异常' : 'Error';
+  }
+}

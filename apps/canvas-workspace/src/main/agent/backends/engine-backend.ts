@@ -1,5 +1,8 @@
 import type { ModelMessage } from 'ai';
-import { buildWorkerMentionPromptGuidance } from '@pulse-coder/canvas-agent-tools';
+import {
+  buildWorkerRoutingPromptGuidance,
+  sharedStructuredWorkerManager,
+} from '@pulse-coder/canvas-agent-tools';
 
 import { buildEngineStreamCallbacks } from '../run/engine-stream-callbacks';
 import type { AgentRuntime, TurnSegmentRequest, TurnSegmentResult } from './types';
@@ -40,12 +43,14 @@ export const engineTurnBackend: AgentRuntime = {
   async runSegment(request: TurnSegmentRequest): Promise<TurnSegmentResult> {
     const mcpApps = request.engine.getService?.<MCPAppsManager>('mcp:__apps__');
     const model = request.configuredModel ?? request.modelConfig.model;
-    const workerMentionGuidance = buildWorkerMentionPromptGuidance(
+    const sessionWorkers = request.chatSessionId
+      ? sharedStructuredWorkerManager.listSnapshots({ sessionId: request.chatSessionId })
+      : [];
+    const workerRoutingGuidance = buildWorkerRoutingPromptGuidance(
       extractLatestUserText(request.context.messages),
+      sessionWorkers,
     );
-    const effectiveSystemPrompt = workerMentionGuidance
-      ? `${request.systemPrompt}\n\n${workerMentionGuidance}`
-      : request.systemPrompt;
+    const effectiveSystemPrompt = `${request.systemPrompt}\n\n${workerRoutingGuidance}`;
     const resultText = await request.engine.run(request.context, {
       provider: request.modelConfig.provider,
       model,

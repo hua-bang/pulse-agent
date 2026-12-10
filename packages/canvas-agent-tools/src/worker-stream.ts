@@ -1,17 +1,30 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 import {
   buildStructuredWorkerSpec,
   encodeStructuredWorkerSnapshot,
   parseStructuredWorkerJsonlLine,
   planWorkerLaunchCommand,
+  stripAnsiControlChars,
   type StructuredWorkerDelta,
   type StructuredWorkerSnapshot,
   type WorkerAgentType,
 } from './worker-dispatch.js';
+import {
+  cleanupWorkerHookFiles,
+  prepareWorkerPtyHooks,
+  WorkerHookWatcher,
+  type PreparedWorkerPtyHooks,
+  type WorkerHookStatusEvent,
+} from './worker-hooks.js';
 
 const MAX_LOG_LINES = 80;
 const MAX_RETAINED_RUNS = 40;
 const DEFAULT_RUN_TIMEOUT_MS = 15 * 60_000;
+const DEFAULT_PERSIST_PATH = join(homedir(), '.pulse-coder', 'worker-snapshots.json');
+const ACTIVE_STATES = new Set(['starting', 'running', 'needs_attention']);
 
 export interface StartStructuredWorkerInput {
   dispatchId: string;
@@ -116,16 +129,90 @@ function applyDelta(run: ManagedStructuredRun, delta: StructuredWorkerDelta): vo
 }
 
 export type WorkerFinishListener = (snapshot: StructuredWorkerSnapshot) => void;
+export type WorkerChangeListener = (snapshot: StructuredWorkerSnapshot) => void;
 
 export class StructuredWorkerManager {
   private readonly runs = new Map<string, ManagedStructuredRun>();
   private readonly finishListeners = new Set<WorkerFinishListener>();
+  private readonly changeListeners = new Set<WorkerChangeListener>();
   private readonly autoRelayCounts = new Map<string, number>();
+  private persistPath: string | null = null;
+  private persistTimer: ReturnType<typeof setTimeout> | null = null;
+  private hookWatcher: WorkerHookWatcher | null = null;
+
+  enablePersistence(filePath = DEFAULT_PERSIST_PATH): void {
+    if (this.persistPath === filePath) return;
+    this.persistPath = filePath;
+    if (!existsSync(filePath)) return;
+    try {
+      const parsed = JSON.parse(readFileSync(filePath, 'utf-8')) as unknown;
+      if (!Array.isArray(parsed)) return;
+      const now = Date.now();
+      for (const item of parsed) {
+        if (!item || typeof item !== 'object') continue;
+        const snap = item as StructuredWorkerSnapshot;
+        if (typeof snap.ptySessionId !== 'string' || typeof snap.dispatchId !== 'string') continue;
+        if (this.runs.has(snap.ptySessionId)) continue;
+        // Any run that was active before a host restart is no longer alive.
+        const normalized: StructuredWorkerSnapshot = {
+          ...snap,
+          mode: snap.mode === 'terminal' ? 'terminal' : 'structured',
+          state: ACTIVE_STATES.has(snap.state) ? 'exited' : snap.state,
+          finishedAt: ACTIVE_STATES.has(snap.state) ? (snap.finishedAt ?? snap.updatedAt ?? now) : snap.finishedAt,
+          logLines: Array.isArray(snap.logLines) ? snap.logLines.slice(-MAX_LOG_LINES) : [],
+        };
+        this.runs.set(snap.ptySessionId, {
+          snapshot: normalized,
+          dangerousMode: false,
+          env: normalized.workspaceId
+            ? { PULSE_CANVAS_WORKSPACE_ID: normalized.workspaceId }
+            : undefined,
+          child: null,
+          stderrTail: [],
+        });
+      }
+      this.pruneOldRuns();
+    } catch {
+      // Corrupt or unreadable snapshot cache should not block startup.
+    }
+  }
+
+  ensureHookWatcher(): void {
+    if (this.hookWatcher) return;
+    this.hookWatcher = new WorkerHookWatcher((event) => this.applyHookEvent(event));
+    this.hookWatcher.start();
+  }
+
+  private schedulePersist(): void {
+    if (!this.persistPath || this.persistTimer) return;
+    const targetPath = this.persistPath;
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = null;
+      try {
+        const dir = dirname(targetPath);
+        if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+        const list = Array.from(this.runs.values()).map((r) => r.snapshot);
+        const tmp = `${targetPath}.tmp`;
+        writeFileSync(tmp, JSON.stringify(list), 'utf-8');
+        renameSync(tmp, targetPath);
+      } catch {
+        // Best-effort snapshot persistence.
+      }
+    }, 400);
+    this.persistTimer.unref?.();
+  }
 
   onDidFinish(listener: WorkerFinishListener): () => void {
     this.finishListeners.add(listener);
     return () => {
       this.finishListeners.delete(listener);
+    };
+  }
+
+  onDidChange(listener: WorkerChangeListener): () => void {
+    this.changeListeners.add(listener);
+    return () => {
+      this.changeListeners.delete(listener);
     };
   }
 
@@ -143,7 +230,22 @@ export class StructuredWorkerManager {
     return true;
   }
 
+  private emitChanged(snapshot: StructuredWorkerSnapshot): void {
+    snapshot.updatedAt = Date.now();
+    this.schedulePersist();
+    if (this.changeListeners.size === 0) return;
+    const copy: StructuredWorkerSnapshot = { ...snapshot, logLines: [...snapshot.logLines] };
+    for (const listener of this.changeListeners) {
+      try {
+        listener(copy);
+      } catch {
+        // Never let a subscriber error break worker lifecycle.
+      }
+    }
+  }
+
   private emitFinished(snapshot: StructuredWorkerSnapshot): void {
+    this.emitChanged(snapshot);
     if (snapshot.notifyOnComplete === false || snapshot.state === 'stopped') return;
     const copy: StructuredWorkerSnapshot = { ...snapshot, logLines: [...snapshot.logLines] };
     for (const listener of this.finishListeners) {
@@ -156,12 +258,12 @@ export class StructuredWorkerManager {
   }
 
   private pruneOldRuns(): void {
-    while (this.runs.size > MAX_RETAINED_RUNS) {
-      const oldestKey = this.runs.keys().next().value;
-      if (!oldestKey) break;
-      const oldest = this.runs.get(oldestKey);
-      if (oldest?.child) break;
-      this.runs.delete(oldestKey);
+    if (this.runs.size <= MAX_RETAINED_RUNS) return;
+    for (const [key, run] of this.runs) {
+      if (this.runs.size <= MAX_RETAINED_RUNS) break;
+      const isLiveTerminal = run.snapshot.mode === 'terminal' && ACTIVE_STATES.has(run.snapshot.state);
+      if (run.child || isLiveTerminal) continue;
+      this.runs.delete(key);
     }
   }
 
@@ -232,7 +334,11 @@ export class StructuredWorkerManager {
     child.stdout?.setEncoding('utf8');
     child.stdout?.on('data', (chunk: string) => {
       if (run.child !== child) return;
-      if (s.state === 'starting') s.state = 'running';
+      let changed = false;
+      if (s.state === 'starting') {
+        s.state = 'running';
+        changed = true;
+      }
       stdoutRest += chunk;
       let nl = stdoutRest.indexOf('\n');
       while (nl >= 0) {
@@ -240,9 +346,11 @@ export class StructuredWorkerManager {
         stdoutRest = stdoutRest.slice(nl + 1);
         for (const delta of parseStructuredWorkerJsonlLine(s.agentType, line)) {
           applyDelta(run, delta);
+          changed = true;
         }
         nl = stdoutRest.indexOf('\n');
       }
+      if (changed) this.emitChanged(s);
     });
 
     child.stderr?.setEncoding('utf8');
@@ -266,7 +374,10 @@ export class StructuredWorkerManager {
       s.exitCode = code;
       s.finishedAt = Date.now();
       s.currentTool = undefined;
-      if (s.state === 'stopped') return;
+      if (s.state === 'stopped') {
+        this.emitChanged(s);
+        return;
+      }
       if (s.state !== 'error') {
         if (code === 0 || s.state === 'completed') {
           s.state = 'completed';
@@ -345,6 +456,42 @@ export class StructuredWorkerManager {
     this.runs.set(input.ptySessionId, run);
     this.pruneOldRuns();
     this.launchTurn(run, input.prompt, false);
+    this.emitChanged(snapshot);
+    return { ...snapshot, logLines: [...snapshot.logLines] };
+  }
+
+  /** Register a terminal-mode worker in the unified SSOT store so hooks and exit events keep it synced. */
+  registerTerminalWorker(input: Omit<StartStructuredWorkerInput, 'prompt'>): StructuredWorkerSnapshot {
+    this.ensureHookWatcher();
+    const snapshot: StructuredWorkerSnapshot = {
+      dispatchId: input.dispatchId,
+      ptySessionId: input.ptySessionId,
+      agentType: input.agentType,
+      title: input.title,
+      cwd: input.cwd,
+      workspaceId: input.workspaceId,
+      sessionId: input.sessionId,
+      notifyOnComplete: input.notifyOnComplete ?? false,
+      mode: 'terminal',
+      state: 'running',
+      startedAt: Date.now(),
+      cliSessionId: input.cliSessionId,
+      codexSessionId: input.codexSessionId,
+      stepCount: 0,
+      summaryLine: '',
+      logLines: [],
+    };
+    this.runs.set(input.ptySessionId, {
+      snapshot,
+      dangerousMode: Boolean(input.dangerousMode),
+      commandOverride: input.commandOverride,
+      env: input.env,
+      child: null,
+      stderrTail: [],
+      takeoverConsumed: true,
+    });
+    this.pruneOldRuns();
+    this.emitChanged(snapshot);
     return { ...snapshot, logLines: [...snapshot.logLines] };
   }
 
@@ -353,7 +500,9 @@ export class StructuredWorkerManager {
   }
 
   isRunning(ptySessionId: string): boolean {
-    return Boolean(this.runs.get(ptySessionId)?.child);
+    const run = this.runs.get(ptySessionId);
+    if (!run) return false;
+    return Boolean(run.child) || (run.snapshot.mode === 'terminal' && ACTIVE_STATES.has(run.snapshot.state));
   }
 
   getSnapshot(ptySessionId: string): StructuredWorkerSnapshot | null {
@@ -362,9 +511,30 @@ export class StructuredWorkerManager {
     return { ...run.snapshot, logLines: [...run.snapshot.logLines] };
   }
 
-  getEncodedScrollback(ptySessionId: string): string | null {
+  listSnapshots(filter?: { workspaceId?: string; sessionId?: string }): StructuredWorkerSnapshot[] {
+    const out: StructuredWorkerSnapshot[] = [];
+    for (const run of this.runs.values()) {
+      if (filter?.workspaceId && run.snapshot.workspaceId !== filter.workspaceId) continue;
+      if (filter?.sessionId && run.snapshot.sessionId !== filter.sessionId) continue;
+      out.push({ ...run.snapshot, logLines: [...run.snapshot.logLines] });
+    }
+    return out;
+  }
+
+  getEncodedScrollback(ptySessionId: string, terminalTailText?: string | null): string | null {
     const snap = this.getSnapshot(ptySessionId);
-    return snap ? encodeStructuredWorkerSnapshot(snap) : null;
+    if (!snap) return null;
+    if (snap.mode === 'terminal' && terminalTailText) {
+      const cleaned = stripAnsiControlChars(terminalTailText)
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .slice(-40);
+      if (cleaned.length > 0) {
+        snap.logLines = cleaned;
+      }
+    }
+    return encodeStructuredWorkerSnapshot(snap);
   }
 
   sendFollowUp(ptySessionId: string, text: string): { ok: boolean; error?: string } {
@@ -375,14 +545,17 @@ export class StructuredWorkerManager {
     if (run.child) {
       return { ok: false, error: 'Worker is still running its current turn; wait for completion or stop it first.' };
     }
+    run.snapshot.mode = 'structured';
+    run.takeoverConsumed = false;
     const canResume =
       (run.snapshot.agentType === 'claude-code' && Boolean(run.snapshot.cliSessionId)) ||
       (run.snapshot.agentType === 'codex' && Boolean(run.snapshot.codexSessionId));
     this.launchTurn(run, clean, canResume);
+    this.emitChanged(run.snapshot);
     return { ok: true };
   }
 
-  stop(ptySessionId: string): boolean {
+  stop(ptySessionId: string, silent = false): boolean {
     const run = this.runs.get(ptySessionId);
     if (!run) return false;
     if (run.timer) {
@@ -394,16 +567,22 @@ export class StructuredWorkerManager {
       run.child = null;
       this.killChild(proc);
     }
-    run.snapshot.state = 'stopped';
-    run.snapshot.finishedAt = Date.now();
-    run.snapshot.currentTool = undefined;
-    appendLog(run.snapshot.logLines, '■ Stopped by user');
+    if (!silent) {
+      run.snapshot.state = 'stopped';
+      run.snapshot.finishedAt = Date.now();
+      run.snapshot.currentTool = undefined;
+      if (run.snapshot.mode === 'terminal') run.takeoverConsumed = false;
+      appendLog(run.snapshot.logLines, '■ Stopped by user');
+      this.emitChanged(run.snapshot);
+    }
     return true;
   }
 
-  buildTakeoverCommand(ptySessionId: string): string | null {
+  buildTakeoverCommand(ptySessionId: string, hooks?: PreparedWorkerPtyHooks): string | null {
     const run = this.runs.get(ptySessionId);
     if (!run || run.takeoverConsumed) return null;
+    const effectiveHooks =
+      hooks ?? prepareWorkerPtyHooks(run.snapshot.agentType, run.snapshot.dispatchId, ptySessionId);
     const plan = planWorkerLaunchCommand({
       agentType: run.snapshot.agentType,
       cliSessionId: run.snapshot.cliSessionId,
@@ -411,13 +590,77 @@ export class StructuredWorkerManager {
       resume: true,
       dangerousMode: run.dangerousMode,
       commandOverride: run.commandOverride,
+      claudeSettingsFile: effectiveHooks.claudeSettingsFile,
+      codexNotifyCommand: effectiveHooks.codexNotifyCommand,
     });
     return 'commandLine' in plan ? plan.commandLine : null;
   }
 
+  /** Build a hooked takeover command and silently stop any in-flight structured child process. */
+  prepareTakeover(ptySessionId: string): string | null {
+    const cmd = this.buildTakeoverCommand(ptySessionId);
+    if (cmd) this.stop(ptySessionId, true);
+    return cmd;
+  }
+
   markTakeoverConsumed(ptySessionId: string): void {
     const run = this.runs.get(ptySessionId);
-    if (run) run.takeoverConsumed = true;
+    if (!run) return;
+    this.ensureHookWatcher();
+    run.takeoverConsumed = true;
+    run.snapshot.mode = 'terminal';
+    run.snapshot.state = 'running';
+    run.snapshot.finishedAt = undefined;
+    run.snapshot.currentTool = undefined;
+    appendLog(run.snapshot.logLines, '→ Switched to interactive terminal');
+    this.emitChanged(run.snapshot);
+  }
+
+  /** Apply a turn-level status update reported by a lightweight PTY hook. */
+  applyHookEvent(event: WorkerHookStatusEvent): void {
+    const run = this.runs.get(event.ptySessionId);
+    if (!run || run.snapshot.state === 'stopped') return;
+    const s = run.snapshot;
+    s.state = event.state;
+    if (event.codexSessionId && s.agentType === 'codex') {
+      s.codexSessionId = event.codexSessionId;
+    }
+    if (event.summaryLine) {
+      s.summaryLine = event.summaryLine;
+      appendLog(s.logLines, event.summaryLine);
+    }
+    if (event.state === 'running') {
+      s.finishedAt = undefined;
+    }
+    this.emitChanged(s);
+  }
+
+  /** Flip an idle/waiting terminal worker back to running when the user submits input in PTY. */
+  markTerminalInput(ptySessionId: string, data: string): void {
+    if (!data.includes('\r') && !data.includes('\n')) return;
+    const run = this.runs.get(ptySessionId);
+    if (!run || run.snapshot.mode !== 'terminal') return;
+    if (run.snapshot.state === 'idle' || run.snapshot.state === 'needs_attention') {
+      run.snapshot.state = 'running';
+      run.snapshot.finishedAt = undefined;
+      this.emitChanged(run.snapshot);
+    }
+  }
+
+  /** Record PTY process exit so terminal workers settle cleanly and can resume in structured mode later. */
+  markTerminalExited(ptySessionId: string, exitCode: number | null): void {
+    const run = this.runs.get(ptySessionId);
+    if (!run || run.snapshot.mode !== 'terminal') return;
+    const s = run.snapshot;
+    s.exitCode = exitCode;
+    s.finishedAt = Date.now();
+    s.currentTool = undefined;
+    run.takeoverConsumed = false;
+    if (s.state !== 'stopped' && s.state !== 'error') {
+      s.state = exitCode === 0 ? 'completed' : 'exited';
+    }
+    cleanupWorkerHookFiles(s.dispatchId);
+    this.emitChanged(s);
   }
 }
 

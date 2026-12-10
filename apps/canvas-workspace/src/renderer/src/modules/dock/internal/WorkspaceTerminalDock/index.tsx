@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { decodeStructuredWorkerSnapshot } from '@pulse-coder/canvas-agent-tools/worker-dispatch';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
@@ -290,7 +291,10 @@ export const WorkspaceTerminalDock = ({
       dismissBooting(true);
       if (document.documentElement.dataset.pulseWeb !== 'true') {
         void api.getScrollback?.(sessionId).then((snap) => {
-          if (snap?.ok && snap.text) term.write(snap.text);
+          if (!snap?.ok || !snap.text) return;
+          const decoded = decodeStructuredWorkerSnapshot(snap.text);
+          const replay = decoded ? decoded.logLines.join('\r\n') : snap.text;
+          if (replay) term.write(replay);
         }).catch(() => {});
       }
     }
