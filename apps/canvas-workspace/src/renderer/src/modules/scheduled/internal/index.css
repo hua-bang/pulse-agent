@@ -737,6 +737,9 @@
 }
 
 .scheduled-activity__ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-size: 12px;
   color: var(--text-muted);
 }

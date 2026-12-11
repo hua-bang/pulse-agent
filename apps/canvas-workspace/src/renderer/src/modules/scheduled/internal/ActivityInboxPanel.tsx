@@ -1,4 +1,13 @@
+import {
+  ArrowSquareOut,
+  CheckCircle,
+  ClockClockwise,
+  Pause,
+  Play,
+  Trash,
+} from '@phosphor-icons/react';
 import { useCallback, useEffect, useState } from 'react';
+import { Button } from '../../../components/ui';
 import type {
   DutyInboxItem,
   DutyQuietLog,
@@ -116,6 +125,19 @@ export const ActivityInboxPanel = ({ initialData, onOpenSession }: Props) => {
     void load();
   };
 
+  const deleteTrigger = async (id: string) => {
+    const session = readActiveVpsSession();
+    if (!session) {
+      setTriggers((prev) => prev.filter((x) => x.id !== id));
+      return;
+    }
+    await fetch(`${session.endpoint}/v1/triggers/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${session.token}` },
+    }).catch(() => undefined);
+    void load();
+  };
+
   if (items.length === 0 && triggers.length === 0 && quietCount === 0) {
     return null;
   }
@@ -126,14 +148,10 @@ export const ActivityInboxPanel = ({ initialData, onOpenSession }: Props) => {
   return (
     <section className="scheduled-activity">
       <div className="scheduled-activity__quiet">
-        <span>今日静默巡检 {quietCount} 次 · 0 Token（无异常不打扰）</span>
-        <button
-          type="button"
-          className="scheduled-activity__link"
-          onClick={() => setQuietOpen((v) => !v)}
-        >
-          {quietOpen ? '收起明细' : '查看明细'}
-        </button>
+        <span>今日静默巡检 {quietCount} 次 · 0 Token</span>
+        <Button size="xs" onClick={() => setQuietOpen((v) => !v)}>
+          {quietOpen ? '收起明细' : '明细'}
+        </Button>
       </div>
       {quietOpen && (
         <div className="scheduled-activity__quiet-list">
@@ -172,33 +190,30 @@ export const ActivityInboxPanel = ({ initialData, onOpenSession }: Props) => {
                   <div className="scheduled-activity__btn-row">
                     {item.actions && item.actions.length > 0 ? (
                       item.actions.map((a) => (
-                        <button
+                        <Button
                           key={a.id}
-                          type="button"
-                          className={`scheduled-activity__btn ${a.primary ? 'is-primary' : ''}`}
+                          variant={a.primary ? 'primary' : undefined}
+                          size="xs"
                           onClick={() => void resolveItem(item.id, a.id)}
                         >
                           {a.label}
-                        </button>
+                        </Button>
                       ))
                     ) : (
-                      <button
-                        type="button"
-                        className="scheduled-activity__btn is-primary"
-                        onClick={() => void resolveItem(item.id)}
-                      >
+                      <Button variant="primary" size="xs" onClick={() => void resolveItem(item.id)}>
                         标记已处理
-                      </button>
+                      </Button>
                     )}
                   </div>
                   {item.sessionId && (
-                    <button
-                      type="button"
-                      className="scheduled-activity__link"
+                    <Button
+                      size="xs"
+                      className="scheduled-page__result-link"
                       onClick={() => onOpenSession?.(item.workspaceId, item.sessionId!)}
                     >
-                      展开细聊 →
-                    </button>
+                      展开细聊
+                      <ArrowSquareOut size={12} />
+                    </Button>
                   )}
                 </div>
               </article>
@@ -214,16 +229,18 @@ export const ActivityInboxPanel = ({ initialData, onOpenSession }: Props) => {
                 <strong className="scheduled-activity__title">{item.title}</strong>
                 <div className="scheduled-activity__actions">
                   <span className="scheduled-activity__ok">
-                    ✓ {item.resolvedNote || '已自动处理'}
+                    <CheckCircle size={12} weight="fill" />
+                    {item.resolvedNote || '已自动处理'}
                   </span>
                   {item.sessionId && (
-                    <button
-                      type="button"
-                      className="scheduled-activity__link"
+                    <Button
+                      size="xs"
+                      className="scheduled-page__result-link"
                       onClick={() => onOpenSession?.(item.workspaceId, item.sessionId!)}
                     >
                       查看记录
-                    </button>
+                      <ArrowSquareOut size={12} />
+                    </Button>
                   )}
                 </div>
               </article>
@@ -235,7 +252,7 @@ export const ActivityInboxPanel = ({ initialData, onOpenSession }: Props) => {
       {triggers.length > 0 && (
         <div className="scheduled-activity__block">
           <div className="scheduled-digest__heading">
-            <h2>自动巡检与回访（Pull · 0-Token 探测）</h2>
+            <h2>自动巡检与回访</h2>
           </div>
           <ul className="scheduled-page__list">
             {triggers.map((t) => (
@@ -247,9 +264,7 @@ export const ActivityInboxPanel = ({ initialData, onOpenSession }: Props) => {
                   <div className="scheduled-page__row-copy">
                     <div className="scheduled-activity__row-head">
                       <strong>{t.title}</strong>
-                      <span
-                        className={`scheduled-activity__pill ${t.kind === 'heartbeat' ? 'is-warn' : 'is-accent'}`}
-                      >
+                      <span className="scheduled-activity__pill">
                         {t.kind === 'heartbeat' ? 'Heartbeat' : '自注册回访'}
                       </span>
                     </div>
@@ -262,9 +277,9 @@ export const ActivityInboxPanel = ({ initialData, onOpenSession }: Props) => {
                     <small>{t.workspaceId}</small>
                   </div>
                   <div className="scheduled-page__last-run">
-                    <button
-                      type="button"
-                      className="scheduled-activity__link"
+                    <Button
+                      size="xs"
+                      className="scheduled-page__result-link"
                       onClick={() =>
                         onOpenSession?.(
                           t.workspaceId,
@@ -272,25 +287,40 @@ export const ActivityInboxPanel = ({ initialData, onOpenSession }: Props) => {
                         )
                       }
                     >
-                      进入对话 →
-                    </button>
+                      进入对话
+                      <ArrowSquareOut size={12} />
+                    </Button>
                   </div>
                 </div>
-                <div className="scheduled-activity__row-ops">
-                  <button
-                    type="button"
-                    className="scheduled-activity__btn"
+                <div className="scheduled-page__actions">
+                  <Button
+                    variant="icon"
+                    size="sm"
+                    aria-label="立即探测"
+                    title="立即探测"
                     onClick={() => void runTrigger(t.id)}
                   >
-                    立即探测
-                  </button>
-                  <button
-                    type="button"
-                    className="scheduled-activity__btn"
+                    <Play size={15} />
+                  </Button>
+                  <Button
+                    variant="icon"
+                    size="sm"
+                    aria-label={t.enabled ? '暂停' : '启用'}
+                    title={t.enabled ? '暂停' : '启用'}
                     onClick={() => void toggleTrigger(t)}
                   >
-                    {t.enabled ? '暂停' : '启用'}
-                  </button>
+                    {t.enabled ? <Pause size={15} /> : <ClockClockwise size={15} />}
+                  </Button>
+                  <Button
+                    variant="icon"
+                    size="sm"
+                    className="scheduled-page__delete"
+                    aria-label="删除"
+                    title="删除"
+                    onClick={() => void deleteTrigger(t.id)}
+                  >
+                    <Trash size={15} />
+                  </Button>
                 </div>
               </li>
             ))}
