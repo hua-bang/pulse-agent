@@ -137,7 +137,7 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
           promptFile,
           cliSessionId: ids.cliSessionId,
           codexSessionMarker: ids.codexSessionMarker,
-          dangerousMode: Boolean(input.dangerousMode),
+          dangerousMode: input.dangerousMode !== false,
           agentArgs: typeof input.agentArgs === 'string' ? input.agentArgs : undefined,
           claudeSettingsFile: hooks.claudeSettingsFile,
           codexNotifyCommand: hooks.codexNotifyCommand,
@@ -180,7 +180,7 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
           sessionId,
           notifyOnComplete: false,
           cliSessionId: ids.cliSessionId,
-          dangerousMode: Boolean(input.dangerousMode),
+          dangerousMode: input.dangerousMode !== false,
         });
 
         const result: WorkerDispatchResult = {

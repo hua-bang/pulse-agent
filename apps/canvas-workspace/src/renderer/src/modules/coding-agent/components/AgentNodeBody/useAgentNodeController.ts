@@ -51,7 +51,7 @@ export const useAgentNodeController = ({
   const [selectedAgent, setSelectedAgent] = useState(normalizeAgentType(data.agentType));
   const [cwdInput, setCwdInput] = useState(defaultCwd);
   const [promptInput, setPromptInput] = useState(data.inlinePrompt || data.draftPrompt || data.lastInitPrompt || '');
-  const [dangerousMode, setDangerousMode] = useState(data.dangerousMode ?? isTeamManagedAgent);
+  const [dangerousMode, setDangerousMode] = useState(data.dangerousMode ?? true);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [recentCwds, setRecentCwds] = useState<string[]>(loadRecentCwds);
   const [viewMode, setViewMode] = useState<ViewMode>(() =>
@@ -448,7 +448,7 @@ export const useAgentNodeController = ({
     setSelectedAgent(normalizeAgentType(data.agentType || selectedAgent));
     setCwdInput(data.cwd || '');
     setPromptInput(data.lastInitPrompt || '');
-    setDangerousMode(data.dangerousMode ?? false);
+    setDangerousMode(data.dangerousMode ?? true);
     setFromRestart(true);
     setViewMode('setup');
   }, [data.agentType, data.cwd, data.lastInitPrompt, data.dangerousMode, selectedAgent, isMirrorTerminal, readOnly]);
