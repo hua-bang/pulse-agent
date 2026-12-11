@@ -220,8 +220,8 @@ describe('mountMobileWebShell', () => {
       unmount = mountMobileWebShell(api, session);
       await new Promise((r) => setTimeout(r, 10));
 
-      // Unified 3-tab bar defaults to Global Agent chat when not workspace-locked
-      expect(document.querySelectorAll('.pulse-h5-tab')).toHaveLength(3);
+      // Unified 4-tab bar for admin sessions (chat / duty / cards / canvas), defaulting to Global Agent chat
+      expect(document.querySelectorAll('.pulse-h5-tab')).toHaveLength(4);
       expect(document.documentElement.dataset.pulseH5Tab).toBe('chat');
       expect(events).toEqual(['open-global']);
 
