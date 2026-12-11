@@ -90,11 +90,11 @@ export function createWebRemoteVpsApi(session: WebHostAuthSession): RemoteVpsApi
             },
           );
           if (!res.ok || !res.body) {
-            if (res.status === 401 || res.status === 403) {
+            if (res.status === 401) {
               reportRemoteConnectionState('chat-room-sse', 'auth-expired');
               return;
             }
-            if (res.status === 404) return;
+            if (res.status === 403 || res.status === 404) return;
             reportRemoteConnectionState('chat-room-sse', 'reconnecting');
             await new Promise((r) => setTimeout(r, 3_000));
             continue;

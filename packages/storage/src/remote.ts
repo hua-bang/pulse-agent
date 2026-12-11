@@ -423,7 +423,11 @@ export interface RemoteChangeSubscriptionOptions extends RemoteStorageOptions {
  * Reconnects automatically with the latest seen cursor until the returned stop function runs.
  */
 export function subscribeRemoteChanges(
-  options: RemoteChangeSubscriptionOptions & { idleTimeoutMs?: number; onReset?: () => void },
+  options: RemoteChangeSubscriptionOptions & {
+    idleTimeoutMs?: number;
+    onReset?: () => void;
+    onConnect?: () => void;
+  },
   onChange: (change: StorageChange) => void,
   onError?: (error: Error) => void,
 ): () => void {
@@ -470,6 +474,7 @@ export function subscribeRemoteChanges(
       if (!response.ok || !response.body) {
         throw new Error(`SSE /v1/events failed with status ${response.status}`);
       }
+      options.onConnect?.();
       const reader = response.body.getReader();
       const decoder = new TextDecoder('utf-8');
       let buffer = '';

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
-import type { CanvasNode, CanvasTransform } from '../../../../../../types';
+import type { AgentNodeData, CanvasNode, CanvasTransform, TerminalNodeData } from '../../../../../../types';
+import { isMobileH5Viewport, requestOpenWorkerTerminal } from '../../../../../../shared/workerTerminalEvents';
 import { OVERVIEW_SCALE_THRESHOLD } from '../../../../runtime/useCanvas';
 import { FULLSCREEN_NODE_TYPES } from '../../CanvasNodeView/constants';
 
@@ -11,6 +12,7 @@ const CONTAINER_FOCUS_MAX_SCALE = 1.5;
 const isFocusableNode = (node: CanvasNode): boolean => FULLSCREEN_NODE_TYPES.has(node.type);
 
 interface Options {
+  workspaceId?: string;
   nodes: CanvasNode[];
   nodesById: Map<string, CanvasNode>;
   nodesRef: MutableRefObject<CanvasNode[]>;
@@ -34,6 +36,7 @@ interface Options {
  * viewport on exit.
  */
 export const useCanvasFocusMode = ({
+  workspaceId,
   nodes,
   nodesById,
   nodesRef,
@@ -56,13 +59,32 @@ export const useCanvasFocusMode = ({
   const canStepFullscreen = fullscreenNodeId !== null && focusableNodes.length > 1;
 
   const handleToggleFullscreen = useCallback((nodeId: string) => {
+    const node = nodesById.get(nodeId);
+    if (isMobileH5Viewport() && node && (node.type === 'agent' || node.type === 'terminal')) {
+      const data = node.data as Partial<AgentNodeData & TerminalNodeData> | undefined;
+      const ptySessionId = typeof data?.sessionId === 'string' ? data.sessionId.trim() : '';
+      if (ptySessionId) {
+        const agentType = node.type === 'agent' ? (data?.agentType || 'claude-code') : 'terminal';
+        requestOpenWorkerTerminal({
+          dispatchId: node.id,
+          ptySessionId,
+          agentType,
+          title: node.title || (node.type === 'agent' ? agentType : 'Terminal'),
+          cwd: data?.cwd,
+          workspaceId,
+        });
+        setSelectedNodeIds([nodeId]);
+        setSelectedEdgeId(null);
+        return;
+      }
+    }
     setFullscreenNodeId((current) => {
       if (current === nodeId) return null;
       return nodeId;
     });
     setSelectedNodeIds([nodeId]);
     setSelectedEdgeId(null);
-  }, [setSelectedEdgeId, setSelectedNodeIds]);
+  }, [nodesById, setSelectedEdgeId, setSelectedNodeIds, workspaceId]);
 
   const exitFullscreen = useCallback(() => {
     setFullscreenNodeId(null);

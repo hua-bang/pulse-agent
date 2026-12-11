@@ -182,6 +182,7 @@ export const useCanvasController = ({
   visibleNodesRef.current = visibleNodes;
 
   const focus = useCanvasFocusMode({
+    workspaceId: canvasId,
     nodes: visibleNodes, nodesById: visibleNodesById, nodesRef, selectedNodeIds, handleFocusNode,
     getLiveTransform, animateTransform, setSelectedNodeIds, setSelectedEdgeId, setHighlightedId,
   });
@@ -189,7 +190,16 @@ export const useCanvasController = ({
 
   useEffect(() => {
     if (!isActive) return;
-    onFullscreenChange?.(focus.fullscreenNodeId !== null);
+    const active = focus.fullscreenNodeId !== null;
+    onFullscreenChange?.(active);
+    if (active) {
+      document.documentElement.dataset.pulseNodeFullscreen = 'true';
+    } else {
+      delete document.documentElement.dataset.pulseNodeFullscreen;
+    }
+    return () => {
+      delete document.documentElement.dataset.pulseNodeFullscreen;
+    };
   }, [focus.fullscreenNodeId, isActive, onFullscreenChange]);
 
   const revealAddedNode = useCallback(
