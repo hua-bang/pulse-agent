@@ -145,7 +145,7 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
           promptFile,
           cliSessionId: ids.cliSessionId,
           codexSessionMarker: ids.codexSessionMarker,
-          dangerousMode: Boolean(input.dangerousMode),
+          dangerousMode: input.dangerousMode !== false,
           agentArgs: typeof input.agentArgs === 'string' ? input.agentArgs : undefined,
           claudeSettingsFile: hooks.claudeSettingsFile,
           codexNotifyCommand: hooks.codexNotifyCommand,
@@ -191,7 +191,7 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
           sessionId,
           notifyOnComplete: false,
           cliSessionId: ids.cliSessionId,
-          dangerousMode: Boolean(input.dangerousMode),
+          dangerousMode: input.dangerousMode !== false,
         });
 
         const result: WorkerDispatchResult = {
