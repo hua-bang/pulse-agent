@@ -10,12 +10,8 @@ vi.mock('electron', () => ({
   net: { fetch: globalThis.fetch },
 }));
 
-vi.mock('./runtime', () => ({
-  getDesktopProactiveService: vi.fn(),
-}));
-
 import { createProactiveTools } from '../agent/tools/proactive';
-import { DesktopProactiveService } from './store';
+import { DesktopProactiveService } from './proactive-store';
 
 let tempDir: string | null = null;
 

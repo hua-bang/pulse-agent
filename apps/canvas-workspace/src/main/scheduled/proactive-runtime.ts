@@ -1,7 +1,8 @@
 import { ipcMain } from 'electron';
 import { getCanvasAgentService } from '../agent/ipc';
 import { chatToSubscribers, getConversationRuntimeService } from '../agent/conversation-runtime/conversation-ipc';
-import { DesktopProactiveService } from './store';
+import { setAgentProactivePort } from '../agent/tools/proactive';
+import { DesktopProactiveService } from './proactive-store';
 
 let service: DesktopProactiveService | null = null;
 let ipcRegistered = false;
@@ -37,6 +38,7 @@ export function getDesktopProactiveService(): DesktopProactiveService {
 
 export function setupDesktopProactiveIpc(): void {
   const proactive = getDesktopProactiveService();
+  setAgentProactivePort(proactive);
   proactive.start();
   if (ipcRegistered) return;
   ipcRegistered = true;

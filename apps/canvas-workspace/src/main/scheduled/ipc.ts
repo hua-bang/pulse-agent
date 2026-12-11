@@ -13,7 +13,7 @@
 
 import { ipcMain } from 'electron';
 import type { ScheduledTaskInput, ScheduledTaskPatch } from '../../shared/scheduled';
-import { setupDesktopProactiveIpc } from '../proactive/runtime';
+import { setupDesktopProactiveIpc } from './proactive-runtime';
 import { getScheduledTaskService, startManualScheduledTask } from './runtime';
 
 export function setupScheduledTaskIpc(): void {

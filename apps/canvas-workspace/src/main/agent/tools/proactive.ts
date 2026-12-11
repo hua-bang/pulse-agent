@@ -1,7 +1,49 @@
 import { z } from 'zod';
-import { getDesktopProactiveService } from '../../proactive/runtime';
-import type { ProactiveTriggerProbe } from '../../../shared/proactive';
+import type { ProactiveApi, ProactiveInboxAction, ProactiveInboxBucket, ProactiveInboxItem, ProactiveInboxSource, ProactiveTrigger, ProactiveTriggerProbe } from '../../../shared/proactive';
 import type { CanvasTool } from './types';
+
+export interface AgentProactivePort {
+  listTriggers: () => Promise<ProactiveTrigger[]>;
+  createTrigger: (input: {
+    kind: 'heartbeat' | 'followup';
+    title: string;
+    prompt: string;
+    workspaceId?: string;
+    sessionId?: string;
+    intervalMinutes?: number;
+    delayMinutes?: number;
+    cooldownMinutes?: number;
+    expiresInMinutes?: number;
+    probe?: ProactiveTriggerProbe;
+  }) => Promise<ProactiveTrigger>;
+  deleteTrigger: (id: string) => Promise<boolean>;
+  listInbox: () => ReturnType<ProactiveApi['listInbox']> extends Promise<infer R>
+    ? Promise<Omit<R, 'ok' | 'error'>>
+    : never;
+  addInboxItem: (input: {
+    bucket?: ProactiveInboxBucket;
+    source?: ProactiveInboxSource;
+    sourceLabel?: string;
+    workspaceId?: string;
+    sessionId?: string;
+    title: string;
+    summary: string;
+    actions?: ProactiveInboxAction[];
+  }) => Promise<ProactiveInboxItem>;
+}
+
+let proactivePort: AgentProactivePort | null = null;
+
+export function setAgentProactivePort(port: AgentProactivePort): void {
+  proactivePort = port;
+}
+
+function requirePort(): AgentProactivePort {
+  if (!proactivePort) {
+    throw new Error('Desktop proactive service is not initialized yet.');
+  }
+  return proactivePort;
+}
 
 const probeSchema = z.discriminatedUnion('kind', [
   z.object({
@@ -32,7 +74,7 @@ export function createProactiveTools(workspaceId: string): Record<string, Canvas
     description: 'List all active and paused heartbeat probes and delayed follow-up triggers.',
     inputSchema: z.object({}),
     execute: async () => {
-      const triggers = await getDesktopProactiveService().listTriggers();
+      const triggers = await requirePort().listTriggers();
       return JSON.stringify({ ok: true, triggers });
     },
   };
@@ -50,7 +92,7 @@ export function createProactiveTools(workspaceId: string): Record<string, Canvas
       probe: probeSchema,
     }),
     execute: async (input) => {
-      const trigger = await getDesktopProactiveService().createTrigger({
+      const trigger = await requirePort().createTrigger({
         kind: 'heartbeat',
         title: String(input.title),
         prompt: String(input.prompt),
@@ -75,7 +117,7 @@ export function createProactiveTools(workspaceId: string): Record<string, Canvas
       probe: probeSchema.optional(),
     }),
     execute: async (input) => {
-      const trigger = await getDesktopProactiveService().createTrigger({
+      const trigger = await requirePort().createTrigger({
         kind: 'followup',
         title: String(input.title),
         prompt: String(input.prompt),
@@ -92,7 +134,7 @@ export function createProactiveTools(workspaceId: string): Record<string, Canvas
     description: 'Delete/cancel an existing heartbeat or follow-up trigger by ID.',
     inputSchema: z.object({ id: z.string().min(1) }),
     execute: async (input) => {
-      const ok = await getDesktopProactiveService().deleteTrigger(String(input.id));
+      const ok = await requirePort().deleteTrigger(String(input.id));
       return JSON.stringify({ ok });
     },
   };
@@ -102,7 +144,7 @@ export function createProactiveTools(workspaceId: string): Record<string, Canvas
     description: 'List items in the Today inbox (pending approvals and recently handled items).',
     inputSchema: z.object({}),
     execute: async () => {
-      const data = await getDesktopProactiveService().listInbox();
+      const data = await requirePort().listInbox();
       return JSON.stringify({ ok: true, ...data });
     },
   };
@@ -131,7 +173,7 @@ export function createProactiveTools(workspaceId: string): Record<string, Canvas
         .optional(),
     }),
     execute: async (input) => {
-      const item = await getDesktopProactiveService().addInboxItem({
+      const item = await requirePort().addInboxItem({
         title: String(input.title),
         summary: String(input.summary),
         bucket: (input.bucket as 'needs-you' | 'handled') ?? 'needs-you',
