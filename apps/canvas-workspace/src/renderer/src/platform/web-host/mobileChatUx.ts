@@ -1,6 +1,6 @@
 import { writeH5UrlState } from './mobile/h5UrlState';
 
-export type MobileTab = 'chat' | 'duty' | 'cards' | 'canvas';
+export type MobileTab = 'chat' | 'cards' | 'canvas';
 
 /** Sync active H5 tab and chat scope onto document.documentElement dataset + event + URL. */
 export function syncMobileModeDataset(
