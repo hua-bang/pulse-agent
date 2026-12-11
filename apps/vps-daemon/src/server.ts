@@ -407,7 +407,14 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
       return;
     }
 
-    if (url.pathname.startsWith('/v1/agent/') || url.pathname.startsWith('/v1/scheduled/')) {
+    if (
+      url.pathname.startsWith('/v1/agent/') ||
+      url.pathname.startsWith('/v1/scheduled/') ||
+      url.pathname === '/v1/triggers' ||
+      url.pathname.startsWith('/v1/triggers/') ||
+      url.pathname === '/v1/inbox' ||
+      url.pathname.startsWith('/v1/inbox/')
+    ) {
       if (await agentController.handleRequest(req, res, url, principal)) {
         return;
       }

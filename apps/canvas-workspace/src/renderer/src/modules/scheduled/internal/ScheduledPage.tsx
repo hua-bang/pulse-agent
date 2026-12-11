@@ -11,6 +11,7 @@ import { useAppShell } from '../../../shared/appShell';
 import { useRightDock } from '../../../shared/dockPort';
 import { Button, EmptyState, PageHeader } from '../../../components/ui';
 import { localizeBuiltInTasks, restoreBuiltInTaskInput } from './formatters';
+import { ActivityInboxPanel } from './ActivityInboxPanel';
 import { DigestCards } from './DigestCards';
 import { TaskEditorModal } from './TaskEditorModal';
 import { TaskRow } from './TaskRow';
@@ -163,6 +164,12 @@ export const ScheduledPage = ({ onAskAi }: Props) => {
             {t('scheduled.createTask')}
           </Button>
         )}
+      />
+
+      <ActivityInboxPanel
+        onOpenSession={(wsId, sessionId) => {
+          dock.openScheduledChat(wsId, sessionId);
+        }}
       />
 
       {loading && visibleTasks.length === 0 ? (

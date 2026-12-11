@@ -550,3 +550,195 @@
   margin-left: auto;
 }
 
+.scheduled-activity {
+  max-width: 1120px;
+  margin: 0 auto 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.scheduled-activity__quiet {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 2px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.scheduled-activity__quiet-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  margin-top: -14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-alt);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.scheduled-activity__quiet-row {
+  display: flex;
+  gap: 10px;
+}
+
+.scheduled-activity__block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.scheduled-activity__block .scheduled-page__list {
+  width: 100%;
+  margin: 0;
+}
+
+.scheduled-activity__inbox-grid {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+}
+
+.scheduled-activity__card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 4px;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+}
+
+.scheduled-activity__card.is-handled {
+  opacity: 0.62;
+}
+
+.scheduled-activity__card-head,
+.scheduled-activity__row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.scheduled-activity__row-head {
+  justify-content: flex-start;
+}
+
+.scheduled-activity__pill {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.scheduled-activity__pill.is-warn::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--text-warning);
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+
+.scheduled-activity__pill.is-ok::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--success);
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+
+.scheduled-activity__meta {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.scheduled-activity__title {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text);
+  line-height: 1.4;
+}
+
+.scheduled-activity__summary {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.scheduled-activity__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+}
+
+.scheduled-activity__btn-row,
+.scheduled-activity__row-ops {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.scheduled-activity__row-ops {
+  padding-right: 4px;
+}
+
+.scheduled-activity__btn {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: 7px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.scheduled-activity__btn:hover {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--ink) 28%, transparent);
+}
+
+.scheduled-activity__btn.is-primary {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--ink-contrast);
+}
+
+.scheduled-activity__link {
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 2px 0;
+  cursor: pointer;
+}
+
+.scheduled-activity__link:hover {
+  color: var(--text);
+}
+
+.scheduled-activity__ok {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+

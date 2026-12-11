@@ -15,9 +15,11 @@ import {
   type VpsMemoryKind,
   type VpsMemoryScope,
 } from './agent-memory.js';
+import type { VpsInboxController } from './agent-inbox.js';
 import type { AgentRunClarificationRequest } from './agent-runs.js';
 import type { VpsScheduledController, VpsScheduledSchedule } from './agent-scheduled.js';
 import { loadVpsSkill } from './agent-skills.js';
+import type { VpsTriggerController, VpsTriggerProbe } from './agent-triggers.js';
 import { fetchWebPage, searchWeb } from './agent-web-tools.js';
 import { createVpsWorkerTools } from './agent-worker-tools.js';
 import type { PtyHub } from './pty-hub.js';
@@ -36,6 +38,9 @@ export interface VpsEngineToolsContext {
   isAdmin?: boolean;
   canEditMemory?: boolean;
   scheduled?: VpsScheduledController;
+  triggers?: VpsTriggerController;
+  inbox?: VpsInboxController;
+  triggerDepth?: number;
   capabilityPort?: AgentCapabilityPort;
   onMutation?: () => void;
   requestClarification?: (request: AgentRunClarificationRequest) => Promise<string>;
@@ -53,6 +58,9 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
     workDir,
     signal,
     scheduled,
+    triggers,
+    inbox,
+    triggerDepth = 0,
     capabilityPort,
     onMutation,
     allowedWorkspaceId,
@@ -481,6 +489,172 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
             },
           };
         })()
+      : {}),
+    ...(isAdmin && triggers
+      ? (() => {
+          const probeSchema = z.discriminatedUnion('kind', [
+            z.object({
+              kind: z.literal('http'),
+              url: z.string().min(1).describe('Target http:// or https:// URL to poll.'),
+              method: z.enum(['GET', 'HEAD']).optional(),
+              headers: z.record(z.string(), z.string()).optional(),
+              mode: z.enum(['on_change', 'on_error', 'match_regex']),
+              matchRegex: z.string().optional(),
+              timeoutMs: z.number().int().min(1000).max(30000).optional(),
+            }),
+            z.object({
+              kind: z.literal('command'),
+              file: z.string().min(1).describe('Executable binary name (e.g. gh, git, df).'),
+              args: z.array(z.string()).optional().describe('Argument array passed safely without shell interpolation.'),
+              cwd: z.string().optional(),
+              mode: z.enum(['on_nonzero', 'on_change', 'match_regex']),
+              matchRegex: z.string().optional(),
+              timeoutMs: z.number().int().min(1000).max(30000).optional(),
+            }),
+          ]);
+          return {
+            trigger_list: {
+              name: 'trigger_list',
+              description: 'List active Pull triggers (Heartbeat condition monitors and self-registered Follow-ups).',
+              inputSchema: z.object({}),
+              execute: async () => ({ ok: true, triggers: await triggers.listTriggers() }),
+            },
+            trigger_create_followup: {
+              name: 'trigger_create_followup',
+              description:
+                'Schedule a one-shot delayed or conditional follow-up wakeup (e.g. recheck a PR CI in 5 minutes) without waiting for the user to ask again.',
+              inputSchema: z.object({
+                title: z.string().min(1).describe('Short follow-up title.'),
+                prompt: z.string().min(1).describe('Self-contained check/action prompt to run when woken up.'),
+                delayMinutes: z.number().int().min(1).max(10080).describe('Minutes to wait before waking up.'),
+                probe: probeSchema.optional().describe('Optional zero-token condition probe to check before waking LLM.'),
+                maxRuns: z.number().int().min(1).max(10).optional().describe('Defaults to 1 (one-shot, auto-archived after running).'),
+                workspaceId: z.string().optional(),
+              }),
+              execute: async (input: {
+                title: string;
+                prompt: string;
+                delayMinutes: number;
+                probe?: VpsTriggerProbe;
+                maxRuns?: number;
+                workspaceId?: string;
+              }) => {
+                const trigger = await triggers.createTrigger({
+                  kind: 'followup',
+                  title: input.title,
+                  prompt: input.prompt,
+                  delayMinutes: input.delayMinutes,
+                  probe: input.probe,
+                  maxRuns: input.maxRuns ?? 1,
+                  workspaceId: input.workspaceId?.trim() || workspaceId,
+                  sessionId: ctx.sessionId,
+                  triggerDepth: triggerDepth + 1,
+                });
+                return { ok: true, trigger };
+              },
+            },
+            trigger_create_heartbeat: {
+              name: 'trigger_create_heartbeat',
+              description:
+                'Create a recurring zero-token Pull Heartbeat monitor (HTTP ETag/hash or read-only command). Stays silent when unchanged; wakes LLM only when condition matches.',
+              inputSchema: z.object({
+                title: z.string().min(1).describe('Short monitor title.'),
+                prompt: z.string().min(1).describe('Instructions for the Agent when the probe matches.'),
+                intervalMinutes: z.number().int().min(1).max(10080).describe('Polling interval in minutes (e.g. 5, 15, 30, 60).'),
+                probe: probeSchema.describe('Zero-token HTTP or read-only command probe.'),
+                cooldownSec: z.number().int().min(0).max(86400).optional().describe('Minimum seconds between LLM wakeups (default 120).'),
+                workspaceId: z.string().optional(),
+              }),
+              execute: async (input: {
+                title: string;
+                prompt: string;
+                intervalMinutes: number;
+                probe: VpsTriggerProbe;
+                cooldownSec?: number;
+                workspaceId?: string;
+              }) => {
+                const trigger = await triggers.createTrigger({
+                  kind: 'heartbeat',
+                  title: input.title,
+                  prompt: input.prompt,
+                  intervalMinutes: input.intervalMinutes,
+                  probe: input.probe,
+                  cooldownSec: input.cooldownSec,
+                  workspaceId: input.workspaceId?.trim() || workspaceId,
+                  triggerDepth: triggerDepth + 1,
+                });
+                return { ok: true, trigger };
+              },
+            },
+            trigger_cancel: {
+              name: 'trigger_cancel',
+              description: 'Delete/cancel a Pull trigger (heartbeat or follow-up) by triggerId.',
+              inputSchema: z.object({ triggerId: z.string().min(1) }),
+              execute: async (input: { triggerId: string }) => ({
+                ok: await triggers.removeTrigger(input.triggerId),
+              }),
+            },
+          };
+        })()
+      : {}),
+    ...(isAdmin && inbox
+      ? {
+          inbox_list: {
+            name: 'inbox_list',
+            description: 'Inspect the async Super Agent Inbox (needs-you items, handled items, and quiet-skip count).',
+            inputSchema: z.object({}),
+            execute: async () => ({ ok: true, ...(await inbox.getSnapshot()) }),
+          },
+          inbox_add_item: {
+            name: 'inbox_add_item',
+            description:
+              'File a structured card into the async Super Agent Inbox. Use bucket="needs-you" with optional one-click actions when the user needs to approve or decide; use bucket="handled" for completed background summaries.',
+            inputSchema: z.object({
+              bucket: z.enum(['needs-you', 'handled']),
+              title: z.string().min(1),
+              summary: z.string().min(1),
+              sourceLabel: z.string().optional(),
+              resolvedNote: z.string().optional(),
+              actions: z
+                .array(
+                  z.object({
+                    id: z.string().optional(),
+                    label: z.string().min(1),
+                    prompt: z.string().min(1),
+                    primary: z.boolean().optional(),
+                  }),
+                )
+                .max(4)
+                .optional(),
+            }),
+            execute: async (input: {
+              bucket: 'needs-you' | 'handled';
+              title: string;
+              summary: string;
+              sourceLabel?: string;
+              resolvedNote?: string;
+              actions?: Array<{ id?: string; label: string; prompt: string; primary?: boolean }>;
+            }) => {
+              const item = await inbox.addItem({
+                bucket: input.bucket,
+                source: 'heartbeat',
+                sourceLabel: input.sourceLabel || 'Super Agent',
+                workspaceId,
+                sessionId: ctx.sessionId,
+                title: input.title,
+                summary: input.summary,
+                resolvedNote: input.resolvedNote,
+                actions: input.actions?.map((a, i) => ({
+                  id: a.id || `act-${i + 1}`,
+                  label: a.label,
+                  prompt: a.prompt,
+                  primary: a.primary,
+                })),
+              });
+              return { ok: true, item };
+            },
+          },
+        }
       : {}),
     web_search: {
       name: 'web_search',

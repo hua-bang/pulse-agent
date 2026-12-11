@@ -228,7 +228,7 @@ export function formatWorkerCompletionPrompt(snapshot: StructuredWorkerSnapshot)
     '',
     body,
     '',
-    'Automatically decide the next step: if other dispatched workers are still running, briefly note this update and wait; if all work is complete, synthesize a clear final response for the user; if this worker failed, decide whether to retry via worker_send / worker_dispatch or report the error.',
+    'Actively verify and decide the next step: if other dispatched workers are still running, briefly note this update and wait; if this worker failed or left incomplete steps, diagnose the cause and retry via worker_send / worker_dispatch before escalating; if all work is verified complete, synthesize a crisp final response with key outcomes and 1-2 high-value next steps.',
   ].join('\n');
 }
 

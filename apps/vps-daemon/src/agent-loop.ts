@@ -53,8 +53,10 @@ import {
   type VpsMemoryScope,
   type VpsPromptProfile,
 } from './agent-memory.js';
+import { createVpsInboxController } from './agent-inbox.js';
 import { createVpsScheduledController } from './agent-scheduled.js';
 import { listVpsSkills } from './agent-skills.js';
+import { createVpsTriggerController } from './agent-triggers.js';
 import { resolveVpsMcpConfigPaths } from './agent-web-tools.js';
 import type { CapabilityRelay } from './capability-relay.js';
 import { sanitizeToolPreviews, type ChatRoomHub } from './chat-room.js';
@@ -155,6 +157,57 @@ export function createVpsAgentController(options: {
     },
   });
   const delegations = new DelegationSessionMap();
+  const inbox = createVpsInboxController({
+    dataDir,
+    onExecuteAction: async (item, action) => {
+      const llmConfig = resolveAgentLlmConfig();
+      if (!llmConfig) return { ok: false, error: 'No LLM model configured.' };
+      const targetWs = item.workspaceId || GLOBAL_CHAT_SCOPE_ID;
+      const isGlobal = targetWs === GLOBAL_CHAT_SCOPE_ID;
+      const targetDir = isGlobal
+        ? workDir
+        : await workspaceDirs.resolve(targetWs, undefined, { kind: 'admin' }).catch(() => workDir);
+      const sessionId = item.sessionId || `inbox-${item.id}`;
+      const runId = `run-${randomUUID().slice(0, 12)}`;
+      return new Promise<{ ok: boolean; note?: string; error?: string }>((resolve) => {
+        const submitted = runs.submit(
+          {
+            runId,
+            workspaceId: targetWs,
+            sessionId,
+            clientId: 'admin:inbox-action',
+            senderName: '收件箱确认',
+            prompt: action.prompt,
+          },
+          async (runCtx) => {
+            try {
+              const res = await executeRun(runCtx, llmConfig, targetDir, {
+                principal: { kind: 'admin' },
+                isGlobalScope: isGlobal,
+                triggerDepth: 1,
+              });
+              const ok = res.ok === true;
+              const responseText = typeof res.response === 'string' ? res.response.trim() : '';
+              resolve({
+                ok,
+                ...(responseText ? { note: responseText.slice(0, 220) } : {}),
+                ...(typeof res.error === 'string' && res.error ? { error: res.error } : {}),
+              });
+              return res;
+            } catch (err) {
+              const message = err instanceof Error ? err.message : String(err);
+              resolve({ ok: false, error: message });
+              return { ok: false, stopped: false, response: '', error: message };
+            }
+          },
+        );
+        if ('error' in submitted) {
+          resolve({ ok: false, error: submitted.error });
+        }
+      });
+    },
+  });
+
   const scheduled = createVpsScheduledController({
     dataDir,
     executeTask: async (task) => {
@@ -178,9 +231,109 @@ export function createVpsAgentController(options: {
                 titlePrefix: `[定时] ${task.title}: `,
                 principal: { kind: 'admin' },
                 isGlobalScope: true,
+                triggerDepth: 1,
               });
               const ok = res.ok === true;
               const error = typeof res.error === 'string' ? res.error : undefined;
+              const summary = typeof res.response === 'string' && res.response.trim()
+                ? res.response.trim().slice(0, 600)
+                : (error || '定时任务执行完成');
+              await inbox.addItem({
+                bucket: ok ? 'handled' : 'needs-you',
+                source: 'scheduled',
+                sourceLabel: '定时任务',
+                workspaceId: GLOBAL_CHAT_SCOPE_ID,
+                sessionId,
+                triggerId: task.id,
+                title: task.title,
+                summary,
+                ...(ok ? { resolvedNote: '定时任务已自动完成' } : {}),
+              }).catch(() => undefined);
+              resolve({ ok, sessionId, ...(error ? { error } : {}) });
+              return res;
+            } catch (err) {
+              const message = err instanceof Error ? err.message : String(err);
+              resolve({ ok: false, sessionId, error: message });
+              return { ok: false, stopped: false, response: '', error: message };
+            }
+          },
+        );
+        if ('error' in submitted) {
+          resolve({ ok: false, sessionId, error: submitted.error });
+        }
+      });
+    },
+  });
+
+  const triggers = createVpsTriggerController({
+    dataDir,
+    defaultCwd: workDir,
+    onQuietSkip: async (trigger, detail) => {
+      await inbox.recordQuietSkip({
+        triggerId: trigger.id,
+        title: trigger.title,
+        detail,
+      });
+    },
+    executeTrigger: async (trigger, probeResult) => {
+      const llmConfig = resolveAgentLlmConfig();
+      if (!llmConfig) return { ok: false, error: 'No LLM model configured for trigger run.' };
+      const targetWs = trigger.workspaceId || GLOBAL_CHAT_SCOPE_ID;
+      const isGlobal = targetWs === GLOBAL_CHAT_SCOPE_ID;
+      const targetDir = isGlobal
+        ? workDir
+        : await workspaceDirs.resolve(targetWs, undefined, { kind: 'admin' }).catch(() => workDir);
+      const sessionId = trigger.sessionId || `trg-${trigger.id}`;
+      const runId = `run-${randomUUID().slice(0, 12)}`;
+      const tag = trigger.kind === 'followup' ? 'Follow-up Event' : 'Heartbeat Event';
+      const promptLines = [
+        `[${tag}] "${trigger.title}" triggered (${probeResult.detail}).`,
+        ...(probeResult.excerpt ? ['', 'Probe output excerpt:', probeResult.excerpt] : []),
+        '',
+        'Instructions:',
+        trigger.prompt,
+        '',
+        'If this requires the user to approve or make a decision, call `inbox_add_item` with bucket="needs-you" and concise one-click actions; otherwise summarize factually and concisely.',
+      ].join('\n');
+
+      return new Promise<{ ok: boolean; sessionId?: string; error?: string }>((resolve) => {
+        const submitted = runs.submit(
+          {
+            runId,
+            workspaceId: targetWs,
+            sessionId,
+            clientId: `admin:trigger:${trigger.kind}`,
+            senderName: trigger.kind === 'followup' ? '自动回访' : 'Heartbeat 巡检',
+            prompt: promptLines,
+          },
+          async (runCtx) => {
+            const beforeCount = (await inbox.getSnapshot()).items.length;
+            try {
+              const res = await executeRun(runCtx, llmConfig, targetDir, {
+                titlePrefix: `[${trigger.kind === 'followup' ? '回访' : '巡检'}] ${trigger.title}: `,
+                principal: { kind: 'admin' },
+                isGlobalScope: isGlobal,
+                triggerDepth: trigger.triggerDepth + 1,
+              });
+              const ok = res.ok === true;
+              const error = typeof res.error === 'string' ? res.error : undefined;
+              const afterCount = (await inbox.getSnapshot()).items.length;
+              if (afterCount === beforeCount) {
+                const summary = typeof res.response === 'string' && res.response.trim()
+                  ? res.response.trim().slice(0, 600)
+                  : (error || probeResult.detail);
+                await inbox.addItem({
+                  bucket: ok ? 'handled' : 'needs-you',
+                  source: trigger.kind,
+                  sourceLabel: trigger.kind === 'followup' ? '自注册回访' : 'Heartbeat 巡检',
+                  workspaceId: targetWs,
+                  sessionId,
+                  triggerId: trigger.id,
+                  title: trigger.title,
+                  summary,
+                  ...(ok ? { resolvedNote: '后台自动验收完成' } : {}),
+                }).catch(() => undefined);
+              }
               resolve({ ok, sessionId, ...(error ? { error } : {}) });
               return res;
             } catch (err) {
@@ -256,6 +409,7 @@ export function createVpsAgentController(options: {
     principal?: AuthPrincipal;
     isGlobalScope?: boolean;
     federatedWorkspaces?: FederatedWorkspaceRef[];
+    triggerDepth?: number;
   }
 
   function resolveAttachmentsForModel(
@@ -347,15 +501,28 @@ export function createVpsAgentController(options: {
             .join('\n')}`
         : 'No custom skills installed in .pulse-coder/skills.';
     const systemPrompt = [
-      'You are Pulse Canvas Agent running on the host workspace node.',
+      'You are Pulse Canvas Super Agent running 24/7 on the host workspace node.',
       `Workspace ID: ${logicalWorkspaceId}`,
       `Working directory: ${runDir}`,
       ...(replyImageTool ? ['When replying with an image file or a screenshot saved on this host, call reply_with_image to display it inline.'] : []),
       ...(memorySection ? [memorySection] : []),
       skillsSection,
       isGlobalScope
-        ? 'You are the Global Personal Assistant & Router Agent. Use fast-path canvas_* tools directly for simple lookups or quick notes. For multi-step workspace work (running tests, editing code, deep investigations), call delegate_to_workspace to dispatch a Worker Agent session (which reuses the same session on follow-ups). By default (wait=false), delegation dispatches asynchronously in the background without blocking so you can reply immediately and the user can open the worker session anytime; pass wait=true only when the user explicitly needs the worker result synthesized right here. If the target workspace or VPS node is ambiguous, call clarify first.'
-        : 'Use environment tools (bash, read, write, edit, ls, grep) to inspect or run code in the workspace, canvas_* tools to read or organize the Pulse Canvas, and clarify when you need user input or confirmation.',
+        ? 'You are the Global Personal Assistant & Router Agent. Use fast-path canvas_* tools directly for simple lookups or quick notes. For multi-step workspace work (running tests, editing code, deep investigations), call delegate_to_workspace to dispatch a Worker Agent session (which reuses the same session on follow-ups). By default (wait=false), delegation dispatches asynchronously in the background without blocking so you can reply immediately and the user can open the worker session anytime; pass wait=true only when the user explicitly needs the worker result synthesized right here.'
+        : 'Use environment tools (bash, read, write, edit, ls, grep) to inspect or run code in the workspace, and canvas_* tools to read or organize the Pulse Canvas.',
+      [
+        '## Proactive Super Agent Discipline',
+        '- Investigate before asking: inspect available context (workspaces, canvas nodes, memory, git/files) with read-only tools first, choose the safest reasonable default, and execute end-to-end.',
+        '- Only call `clarify` when truly blocked after checking context: destructive/irreversible actions, missing secrets/credentials, or genuine ambiguity that materially changes the outcome.',
+        '- Recover from tool errors by diagnosing the root cause and trying an alternative path before reporting a blocker.',
+        '- Verify your changes before reporting completion, and surface any important risks or 1-2 high-value next steps concisely.',
+        ...(isAdmin
+          ? [
+              '- For asynchronous waits (e.g. after opening a PR, starting a build, or waiting on a check), proactively call `trigger_create_followup` to schedule a one-shot follow-up instead of making the user come back and ask.',
+              '- For recurring intranet/status monitoring, prefer `trigger_create_heartbeat` with a zero-token HTTP or read-only command probe so normal checks stay silent.',
+            ]
+          : []),
+      ].join('\n'),
       'Per-message canvas summary, remote node topology, selection, mentions, or quick actions may appear inside a `<turn_context>` block at the start of the latest user message.',
       'Be concise, direct, and reply in the user’s language.',
       ...(promptProfileSection ? [promptProfileSection] : []),
@@ -608,6 +775,9 @@ export function createVpsAgentController(options: {
         isAdmin,
         canEditMemory,
         scheduled,
+        triggers,
+        inbox,
+        triggerDepth: turnInput.triggerDepth ?? 0,
         capabilityPort: relayCapabilityPort,
         onMutation,
         requestClarification: ctx.requestClarification,
@@ -1190,6 +1360,14 @@ export function createVpsAgentController(options: {
         return true;
       }
 
+      if (await triggers.handleRequest(req, res, url, principal)) {
+        return true;
+      }
+
+      if (await inbox.handleRequest(req, res, url, principal)) {
+        return true;
+      }
+
       if (req.method === 'POST' && url.pathname === '/v1/agent/chat') {
         await handleChat(req, res, principal);
         return true;
@@ -1199,6 +1377,7 @@ export function createVpsAgentController(options: {
     },
     close: () => {
       unsubscribeWorkerFinish();
+      triggers.close();
       scheduled.close();
       runs.close();
       for (const entry of warmEngines.values()) {

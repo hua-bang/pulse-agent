@@ -6,7 +6,7 @@ export interface H5UrlState {
   workspaceId?: string;
 }
 
-const VALID_TABS = new Set<MobileTab>(['chat', 'cards', 'canvas']);
+const VALID_TABS = new Set<MobileTab>(['chat', 'duty', 'cards', 'canvas']);
 
 /** Hydrate initial Web/H5 navigation state from URL query parameters. */
 export function readH5UrlState(): H5UrlState {
