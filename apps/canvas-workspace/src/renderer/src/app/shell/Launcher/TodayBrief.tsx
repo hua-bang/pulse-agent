@@ -39,22 +39,35 @@ function readActiveVpsSession(): Pick<WebHostAuthSession, 'endpoint' | 'token' |
 export const TodayBrief = ({ active, initialData, onOpenScheduled, onOpenItemSession }: Props) => {
   const [items, setItems] = useState<DutyInboxItem[]>(initialData?.items ?? []);
   const [triggers, setTriggers] = useState<DutyTrigger[]>(initialData?.triggers ?? []);
+  const [localScheduledCount, setLocalScheduledCount] = useState<number>(0);
 
   const load = useCallback(async () => {
     if (initialData) return;
     const session = readActiveVpsSession();
-    if (!session || session.role !== 'admin') return;
+    const localSchedPromise = window.canvasWorkspace?.scheduled
+      ?.list?.()
+      .then((res) => (res?.ok && Array.isArray(res.tasks) ? res.tasks.filter((t) => t.enabled).length : 0))
+      .catch(() => 0);
+
+    if (!session || session.role !== 'admin') {
+      const count = (await localSchedPromise) ?? 0;
+      setLocalScheduledCount(count);
+      return;
+    }
+
     const headers = { Authorization: `Bearer ${session.token}` };
-    const [inboxRes, trigRes] = await Promise.all([
+    const [inboxRes, trigRes, localCount] = await Promise.all([
       fetch(`${session.endpoint}/v1/inbox`, { headers })
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null),
       fetch(`${session.endpoint}/v1/triggers`, { headers })
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null),
+      localSchedPromise ?? Promise.resolve(0),
     ]);
     if (inboxRes?.ok) setItems(Array.isArray(inboxRes.items) ? inboxRes.items : []);
     if (trigRes?.ok) setTriggers(Array.isArray(trigRes.triggers) ? trigRes.triggers : []);
+    setLocalScheduledCount(localCount ?? 0);
   }, [initialData]);
 
   useEffect(() => {
@@ -77,7 +90,7 @@ export const TodayBrief = ({ active, initialData, onOpenScheduled, onOpenItemSes
   };
 
   const pending = items.filter((i) => i.bucket === 'needs-you').slice(0, 3);
-  const activeWatches = triggers.filter((t) => t.enabled).length;
+  const activeWatches = triggers.filter((t) => t.enabled).length + localScheduledCount;
 
   if (pending.length === 0 && activeWatches === 0) return null;
 

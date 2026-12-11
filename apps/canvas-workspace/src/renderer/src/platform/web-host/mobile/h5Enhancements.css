@@ -133,16 +133,26 @@
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    height: 36px;
-    padding: 0 11px;
-    border: 1px solid var(--border);
+    height: 34px;
+    padding: 0 9px 0 11px;
+    border: 0;
     border-radius: var(--radius-pill);
-    background: var(--surface);
+    background: transparent;
     color: var(--text);
     font-size: 12.5px;
     font-weight: 500;
     cursor: pointer;
     flex-shrink: 0;
+  }
+
+  .pulse-h5-today-trigger::after {
+    content: '';
+    position: absolute;
+    right: 0;
+    top: 8px;
+    bottom: 8px;
+    width: 1px;
+    background: var(--border);
   }
 
   .pulse-h5-duty-badge {
@@ -339,6 +349,7 @@
     background: var(--surface-alt);
     display: flex;
     flex-direction: column;
+    align-items: flex-start;
     gap: 5px;
   }
 

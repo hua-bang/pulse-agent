@@ -129,4 +129,52 @@ describe('mobile Today & Watching sheet (dutyCenter)', () => {
 
     handle.destroy();
   });
+
+  it('counts only enabled tasks in the calm empty-state summary', async () => {
+    document.body.innerHTML = `${renderMobileTodayTriggerHtml()}${renderMobileTodaySheetHtml()}`;
+    const overlayEl = document.querySelector<HTMLElement>('[data-h5-view="duty"]')!;
+    const badgeEl = document.querySelector<HTMLElement>('[data-h5-duty-badge]')!;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/v1/inbox')) {
+        return new Response(JSON.stringify({ ok: true, items: [] }), { status: 200 });
+      }
+      if (url.endsWith('/v1/triggers')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            triggers: [
+              { id: 't1', kind: 'heartbeat', title: 'Enabled', prompt: '', workspaceId: 'ws', intervalMinutes: 15, enabled: true, status: 'idle' },
+              { id: 't2', kind: 'heartbeat', title: 'Paused', prompt: '', workspaceId: 'ws', intervalMinutes: 15, enabled: false, status: 'idle' },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith('/v1/scheduled/tasks')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            tasks: [{ id: 's1', title: 'Paused sched', prompt: '', schedule: { kind: 'daily', timeOfDay: '09:00' }, enabled: false, status: 'idle', createdAt: 1, updatedAt: 1 }],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    const handle = createMobileDutyCenter({
+      overlayEl,
+      badgeEl,
+      session: { endpoint: 'http://127.0.0.1:4310', token: 'tok', role: 'admin', senderName: 'Admin', clientId: 'c1' },
+      onToast: () => {},
+      onOpenChat: () => {},
+    });
+
+    handle.setVisible(true);
+    await handle.refresh();
+    expect(overlayEl.textContent).toContain('今天一切安静，Pulse 正在帮你盯着 1 件事');
+    handle.destroy();
+  });
 });

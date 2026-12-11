@@ -102,4 +102,28 @@ describe('TodayBrief', () => {
     });
     expect(el.textContent).not.toContain('登录接口变慢');
   });
+
+  it('loads enabled local desktop scheduled tasks when no VPS session is stored', async () => {
+    window.localStorage.clear();
+    const prevApi = (window as { canvasWorkspace?: unknown }).canvasWorkspace;
+    (window as { canvasWorkspace?: unknown }).canvasWorkspace = {
+      scheduled: {
+        list: vi.fn().mockResolvedValue({
+          ok: true,
+          tasks: [
+            { id: 's1', enabled: true },
+            { id: 's2', enabled: false },
+          ],
+        }),
+      },
+    };
+    try {
+      const el = mount(<TodayBrief active />);
+      await vi.waitFor(() => {
+        expect(el.textContent).toContain('今天一切安静，Pulse 正在后台帮你盯着 1 件事');
+      });
+    } finally {
+      (window as { canvasWorkspace?: unknown }).canvasWorkspace = prevApi;
+    }
+  });
 });

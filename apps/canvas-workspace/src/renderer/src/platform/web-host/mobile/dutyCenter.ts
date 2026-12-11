@@ -145,6 +145,8 @@ export function createMobileDutyCenter(options: {
     const needs = items.filter((i) => i.bucket === 'needs-you');
     const handled = items.filter((i) => i.bucket === 'handled');
     const totalTasks = triggers.length + scheduledTasks.length;
+    const activeWatches =
+      triggers.filter((t) => t.enabled).length + scheduledTasks.filter((s) => s.enabled).length;
 
     const inboxHtml = `
       ${
@@ -180,8 +182,8 @@ export function createMobileDutyCenter(options: {
           : `<div class="pulse-h5-duty-empty">${
               loading
                 ? '加载中...'
-                : totalTasks > 0
-                  ? `今天一切安静，Pulse 正在帮你盯着 ${totalTasks} 件事`
+                : activeWatches > 0
+                  ? `今天一切安静，Pulse 正在帮你盯着 ${activeWatches} 件事`
                   : '今天暂时没有需要拍板的事'
             }</div>`
       }
