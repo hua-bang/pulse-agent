@@ -32,7 +32,12 @@ describe('workerMentions', () => {
     ];
 
     const items = buildWorkerMentionItems(messages);
-    expect(items.map((item) => item.label)).toEqual(['修复登录超时', 'Claude Code', 'Codex']);
+    expect(items.map((item) => item.label)).toEqual([
+      '修复登录超时',
+      'Claude Code',
+      'Codex',
+      'Antigravity (agy)',
+    ]);
     expect(items[0]).toMatchObject({
       type: 'worker',
       workerAgentType: 'claude-code',
@@ -44,6 +49,10 @@ describe('workerMentions', () => {
       workerAgentType: 'claude-code',
     });
     expect(items[1].workerPtySessionId).toBeUndefined();
+    expect(items[3]).toMatchObject({
+      type: 'worker',
+      workerAgentType: 'agy',
+    });
   });
 
   it('builds mention chips and renders transcript HTML for both worker types and sessions', () => {
@@ -52,6 +61,12 @@ describe('workerMentions', () => {
       workerAgentType: 'claude-code',
     });
     expect(typeChip.dataset.mention).toBe('worker:type:claude-code|Claude%20Code');
+
+    const agyChip = buildWorkerMentionChip({
+      label: 'Antigravity (agy)',
+      workerAgentType: 'agy',
+    });
+    expect(agyChip.dataset.mention).toBe('worker:type:agy|Antigravity%20(agy)');
 
     const sessionChip = buildWorkerMentionChip({
       label: '补单测',

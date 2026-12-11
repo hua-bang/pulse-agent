@@ -107,6 +107,10 @@ export function prepareWorkerPtyHooks(
     return { claudeSettingsFile: settingsFile, stateFile };
   }
 
+  if (agentType === 'agy') {
+    return { stateFile };
+  }
+
   // Codex invokes `notify` with one JSON argument on `agent-turn-complete`.
   const notifyScript = join(dir, `${safeId}.codex-notify.mjs`);
   const scriptBody = [

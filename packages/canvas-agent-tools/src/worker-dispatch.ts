@@ -1,6 +1,6 @@
 const nextUuid = (): string => globalThis.crypto.randomUUID();
 
-export const WORKER_AGENT_TYPES = ['claude-code', 'codex'] as const;
+export const WORKER_AGENT_TYPES = ['claude-code', 'codex', 'agy'] as const;
 export type WorkerAgentType = (typeof WORKER_AGENT_TYPES)[number];
 
 export const WORKER_INLINE_PROMPT_THRESHOLD = 1600;
@@ -56,6 +56,8 @@ export function getWorkerCliCommand(agentType: WorkerAgentType): string {
       return 'claude';
     case 'codex':
       return 'codex';
+    case 'agy':
+      return 'agy';
   }
 }
 
@@ -65,12 +67,15 @@ export function buildWorkerDispatchIds(agentType: WorkerAgentType): {
   cliSessionId?: string;
   codexSessionMarker?: string;
 } {
-  const shortPrefix = agentType === 'claude-code' ? 'cc' : 'cdx';
+  const shortPrefix = agentType === 'claude-code' ? 'cc' : agentType === 'agy' ? 'agy' : 'cdx';
   const shortId = nextUuid().replace(/-/g, '').slice(0, 6);
   const dispatchId = `w-${shortPrefix}-${shortId}`;
   const ptySessionId = `worker:${dispatchId}`;
   if (agentType === 'claude-code') {
     return { dispatchId, ptySessionId, cliSessionId: nextUuid() };
+  }
+  if (agentType === 'agy') {
+    return { dispatchId, ptySessionId };
   }
   return { dispatchId, ptySessionId, codexSessionMarker: `pulse-worker-${shortId}` };
 }
@@ -96,7 +101,7 @@ export function planWorkerLaunchCommand(input: WorkerLaunchCommandInput): Worker
         : effectivePrompt;
 
   const dangerousFlag = input.dangerousMode
-    ? input.agentType === 'claude-code'
+    ? input.agentType === 'claude-code' || input.agentType === 'agy'
       ? ' --dangerously-skip-permissions'
       : ' --dangerously-bypass-approvals-and-sandbox'
     : '';
@@ -115,6 +120,12 @@ export function planWorkerLaunchCommand(input: WorkerLaunchCommandInput): Worker
       if (!input.cliSessionId) return { error: 'missing-session-id' };
       return {
         commandLine: `${CLEAR_TERMINAL_COMMAND}; ${command} --resume ${shellQuote(input.cliSessionId)}${commonFlags}\n`,
+      };
+    }
+    if (input.agentType === 'agy') {
+      if (!input.cliSessionId) return { error: 'missing-session-id' };
+      return {
+        commandLine: `${CLEAR_TERMINAL_COMMAND}; ${command} --conversation ${shellQuote(input.cliSessionId)}${commonFlags}\n`,
       };
     }
     if (!input.codexSessionId) return { error: 'missing-session-id' };
@@ -204,7 +215,12 @@ const MAX_COMPLETION_RESULT_CHARS = 3600;
  * agent when an asynchronous worker finishes or fails.
  */
 export function formatWorkerCompletionPrompt(snapshot: StructuredWorkerSnapshot): string {
-  const agentLabel = snapshot.agentType === 'claude-code' ? 'Claude Code' : 'Codex';
+  const agentLabel =
+    snapshot.agentType === 'claude-code'
+      ? 'Claude Code'
+      : snapshot.agentType === 'agy'
+        ? 'Antigravity (agy)'
+        : 'Codex';
   const durationSec = snapshot.finishedAt
     ? Math.max(1, Math.round((snapshot.finishedAt - snapshot.startedAt) / 1000))
     : undefined;
@@ -276,6 +292,16 @@ export function buildStructuredWorkerSpec(input: StructuredWorkerArgsInput): {
       args.push('--resume', input.cliSessionId);
     } else if (input.cliSessionId) {
       args.push('--session-id', input.cliSessionId);
+    }
+    if (input.dangerousMode) {
+      args.push('--dangerously-skip-permissions');
+    }
+    return { command, args };
+  }
+  if (input.agentType === 'agy') {
+    const args = ['--input-format', 'stream-json', '--output-format', 'stream-json'];
+    if (input.resume && input.cliSessionId) {
+      args.push('--conversation', input.cliSessionId);
     }
     if (input.dangerousMode) {
       args.push('--dangerously-skip-permissions');
@@ -377,6 +403,68 @@ export function parseStructuredWorkerJsonlLine(
     return deltas;
   }
 
+  if (agentType === 'agy') {
+    const topConvId = typeof event.conversation_id === 'string' ? event.conversation_id : '';
+    if (topConvId) {
+      deltas.push({ kind: 'session', sessionId: topConvId });
+    }
+    if (event.event === 'step_update') {
+      const step =
+        event.step_update && typeof event.step_update === 'object'
+          ? (event.step_update as Record<string, unknown>)
+          : null;
+      if (step) {
+        if (!topConvId && typeof step.conversation_id === 'string' && step.conversation_id) {
+          deltas.push({ kind: 'session', sessionId: step.conversation_id });
+        }
+        const stepType = typeof step.step_type === 'string' ? step.step_type : '';
+        if (stepType === 'agent_response' && typeof step.text_delta === 'string' && step.text_delta.trim()) {
+          deltas.push({ kind: 'text', text: step.text_delta.trim() });
+        } else if (stepType === 'tool') {
+          const toolInfo =
+            step.tool_info && typeof step.tool_info === 'object'
+              ? (step.tool_info as Record<string, unknown>)
+              : null;
+          const toolName =
+            (typeof step.tool_name === 'string' && step.tool_name) ||
+            (typeof toolInfo?.name === 'string' && toolInfo.name) ||
+            'tool';
+          if (step.state === 'ACTIVE') {
+            deltas.push({
+              kind: 'tool_start',
+              toolName,
+              detail: compactToolDetail(toolInfo?.parameters),
+            });
+          } else if (step.state === 'DONE') {
+            deltas.push({
+              kind: 'tool_end',
+              toolName,
+              failed: Boolean(toolInfo?.error),
+            });
+          }
+        }
+      }
+    } else if (event.event === 'result') {
+      const resultObj =
+        event.result && typeof event.result === 'object'
+          ? (event.result as Record<string, unknown>)
+          : null;
+      if (!topConvId && typeof resultObj?.conversation_id === 'string' && resultObj.conversation_id) {
+        deltas.push({ kind: 'session', sessionId: resultObj.conversation_id });
+      }
+      const status = typeof resultObj?.status === 'string' ? resultObj.status.toUpperCase() : 'SUCCESS';
+      const isError = status !== 'SUCCESS';
+      const text =
+        typeof resultObj?.response === 'string' && resultObj.response.trim()
+          ? resultObj.response.trim()
+          : typeof resultObj?.error === 'string'
+            ? resultObj.error.trim()
+            : '';
+      deltas.push({ kind: 'result', text, isError });
+    }
+    return deltas;
+  }
+
   // Codex JSONL dialects (`thread.started` / `item.*` and legacy `msg` form)
   if (typeof event.thread_id === 'string' && event.thread_id) {
     deltas.push({ kind: 'session', sessionId: event.thread_id });
@@ -425,7 +513,7 @@ const NEEDS_ATTENTION_RE =
   /do you trust|yes,\s*proceed|allow once|allow always|approve|proceed\?|\[y\/n\]|\(y\/n\)|press enter to|waiting for permission|confirm to continue/i;
 const FATAL_ERROR_RE =
   /command not found|enoent|authentication failed|invalid api key|unauthorized|permission denied|fatal error|syntax error/i;
-const IDLE_PROMPT_RE = /^(?:[❯›>$]|(?:claude|codex)>)\s*$/i;
+const IDLE_PROMPT_RE = /^(?:[❯›>$]|(?:claude|codex|agy)>)\s*$/i;
 const IDLE_FOOTER_RE =
   /(?:worked for \d+[smh]|^\?\s+for shortcuts|shift\+tab to cycle|f2 to view|tab to queue|press enter to send|waiting for input)/im;
 
@@ -586,7 +674,7 @@ export function buildWorkerRoutingPromptGuidance(
     [
       '## Coding Worker Routing & Reuse Policy',
       '- Handle small tasks directly (quick reads, single-file edits, minor CSS/UI tweaks, simple commands, questions) with built-in tools; do NOT call `worker_dispatch`.',
-      '- Call `worker_dispatch` only when the user explicitly requests/mentions Claude Code or Codex, or for genuinely heavy multi-file / long-running / parallel coding tasks.',
+      '- Call `worker_dispatch` only when the user explicitly requests/mentions Claude Code, Codex, or Antigravity (agy), or for genuinely heavy multi-file / long-running / parallel coding tasks.',
       '- Before calling `worker_dispatch`, check existing workers in this session: for related follow-up work, reuse an existing completed/idle worker via `worker_send` (automatic `--resume`) instead of spawning a new one.',
     ].join('\n'),
   ];

@@ -13,6 +13,8 @@ describe('codingAgentCommand', () => {
     expect(detectCodingAgentCommand('codex --model gpt-5')).toBe('codex');
     expect(detectCodingAgentCommand('pi')).toBe('pi');
     expect(detectCodingAgentCommand('pi --model sonnet "fix the build"')).toBe('pi');
+    expect(detectCodingAgentCommand('agy')).toBe('agy');
+    expect(detectCodingAgentCommand('agy --dangerously-skip-permissions "fix bug"')).toBe('agy');
     expect(detectCodingAgentCommand('env FOO=bar npx -y @anthropic-ai/claude-code')).toBe('claude-code');
     expect(detectCodingAgentCommand('pnpm exec -- @openai/codex resume abc')).toBe('codex');
     expect(detectCodingAgentCommand('npx -y @mariozechner/pi-coding-agent')).toBe('pi');
@@ -21,6 +23,7 @@ describe('codingAgentCommand', () => {
   it('does not mistake other commands that merely start with "pi" for the Pi CLI', () => {
     expect(detectCodingAgentCommand('pip install requests')).toBeUndefined();
     expect(detectCodingAgentCommand('ping example.com')).toBeUndefined();
+    expect(detectCodingAgentCommand('agynotacli')).toBeUndefined();
   });
 
   it('keeps the boolean helper behavior', () => {

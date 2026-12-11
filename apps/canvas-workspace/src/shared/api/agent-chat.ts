@@ -75,7 +75,7 @@ export interface PendingClarification {
 export interface MentionItem {
   type: 'node' | 'file' | 'folder' | 'workspace' | 'skill' | 'plugin' | 'tag' | 'session' | 'dom' | 'tab' | 'role' | 'app' | 'worker';
   label: string;
-  /** For type === 'worker': built-in agent type ('claude-code' | 'codex') and optional active PTY session id. */
+  /** For type === 'worker': built-in agent type ('claude-code' | 'codex' | 'agy') and optional active PTY session id. */
   workerAgentType?: string;
   workerPtySessionId?: string;
   workerDispatchId?: string;

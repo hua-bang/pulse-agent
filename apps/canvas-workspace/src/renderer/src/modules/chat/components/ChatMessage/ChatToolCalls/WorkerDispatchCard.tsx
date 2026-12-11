@@ -27,6 +27,7 @@ import type { WorkerDispatchCardData } from './DelegationCards';
 const WORKER_LABELS: Record<string, string> = {
   'claude-code': 'Claude Code',
   codex: 'Codex',
+  agy: 'Antigravity (agy)',
 };
 
 const ACTIVE_POLL_MS = 800;

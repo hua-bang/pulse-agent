@@ -24,11 +24,17 @@ const BUILTIN_WORKERS: ReadonlyArray<{
     label: 'Codex',
     description: 'Codex · Worker Terminal',
   },
+  {
+    agentType: 'agy',
+    label: 'Antigravity (agy)',
+    description: 'Antigravity CLI · Worker Terminal',
+  },
 ];
 
 const WORKER_AGENT_LABELS: Record<string, string> = {
   'claude-code': 'Claude Code',
   codex: 'Codex',
+  agy: 'Antigravity (agy)',
 };
 
 function parseJsonRecord(raw: string | undefined): Record<string, unknown> | null {

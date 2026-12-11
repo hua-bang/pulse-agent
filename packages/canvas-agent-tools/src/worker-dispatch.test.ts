@@ -21,9 +21,15 @@ describe('worker-dispatch helpers', () => {
     expect(cdx.ptySessionId).toBe(`worker:${cdx.dispatchId}`);
     expect(cdx.cliSessionId).toBeUndefined();
     expect(cdx.codexSessionMarker).toMatch(/^pulse-worker-[0-9a-f]{6}$/);
+
+    const agy = buildWorkerDispatchIds('agy');
+    expect(agy.dispatchId).toMatch(/^w-agy-[0-9a-f]{6}$/);
+    expect(agy.ptySessionId).toBe(`worker:${agy.dispatchId}`);
+    expect(agy.cliSessionId).toBeUndefined();
+    expect(agy.codexSessionMarker).toBeUndefined();
   });
 
-  it('plans fresh and resume launch commands for claude-code and codex', () => {
+  it('plans fresh and resume launch commands for claude-code, codex, and agy', () => {
     const ccFresh = planWorkerLaunchCommand({
       agentType: 'claude-code',
       cliSessionId: 'uuid-123',
@@ -64,6 +70,29 @@ describe('worker-dispatch helpers', () => {
     expect(planWorkerLaunchCommand({ agentType: 'codex', resume: true })).toEqual({
       error: 'missing-session-id',
     });
+
+    const agyFresh = planWorkerLaunchCommand({
+      agentType: 'agy',
+      prompt: 'fix tests',
+      dangerousMode: true,
+    });
+    expect('commandLine' in agyFresh && agyFresh.commandLine).toContain(
+      "agy --dangerously-skip-permissions 'fix tests'",
+    );
+
+    const agyResume = planWorkerLaunchCommand({
+      agentType: 'agy',
+      cliSessionId: 'conv-42',
+      resume: true,
+      dangerousMode: true,
+    });
+    expect('commandLine' in agyResume && agyResume.commandLine).toContain(
+      "agy --conversation 'conv-42' --dangerously-skip-permissions",
+    );
+
+    expect(planWorkerLaunchCommand({ agentType: 'agy', resume: true })).toEqual({
+      error: 'missing-session-id',
+    });
   });
 
   it('supports promptFile for long prompts and strips ANSI escape codes', () => {
@@ -83,15 +112,17 @@ describe('worker-dispatch helpers', () => {
 
   it('parses built-in worker type and active session @-mentions and builds routing guidance', () => {
     const text =
-      '请 @[worker:type:claude-code|Claude Code] 修 bug，同时让 @[worker:session:worker:w-cdx-abc123|codex|补单测] 跑一下测试';
+      '请 @[worker:type:claude-code|Claude Code] 和 @[worker:type:agy|Antigravity%20(agy)] 修 bug，同时让 @[worker:session:worker:w-cdx-abc123|codex|补单测] 跑一下测试';
     const mentions = parseWorkerMentions(text);
     expect(mentions).toEqual([
       { kind: 'type', agentType: 'claude-code', label: 'Claude Code' },
+      { kind: 'type', agentType: 'agy', label: 'Antigravity (agy)' },
       { kind: 'session', ptySessionId: 'worker:w-cdx-abc123', agentType: 'codex', label: '补单测' },
     ]);
     const guidance = buildWorkerMentionPromptGuidance(text);
     expect(guidance).toContain('worker_dispatch');
     expect(guidance).toContain('agentType: "claude-code"');
+    expect(guidance).toContain('agentType: "agy"');
     expect(guidance).toContain('worker_send');
     expect(guidance).toContain('ptySessionId: "worker:w-cdx-abc123"');
     expect(buildWorkerMentionPromptGuidance('plain message without mentions')).toBeNull();

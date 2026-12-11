@@ -17,6 +17,7 @@ export function terminalSessionId(workspaceId: string, terminalTabId: string): s
 const AGENT_TERMINAL_TITLES: Record<string, string> = {
   'claude-code': 'Claude',
   codex: 'Codex',
+  agy: 'AGY',
   pi: 'Pi',
 };
 
