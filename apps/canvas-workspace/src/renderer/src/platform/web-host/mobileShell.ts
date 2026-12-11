@@ -12,12 +12,13 @@ import {
   renderReaderEditorHtml,
   renderReaderHtml,
   resolveCardFilterClick,
-  resolveMindmapZoomAction,
 } from './mobileCardsRender';
 import { createMobileArtifactCache, resolveArtifactPreviewForNode } from './mobile/artifactPreview';
 import { createCanvasChatDrawer } from './mobile/canvasChatDrawer';
 import { bindCanvasNodeClick } from './mobile/canvasNodeClick';
+import { createMobileDutyCenter } from './mobile/dutyCenter';
 import { resolveInitialH5NavState } from './mobile/h5UrlState';
+import { bindMobileReaderBodyActions } from './mobile/readerActions';
 import {
   bindChatTopbarActions,
   bindMobileChatUx,
@@ -38,7 +39,6 @@ import {
   openCreateWorkspaceSheet,
   openQuickCreateSheet,
   prefillChatComposer,
-  submitMobileEditForm,
 } from './mobileQuickActions';
 import { handlePrimaryHostDrawerAction, renderPrimaryHostDrawerHtml } from './primaryHost';
 import { consumePendingWebNav, readSavedWebWorkspaces } from './webWorkspaceList';
@@ -48,6 +48,7 @@ import {
   H5_FOCUS_NODE_EVENT,
   H5_JOIN_SHARED_EVENT,
   H5_OPEN_GLOBAL_CHAT_EVENT,
+  H5_OPEN_SESSION_EVENT,
   H5_SELECT_WORKSPACE_EVENT,
   H5_WORKSPACE_CREATED_EVENT,
   type WebHostAuthSession,
@@ -55,9 +56,7 @@ import {
 
 /**
  * Mounts a compact, native-feeling H5 mobile shell (`<= 768px` only) over the
- * shared Pulse Canvas renderer: unified 3-tab topbar, frosted-glass pill bar
- * (对话 / 卡片 / 画布), animated slide drawer & bottom sheets, swipe-back card
- * reader, quick create FAB, background task pill, and visualViewport keyboard sync.
+ * shared Pulse Canvas renderer.
  */
 export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAuthSession): () => void {
   const host = document.createElement('div');
@@ -65,8 +64,9 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   const canCreateWorkspace = session.role === 'admin' && !session.workspaceId;
   const usesGlobalChat = session.role !== 'viewer';
   const canEdit = session.role !== 'viewer';
+  const showDuty = session.role === 'admin';
 
-  host.innerHTML = renderMobileShellHtml({ canCreateWorkspace, canEdit });
+  host.innerHTML = renderMobileShellHtml({ canCreateWorkspace, canEdit, showDuty });
   document.body.appendChild(host);
 
   const chatTopbar = host.querySelector<HTMLElement>('[data-h5-chat-topbar]')!;
@@ -173,6 +173,24 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     setReaderOpen(activeTab === 'cards');
   }
 
+  const dutyCenter = createMobileDutyCenter({
+    overlayEl: host.querySelector<HTMLElement>('[data-h5-view="duty"]'),
+    badgeEl: host.querySelector<HTMLElement>('[data-h5-duty-badge]'),
+    session,
+    onToast: showH5Toast,
+    onOpenChat: (target) => {
+      chatScope = target.workspaceId && target.workspaceId !== '__global__' && target.workspaceId !== '__global_chat__' ? 'workspace' : 'global';
+      if (chatScope === 'workspace' && target.workspaceId) activeWorkspaceId = target.workspaceId;
+      switchTab('chat', true);
+      if (target.sessionId) {
+        const scopeWs = chatScope === 'global' ? '__global_chat__' : target.workspaceId;
+        window.dispatchEvent(new CustomEvent(H5_OPEN_SESSION_EVENT, { detail: { workspaceId: scopeWs, sessionId: target.sessionId } }));
+      } else {
+        prefillChatComposer(`继续跟进「${target.title}」：`);
+      }
+    },
+  });
+
   function syncTabVisibility(): void {
     for (const btn of tabButtons) {
       btn.classList.toggle('is-active', btn.dataset.h5Tab === activeTab);
@@ -184,6 +202,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
       runningPillEl.textContent = `● ${runningCount} 个后台任务运行中 · 查看 →`;
     }
     cardsOverlay.hidden = activeTab !== 'cards';
+    dutyCenter.setVisible(activeTab === 'duty');
     setReaderOpen(activeTab === 'cards' && Boolean(selectedNodeId));
   }
 
@@ -283,43 +302,18 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     renderReader();
   });
 
-  readerBodyEl.addEventListener('click', (event) => {
-    const target = event.target as Element | null;
-    const nextZoom = resolveMindmapZoomAction(target, mindmapZoom);
-    if (nextZoom !== null) {
-      mindmapZoom = nextZoom;
-      renderReader();
-      return;
-    }
-    if (target?.closest('[data-h5-action="refresh-term"]') && selectedNodeId) {
-      void loadTerminalOutput(selectedNodeId);
-      return;
-    }
-    const delBtn = target?.closest<HTMLButtonElement>('[data-h5-action="delete-node"]');
-    if (delBtn && selectedNodeId && activeWorkspaceId) {
-      const targetId = selectedNodeId;
-      delBtn.disabled = true;
-      delBtn.textContent = '删除中...';
-      void deleteMobileNodeWithUndo(api, activeWorkspaceId, targetId, '已删除卡片', refreshCanvas).then((ok) => {
-        if (!ok) {
-          delBtn.disabled = false;
-          delBtn.textContent = '删除卡片';
-          return;
-        }
-        closeReader();
-      });
-    }
-  });
-
-  readerBodyEl.addEventListener('submit', (event) => {
-    const form = (event.target as Element | null)?.closest<HTMLFormElement>('#pulse-h5-edit-form');
-    if (!form || !selectedNodeId || !activeWorkspaceId) return;
-    event.preventDefault();
-    void submitMobileEditForm(form, api, activeWorkspaceId, selectedNodeId, async () => {
-      editingReader = false;
-      await refreshCanvas();
-      showH5Toast('已保存修改');
-    });
+  bindMobileReaderBodyActions({
+    readerBodyEl,
+    api,
+    getSelectedNodeId: () => selectedNodeId,
+    getActiveWorkspaceId: () => activeWorkspaceId,
+    getMindmapZoom: () => mindmapZoom,
+    setMindmapZoom: (next) => { mindmapZoom = next; },
+    setEditingReader: (editing) => { editingReader = editing; },
+    renderReader,
+    loadTerminalOutput,
+    refreshCanvas,
+    closeReader,
   });
 
   host.querySelector<HTMLButtonElement>('[data-h5-action="locate-node"]')?.addEventListener('click', () => {
@@ -483,6 +477,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   void refreshWorkspaces().then(() => refreshRunningTasks());
 
   return () => {
+    dutyCenter.destroy();
     unbindRunning();
     unbindCanvasNodeClick();
     canvasChatDrawer.destroy();

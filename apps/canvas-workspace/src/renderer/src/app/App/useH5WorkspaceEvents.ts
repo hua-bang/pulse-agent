@@ -6,6 +6,7 @@ import {
   H5_FOCUS_NODE_EVENT,
   H5_JOIN_SHARED_EVENT,
   H5_OPEN_GLOBAL_CHAT_EVENT,
+  H5_OPEN_SESSION_EVENT,
   H5_SELECT_WORKSPACE_EVENT,
   H5_WORKSPACE_CREATED_EVENT,
 } from '../../platform/web-host/types';
@@ -21,6 +22,7 @@ interface H5WorkspaceActions {
   globalChatLabel?: string;
   exitGlobalChat?: () => void;
   focusNode?: (workspaceId: string, nodeId: string) => void;
+  openSession?: (workspaceId: string, sessionId: string) => void;
 }
 
 /**
@@ -58,6 +60,12 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
     };
     const onJoin = () => latest.current.openJoinShared?.();
     const onOpenGlobalChat = () => openGlobal();
+    const onOpenSession = (event: Event) => {
+      const detail = (event as CustomEvent<{ workspaceId?: string; sessionId?: string }>).detail;
+      if (detail?.workspaceId && detail?.sessionId) {
+        latest.current.openSession?.(detail.workspaceId, detail.sessionId);
+      }
+    };
     const onExitGlobalChat = (event: Event) => {
       const keepDockOpen = Boolean((event as CustomEvent<{ keepDockOpen?: boolean }>).detail?.keepDockOpen);
       if (keepDockOpen) {
@@ -93,6 +101,7 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
     window.addEventListener(H5_SELECT_WORKSPACE_EVENT, onSelect);
     window.addEventListener(H5_JOIN_SHARED_EVENT, onJoin);
     window.addEventListener(H5_OPEN_GLOBAL_CHAT_EVENT, onOpenGlobalChat);
+    window.addEventListener(H5_OPEN_SESSION_EVENT, onOpenSession);
     window.addEventListener(H5_EXIT_GLOBAL_CHAT_EVENT, onExitGlobalChat);
     window.addEventListener(H5_FOCUS_NODE_EVENT, onFocusNode);
     const mobileQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 768px)') : null;
@@ -104,6 +113,7 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
       window.removeEventListener(H5_SELECT_WORKSPACE_EVENT, onSelect);
       window.removeEventListener(H5_JOIN_SHARED_EVENT, onJoin);
       window.removeEventListener(H5_OPEN_GLOBAL_CHAT_EVENT, onOpenGlobalChat);
+      window.removeEventListener(H5_OPEN_SESSION_EVENT, onOpenSession);
       window.removeEventListener(H5_EXIT_GLOBAL_CHAT_EVENT, onExitGlobalChat);
       window.removeEventListener(H5_FOCUS_NODE_EVENT, onFocusNode);
       mobileQuery?.removeEventListener?.('change', onViewportChange);

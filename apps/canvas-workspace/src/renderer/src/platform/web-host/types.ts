@@ -85,5 +85,6 @@ export const H5_JOIN_SHARED_EVENT = 'pulse-h5-join-shared';
 export const H5_WORKSPACE_CREATED_EVENT = 'pulse-h5-workspace-created';
 /** The H5 shell asks the app to enter or leave the full-page global Agent chat route. */
 export const H5_OPEN_GLOBAL_CHAT_EVENT = 'pulse-h5-open-global-chat';
+export const H5_OPEN_SESSION_EVENT = 'pulse-h5-open-session';
 export const H5_EXIT_GLOBAL_CHAT_EVENT = 'pulse-h5-exit-global-chat';
 export const H5_FOCUS_NODE_EVENT = 'pulse-h5-focus-node';
