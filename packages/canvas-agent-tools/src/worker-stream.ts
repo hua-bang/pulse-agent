@@ -70,7 +70,7 @@ function applyDelta(run: ManagedStructuredRun, delta: StructuredWorkerDelta): vo
   const s = run.snapshot;
   switch (delta.kind) {
     case 'session':
-      if (s.agentType === 'claude-code') s.cliSessionId = delta.sessionId;
+      if (s.agentType === 'claude-code' || s.agentType === 'agy') s.cliSessionId = delta.sessionId;
       else s.codexSessionId = delta.sessionId;
       return;
     case 'tool_start': {
@@ -390,7 +390,7 @@ export class StructuredWorkerManager {
           const nextFollowUp = run.pendingFollowUps?.shift();
           if (nextFollowUp) {
             const canResume =
-              (s.agentType === 'claude-code' && Boolean(s.cliSessionId)) ||
+              ((s.agentType === 'claude-code' || s.agentType === 'agy') && Boolean(s.cliSessionId)) ||
               (s.agentType === 'codex' && Boolean(s.codexSessionId));
             this.launchTurn(run, nextFollowUp, canResume);
             this.emitChanged(s);
@@ -422,7 +422,13 @@ export class StructuredWorkerManager {
       finalize(code);
     });
 
-    if (prompt) child.stdin?.write(prompt);
+    if (prompt) {
+      const stdinPayload =
+        s.agentType === 'agy'
+          ? `${JSON.stringify({ event: 'user', message: { content: prompt } })}\n`
+          : prompt;
+      child.stdin?.write(stdinPayload);
+    }
     child.stdin?.end();
   }
 
@@ -572,7 +578,8 @@ export class StructuredWorkerManager {
     run.snapshot.mode = 'structured';
     run.takeoverConsumed = false;
     const canResume =
-      (run.snapshot.agentType === 'claude-code' && Boolean(run.snapshot.cliSessionId)) ||
+      ((run.snapshot.agentType === 'claude-code' || run.snapshot.agentType === 'agy') &&
+        Boolean(run.snapshot.cliSessionId)) ||
       (run.snapshot.agentType === 'codex' && Boolean(run.snapshot.codexSessionId));
     this.launchTurn(run, clean, canResume);
     this.emitChanged(run.snapshot);

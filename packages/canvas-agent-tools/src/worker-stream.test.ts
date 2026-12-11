@@ -30,9 +30,38 @@ describe('structured worker stream-json kernel', () => {
     });
     expect(cdx.command).toBe('codex');
     expect(cdx.args).toEqual(['exec', 'resume', 'thr-9', '--json', '--skip-git-repo-check', '-']);
+
+    const agy = buildStructuredWorkerSpec({
+      agentType: 'agy',
+      dangerousMode: true,
+    });
+    expect(agy.command).toBe('agy');
+    expect(agy.args).toEqual([
+      '--input-format',
+      'stream-json',
+      '--output-format',
+      'stream-json',
+      '--dangerously-skip-permissions',
+    ]);
+
+    const agyResume = buildStructuredWorkerSpec({
+      agentType: 'agy',
+      cliSessionId: 'conv-77',
+      resume: true,
+      dangerousMode: true,
+    });
+    expect(agyResume.args).toEqual([
+      '--input-format',
+      'stream-json',
+      '--output-format',
+      'stream-json',
+      '--conversation',
+      'conv-77',
+      '--dangerously-skip-permissions',
+    ]);
   });
 
-  it('parses Claude Code and Codex JSONL stream events including Codex turn.completed', () => {
+  it('parses Claude Code, Codex, and Antigravity (agy) JSONL stream events', () => {
     const ccDeltas = parseStructuredWorkerJsonlLine(
       'claude-code',
       JSON.stringify({
@@ -68,6 +97,76 @@ describe('structured worker stream-json kernel', () => {
     expect(
       parseStructuredWorkerJsonlLine('codex', JSON.stringify({ type: 'turn.completed' })),
     ).toEqual([{ kind: 'result', text: '', isError: false }]);
+
+    expect(
+      parseStructuredWorkerJsonlLine(
+        'agy',
+        JSON.stringify({ event: 'init', conversation_id: 'agy-conv-1', init: {} }),
+      ),
+    ).toEqual([{ kind: 'session', sessionId: 'agy-conv-1' }]);
+
+    expect(
+      parseStructuredWorkerJsonlLine(
+        'agy',
+        JSON.stringify({
+          event: 'step_update',
+          step_update: {
+            step_type: 'tool',
+            state: 'ACTIVE',
+            tool_name: 'run_command',
+            tool_info: { name: 'run_command', parameters: { command: 'pnpm lint' } },
+          },
+        }),
+      ),
+    ).toEqual([{ kind: 'tool_start', toolName: 'run_command', detail: 'pnpm lint' }]);
+
+    expect(
+      parseStructuredWorkerJsonlLine(
+        'agy',
+        JSON.stringify({
+          event: 'step_update',
+          step_update: {
+            step_type: 'tool',
+            state: 'DONE',
+            tool_name: 'run_command',
+            tool_info: { name: 'run_command', error: { message: 'exit 1' } },
+          },
+        }),
+      ),
+    ).toEqual([{ kind: 'tool_end', toolName: 'run_command', failed: true }]);
+
+    expect(
+      parseStructuredWorkerJsonlLine(
+        'agy',
+        JSON.stringify({
+          event: 'step_update',
+          step_update: { step_type: 'agent_response', text_delta: 'Fixed the bug.' },
+        }),
+      ),
+    ).toEqual([{ kind: 'text', text: 'Fixed the bug.' }]);
+
+    expect(
+      parseStructuredWorkerJsonlLine(
+        'agy',
+        JSON.stringify({
+          event: 'result',
+          result: { conversation_id: 'agy-conv-1', status: 'SUCCESS', response: 'All green.' },
+        }),
+      ),
+    ).toEqual([
+      { kind: 'session', sessionId: 'agy-conv-1' },
+      { kind: 'result', text: 'All green.', isError: false },
+    ]);
+
+    expect(
+      parseStructuredWorkerJsonlLine(
+        'agy',
+        JSON.stringify({
+          event: 'result',
+          result: { status: 'ERROR', error: 'Quota exceeded' },
+        }),
+      ),
+    ).toEqual([{ kind: 'result', text: 'Quota exceeded', isError: true }]);
   });
 
   it('runs a real child process, fires onDidFinish, enforces anti-loop budget, and plans --resume takeover', async () => {
@@ -266,6 +365,63 @@ describe('structured worker stream-json kernel', () => {
       expect(snap?.logLines).toContain('Line one');
       expect(snap?.logLines).toContain('Line two');
       expect(snap?.logLines.some((l) => l.includes('Queued follow-up: Also run unit tests'))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('runs a real agy child process with stream-json stdin, captures conversation_id, and plans --conversation takeover', async () => {
+    const { chmodSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { prepareWorkerPtyHooks } = await import('./worker-hooks.js');
+
+    const dir = mkdtempSync(join(tmpdir(), 'pulse-worker-agy-'));
+    const bin = join(dir, 'fake-agy.cjs');
+    const fakeAgyScript = [
+      'const fs = require("node:fs");',
+      'const raw = fs.readFileSync(0, "utf8").trim();',
+      'const msg = JSON.parse(raw);',
+      'console.log(JSON.stringify({ event: "init", conversation_id: "agy-conv-99", init: {} }));',
+      'console.log(JSON.stringify({ event: "step_update", step_update: { step_type: "tool", state: "ACTIVE", tool_name: "run_command", tool_info: { parameters: { command: "pnpm test" } } } }));',
+      'console.log(JSON.stringify({ event: "step_update", step_update: { step_type: "tool", state: "DONE", tool_name: "run_command", tool_info: {} } }));',
+      'console.log(JSON.stringify({ event: "result", result: { conversation_id: "agy-conv-99", status: "SUCCESS", response: "AGY done: " + msg.message.content } }));',
+    ].join(' ');
+    writeFileSync(bin, `#!/usr/bin/env node\n${fakeAgyScript}\n`, 'utf8');
+    chmodSync(bin, 0o755);
+
+    try {
+      const agyHooks = prepareWorkerPtyHooks('agy', 'w-agy-test01', 'worker:w-agy-test01', dir);
+      expect(agyHooks.claudeSettingsFile).toBeUndefined();
+      expect(agyHooks.codexNotifyCommand).toBeUndefined();
+
+      const mgr = createStructuredWorkerManager();
+      mgr.start({
+        dispatchId: 'w-agy-test01',
+        ptySessionId: 'worker:w-agy-test01',
+        agentType: 'agy',
+        title: 'Run agy task',
+        prompt: 'fix flaky test',
+        cwd: dir,
+        dangerousMode: true,
+        commandOverride: bin,
+      });
+
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline && mgr.isRunning('worker:w-agy-test01')) {
+        await new Promise((r) => setTimeout(r, 30));
+      }
+
+      const snap = mgr.getSnapshot('worker:w-agy-test01');
+      expect(snap?.state).toBe('completed');
+      expect(snap?.stepCount).toBe(1);
+      expect(snap?.cliSessionId).toBe('agy-conv-99');
+      expect(snap?.finalResult).toBe('AGY done: fix flaky test');
+
+      const takeover = mgr.buildTakeoverCommand('worker:w-agy-test01');
+      expect(takeover).toContain("--conversation 'agy-conv-99'");
+      expect(takeover).toContain('--dangerously-skip-permissions');
+      expect(takeover).not.toContain('notify=');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

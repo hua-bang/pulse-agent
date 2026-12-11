@@ -48,6 +48,16 @@ export const AgentIcon = ({ id, size = 14 }: { id: string; size?: number }) => {
           <path d="M517.36 400H634.72V634.72H517.36Z" fill="currentColor" />
         </svg>
       );
+    case 'agy':
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path
+            d="M12 2.5L21 19.5H16.6L12 10.6L7.4 19.5H3L12 2.5Z"
+            fill="#4285F4"
+          />
+          <circle cx="12" cy="18.2" r="2.2" fill="#4285F4" />
+        </svg>
+      );
     default:
       return (
         <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">

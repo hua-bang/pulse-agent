@@ -47,13 +47,13 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
     worker_dispatch: {
       name: 'worker_dispatch',
       description:
-        'Dispatch a heavy/multi-file coding task asynchronously to a worker (Claude Code or Codex). ' +
+        'Dispatch a heavy/multi-file coding task asynchronously to a worker (Claude Code, Codex, or Antigravity agy). ' +
         'Handle small/single-file edits directly; reuse existing session workers via worker_send before spawning a new one.',
       inputSchema: z.object({
         agentType: z
           .enum(WORKER_AGENT_TYPES)
           .default('claude-code')
-          .describe('Worker CLI to launch: "claude-code" or "codex".'),
+          .describe('Worker CLI to launch: "claude-code", "codex", or "agy".'),
         title: z.string().min(1).describe('Short task title shown on the chat worker card.'),
         prompt: z.string().min(1).describe('Initial task instructions and context for the worker.'),
         mode: z
