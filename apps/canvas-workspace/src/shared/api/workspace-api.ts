@@ -239,6 +239,7 @@ export interface CanvasWorkspaceApi {
   model: CanvasModelApi;
   memoryReport: MemoryReportApi;
   scheduled: ScheduledApi;
+  proactive?: import('../proactive').ProactiveApi;
   artifactCapabilities: ArtifactCapabilitiesApi;
   promptProfile: PromptProfileApi;
   agent: AgentApi;

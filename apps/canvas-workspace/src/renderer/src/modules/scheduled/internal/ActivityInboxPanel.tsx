@@ -57,6 +57,16 @@ export const ActivityInboxPanel = ({ initialData, onOpenSession }: Props) => {
 
   const load = useCallback(async () => {
     if (initialData) return;
+    const desktopProactive = window.canvasWorkspace?.proactive;
+    if (desktopProactive) {
+      const [inboxRes, trigRes] = await Promise.all([
+        desktopProactive.listInbox().catch(() => null),
+        desktopProactive.listTriggers().catch(() => null),
+      ]);
+      if (inboxRes?.ok) setItems(Array.isArray(inboxRes.items) ? inboxRes.items : []);
+      if (trigRes?.ok) setTriggers(Array.isArray(trigRes.triggers) ? trigRes.triggers : []);
+      return;
+    }
     const session = readActiveVpsSession();
     if (!session || session.role !== 'admin') return;
     const headers = { Authorization: `Bearer ${session.token}` };
@@ -99,6 +109,12 @@ export const ActivityInboxPanel = ({ initialData, onOpenSession }: Props) => {
   };
 
   const resolveItem = async (id: string, actionId?: string) => {
+    const desktopProactive = window.canvasWorkspace?.proactive;
+    if (desktopProactive) {
+      await desktopProactive.resolveInbox(id, actionId ? { actionId } : { note: '已确认' }).catch(() => undefined);
+      void load();
+      return;
+    }
     const session = readActiveVpsSession();
     if (!session) {
       setItems((prev) =>
@@ -117,6 +133,12 @@ export const ActivityInboxPanel = ({ initialData, onOpenSession }: Props) => {
   };
 
   const runTrigger = async (id: string) => {
+    const desktopProactive = window.canvasWorkspace?.proactive;
+    if (desktopProactive) {
+      await desktopProactive.runTrigger(id).catch(() => undefined);
+      void load();
+      return;
+    }
     const session = readActiveVpsSession();
     if (!session) return;
     await fetch(`${session.endpoint}/v1/triggers/${encodeURIComponent(id)}/run`, {
@@ -127,6 +149,12 @@ export const ActivityInboxPanel = ({ initialData, onOpenSession }: Props) => {
   };
 
   const toggleTrigger = async (t: DutyTrigger) => {
+    const desktopProactive = window.canvasWorkspace?.proactive;
+    if (desktopProactive) {
+      await desktopProactive.patchTrigger(t.id, { enabled: !t.enabled }).catch(() => undefined);
+      void load();
+      return;
+    }
     const session = readActiveVpsSession();
     if (!session) {
       setTriggers((prev) => prev.map((x) => (x.id === t.id ? { ...x, enabled: !x.enabled } : x)));
@@ -141,6 +169,12 @@ export const ActivityInboxPanel = ({ initialData, onOpenSession }: Props) => {
   };
 
   const deleteTrigger = async (id: string) => {
+    const desktopProactive = window.canvasWorkspace?.proactive;
+    if (desktopProactive) {
+      await desktopProactive.deleteTrigger(id).catch(() => undefined);
+      void load();
+      return;
+    }
     const session = readActiveVpsSession();
     if (!session) {
       setTriggers((prev) => prev.filter((x) => x.id !== id));

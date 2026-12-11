@@ -43,12 +43,25 @@ export const TodayBrief = ({ active, initialData, onOpenScheduled, onOpenItemSes
 
   const load = useCallback(async () => {
     if (initialData) return;
-    const session = readActiveVpsSession();
     const localSchedPromise = window.canvasWorkspace?.scheduled
       ?.list?.()
       .then((res) => (res?.ok && Array.isArray(res.tasks) ? res.tasks.filter((t) => t.enabled).length : 0))
       .catch(() => 0);
 
+    const desktopProactive = window.canvasWorkspace?.proactive;
+    if (desktopProactive) {
+      const [inboxRes, trigRes, localCount] = await Promise.all([
+        desktopProactive.listInbox().catch(() => null),
+        desktopProactive.listTriggers().catch(() => null),
+        localSchedPromise ?? Promise.resolve(0),
+      ]);
+      if (inboxRes?.ok) setItems(Array.isArray(inboxRes.items) ? inboxRes.items : []);
+      if (trigRes?.ok) setTriggers(Array.isArray(trigRes.triggers) ? trigRes.triggers : []);
+      setLocalScheduledCount(localCount ?? 0);
+      return;
+    }
+
+    const session = readActiveVpsSession();
     if (!session || session.role !== 'admin') {
       const count = (await localSchedPromise) ?? 0;
       setLocalScheduledCount(count);
@@ -76,6 +89,14 @@ export const TodayBrief = ({ active, initialData, onOpenScheduled, onOpenItemSes
   }, [active, load]);
 
   const dismissItem = async (id: string, actionId?: string) => {
+    const desktopProactive = window.canvasWorkspace?.proactive;
+    if (desktopProactive) {
+      await desktopProactive
+        .resolveInbox(id, actionId ? { actionId } : { note: '已确认' })
+        .catch(() => undefined);
+      void load();
+      return;
+    }
     const session = readActiveVpsSession();
     if (!session) {
       setItems((prev) => prev.map((i) => (i.id === id ? { ...i, bucket: 'handled' } : i)));

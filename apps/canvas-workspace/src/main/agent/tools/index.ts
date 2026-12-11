@@ -28,6 +28,7 @@ import { createScheduledTools } from './scheduled';
 import { createRoleTools } from './roles';
 import { createPluginContributedTools } from './plugins/contributed';
 import { createPluginInstallTools } from './plugins/install';
+import { createProactiveTools } from './proactive';
 import { createWorkerTools } from './workers';
 
 export type { CanvasTool, CanvasToolExecutionContext } from './types';
@@ -233,6 +234,8 @@ export function createGlobalCanvasTools(
     // Scheduled tasks are app-level (no ambient workspace), so they stay
     // unwrapped here exactly as in workspace chat.
     ...createScheduledTools(),
+    // Proactive heartbeat probes, follow-ups, and Today inbox tools are app-level.
+    ...createProactiveTools(''),
     // Group-chat roles live in one app-level library — same posture.
     ...createRoleTools(),
   };
@@ -287,6 +290,7 @@ export function createCanvasTools(workspaceId: string): Record<string, CanvasToo
     ...createLayoutTools(workspaceId),
     ...createMemoryTools(workspaceId),
     ...createScheduledTools(),
+    ...createProactiveTools(workspaceId),
     ...createRoleTools(),
     ...createPluginInstallTools(),
   };
