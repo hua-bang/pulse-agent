@@ -62,6 +62,16 @@ describe('coding-agent session lifecycle', () => {
     })).toEqual({
       commandLine: "printf '\\033[2J\\033[H'; pi --session-dir \"$HOME/.pi/agent/sessions/pulse-canvas/pi-1\" --continue; exit\n",
     });
+    expect(planCodingAgentLaunchCommand({
+      agentType: 'agy', command: 'agy', resume: false, dangerousMode: true, prompt: 'fix tests',
+    })).toEqual({
+      commandLine: "printf '\\033[2J\\033[H'; agy --dangerously-skip-permissions 'fix tests'\n",
+    });
+    expect(planCodingAgentLaunchCommand({
+      agentType: 'agy', command: 'agy', cliSessionId: 'agy-conv-1', resume: true, dangerousMode: true,
+    })).toEqual({
+      commandLine: "printf '\\033[2J\\033[H'; agy --conversation 'agy-conv-1' --dangerously-skip-permissions\n",
+    });
   });
 
   it('pins Codex tool commands to this PTY canvas identity, not a shared daemon env', () => {

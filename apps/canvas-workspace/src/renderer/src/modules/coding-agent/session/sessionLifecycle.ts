@@ -178,7 +178,7 @@ export const planCodingAgentLaunchCommand = (
       ? bindingPrompt
       : effectivePrompt;
   const dangerousFlag = request.dangerousMode
-    ? request.agentType === 'claude-code'
+    ? request.agentType === 'claude-code' || request.agentType === 'agy'
       ? ' --dangerously-skip-permissions'
       : request.agentType === 'codex'
         ? ' --dangerously-bypass-approvals-and-sandbox'
@@ -197,6 +197,18 @@ export const planCodingAgentLaunchCommand = (
   ) {
     return {
       commandLine: `${CLEAR_TERMINAL_COMMAND}; ${request.command} --resume ${request.cliSessionId}${commonFlags}${teamExitSuffix}\n`,
+    };
+  }
+
+  if (
+    request.agentType === 'agy'
+    && request.resume
+    && request.cliSessionId
+    && !effectivePrompt
+    && !request.promptFile
+  ) {
+    return {
+      commandLine: `${CLEAR_TERMINAL_COMMAND}; ${request.command} --conversation ${shellQuote(request.cliSessionId)}${commonFlags}${teamExitSuffix}\n`,
     };
   }
 
