@@ -10,6 +10,7 @@ import { createCodexSessionsApi } from "./bridge/codex-sessions";
 import { createDefaultBrowserApi } from "./bridge/default-browser";
 import { createMemoryReportApi } from "./bridge/memory-report";
 import { createScheduledApi } from "./bridge/scheduled";
+import { createProactiveApi } from "./bridge/proactive";
 import { createArtifactCapabilitiesApi } from "./bridge/artifact-capabilities";
 import { createDockApi } from "./bridge/dock";
 import { createFileApi } from "./bridge/file";
@@ -87,6 +88,7 @@ const canvasWorkspace: CanvasWorkspaceApi = {
   model: createModelApi(ipcRenderer),
   memoryReport: createMemoryReportApi(ipcRenderer),
   scheduled: createScheduledApi(ipcRenderer),
+  proactive: createProactiveApi(ipcRenderer),
   artifactCapabilities: createArtifactCapabilitiesApi(ipcRenderer),
   agent: createAgentApi(ipcRenderer),
   agentRoles: createAgentRolesApi(ipcRenderer),
