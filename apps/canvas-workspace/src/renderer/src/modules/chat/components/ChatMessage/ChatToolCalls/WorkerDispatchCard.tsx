@@ -23,6 +23,7 @@ import {
 } from '../../ChatWorkerOverview/workerStatusFormat';
 import { MarkdownPreview } from '../MarkdownContent/MarkdownPreview';
 import type { WorkerDispatchCardData } from './DelegationCards';
+import { extractCompactResultPreview, parseWorkerStepLine } from './workerCardSteps';
 
 const WORKER_LABELS: Record<string, string> = {
   'claude-code': 'Claude Code',
@@ -69,13 +70,13 @@ export const WorkerDispatchCard = ({
   const logId = useId();
   const followLog = useRef(true);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [resultExpanded, setResultExpanded] = useState(false);
   const [replyText, setReplyText] = useState('');
   const [sending, setSending] = useState(false);
   const [copiedResult, setCopiedResult] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const stoppedRef = useRef(false);
   const logRef = useRef<HTMLPreElement | null>(null);
-  const liveStreamRef = useRef<HTMLDivElement | null>(null);
 
   const isMobileViewport =
     typeof window !== 'undefined' &&
@@ -123,8 +124,6 @@ export const WorkerDispatchCard = ({
 
   const isDetailOpen = overview?.activeDetailId === card.dispatchId;
 
-  // Adaptive polling: fast while active or detail sheet is open, slow while idle,
-  // and re-sync on window focus / visibilitychange so cross-device resumes never stall.
   useEffect(() => {
     if (!canInteract || isFailed) {
       if (isFailed) setLiveState('error');
@@ -153,7 +152,6 @@ export const WorkerDispatchCard = ({
     };
   }, [canInteract, isFailed, liveState, isDetailOpen, pollOutput]);
 
-  // Live 1s elapsed timer only when active and host provided a real startedAt timestamp.
   useEffect(() => {
     if (!canInteract || !WORKER_ACTIVE_STATES.has(liveState) || !structuredSnap?.startedAt) return;
     const timer = window.setInterval(() => {
@@ -162,15 +160,11 @@ export const WorkerDispatchCard = ({
     return () => window.clearInterval(timer);
   }, [canInteract, liveState, structuredSnap?.startedAt]);
 
-  // Auto-scroll live log drawer and mini preview to the newest line.
   useEffect(() => {
     if (previewOpen && followLog.current && logRef.current) {
       logRef.current.scrollTop = logRef.current.scrollHeight;
     }
-    if (!previewOpen && liveStreamRef.current) {
-      liveStreamRef.current.scrollTop = liveStreamRef.current.scrollHeight;
-    }
-  }, [previewOpen, logLines, summaryLine]);
+  }, [previewOpen, logLines]);
 
   const sendInput = useCallback(
     async (text: string, submit = true) => {
@@ -249,6 +243,18 @@ export const WorkerDispatchCard = ({
       ? formatWorkerDuration(effectiveStart, structuredSnap.finishedAt)
       : undefined;
 
+  const recentSteps = useMemo(() => {
+    const source = logLines.length > 0 ? logLines.slice(-3) : summaryLine ? [summaryLine] : [];
+    return source.map((line, idx) =>
+      parseWorkerStepLine(line, isActivelyRunning && idx === source.length - 1),
+    );
+  }, [isActivelyRunning, logLines, summaryLine]);
+
+  const compactResult = useMemo(
+    () => extractCompactResultPreview(structuredSnap?.finalResult ?? ''),
+    [structuredSnap?.finalResult],
+  );
+
   useReportWorkerCard(
     {
       dispatchId: card.dispatchId,
@@ -279,6 +285,7 @@ export const WorkerDispatchCard = ({
   );
 
   const Header = canInteract ? Button : 'div';
+  const statusText = getWorkerStatusLabel(liveState, zh, stepCount, durationLabel, structuredSnap?.mode);
 
   return (
     <div
@@ -297,12 +304,14 @@ export const WorkerDispatchCard = ({
         <span className="chat-worker-card__icon" aria-hidden="true">
           <AgentIcon id={card.agentType} size={15} />
         </span>
-        <span className="chat-worker-card__name">{agentLabel}</span>
-        <span
-          className={`chat-worker-card__title${isFailed ? ' chat-worker-card__title--error' : ''}`}
-          title={detailText}
-        >
-          {detailText}
+        <span className="chat-worker-card__title-col">
+          <span
+            className={`chat-worker-card__title${isFailed ? ' chat-worker-card__title--error' : ''}`}
+            title={detailText}
+          >
+            {detailText}
+          </span>
+          <span className="chat-worker-card__name">{agentLabel}</span>
         </span>
         <span className={`chat-worker-card__status chat-worker-card__status--${liveState}`}>
           {isDispatching || liveState === 'starting' || liveState === 'running' ? (
@@ -310,52 +319,68 @@ export const WorkerDispatchCard = ({
           ) : (
             <span className="chat-worker-card__status-dot" aria-hidden="true" />
           )}
-          <span>{getWorkerStatusLabel(liveState, zh, stepCount, durationLabel, structuredSnap?.mode)}</span>
+          <span>{statusText}</span>
         </span>
         {canInteract && (
-          <span className="chat-worker-card__disclosure">
-            {isMobileViewport && overview ? (
-              <>
-                {zh ? '详情' : 'Details'} <span aria-hidden="true">›</span>
-              </>
-            ) : (
-              <>
-                {zh ? '日志' : 'Log'} <span aria-hidden="true">{previewOpen ? '▴' : '▾'}</span>
-              </>
-            )}
+          <span className="chat-worker-card__disclosure" aria-hidden="true">
+            {isMobileViewport && overview ? '›' : previewOpen ? '▴' : '▾'}
           </span>
         )}
       </Header>
 
-      {!isFailed && liveState !== 'completed' && !previewOpen && !isMobileViewport && (logLines.length > 0 || summaryLine) ? (
+      {!isFailed && liveState !== 'completed' && !previewOpen && recentSteps.length > 0 && (
         <div
-          ref={liveStreamRef}
-          className="chat-worker-card__live-stream"
+          className="chat-worker-card__steps"
           aria-label={zh ? '实时运行过程' : 'Live worker progress'}
         >
-          {(logLines.length > 0 ? logLines.slice(-16) : [summaryLine]).map((line, index) => {
-            const isTool = line.startsWith('▶ ') || line.startsWith('✓ ') || line.startsWith('✗ ');
-            return (
-              <div
-                key={`${index}-${line.slice(0, 24)}`}
-                className={
-                  isTool ? 'chat-worker-card__stream-line chat-worker-card__stream-line--tool' : 'chat-worker-card__stream-line'
-                }
-              >
-                {line}
-              </div>
-            );
-          })}
+          {recentSteps.map((step, index) => (
+            <div key={`${index}-${step.verb}-${step.detail.slice(0, 20)}`} className="chat-worker-card__step">
+              <span className={`chat-worker-card__step-dot chat-worker-card__step-dot--${step.tone}`} aria-hidden="true" />
+              {step.verb && <span className="chat-worker-card__step-verb">{step.verb}</span>}
+              {step.detail && <span className="chat-worker-card__step-detail">{step.detail}</span>}
+            </div>
+          ))}
         </div>
-      ) : (
-        summaryLine &&
-        !isFailed &&
-        liveState !== 'completed' && <div className="chat-worker-card__summary">{summaryLine}</div>
       )}
 
       {liveState === 'completed' && structuredSnap?.finalResult && (
-        <div className="chat-worker-card__result">
-          <MarkdownPreview content={structuredSnap.finalResult} />
+        <div className="chat-worker-card__result-box">
+          {resultExpanded ? (
+            <>
+              <div className="chat-worker-card__result-full">
+                <MarkdownPreview content={structuredSnap.finalResult} />
+              </div>
+              <div className="chat-worker-card__result-bar">
+                <button
+                  type="button"
+                  className="chat-worker-card__inline-link"
+                  onClick={() => setResultExpanded(false)}
+                >
+                  {zh ? '收起结论 ▴' : 'Collapse ▴'}
+                </button>
+                <button
+                  type="button"
+                  className="chat-worker-card__inline-link"
+                  onClick={handleCopyResult}
+                >
+                  {copiedResult ? (zh ? '已复制' : 'Copied') : zh ? '复制' : 'Copy'}
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="chat-worker-card__result-compact">
+              <span className="chat-worker-card__result-text">{compactResult.preview}</span>
+              {compactResult.truncated && (
+                <button
+                  type="button"
+                  className="chat-worker-card__inline-link"
+                  onClick={() => setResultExpanded(true)}
+                >
+                  {zh ? '展开' : 'More'}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -365,80 +390,16 @@ export const WorkerDispatchCard = ({
             {zh ? 'Worker 正在等待确认：' : 'Worker is waiting for confirmation:'}
           </span>
           <div className="chat-worker-card__attention-actions">
-            <Button
-              variant="primary"
-              size="xs"
-              disabled={sending}
-              onClick={() => void sendInput('y', true)}
-            >
+            <Button variant="primary" size="xs" disabled={sending} onClick={() => void sendInput('y', true)}>
               {zh ? '允许 (y)' : 'Allow (y)'}
             </Button>
-            <Button
-              variant="secondary"
-              size="xs"
-              disabled={sending}
-              onClick={() => void sendInput('n', true)}
-            >
+            <Button variant="secondary" size="xs" disabled={sending} onClick={() => void sendInput('n', true)}>
               {zh ? '拒绝 (n)' : 'Deny (n)'}
             </Button>
-            <Button
-              variant="secondary"
-              size="xs"
-              disabled={sending}
-              onClick={() => void sendInput('\r', false)}
-            >
+            <Button variant="secondary" size="xs" disabled={sending} onClick={() => void sendInput('\r', false)}>
               Enter
             </Button>
           </div>
-        </div>
-      )}
-
-      {canInteract && !isMobileViewport && (
-        <div className="chat-worker-card__actions">
-          <Button
-            variant="secondary"
-            size="xs"
-            className="chat-worker-card__action-btn"
-            data-action="worker-terminal-open"
-            data-worker-dispatch-id={card.dispatchId}
-            data-pty-session-id={card.ptySessionId}
-            onClick={() => onOpenTerminal(card)}
-          >
-            {zh ? '接管终端' : 'Open terminal'}
-          </Button>
-          {liveState === 'completed' && (structuredSnap?.finalResult || logText) && (
-            <Button
-              variant="secondary"
-              size="xs"
-              className="chat-worker-card__action-btn"
-              onClick={handleCopyResult}
-            >
-              {copiedResult ? (zh ? '已复制' : 'Copied') : zh ? '复制结论' : 'Copy result'}
-            </Button>
-          )}
-          {WORKER_TERMINAL_STATES.has(liveState) && (
-            <Button
-              variant="secondary"
-              size="xs"
-              className="chat-worker-card__action-btn"
-              onClick={() => {
-                stoppedRef.current = false;
-                void pollOutput();
-              }}
-            >
-              {zh ? '刷新' : 'Refresh'}
-            </Button>
-          )}
-          {isActivelyRunning && (
-            <Button
-              variant="secondary"
-              size="xs"
-              className="chat-worker-card__action-btn chat-worker-card__stop-btn"
-              onClick={handleStop}
-            >
-              {zh ? '停止' : 'Stop'}
-            </Button>
-          )}
         </div>
       )}
 
@@ -456,6 +417,11 @@ export const WorkerDispatchCard = ({
           >
             {logText || (zh ? '正在等待 Worker 输出…' : 'Waiting for worker output…')}
           </pre>
+        </div>
+      )}
+
+      {canInteract && !isMobileViewport && (
+        <div className="chat-worker-card__footer">
           {canSendFollowUp && (
             <div className="chat-worker-card__reply">
               <TextField
@@ -464,14 +430,14 @@ export const WorkerDispatchCard = ({
                   structuredSnap && structuredSnap.mode !== 'terminal'
                     ? isActivelyRunning
                       ? zh
-                        ? '运行中可排队追加指令（当前轮次结束后自动续跑）…'
-                        : 'Queue follow-up (auto-resumes after current turn)…'
+                        ? '运行中可排队追加指令…'
+                        : 'Queue follow-up…'
                       : zh
-                        ? '继续追问此 Worker（自动 --resume 续跑）…'
-                        : 'Send follow-up (--resume session)…'
+                        ? '继续追问此 Worker…'
+                        : 'Follow up (--resume)…'
                     : zh
-                      ? '直接给 Worker 发送指令，按 Enter 提交…'
-                      : 'Send follow-up to worker, press Enter…'
+                      ? '发送指令给终端…'
+                      : 'Send to terminal…'
                 }
                 onChange={(e) => setReplyText(e.target.value)}
                 onKeyDown={(e) => {
@@ -481,16 +447,36 @@ export const WorkerDispatchCard = ({
                   }
                 }}
               />
-              <Button
-                variant="primary"
-                size="xs"
-                disabled={!replyText.trim() || sending}
-                onClick={handleReplySubmit}
-              >
-                {zh ? '发送' : 'Send'}
-              </Button>
+              {replyText.trim() && (
+                <Button variant="primary" size="xs" disabled={sending} onClick={handleReplySubmit}>
+                  {zh ? '发送' : 'Send'}
+                </Button>
+              )}
             </div>
           )}
+          <div className="chat-worker-card__footer-actions">
+            <Button
+              variant="secondary"
+              size="xs"
+              className="chat-worker-card__action-btn"
+              data-action="worker-terminal-open"
+              data-worker-dispatch-id={card.dispatchId}
+              data-pty-session-id={card.ptySessionId}
+              onClick={() => onOpenTerminal(card)}
+            >
+              {zh ? '终端' : 'Terminal'}
+            </Button>
+            {isActivelyRunning && (
+              <Button
+                variant="secondary"
+                size="xs"
+                className="chat-worker-card__action-btn chat-worker-card__stop-btn"
+                onClick={handleStop}
+              >
+                {zh ? '停止' : 'Stop'}
+              </Button>
+            )}
+          </div>
         </div>
       )}
     </div>
