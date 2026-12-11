@@ -184,7 +184,11 @@ export async function runHttpProbe(
     }
 
     const body = probe.method === 'HEAD' ? '' : (await res.text()).slice(0, 64_000);
-    const hash = sha256(`${res.status}:${body}`);
+    const validators =
+      probe.method === 'HEAD'
+        ? `${etag ?? ''}:${res.headers.get('last-modified') ?? ''}:${res.headers.get('content-length') ?? ''}`
+        : '';
+    const hash = sha256(`${res.status}:${validators}:${body}`);
     const excerpt = body.slice(0, MAX_EXCERPT_CHARS);
 
     if (probe.mode === 'on_error') {
@@ -468,32 +472,32 @@ export function createVpsTriggerController(options: {
         error: 'already_running',
       };
     }
-    const snapshot = await enqueue(async () => {
-      const state = await readState();
-      const idx = state.triggers.findIndex((t) => t.id === id);
-      if (idx < 0) return null;
-      const cur = state.triggers[idx];
-      const ts = now();
-      if (cur.expiresAt && ts >= cur.expiresAt) {
-        state.triggers[idx] = { ...cur, enabled: false, status: 'expired', updatedAt: ts };
-        await writeState(state);
-        return { expired: true as const, trigger: state.triggers[idx] };
-      }
-      state.triggers[idx] = { ...cur, status: 'running', lastCheckedAt: ts, updatedAt: ts };
-      await writeState(state);
-      return { expired: false as const, trigger: state.triggers[idx] };
-    });
-
-    if (!snapshot) {
-      return { ok: false, triggered: false, detail: 'Trigger not found', error: 'not_found' };
-    }
-    if (snapshot.expired) {
-      return { ok: true, triggered: false, detail: 'Trigger expired', trigger: snapshot.trigger };
-    }
-
-    const trigger = snapshot.trigger;
     activeIds.add(id);
     try {
+      const snapshot = await enqueue(async () => {
+        const state = await readState();
+        const idx = state.triggers.findIndex((t) => t.id === id);
+        if (idx < 0) return null;
+        const cur = state.triggers[idx];
+        const ts = now();
+        if (cur.expiresAt && ts >= cur.expiresAt) {
+          state.triggers[idx] = { ...cur, enabled: false, status: 'expired', updatedAt: ts };
+          await writeState(state);
+          return { expired: true as const, trigger: state.triggers[idx] };
+        }
+        state.triggers[idx] = { ...cur, status: 'running', lastCheckedAt: ts, updatedAt: ts };
+        await writeState(state);
+        return { expired: false as const, trigger: state.triggers[idx] };
+      });
+
+      if (!snapshot) {
+        return { ok: false, triggered: false, detail: 'Trigger not found', error: 'not_found' };
+      }
+      if (snapshot.expired) {
+        return { ok: true, triggered: false, detail: 'Trigger expired', trigger: snapshot.trigger };
+      }
+
+      const trigger = snapshot.trigger;
       let probeResult: VpsTriggerProbeResult;
       if (trigger.probe?.kind === 'http') {
         probeResult = await runHttpProbe(
@@ -533,8 +537,8 @@ export function createVpsTriggerController(options: {
             ...cur,
             status: 'idle',
             lastDetail: detail,
-            ...(probeResult.hash ? { lastHash: probeResult.hash } : {}),
-            ...(probeResult.etag ? { lastEtag: probeResult.etag } : {}),
+            ...(!inCooldown && probeResult.hash ? { lastHash: probeResult.hash } : {}),
+            ...(!inCooldown && probeResult.etag ? { lastEtag: probeResult.etag } : {}),
             quietSkipCount: cur.quietSkipCount + 1,
             nextCheckAt: tsAfterProbe + cur.intervalMinutes * 60_000,
             updatedAt: tsAfterProbe,
@@ -592,9 +596,7 @@ export function createVpsTriggerController(options: {
     if (closed) return;
     const ts = now();
     const list = await listTriggers();
-    const due = list.filter(
-      (t) => t.enabled && t.status !== 'running' && t.nextCheckAt <= ts && !activeIds.has(t.id),
-    );
+    const due = list.filter((t) => t.enabled && t.nextCheckAt <= ts && !activeIds.has(t.id));
     for (const item of due) {
       if (closed) break;
       await evaluateAndExecute(item.id, false).catch(() => undefined);

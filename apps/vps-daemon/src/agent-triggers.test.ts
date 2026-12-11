@@ -230,14 +230,86 @@ describe('createVpsTriggerController', () => {
     await ctrl.runDueTriggers();
     expect(llmCalls).toBe(1);
 
-    // Changed again within 300s cooldown -> skipped silently
+    // Changed again within 300s cooldown -> skipped silently without losing the new hash
     body = 'degraded-more';
     nowMs += 60_000;
     await ctrl.runDueTriggers();
     expect(llmCalls).toBe(1);
     expect(quietSkips).toBe(2);
 
+    // Once cooldown expires, the previously suppressed change still fires
+    nowMs += 300_000;
+    await ctrl.runDueTriggers();
+    expect(llmCalls).toBe(2);
+
     expect(await ctrl.removeTrigger(hb.id)).toBe(true);
     ctrl.close();
+  });
+
+  it('recovers persisted running triggers after daemon restart and detects HEAD validator changes', async () => {
+    const dataDir = await makeTempDir();
+    let nowMs = 1_700_000_000_000;
+    let etag = '"v1"';
+    let calls = 0;
+
+    // Seed a persisted trigger stuck in status="running" (simulating crash mid-run)
+    const { writeFile } = await import('node:fs/promises');
+    await writeFile(
+      join(dataDir, 'agent-triggers.json'),
+      JSON.stringify({
+        version: 1,
+        triggers: [
+          {
+            id: 'trg-stale',
+            kind: 'followup',
+            title: 'Recovered followup',
+            prompt: 'Check status',
+            workspaceId: '__global__',
+            intervalMinutes: 5,
+            enabled: true,
+            cooldownSec: 0,
+            maxRuns: 1,
+            triggerDepth: 0,
+            createdAt: nowMs - 600_000,
+            updatedAt: nowMs - 600_000,
+            nextCheckAt: nowMs - 60_000,
+            runCount: 0,
+            quietSkipCount: 0,
+            status: 'running',
+          },
+        ],
+      }),
+    );
+
+    const ctrl = createVpsTriggerController({
+      dataDir,
+      defaultCwd: dataDir,
+      now: () => nowMs,
+      tickMs: 0,
+      executeTrigger: async () => {
+        calls += 1;
+        return { ok: true };
+      },
+    });
+    await ctrl.runDueTriggers();
+    expect(calls).toBe(1);
+    ctrl.close();
+
+    // HEAD probe detects changed ETag validator even with empty body
+    const headFetch: typeof fetch = async () =>
+      new Response(null, { status: 200, headers: { etag } });
+    const p1 = await runHttpProbe(
+      { kind: 'http', url: 'https://intranet.test/head', method: 'HEAD', mode: 'on_change' },
+      {},
+      headFetch,
+    );
+    expect(p1.triggered).toBe(false);
+    etag = '"v2"';
+    const p2 = await runHttpProbe(
+      { kind: 'http', url: 'https://intranet.test/head', method: 'HEAD', mode: 'on_change' },
+      { hash: p1.hash, etag: p1.etag },
+      headFetch,
+    );
+    expect(p2.triggered).toBe(true);
   });
 });

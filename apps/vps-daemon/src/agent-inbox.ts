@@ -201,13 +201,16 @@ export function createVpsInboxController(options: {
     if (!pre) return null;
 
     let actionOutcome: string | undefined;
+    let actionFailed = false;
     if (pre.action && options.onExecuteAction) {
       try {
         const res = await options.onExecuteAction(pre.item, pre.action);
+        if (!res.ok) actionFailed = true;
         actionOutcome = res.ok
           ? res.note || `已执行「${pre.action.label}」`
           : `执行失败：${res.error || 'unknown error'}`;
       } catch (err) {
+        actionFailed = true;
         actionOutcome = `执行失败：${err instanceof Error ? err.message : String(err)}`;
       }
     }
@@ -221,14 +224,21 @@ export function createVpsInboxController(options: {
         actionOutcome ||
         input.note?.trim() ||
         (pre.action ? `已确认「${pre.action.label}」` : '已处理');
-      const updated: VpsInboxItem = {
-        ...state.items[idx],
-        bucket: 'handled',
-        updatedAt: ts,
-        resolvedAt: ts,
-        resolvedNote: note.slice(0, 240),
-        actions: undefined,
-      };
+      const cur = state.items[idx];
+      const updated: VpsInboxItem = actionFailed
+        ? {
+            ...cur,
+            updatedAt: ts,
+            resolvedNote: note.slice(0, 240),
+          }
+        : {
+            ...cur,
+            bucket: 'handled',
+            updatedAt: ts,
+            resolvedAt: ts,
+            resolvedNote: note.slice(0, 240),
+            actions: undefined,
+          };
       state.items[idx] = updated;
       await writeState(state);
       return { item: updated, ...(actionOutcome ? { actionOutcome } : {}) };
