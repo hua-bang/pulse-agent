@@ -220,8 +220,9 @@ describe('mountMobileWebShell', () => {
       unmount = mountMobileWebShell(api, session);
       await new Promise((r) => setTimeout(r, 10));
 
-      // Unified 4-tab bar for admin sessions (chat / duty / cards / canvas), defaulting to Global Agent chat
-      expect(document.querySelectorAll('.pulse-h5-tab')).toHaveLength(4);
+      // Unified 3-tab bar (chat / cards / canvas) with Today sheet trigger in chat topbar
+      expect(document.querySelectorAll('.pulse-h5-tab')).toHaveLength(3);
+      expect(document.querySelector('[data-h5-action="open-today"]')).not.toBeNull();
       expect(document.documentElement.dataset.pulseH5Tab).toBe('chat');
       expect(events).toEqual(['open-global']);
 

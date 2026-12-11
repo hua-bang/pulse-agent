@@ -191,6 +191,10 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     },
   });
 
+  host.querySelector<HTMLButtonElement>('[data-h5-action="open-today"]')?.addEventListener('click', () => {
+    dutyCenter.setVisible(!dutyCenter.isOpen());
+  });
+
   function syncTabVisibility(): void {
     for (const btn of tabButtons) {
       btn.classList.toggle('is-active', btn.dataset.h5Tab === activeTab);
@@ -202,7 +206,6 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
       runningPillEl.textContent = `● ${runningCount} 个后台任务运行中 · 查看 →`;
     }
     cardsOverlay.hidden = activeTab !== 'cards';
-    dutyCenter.setVisible(activeTab === 'duty');
     setReaderOpen(activeTab === 'cards' && Boolean(selectedNodeId));
   }
 
@@ -212,6 +215,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   );
 
   function switchTab(next: MobileTab, preserveScope = false): void {
+    if (dutyCenter.isOpen()) dutyCenter.setVisible(false);
     const wasCanvasDrawerOpen = canvasChatDrawer.isOpen();
     if (wasCanvasDrawerOpen) {
       canvasChatDrawer.close();

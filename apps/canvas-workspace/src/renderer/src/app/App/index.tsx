@@ -430,6 +430,7 @@ const AppContent = () => {
             onEnterChat={enterChatTarget}
             onOpenSession={openSessionInOwningScope}
             onOpenAllChats={openAllChats}
+            onOpenScheduled={() => setLocation(ROUTE_SCHEDULED)}
             onOpenWorkspace={workspaceActions.select}
             onCreateWorkspace={(name, folderId) => workspaceActions.select(workspaceActions.create(name, folderId))}
             onJoinSharedWorkspace={openJoinShared}

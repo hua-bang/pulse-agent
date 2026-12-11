@@ -7,6 +7,7 @@ import {
   type ScheduledTaskInput,
 } from '../../../../../shared/scheduled';
 import { useI18n } from '../../../i18n';
+import { requestOpenChatSession } from '../../../shared/appCommands';
 import { useAppShell } from '../../../shared/appShell';
 import { useRightDock } from '../../../shared/dockPort';
 import { Button, EmptyState, PageHeader } from '../../../components/ui';
@@ -167,8 +168,9 @@ export const ScheduledPage = ({ onAskAi }: Props) => {
       />
 
       <ActivityInboxPanel
-        onOpenSession={(wsId, sessionId) => {
-          dock.openScheduledChat(wsId, sessionId);
+        onOpenSession={(wsId, sessionId, title) => {
+          const storeId = wsId === '__global__' || !wsId ? GLOBAL_CHAT_STORE_ID : wsId;
+          requestOpenChatSession({ storeId, sessionId, label: title || storeId });
         }}
       />
 

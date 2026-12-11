@@ -2,8 +2,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createMobileDutyCenter,
-  renderMobileDutyOverlayHtml,
-  renderMobileDutyTabHtml,
+  renderMobileTodaySheetHtml,
+  renderMobileTodayTriggerHtml,
 } from './dutyCenter';
 
 afterEach(() => {
@@ -11,9 +11,9 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-describe('mobile dutyCenter', () => {
-  it('renders inbox items, updates badge count, and resolves actions via vps-daemon API', async () => {
-    document.body.innerHTML = `${renderMobileDutyOverlayHtml('≡', '▾')}${renderMobileDutyTabHtml()}`;
+describe('mobile Today & Watching sheet (dutyCenter)', () => {
+  it('renders Today brief, hides ops jargon, expands watch execution notes, and resolves actions', async () => {
+    document.body.innerHTML = `${renderMobileTodayTriggerHtml()}${renderMobileTodaySheetHtml()}`;
     const overlayEl = document.querySelector<HTMLElement>('[data-h5-view="duty"]')!;
     const badgeEl = document.querySelector<HTMLElement>('[data-h5-duty-badge]')!;
 
@@ -30,10 +30,10 @@ describe('mobile dutyCenter', () => {
                 source: 'heartbeat',
                 sourceLabel: 'Heartbeat · CI',
                 workspaceId: 'pulse-agent',
-                title: 'PR #1425 failed',
-                summary: 'Patch ready to push',
+                title: '测试环境登录接口变慢',
+                summary: '连续两次响应超过 1.5s',
                 createdAt: Date.now(),
-                actions: [{ id: 'push', label: '同意 Push', prompt: 'push fix', primary: true }],
+                actions: [{ id: 'push', label: '帮我查原因', prompt: 'investigate', primary: true }],
               },
             ],
             quietCountToday: 7,
@@ -50,11 +50,12 @@ describe('mobile dutyCenter', () => {
               {
                 id: 'trg-1',
                 kind: 'heartbeat',
-                title: 'CI watch',
-                prompt: 'check ci',
+                title: '留意登录接口健康度',
+                prompt: '仅在响应超过 1.5s 或报错时提醒我',
                 workspaceId: 'pulse-agent',
                 intervalMinutes: 15,
                 enabled: true,
+                lastDetail: 'HTTP 200 OK',
                 status: 'idle',
               },
             ],
@@ -66,7 +67,7 @@ describe('mobile dutyCenter', () => {
         return new Response(JSON.stringify({ ok: true, tasks: [] }), { status: 200 });
       }
       if (url.endsWith('/v1/inbox/inb-1/resolve') && init?.method === 'POST') {
-        return new Response(JSON.stringify({ ok: true, actionOutcome: '已推送修复' }), {
+        return new Response(JSON.stringify({ ok: true, actionOutcome: '已开始排查' }), {
           status: 200,
         });
       }
@@ -94,25 +95,86 @@ describe('mobile dutyCenter', () => {
 
     expect(badgeEl.hidden).toBe(false);
     expect(badgeEl.textContent).toBe('1');
-    expect(overlayEl.textContent).toContain('PR #1425 failed');
-    expect(overlayEl.textContent).toContain('今日静默巡检 7 次 · 0 Token');
+    expect(overlayEl.textContent).toContain('测试环境登录接口变慢');
+    // No raw ops jargon on the Today surface
+    expect(overlayEl.textContent).not.toContain('0 Token');
+    expect(overlayEl.textContent).not.toContain('Heartbeat');
 
-    // Click "展开细聊"
+    // Clicking "继续聊" opens chat and closes the sheet
     overlayEl.querySelector<HTMLButtonElement>('[data-duty-chat="inb-1"]')?.click();
-    expect(opened).toEqual(['PR #1425 failed']);
+    expect(opened).toEqual(['测试环境登录接口变慢']);
+    expect(handle.isOpen()).toBe(false);
 
-    // Switch to Tasks tab
+    // Reopen and switch to "我在帮你盯着"
+    handle.setVisible(true);
     overlayEl.querySelector<HTMLButtonElement>('[data-duty-sub="tasks"]')?.click();
-    expect(overlayEl.textContent).toContain('CI watch');
+    expect(overlayEl.textContent).toContain('留意登录接口健康度');
+    expect(overlayEl.textContent).toContain('每 15 分钟看一眼');
+    expect(overlayEl.textContent).not.toContain('HTTP 200 OK');
 
-    // Switch back and click resolve action
+    // Expand execution note, then reveal technical details
+    overlayEl.querySelector<HTMLButtonElement>('[data-duty-expand="trg-1"]')?.click();
+    expect(overlayEl.textContent).toContain('Pulse 的执行说明');
+    expect(overlayEl.textContent).toContain('仅在响应超过 1.5s 或报错时提醒我');
+    overlayEl.querySelector<HTMLButtonElement>('[data-duty-tech="trg-1"]')?.click();
+    expect(overlayEl.textContent).toContain('HTTP 200 OK');
+
+    // Switch back and resolve action
     overlayEl.querySelector<HTMLButtonElement>('[data-duty-sub="inbox"]')?.click();
     overlayEl.querySelector<HTMLButtonElement>('[data-duty-resolve="inb-1"]')?.click();
     await vi.waitFor(() => {
-      expect(toasts).toContain('已推送修复');
+      expect(toasts).toContain('已开始排查');
     });
     expect(fetchMock).toHaveBeenCalled();
 
+    handle.destroy();
+  });
+
+  it('counts only enabled tasks in the calm empty-state summary', async () => {
+    document.body.innerHTML = `${renderMobileTodayTriggerHtml()}${renderMobileTodaySheetHtml()}`;
+    const overlayEl = document.querySelector<HTMLElement>('[data-h5-view="duty"]')!;
+    const badgeEl = document.querySelector<HTMLElement>('[data-h5-duty-badge]')!;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/v1/inbox')) {
+        return new Response(JSON.stringify({ ok: true, items: [] }), { status: 200 });
+      }
+      if (url.endsWith('/v1/triggers')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            triggers: [
+              { id: 't1', kind: 'heartbeat', title: 'Enabled', prompt: '', workspaceId: 'ws', intervalMinutes: 15, enabled: true, status: 'idle' },
+              { id: 't2', kind: 'heartbeat', title: 'Paused', prompt: '', workspaceId: 'ws', intervalMinutes: 15, enabled: false, status: 'idle' },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith('/v1/scheduled/tasks')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            tasks: [{ id: 's1', title: 'Paused sched', prompt: '', schedule: { kind: 'daily', timeOfDay: '09:00' }, enabled: false, status: 'idle', createdAt: 1, updatedAt: 1 }],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    const handle = createMobileDutyCenter({
+      overlayEl,
+      badgeEl,
+      session: { endpoint: 'http://127.0.0.1:4310', token: 'tok', role: 'admin', senderName: 'Admin', clientId: 'c1' },
+      onToast: () => {},
+      onOpenChat: () => {},
+    });
+
+    handle.setVisible(true);
+    await handle.refresh();
+    expect(overlayEl.textContent).toContain('今天一切安静，Pulse 正在帮你盯着 1 件事');
     handle.destroy();
   });
 });

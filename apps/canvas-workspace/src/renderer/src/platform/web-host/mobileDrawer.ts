@@ -8,7 +8,7 @@ import {
   type MobileWorkspaceItem,
 } from './mobileCardsRender';
 
-import { renderMobileDutyOverlayHtml, renderMobileDutyTabHtml } from './mobile/dutyCenter';
+import { renderMobileTodaySheetHtml, renderMobileTodayTriggerHtml } from './mobile/dutyCenter';
 import { armTwoTapConfirm, showH5ActionToast } from './mobile/h5SafeDelete';
 
 const DRAWER_ID = 'pulse-h5-drawer-backdrop';
@@ -294,6 +294,7 @@ export function renderMobileShellHtml(opts: { canCreateWorkspace: boolean; canEd
         ${H5_ICONS.chevronDown}
       </button>
       <div class="pulse-h5-pill-group">
+        ${opts.showDuty ? renderMobileTodayTriggerHtml() : ''}
         <button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="chat-history" aria-label="会话列表">${H5_ICONS.history}</button>
         <button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="chat-new" aria-label="新建对话">${H5_ICONS.plus}</button>
       </div>
@@ -312,7 +313,7 @@ export function renderMobileShellHtml(opts: { canCreateWorkspace: boolean; canEd
       }
     </div>
     <button type="button" class="pulse-h5-running-pill" data-h5-running-pill hidden></button>
-    ${opts.showDuty ? renderMobileDutyOverlayHtml(H5_ICONS.drawer, H5_ICONS.chevronDown) : ''}
+    ${opts.showDuty ? renderMobileTodaySheetHtml() : ''}
     <div class="pulse-h5-overlay" data-h5-view="cards">
       <div class="pulse-h5-topbar pulse-h5-topbar--floating">
         <button type="button" class="pulse-h5-circle-btn" data-h5-action="open-drawer" aria-label="打开工作区抽屉">${H5_ICONS.drawer}</button>
@@ -343,12 +344,11 @@ export function renderMobileShellHtml(opts: { canCreateWorkspace: boolean; canEd
       </div>
       <div class="pulse-h5-reader" data-h5-reader-body></div>
     </div>
-    <nav class="pulse-h5-tabbar${opts.showDuty ? ' has-duty' : ''}" aria-label="Mobile Navigation">
+    <nav class="pulse-h5-tabbar" aria-label="Mobile Navigation">
       <button type="button" class="pulse-h5-tab" data-h5-tab="chat">
         <svg class="pulse-h5-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
         <span>对话</span>
       </button>
-      ${opts.showDuty ? renderMobileDutyTabHtml() : ''}
       <button type="button" class="pulse-h5-tab" data-h5-tab="cards">
         <svg class="pulse-h5-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="10" rx="1.5"/><rect x="3" y="14" width="7" height="6" rx="1.5"/><rect x="14" y="17" width="7" height="3" rx="1.5"/></svg>
         <span>卡片</span>

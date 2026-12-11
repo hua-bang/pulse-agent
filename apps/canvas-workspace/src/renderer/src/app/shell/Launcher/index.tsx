@@ -12,6 +12,7 @@ import { LauncherComposer } from './LauncherComposer';
 import { NewWorkspaceDialog } from './NewWorkspaceDialog';
 import { RecentChats } from './RecentChats';
 import { RecentWorkspaces } from './RecentWorkspaces';
+import { TodayBrief } from './TodayBrief';
 import { useLauncherData, type RecentChat } from './useLauncherData';
 import './index.css';
 
@@ -29,6 +30,8 @@ interface Props {
   onOpenSession: (scope: AgentScope, sessionId: string, scopeLabel: string) => void;
   /** Opens the chat page, whose session list holds every conversation. */
   onOpenAllChats: () => void;
+  /** Opens the unified Scheduled & Watching view from TodayBrief. */
+  onOpenScheduled?: () => void;
   onOpenWorkspace: (id: string) => void;
   /** Creates and opens a workspace named in the New workspace dialog. */
   onCreateWorkspace: (name: string, folderId?: string) => void;
@@ -52,6 +55,7 @@ export const Launcher = ({
   onEnterChat,
   onOpenSession,
   onOpenAllChats,
+  onOpenScheduled,
   onOpenWorkspace,
   onCreateWorkspace,
   onJoinSharedWorkspace,
@@ -95,6 +99,11 @@ export const Launcher = ({
     onOpenSession(scopeFromSessionStoreId(chat.storeId), chat.session.sessionId, chat.scopeName);
   };
 
+  const openTodaySession = (workspaceId: string, sessionId: string, title: string) => {
+    const storeId = workspaceId === '__global__' || !workspaceId ? '__global_chat__' : workspaceId;
+    onOpenSession(scopeFromSessionStoreId(storeId), sessionId, title);
+  };
+
   return (
     <div className="launcher">
       <div className="launcher__inner">
@@ -107,6 +116,11 @@ export const Launcher = ({
           loadedNodes={loadedNodes}
           onWorkspaceContextRequest={onWorkspaceContextRequest}
           onAsk={ask}
+        />
+        <TodayBrief
+          active={active}
+          onOpenScheduled={onOpenScheduled}
+          onOpenItemSession={openTodaySession}
         />
         <RecentWorkspaces
           workspaces={recentWorkspaces}
