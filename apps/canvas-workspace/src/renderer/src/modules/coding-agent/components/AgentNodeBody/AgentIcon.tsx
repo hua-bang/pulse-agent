@@ -1,9 +1,12 @@
+import { useId } from 'react';
+
 /**
  * Per-agent brand mark. Each glyph uses its native viewBox so it
  * can be dropped into pills, tabs, info strips, or saved-config rows with
  * consistent visual weight.
  */
 export const AgentIcon = ({ id, size = 14 }: { id: string; size?: number }) => {
+  const gradId = useId();
   switch (id) {
     case 'claude-code':
       return (
@@ -51,11 +54,18 @@ export const AgentIcon = ({ id, size = 14 }: { id: string; size?: number }) => {
     case 'agy':
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id={gradId} x1="2" y1="22" x2="22" y2="2" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#00B95C" />
+              <stop offset="38%" stopColor="#3186FF" />
+              <stop offset="72%" stopColor="#FBBC04" />
+              <stop offset="100%" stopColor="#FC413D" />
+            </linearGradient>
+          </defs>
           <path
-            d="M12 2.5L21 19.5H16.6L12 10.6L7.4 19.5H3L12 2.5Z"
-            fill="#4285F4"
+            d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z"
+            fill={`url(#${gradId})`}
           />
-          <circle cx="12" cy="18.2" r="2.2" fill="#4285F4" />
         </svg>
       );
     default:

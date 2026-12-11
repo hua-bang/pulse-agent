@@ -1,53 +1,154 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
-import { Button, Portal } from '../../../../components/ui';
-import { TERMINAL_OPTIONS, TerminalThemeAddon } from '../../../../config/terminalTheme';
+import { Portal } from '../../../../components/ui';
+import { TERMINAL_OPTIONS } from '../../../../config/terminalTheme';
 import {
   createDebouncedTerminalRefit,
   fitTerminalIfSane,
   scheduleTerminalFit,
 } from '../../../coding-agent/terminal';
-import { AgentIcon } from '../../../coding-agent/icon';
 import { useI18n } from '../../../../i18n';
 import type { WorkerTerminalTarget } from '../../../../shared/workerTerminalEvents';
+import { TerminalTopBar } from './TerminalTopBar';
+import { TerminalAccessoryBar } from './TerminalAccessoryBar';
 import './index.css';
 
 interface MobileWorkerTerminalProps {
   target: WorkerTerminalTarget;
+  sessions?: readonly WorkerTerminalTarget[];
+  onSelectSession?: (target: WorkerTerminalTarget) => void;
   onClose: () => void;
 }
 
-const MOBILE_KEYS: ReadonlyArray<{ label: string; data: string }> = [
-  { label: 'y', data: 'y\r' },
-  { label: 'n', data: 'n\r' },
-  { label: 'Esc', data: '\x1b' },
-  { label: 'Tab', data: '\t' },
-  { label: 'Ctrl+C', data: '\x03' },
-  { label: '↑', data: '\x1b[A' },
-  { label: '↓', data: '\x1b[B' },
-  { label: 'Enter', data: '\r' },
-];
+const FONT_SIZE_KEY = 'pulse_h5_terminal_font_size';
+const MIN_FONT_SIZE = 11;
+const MAX_FONT_SIZE = 18;
+const DEFAULT_FONT_SIZE = 13;
 
-export const MobileWorkerTerminal = ({ target, onClose }: MobileWorkerTerminalProps) => {
+const ORCA_DARK_THEME = {
+  background: '#191c22',
+  foreground: '#e6e9ef',
+  cursor: '#ffffff',
+  cursorAccent: '#191c22',
+  selectionBackground: 'rgba(91, 147, 255, 0.34)',
+  black: '#1f232b',
+  red: '#f7768e',
+  green: '#9ece6a',
+  yellow: '#e0af68',
+  blue: '#7aa2f7',
+  magenta: '#bb9af7',
+  cyan: '#7dcfff',
+  white: '#c0caf5',
+  brightBlack: '#666e80',
+  brightRed: '#ff8ea3',
+  brightGreen: '#b3e084',
+  brightYellow: '#f0c47e',
+  brightBlue: '#93b6ff',
+  brightMagenta: '#ccaef9',
+  brightCyan: '#99dcff',
+  brightWhite: '#f4f6fa',
+};
+
+function readInitialFontSize(): number {
+  try {
+    const raw = Number(window.localStorage.getItem(FONT_SIZE_KEY));
+    if (Number.isFinite(raw) && raw >= MIN_FONT_SIZE && raw <= MAX_FONT_SIZE) return raw;
+  } catch {
+    // Ignore storage read errors in restricted webviews.
+  }
+  return DEFAULT_FONT_SIZE;
+}
+
+function toControlChar(data: string): string | null {
+  if (data.length !== 1) return null;
+  const code = data.toUpperCase().charCodeAt(0);
+  if (code >= 64 && code <= 95) {
+    return String.fromCharCode(code - 64);
+  }
+  return null;
+}
+
+export const MobileWorkerTerminal = ({
+  target,
+  sessions = [],
+  onSelectSession,
+  onClose,
+}: MobileWorkerTerminalProps) => {
   const { language } = useI18n();
   const zh = language === 'zh';
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const termRef = useRef<Terminal | null>(null);
+  const fitRef = useRef<FitAddon | null>(null);
   const leaseIdRef = useRef<string | undefined>(undefined);
+  const ctrlArmedRef = useRef(false);
+
   const [exited, setExited] = useState(false);
+  const [ctrlArmed, setCtrlArmed] = useState(false);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [fontSize, setFontSize] = useState<number>(readInitialFontSize);
+
+  ctrlArmedRef.current = ctrlArmed;
+
+  // Hide underlying H5 chrome while full-screen mobile terminal is active.
+  useEffect(() => {
+    document.documentElement.dataset.pulseMobileTerminal = 'true';
+    return () => {
+      delete document.documentElement.dataset.pulseMobileTerminal;
+    };
+  }, []);
+
+  // Sync visualViewport height/offset so soft keyboard pushes the floating pill up cleanly.
+  useEffect(() => {
+    const root = rootRef.current;
+    const vv = window.visualViewport;
+    if (!root || !vv) return;
+
+    const syncViewport = () => {
+      root.style.top = `${Math.max(0, Math.round(vv.offsetTop))}px`;
+      root.style.height = `${Math.round(vv.height)}px`;
+      const term = termRef.current;
+      const fit = fitRef.current;
+      if (term && fit && fitTerminalIfSane(term, fit)) {
+        try {
+          window.canvasWorkspace?.pty?.resize(target.ptySessionId, term.cols, term.rows);
+        } catch {
+          // Best-effort resize during keyboard transition.
+        }
+        term.scrollToBottom();
+      }
+      setKeyboardOpen(window.innerHeight - vv.height > 120);
+    };
+
+    syncViewport();
+    vv.addEventListener('resize', syncViewport);
+    vv.addEventListener('scroll', syncViewport);
+    return () => {
+      vv.removeEventListener('resize', syncViewport);
+      vv.removeEventListener('scroll', syncViewport);
+    };
+  }, [target.ptySessionId]);
 
   useEffect(() => {
+    setExited(false);
     const container = containerRef.current;
     const api = window.canvasWorkspace?.pty;
     if (!container || !api) return;
 
     let disposed = false;
-    const term = new Terminal({ ...TERMINAL_OPTIONS, fontSize: 12 });
+    const term = new Terminal({
+      ...TERMINAL_OPTIONS,
+      fontSize,
+      lineHeight: 1.32,
+      theme: ORCA_DARK_THEME,
+    });
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
-    term.loadAddon(new TerminalThemeAddon());
     term.open(container);
+    termRef.current = term;
+    fitRef.current = fitAddon;
 
     const applyFit = () => {
       if (disposed) return;
@@ -93,17 +194,26 @@ export const MobileWorkerTerminal = ({ target, onClose }: MobileWorkerTerminalPr
         term.writeln(`\r\n\x1b[2m[Process exited with code ${code}]\x1b[0m`);
       });
       inputDisp = term.onData((data) => {
+        if (ctrlArmedRef.current) {
+          const ctrlChar = toControlChar(data);
+          setCtrlArmed(false);
+          if (ctrlChar) {
+            api.write(target.ptySessionId, ctrlChar);
+            return;
+          }
+        }
         api.write(target.ptySessionId, data);
       });
       resizeDisp = term.onResize(({ cols, rows }) => {
         api.resize(target.ptySessionId, cols, rows);
       });
       applyFit();
-      term.focus();
     })();
 
     return () => {
       disposed = true;
+      termRef.current = null;
+      fitRef.current = null;
       debouncedRefit.cancel();
       observer.disconnect();
       removeData?.();
@@ -116,52 +226,114 @@ export const MobileWorkerTerminal = ({ target, onClose }: MobileWorkerTerminalPr
     };
   }, [target.cwd, target.ptySessionId, target.workspaceId]);
 
-  const sendKey = (data: string) => {
-    window.canvasWorkspace?.pty?.write(target.ptySessionId, data);
-  };
+  // Apply font size changes live without re-spawning the PTY.
+  useEffect(() => {
+    const term = termRef.current;
+    const fit = fitRef.current;
+    if (!term) return;
+    term.options.fontSize = fontSize;
+    if (fit && fitTerminalIfSane(term, fit)) {
+      window.canvasWorkspace?.pty?.resize(target.ptySessionId, term.cols, term.rows);
+    }
+  }, [fontSize, target.ptySessionId]);
 
-  const stopProcess = () => {
+  const sendRaw = useCallback(
+    (data: string) => {
+      window.canvasWorkspace?.pty?.write(target.ptySessionId, data);
+    },
+    [target.ptySessionId],
+  );
+
+  const handleFontSizeChange = useCallback((delta: number) => {
+    setFontSize((prev) => {
+      const next = Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, prev + delta));
+      try {
+        window.localStorage.setItem(FONT_SIZE_KEY, String(next));
+      } catch {
+        // Ignore storage errors.
+      }
+      return next;
+    });
+  }, []);
+
+  const handlePaste = useCallback(async (): Promise<boolean> => {
+    try {
+      const text = await navigator.clipboard?.readText?.();
+      if (!text) return false;
+      sendRaw(text);
+      return true;
+    } catch {
+      return false;
+    }
+  }, [sendRaw]);
+
+  const handleScrollToBottom = useCallback(() => {
+    termRef.current?.scrollToBottom();
+  }, []);
+
+  const handleHistoryOrBottom = useCallback(() => {
+    const term = termRef.current;
+    if (term) {
+      const buf = term.buffer.active;
+      if (buf.viewportY < buf.baseY) {
+        term.scrollToBottom();
+        return;
+      }
+    }
+    sendRaw('\x1b[A');
+  }, [sendRaw]);
+
+  const handleToggleKeyboard = useCallback(() => {
+    const active = document.activeElement as HTMLElement | null;
+    if (keyboardOpen || active?.classList.contains('xterm-helper-textarea')) {
+      active?.blur();
+      setKeyboardOpen(false);
+    } else {
+      termRef.current?.focus();
+      setKeyboardOpen(true);
+    }
+  }, [keyboardOpen]);
+
+  const stopProcess = useCallback(() => {
     window.canvasWorkspace?.pty?.kill(target.ptySessionId);
     setExited(true);
-  };
+  }, [target.ptySessionId]);
 
   return (
     <Portal>
       <div
-        className="pulse-h5-worker-term"
+        ref={rootRef}
+        className="pulse-h5-worker-term orca-term"
         role="region"
         aria-label={`Terminal ${target.title}`}
         data-h5-worker-terminal={target.ptySessionId}
       >
-        <div className="pulse-h5-worker-term__topbar">
-          <Button variant="secondary" size="xs" className="pulse-h5-worker-term__back" onClick={onClose}>
-            <span>‹</span>
-            <span>{zh ? '返回' : 'Back'}</span>
-          </Button>
-          <div className="pulse-h5-worker-term__title" title={`${target.dispatchId} · ${target.title}`}>
-            <AgentIcon id={target.agentType} size={14} />
-            <span>{target.title}</span>
-          </div>
-          {!exited && (
-            <Button variant="danger" size="xs" className="pulse-h5-worker-term__stop" onClick={stopProcess}>
-              {zh ? '停止' : 'Stop'}
-            </Button>
-          )}
-        </div>
-        <div ref={containerRef} className="pulse-h5-worker-term__xterm" />
-        <div className="pulse-h5-worker-term__keys" aria-label="Terminal quick keys">
-          {MOBILE_KEYS.map((item) => (
-            <Button
-              key={item.label}
-              variant="secondary"
-              size="xs"
-              className="pulse-h5-worker-term__key"
-              onClick={() => sendKey(item.data)}
-            >
-              {item.label}
-            </Button>
-          ))}
-        </div>
+        <TerminalTopBar
+          target={target}
+          sessions={sessions}
+          exited={exited}
+          zh={zh}
+          fontSize={fontSize}
+          onClose={onClose}
+          onSelectSession={onSelectSession}
+          onFontSizeChange={handleFontSizeChange}
+          onSendRaw={sendRaw}
+          onScrollToBottom={handleScrollToBottom}
+          onStopProcess={stopProcess}
+        />
+
+        <div ref={containerRef} className="orca-term__viewport" />
+
+        <TerminalAccessoryBar
+          zh={zh}
+          ctrlArmed={ctrlArmed}
+          keyboardOpen={keyboardOpen}
+          onToggleCtrl={() => setCtrlArmed((prev) => !prev)}
+          onSendRaw={sendRaw}
+          onPaste={handlePaste}
+          onHistoryOrBottom={handleHistoryOrBottom}
+          onToggleKeyboard={handleToggleKeyboard}
+        />
       </div>
     </Portal>
   );

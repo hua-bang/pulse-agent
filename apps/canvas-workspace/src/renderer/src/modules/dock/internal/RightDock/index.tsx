@@ -122,6 +122,9 @@ export const RightDock = ({
   const [mobileWorkerTarget, setMobileWorkerTarget] = useState<
     import('../../../../shared/workerTerminalEvents').WorkerTerminalTarget | null
   >(null);
+  const [mobileWorkerSessions, setMobileWorkerSessions] = useState<
+    import('../../../../shared/workerTerminalEvents').WorkerTerminalTarget[]
+  >([]);
 
   useEffect(() => {
     let active = true;
@@ -131,6 +134,13 @@ export const RightDock = ({
       dispose = onOpenWorkerTerminal((target) => {
         if (isMobileH5Viewport()) {
           setMobileWorkerTarget(target);
+          setMobileWorkerSessions((prev) => {
+            const exists = prev.some((item) => item.ptySessionId === target.ptySessionId);
+            if (exists) {
+              return prev.map((item) => (item.ptySessionId === target.ptySessionId ? target : item));
+            }
+            return [target, ...prev].slice(0, 12);
+          });
           return;
         }
         store.openTerminal(target);
@@ -431,6 +441,8 @@ export const RightDock = ({
         <Suspense fallback={null}>
           <MobileWorkerTerminal
             target={mobileWorkerTarget}
+            sessions={mobileWorkerSessions}
+            onSelectSession={setMobileWorkerTarget}
             onClose={() => setMobileWorkerTarget(null)}
           />
         </Suspense>
