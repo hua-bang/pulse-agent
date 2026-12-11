@@ -78,7 +78,11 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
     // Keep at most one active canvas SSE stream to avoid exhausting HTTP/1.1's 6-connection browser cap.
     activeStream?.stop();
     const stop = subscribeRemoteChanges(
-      { ...remoteOptions, scopeId: workspaceId },
+      {
+        ...remoteOptions,
+        scopeId: workspaceId,
+        onConnect: () => reportRemoteConnectionState('canvas-sse', 'connected'),
+      },
       (change) => {
         reportRemoteConnectionState('canvas-sse', 'connected');
         if (webArtifacts.handleSseEvent(change)) return;
