@@ -587,6 +587,48 @@ it('preserves AGY dangerousMode and structured steps across persistence restart 
     const takeover = mgr2.buildTakeoverCommand('worker:w-agy-p1');
     expect(takeover).toContain("--conversation 'agy-conv-persist'");
     expect(takeover).toContain('--dangerously-skip-permissions');
+
+    // Legacy snapshot without explicit dangerousMode restores conservatively as false
+    const legacyPersistFile = join(dir, 'legacy-snapshots.json');
+    writeFileSync(
+      legacyPersistFile,
+      JSON.stringify([
+        {
+          dispatchId: 'w-legacy-1',
+          ptySessionId: 'worker:w-legacy-1',
+          agentType: 'agy',
+          title: 'Legacy AGY worker',
+          cwd: dir,
+          cliSessionId: 'agy-legacy-conv',
+          mode: 'structured',
+          state: 'completed',
+          startedAt: Date.now() - 1000,
+          stepCount: 1,
+          summaryLine: 'Done',
+          logLines: [],
+        },
+      ]),
+      'utf8',
+    );
+    const mgr3 = createStructuredWorkerManager();
+    mgr3.enablePersistence(legacyPersistFile);
+    expect(mgr3.getSnapshot('worker:w-legacy-1')?.dangerousMode).toBe(false);
+    const legacyTakeover = mgr3.buildTakeoverCommand('worker:w-legacy-1');
+    expect(legacyTakeover).toContain("--conversation 'agy-legacy-conv'");
+    expect(legacyTakeover).not.toContain('--dangerously-skip-permissions');
+
+    // Terminal hook summary updates also append to structured steps
+    mgr3.markTakeoverConsumed('worker:w-legacy-1');
+    mgr3.applyHookEvent({
+      dispatchId: 'w-legacy-1',
+      ptySessionId: 'worker:w-legacy-1',
+      state: 'idle',
+      ts: Date.now(),
+      summaryLine: 'Finished follow-up in terminal',
+    });
+    expect(
+      mgr3.getSnapshot('worker:w-legacy-1')?.steps?.some((s) => s.detail === 'Finished follow-up in terminal'),
+    ).toBe(true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

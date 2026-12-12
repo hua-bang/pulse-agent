@@ -14,7 +14,6 @@ import {
   getWorkerStatusLabel,
   getWorkerStopNotice,
   WORKER_ACTIVE_STATES,
-  WORKER_TERMINAL_STATES,
 } from '../../ChatWorkerOverview/workerStatusFormat';
 import type { WorkerDispatchCardData } from './DelegationCards';
 import { WorkerCardBody } from './WorkerCardBody';
@@ -129,7 +128,10 @@ export const WorkerDispatchCard = ({
   const logText = useMemo(() => logLines.join('\n'), [logLines]);
   const isActivelyRunning = canInteract && WORKER_ACTIVE_STATES.has(liveState);
   const isLiveTerminal =
-    structuredSnap?.mode === 'terminal' && !WORKER_TERMINAL_STATES.has(liveState);
+    structuredSnap?.mode === 'terminal' &&
+    structuredSnap.finishedAt === undefined &&
+    liveState !== 'exited' &&
+    liveState !== 'stopped';
   const isResumable = Boolean(entry.resumable || entry.cliSessionId || entry.codexSessionId);
   const needsSessionBinding =
     structuredSnap?.mode === 'structured' &&

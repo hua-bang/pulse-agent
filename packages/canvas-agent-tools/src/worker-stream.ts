@@ -282,8 +282,7 @@ export class StructuredWorkerManager {
         if (typeof snap.ptySessionId !== 'string' || typeof snap.dispatchId !== 'string') continue;
         if (this.runs.has(snap.ptySessionId)) continue;
         const mode = snap.mode === 'terminal' ? 'terminal' : 'structured';
-        const dangerousMode =
-          typeof snap.dangerousMode === 'boolean' ? snap.dangerousMode : mode === 'structured';
+        const dangerousMode = snap.dangerousMode === true;
         const steps = Array.isArray(snap.steps)
           ? snap.steps.slice(-MAX_STEPS).map((step) => ({
               ...step,
@@ -837,6 +836,13 @@ export class StructuredWorkerManager {
     if (event.summaryLine) {
       s.summaryLine = event.summaryLine;
       appendLog(s.logLines, event.summaryLine);
+      appendStep(run, {
+        kind: event.state === 'error' ? 'error' : 'note',
+        detail: event.summaryLine,
+        status: event.state === 'error' ? 'error' : 'done',
+        startedAt: event.ts || Date.now(),
+        turn: run.turnCount ?? 1,
+      });
     }
     if (event.state === 'running') {
       s.finishedAt = undefined;

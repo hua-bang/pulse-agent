@@ -271,8 +271,14 @@ export function useWorkerMonitor(
     pty.write(ptySessionId, text);
     controls.current.resume();
     // Only send an extra Enter keystroke when writing to a live interactive PTY.
-    // Structured workers and exited terminals route pty.write directly to sendFollowUp.
-    const isLivePty = !snapshot || (snapshot.mode === 'terminal' && !WORKER_TERMINAL_STATES.has(snapshot.state));
+    // A StopFailure hook sets state="error" without exiting the PTY (finishedAt stays undefined).
+    // Structured workers and exited/stopped terminals route pty.write directly to sendFollowUp.
+    const isLivePty =
+      !snapshot ||
+      (snapshot.mode === 'terminal' &&
+        snapshot.finishedAt === undefined &&
+        snapshot.state !== 'exited' &&
+        snapshot.state !== 'stopped');
     if (submit && isLivePty) {
       await new Promise((resolve) => window.setTimeout(resolve, 40));
       pty.write(ptySessionId, '\r');

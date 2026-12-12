@@ -1022,7 +1022,7 @@
   flex: none;
   margin-top: 1px;
   font-size: 10px;
-  font-weight: 600;
+  font-weight: 500;
   background: var(--surface);
   border: 1px solid var(--border-subtle);
   color: var(--text-muted);

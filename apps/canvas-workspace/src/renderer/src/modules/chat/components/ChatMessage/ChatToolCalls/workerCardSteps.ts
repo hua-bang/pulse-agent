@@ -161,43 +161,67 @@ export function buildWorkerTimelineItems(
   isRunning: boolean,
   zh: boolean,
 ): WorkerTimelineItem[] {
-  const source: StructuredWorkerStep[] =
-    steps && steps.length > 0
-      ? [...steps]
-      : logLines
-          .map((line, index): StructuredWorkerStep | null => {
-            const parsed = parseWorkerStepLine(line, isRunning && index === logLines.length - 1);
-            if (!parsed.verb && !parsed.detail) return null;
-            if (parsed.tone === 'error') {
-              return { id: `log-${index}`, kind: 'error', detail: parsed.detail, status: 'error' };
-            }
-            if (parsed.verb === '→') {
-              const isFollowUp = /^Follow-up:/i.test(parsed.detail);
-              return {
-                id: `log-${index}`,
-                kind: isFollowUp ? 'followup' : 'note',
-                detail: isFollowUp ? parsed.detail.replace(/^Follow-up:\s*/i, '') : parsed.detail,
-                status: 'done',
-              };
-            }
-            if (parsed.verb === 'Queued') {
-              return { id: `log-${index}`, kind: 'followup', detail: parsed.detail, status: 'running' };
-            }
-            if (parsed.verb === 'Done') {
-              return { id: `log-${index}`, kind: 'note', detail: parsed.detail, status: 'done' };
-            }
-            if (line.trim().startsWith('▶ ')) {
-              return {
-                id: `log-${index}`,
-                kind: 'tool',
-                toolName: parsed.verb,
-                detail: parsed.detail || undefined,
-                status: parsed.tone === 'active' ? 'running' : 'done',
-              };
-            }
-            return null;
-          })
-          .filter((item): item is StructuredWorkerStep => item !== null);
+  const hasStructuredSteps = Boolean(steps && steps.length > 0);
+  const source: StructuredWorkerStep[] = hasStructuredSteps
+    ? [...(steps ?? [])]
+    : logLines
+        .map((line, index): StructuredWorkerStep | null => {
+          const parsed = parseWorkerStepLine(line, isRunning && index === logLines.length - 1);
+          if (!parsed.verb && !parsed.detail) return null;
+          if (parsed.tone === 'error') {
+            return { id: `log-${index}`, kind: 'error', detail: parsed.detail, status: 'error' };
+          }
+          if (parsed.verb === '→') {
+            const isFollowUp = /^Follow-up:/i.test(parsed.detail);
+            return {
+              id: `log-${index}`,
+              kind: isFollowUp ? 'followup' : 'note',
+              detail: isFollowUp ? parsed.detail.replace(/^Follow-up:\s*/i, '') : parsed.detail,
+              status: 'done',
+            };
+          }
+          if (parsed.verb === 'Queued') {
+            return { id: `log-${index}`, kind: 'followup', detail: parsed.detail, status: 'running' };
+          }
+          if (parsed.verb === 'Done') {
+            return { id: `log-${index}`, kind: 'note', detail: parsed.detail, status: 'done' };
+          }
+          if (line.trim().startsWith('▶ ')) {
+            return {
+              id: `log-${index}`,
+              kind: 'tool',
+              toolName: parsed.verb,
+              detail: parsed.detail || undefined,
+              status: parsed.tone === 'active' ? 'running' : 'done',
+            };
+          }
+          return null;
+        })
+        .filter((item): item is StructuredWorkerStep => item !== null);
+
+  // After terminal takeover, getEncodedScrollback replaces logLines with live PTY output.
+  // Project those meaningful terminal progress lines after the takeover note so the
+  // timeline keeps updating instead of freezing at "Switched to interactive terminal".
+  if (
+    hasStructuredSteps &&
+    logLines.length > 0 &&
+    source.some((step) => step.kind === 'note' && /switched to interactive terminal/i.test(step.detail ?? '')) &&
+    !logLines.some((line) => /switched to interactive terminal/i.test(line))
+  ) {
+    const existingDetails = new Set(source.map((step) => step.detail?.trim()).filter(Boolean));
+    const terminalProgress = workerProgressLines(logLines, zh);
+    terminalProgress.forEach((line, index) => {
+      const cleaned = line.replace(/^▶\s*/, '').trim();
+      if (!cleaned || existingDetails.has(cleaned)) return;
+      existingDetails.add(cleaned);
+      source.push({
+        id: `term-${index}`,
+        kind: 'note',
+        detail: cleaned,
+        status: isRunning && index === terminalProgress.length - 1 ? 'running' : 'done',
+      });
+    });
+  }
 
   const items: WorkerTimelineItem[] = [];
   let i = 0;
@@ -303,7 +327,7 @@ export function buildWorkerTimelineItems(
       const switched = current.detail === 'Switched to interactive terminal';
       items.push({
         id: current.id,
-        tone: 'note',
+        tone: current.status === 'running' ? 'active' : 'note',
         label: switched
           ? zh
             ? '已切入交互终端'

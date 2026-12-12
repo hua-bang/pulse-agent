@@ -80,6 +80,25 @@ describe('workerCardSteps', () => {
       },
     ]);
   });
+
+  it('appends live terminal progress lines after a takeover note instead of freezing the timeline', () => {
+    const items = buildWorkerTimelineItems(
+      [
+        { id: 's1', kind: 'tool', toolName: 'read_file', detail: '/repo/a.ts', status: 'done', durationMs: 200 },
+        { id: 's2', kind: 'note', detail: 'Switched to interactive terminal', status: 'done' },
+      ],
+      ['▶ Bash: pnpm test', 'Tests passing now'],
+      true,
+      true,
+    );
+    expect(items.map((item) => item.label)).toEqual([
+      '读取文件',
+      '已切入交互终端',
+      '运行测试',
+      'Tests passing now',
+    ]);
+    expect(items.at(-1)?.tone).toBe('active');
+  });
 });
 
 it('filters terminal decorations before taking the three latest useful steps', () => {

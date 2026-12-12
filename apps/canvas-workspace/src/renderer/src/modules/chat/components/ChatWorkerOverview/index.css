@@ -710,7 +710,7 @@
   justify-content: center;
   flex: none;
   font-size: 10px;
-  font-weight: 600;
+  font-weight: 500;
   background: var(--surface);
   border: 1px solid var(--border-subtle, var(--border));
   color: var(--text-muted);
