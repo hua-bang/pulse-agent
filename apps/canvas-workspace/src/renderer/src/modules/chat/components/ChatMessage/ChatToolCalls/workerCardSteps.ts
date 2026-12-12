@@ -342,7 +342,7 @@ export function buildWorkerTimelineItems(
 }
 
 /** Keep terminal decoration and shell arguments in the raw log only. */
-export function workerProgressLines(lines: string[], zh: boolean): string[] {
+export function workerProgressLines(lines: readonly string[], zh: boolean): string[] {
   const result: string[] = [];
   for (const raw of lines) {
     let line = raw.trim().replace(/^(?:\[?\d+;\d+H)+/, '').trim();
