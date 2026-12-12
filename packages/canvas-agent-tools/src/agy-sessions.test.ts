@@ -196,16 +196,35 @@ describe('agy-sessions (Plan A disk diff + Plan B SessionStart hook)', () => {
       cwd: '/repo/app',
     })).toEqual({});
 
+    // A new conversation created in a DIFFERENT directory (not matching /repo/app in last_conversations.json)
+    // must NOT be bound to /repo/app.
+    const foreignId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    await mkdir(join(brainDir, foreignId));
+    await writeFile(
+      join(cacheDir, 'last_conversations.json'),
+      JSON.stringify({ '/repo/app': oldId, '/repo/other': foreignId }),
+      'utf8',
+    );
+    expect(await detectNewAgySession({
+      baselineIds: baseline.sessionIds,
+      baselineLastConversationId: baseline.lastConversationId,
+      launchStartedAtMs,
+      cwd: '/repo/app',
+    })).toEqual({});
+
+    // Now test a clean single session in /repo/app (with foreignId already in baseline).
+    const baselineWithForeign = await readAgySessionBaseline('/repo/app');
+
     // New conversation appears in last_conversations.json + conversations/<id>.db.
     await writeFile(join(convDir, `${newId}.db`), '', 'utf8');
     await writeFile(
       join(cacheDir, 'last_conversations.json'),
-      JSON.stringify({ '/repo/app': newId }),
+      JSON.stringify({ '/repo/app': newId, '/repo/other': foreignId }),
       'utf8',
     );
     const single = await detectNewAgySession({
-      baselineIds: baseline.sessionIds,
-      baselineLastConversationId: baseline.lastConversationId,
+      baselineIds: baselineWithForeign.sessionIds,
+      baselineLastConversationId: baselineWithForeign.lastConversationId,
       launchStartedAtMs,
       cwd: '/repo/app',
     });
@@ -215,8 +234,8 @@ describe('agy-sessions (Plan A disk diff + Plan B SessionStart hook)', () => {
     // A second concurrent conversation appears -> ambiguous, refuse to guess.
     await mkdir(join(brainDir, secondNewId));
     const ambiguous = await detectNewAgySession({
-      baselineIds: baseline.sessionIds,
-      baselineLastConversationId: baseline.lastConversationId,
+      baselineIds: baselineWithForeign.sessionIds,
+      baselineLastConversationId: baselineWithForeign.lastConversationId,
       launchStartedAtMs,
       cwd: '/repo/app',
     });

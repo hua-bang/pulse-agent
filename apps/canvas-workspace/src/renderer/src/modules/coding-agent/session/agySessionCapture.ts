@@ -18,6 +18,7 @@ export interface AgySessionCaptureHandle {
 interface AgySessionCaptureOptions {
   api: AgySessionsApi;
   token?: string;
+  hookInstalled?: boolean;
   baseline: AgySessionBaseline | null;
   launchStartedAt: number;
   cwd?: string;
@@ -43,9 +44,11 @@ export const prepareAgySessionCapture = async (
 
 /**
  * Binds a newly launched interactive AGY CLI to its conversation ID.
- * - Plan B (authoritative): polls the env-gated SessionStart hook capture file by token.
- * - Plan A (zero-config fallback): diffs AGY's local brain/conversations/last_conversations cache
- *   against the pre-launch baseline, refusing to guess when multiple new sessions appear.
+ * - Plan B (authoritative): when the env-gated SessionStart hook is installed,
+ *   polls strictly by this launch's token so an idle node waiting for its first
+ *   turn can never steal a sibling node's conversation.
+ * - Plan A (zero-config fallback): only used when the hook could not be installed;
+ *   checks cwd-verified `last_conversations.json` changes against the baseline.
  *
  * Because AGY's SessionStart hook fires before the first model invocation (which may happen
  * minutes after launching an empty TUI), polling continues at a low cadence after the initial
@@ -54,6 +57,7 @@ export const prepareAgySessionCapture = async (
 export const startAgySessionCapture = ({
   api,
   token,
+  hookInstalled = false,
   baseline,
   launchStartedAt,
   cwd,
@@ -66,6 +70,7 @@ export const startAgySessionCapture = ({
   let attempts = 0;
   let inFlight: Promise<void> | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  const allowDiskFallback = !(hookInstalled && token);
 
   const stopTimer = () => {
     if (timer) clearTimeout(timer);
@@ -92,7 +97,7 @@ export const startAgySessionCapture = ({
       }
     }
 
-    if (baseline && !diskAmbiguous) {
+    if (allowDiskFallback && baseline && !diskAmbiguous) {
       const diskResult = await api.detectNew({
         baselineIds: baseline.sessionIds,
         baselineLastConversationId: baseline.lastConversationId,
@@ -123,7 +128,7 @@ export const startAgySessionCapture = ({
 
   const scheduleNext = () => {
     if (cancelled || captured) return;
-    if (!token && (!baseline || diskAmbiguous)) return;
+    if (!token && (!allowDiskFallback || !baseline || diskAmbiguous)) return;
     const maxAttempts = CAPTURE_FAST_ATTEMPTS + CAPTURE_SLOW_MAX_ATTEMPTS;
     if (attempts >= maxAttempts) return;
     const delay = attempts < CAPTURE_FAST_ATTEMPTS ? CAPTURE_FAST_POLL_MS : CAPTURE_SLOW_POLL_MS;

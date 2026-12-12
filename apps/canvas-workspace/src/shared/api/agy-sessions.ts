@@ -8,7 +8,7 @@ export interface AgySessionMatch {
   cwd?: string;
   transcriptPath?: string;
   updatedAtMs?: number;
-  source: 'hook' | 'last-cache' | 'disk-diff';
+  source: 'hook' | 'last-cache';
 }
 
 export interface AgyHookEnsureResult {

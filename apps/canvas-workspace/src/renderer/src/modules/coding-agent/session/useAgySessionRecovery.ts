@@ -10,6 +10,8 @@ interface UseAgySessionRecoveryOptions {
   onRecovered: (sessionId: string) => void;
 }
 
+const RECOVERY_POLL_MS = 5_000;
+
 export const useAgySessionRecovery = ({
   data,
   disabled,
@@ -17,24 +19,42 @@ export const useAgySessionRecovery = ({
   api,
   onRecovered,
 }: UseAgySessionRecoveryOptions): void => {
+  const isActive = data.status === 'running' || data.viewMode === 'running';
   useEffect(() => {
     if (disabled || data.agentType !== 'agy' || data.cliSessionId || !data.agySessionToken || !api) {
       return undefined;
     }
     let cancelled = false;
-    void api.findByToken({
-      token: data.agySessionToken,
-      workspaceId,
-    }).then((result) => {
-      if (!cancelled && result.ok && result.session?.id) onRecovered(result.session.id);
-    });
-    return () => { cancelled = true; };
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const token = data.agySessionToken;
+
+    const probe = async () => {
+      const result = await api.findByToken({ token, workspaceId }).catch(() => null);
+      if (cancelled) return;
+      if (result?.ok && result.session?.id) {
+        onRecovered(result.session.id);
+        return;
+      }
+      if (isActive) {
+        timer = setTimeout(() => {
+          timer = null;
+          void probe();
+        }, RECOVERY_POLL_MS);
+      }
+    };
+
+    void probe();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
   }, [
     api,
     data.agentType,
     data.agySessionToken,
     data.cliSessionId,
     disabled,
+    isActive,
     onRecovered,
     workspaceId,
   ]);

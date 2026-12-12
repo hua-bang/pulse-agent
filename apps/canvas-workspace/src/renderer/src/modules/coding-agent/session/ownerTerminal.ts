@@ -301,6 +301,7 @@ export const mountOwnerTerminal = ({
       agyCapture = startAgySessionCapture({
         api: adapters.agySessions,
         token: agyCaptureToken,
+        hookInstalled: agyPrepared?.hookInstalled ?? false,
         baseline: agyPrepared?.baseline ?? null,
         launchStartedAt: writeCommandTime,
         cwd: spawnCwd,

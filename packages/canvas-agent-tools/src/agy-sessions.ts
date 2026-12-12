@@ -18,7 +18,7 @@ export interface AgySessionMatch {
   cwd?: string;
   transcriptPath?: string;
   updatedAtMs?: number;
-  source: 'hook' | 'last-cache' | 'disk-diff';
+  source: 'hook' | 'last-cache';
 }
 
 export interface AgyHookEnsureResult {
@@ -305,7 +305,9 @@ export const readAgySessionBaseline = async (cwd?: string): Promise<AgySessionBa
 
 /**
  * Conservative on-disk session detection (Plan A fallback when the SessionStart
- * hook did not fire). Never guesses when multiple new conversations appear.
+ * hook could not be installed). Requires direct cwd ownership evidence from
+ * `last_conversations.json` and refuses to bind when multiple new sessions
+ * appear or when no cwd-verified candidate exists.
  */
 export const detectNewAgySession = async (input: {
   baselineIds: string[];
@@ -345,17 +347,6 @@ export const detectNewAgySession = async (input: {
       };
     }
     return { ambiguous: true };
-  }
-
-  if (newDiskSessions.length === 1) {
-    return {
-      session: {
-        id: newDiskSessions[0].id,
-        cwd: input.cwd,
-        updatedAtMs: newDiskSessions[0].updatedAtMs,
-        source: 'disk-diff',
-      },
-    };
   }
 
   return {};

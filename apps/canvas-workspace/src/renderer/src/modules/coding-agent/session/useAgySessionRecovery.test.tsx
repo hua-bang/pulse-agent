@@ -65,4 +65,53 @@ describe('useAgySessionRecovery', () => {
       root.unmount();
     });
   });
+
+  it('keeps polling while a running AGY node awaits its first turn after reload', async () => {
+    vi.useFakeTimers();
+    try {
+      const findByToken = vi.fn()
+        .mockResolvedValueOnce({ ok: true })
+        .mockResolvedValueOnce({
+          ok: true,
+          session: { id: 'agy-recovered-late', source: 'hook' },
+        });
+      const onRecovered = vi.fn();
+      const container = document.createElement('div');
+      const root = createRoot(container);
+
+      await act(async () => {
+        root.render(
+          <Harness
+            data={{
+              agentType: 'agy',
+              sessionId: 'pty-remote-1',
+              status: 'running',
+              viewMode: 'running',
+              agySessionToken: 'agy_tok_reload12',
+            }}
+            workspaceId="ws-9"
+            findByToken={findByToken}
+            onRecovered={onRecovered}
+          />,
+        );
+        await Promise.resolve();
+      });
+
+      expect(findByToken).toHaveBeenCalledTimes(1);
+      expect(onRecovered).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+
+      expect(findByToken).toHaveBeenCalledTimes(2);
+      expect(onRecovered).toHaveBeenCalledWith('agy-recovered-late');
+
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
