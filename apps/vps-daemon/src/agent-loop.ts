@@ -1074,6 +1074,19 @@ export function createVpsAgentController(options: {
       !tokenWs || tokenWs === scopeId || (Boolean(shareGlobalScope) && scopeId === shareGlobalScope);
 
     if (url.pathname === '/v1/agent/runs') {
+      if (url.searchParams.get('attention') === '1') {
+        const scopes = new Map<string, string>();
+        for (const id of url.searchParams.getAll('workspaceId')) {
+          const storageId = resolveStorageScopeId(principal, id);
+          if (!isSafeWorkspaceId(id) || !visible(storageId) || (tokenWs && id !== tokenWs && id !== GLOBAL_CHAT_SCOPE_ID)) {
+            sendJson(res, 403, { ok: false, error: 'Invalid scope' });
+            return true;
+          }
+          scopes.set(storageId, id);
+        }
+        sendJson(res, 200, { ok: true, attention: runs.attention(scopes) });
+        return true;
+      }
       const requestedWs = url.searchParams.get('workspaceId')?.trim() || '';
       const wantsGlobal = requestedWs === GLOBAL_CHAT_SCOPE_ID && canUseGlobalChat(principal);
       const workspaceId = wantsGlobal ? GLOBAL_CHAT_SCOPE_ID : (tokenWs || requestedWs);

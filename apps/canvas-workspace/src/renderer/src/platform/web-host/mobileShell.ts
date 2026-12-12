@@ -1,10 +1,9 @@
 import type { CanvasNode, CanvasSaveData } from '../../../../shared/canvas';
-import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
+import { createWorkspaceSwitch, type MobileApi } from './mobile/workspaceSwitch';
 import { isMobileH5Viewport, nodeTerminalTarget, requestOpenWorkerTerminal } from '../../shared/workerTerminalEvents';
 import { createWebPtyClient } from './webPtyClient';
 import {
   type CardFilter,
-  bindRunningTasksPolling,
   cleanupMobileShellDom,
   filterContentNodes,
   loadMobileWorkspaces,
@@ -18,7 +17,8 @@ import {
 import { createMobileArtifactCache, resolveArtifactPreviewForNode } from './mobile/artifactPreview';
 import { createCanvasChatDrawer } from './mobile/canvasChatDrawer';
 import { bindCanvasNodeClick } from './mobile/canvasNodeClick';
-import { createMobileDutyCenter } from './mobile/dutyCenter';
+import { mountAttention } from './mobile/attention';
+import { createTaskReturn, type PageSession } from './mobile/taskReturn';
 import { resolveInitialH5NavState } from './mobile/h5UrlState';
 import { bindMobileReaderBodyActions } from './mobile/readerActions';
 import {
@@ -29,7 +29,6 @@ import {
 } from './mobileChatUx';
 import {
   bindMobileViewport,
-  countRunningMobileTasks,
   openMobileDrawer,
   renderMobileShellHtml,
   showH5Toast,
@@ -60,13 +59,13 @@ import {
  * Mounts a compact, native-feeling H5 mobile shell (`<= 768px` only) over the
  * shared Pulse Canvas renderer.
  */
-export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAuthSession): () => void {
+export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession): () => void {
   const host = document.createElement('div');
   host.className = 'pulse-h5-shell';
   const canCreateWorkspace = session.role === 'admin' && !session.workspaceId;
   const usesGlobalChat = session.role !== 'viewer';
   const canEdit = session.role !== 'viewer';
-  const showDuty = session.role === 'admin';
+  const showDuty = session.role === 'admin' || session.role === 'collaborator';
 
   host.innerHTML = renderMobileShellHtml({ canCreateWorkspace, canEdit, showDuty });
   document.body.appendChild(host);
@@ -76,7 +75,6 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   const canvasTopbar = host.querySelector<HTMLElement>('[data-h5-canvas-topbar]')!;
   const canvasWsLabelEl = host.querySelector<HTMLElement>('[data-h5-canvas-ws-label]')!;
   const cardsWsLabelEl = host.querySelector<HTMLElement>('[data-h5-cards-ws-label]')!;
-  const runningPillEl = host.querySelector<HTMLButtonElement>('[data-h5-running-pill]')!;
   const cardsOverlay = host.querySelector<HTMLElement>('[data-h5-view="cards"]')!;
   const readerOverlay = host.querySelector<HTMLElement>('[data-h5-view="reader"]')!;
   const readerBodyEl = host.querySelector<HTMLElement>('[data-h5-reader-body]')!;
@@ -93,23 +91,23 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   let workspaceFolders: Array<{ id: string; name: string; icon?: unknown; parentId?: string }> = [];
   let activeWorkspaceId = initialNav.workspaceId;
   let canvasData: CanvasSaveData | null = null;
-  let searchQuery = '';
   let activeFilter: CardFilter = { kind: 'all' };
   let selectedNodeId: string | null = null;
   let editingReader = false;
   let terminalOutput = '';
   let mindmapZoom = 1;
-  let runningCount = 0;
   let peerCount = 1;
 
-  const getActiveWorkspaceName = () => workspaces.find((w) => w.id === activeWorkspaceId)?.name || '工作区';
+  const workspaceName = (id = activeWorkspaceId) => workspaces.find((item) => item.id === id)?.name || '工作区';
   const syncModeDataset = () => syncMobileModeDataset(activeTab, chatScope, activeWorkspaceId || undefined);
 
   function renderWorkspaceOptions(): void {
-    const activeName = getActiveWorkspaceName();
+    const activeName = workspaceName();
     canvasWsLabelEl.textContent = activeName;
     cardsWsLabelEl.textContent = activeName;
-    chatScopeLabelEl.textContent = chatScope === 'global' ? 'Pulse Agent' : activeName;
+    const task = journey.target();
+    const project = workspaces.find((entry) => entry.id === task?.workspaceId)?.name || 'Pulse Agent';
+    chatScopeLabelEl.textContent = task ? `${project} / ${task.title}` : chatScope === 'global' ? 'Pulse Agent' : activeName;
   }
 
   function renderCardsGrid(rebuildFilters = true): void {
@@ -125,6 +123,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
       filtersEl.scrollLeft = prevScrollLeft;
     }
 
+    const searchQuery = searchInput.value;
     const filtered = filterContentNodes(contentNodes, frames, activeFilter, searchQuery);
 
     if (filtered.length === 0) {
@@ -171,30 +170,26 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
       : resolveArtifactPreviewForNode(artifactCache, activeWorkspaceId, node, renderReader);
     readerBodyEl.innerHTML = editingReader
       ? renderReaderEditorHtml(node)
-      : renderReaderHtml(node, activeWorkspaceId, terminalOutput, mindmapZoom, artifactState);
+      : renderReaderHtml(node, workspaceName(), terminalOutput, mindmapZoom, artifactState);
     setReaderOpen(activeTab === 'cards');
   }
 
-  const dutyCenter = createMobileDutyCenter({
-    overlayEl: host.querySelector<HTMLElement>('[data-h5-view="duty"]'),
-    badgeEl: host.querySelector<HTMLElement>('[data-h5-duty-badge]'),
-    session,
-    onToast: showH5Toast,
-    onOpenChat: (target) => {
-      chatScope = target.workspaceId && target.workspaceId !== '__global__' && target.workspaceId !== '__global_chat__' ? 'workspace' : 'global';
-      if (chatScope === 'workspace' && target.workspaceId) activeWorkspaceId = target.workspaceId;
-      switchTab('chat', true);
-      if (target.sessionId) {
-        const scopeWs = chatScope === 'global' ? '__global_chat__' : target.workspaceId;
-        window.dispatchEvent(new CustomEvent(H5_OPEN_SESSION_EVENT, { detail: { workspaceId: scopeWs, sessionId: target.sessionId } }));
-      } else {
-        prefillChatComposer(`继续跟进「${target.title}」：`);
-      }
+  const journey = createTaskReturn(host, () => ({ tab: activeTab, scope: chatScope }), (origin, page) => {
+    chatScope = origin.scope;
+    switchTab(origin.tab, true, page);
+    void dutyCenter.refresh();
+  }, (mode) => canvasChatDrawer.open(mode));
+  let manifestKnown = false;
+  const localProjects = () => manifestKnown ? workspaces.filter((entry) => !api.requiresSignIn?.(entry.id)) : null;
+  const dutyCenter = mountAttention({
+    api, host, session, toast: showH5Toast, workspaces: localProjects,
+    retryManifest: refreshWorkspaces,
+    open: (target) => {
+      if (navigation.busy()) return;
+      journey.begin(target);
+      chatScope = 'global';
+      switchTab('chat', true, target);
     },
-  });
-
-  host.querySelector<HTMLButtonElement>('[data-h5-action="open-today"]')?.addEventListener('click', () => {
-    dutyCenter.setVisible(!dutyCenter.isOpen());
   });
 
   function syncTabVisibility(): void {
@@ -203,10 +198,6 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     }
     chatTopbar.hidden = activeTab !== 'chat';
     canvasTopbar.hidden = activeTab !== 'canvas';
-    runningPillEl.hidden = runningCount <= 0 || activeTab === 'chat';
-    if (runningCount > 0) {
-      runningPillEl.textContent = `● ${runningCount} 个后台任务运行中 · 查看 →`;
-    }
     cardsOverlay.hidden = activeTab !== 'cards';
     setReaderOpen(activeTab === 'cards' && Boolean(selectedNodeId));
   }
@@ -216,7 +207,8 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     () => activeTab === 'canvas',
   );
 
-  function switchTab(next: MobileTab, preserveScope = false): void {
+  function switchTab(next: MobileTab, preserveScope = false, page?: PageSession): void {
+    if (!page) journey.clear();
     if (dutyCenter.isOpen()) dutyCenter.setVisible(false);
     const wasCanvasDrawerOpen = canvasChatDrawer.isOpen();
     if (wasCanvasDrawerOpen) {
@@ -226,7 +218,11 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     activeTab = next;
     syncTabVisibility();
     renderWorkspaceOptions();
-    if (next === 'chat' && chatScope === 'global') {
+    if (page) {
+      window.dispatchEvent(new CustomEvent(H5_OPEN_SESSION_EVENT, {
+        detail: { workspaceId: page.workspaceId, sessionId: page.sessionId },
+      }));
+    } else if (next === 'chat' && chatScope === 'global') {
       window.dispatchEvent(new CustomEvent(H5_OPEN_GLOBAL_CHAT_EVENT));
     } else if (next === 'chat') {
       canvasChatDrawer.ensureDockChatOpen();
@@ -244,31 +240,39 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     const targetWs = activeWorkspaceId;
     if (!targetWs) { renderCardsGrid(); return; }
     const seq = ++canvasLoadSeq;
-    const [loaded, presence] = await Promise.all([api.store.load(targetWs), api.remoteVps.getPresence?.(targetWs).catch(() => null)]);
+    void api.remoteVps.getPresence?.(targetWs).then((presence) => {
+      if (presence.ok && seq === canvasLoadSeq) peerCount = Math.max(1, presence.peers.length);
+    }).catch(() => {});
+    const loaded = await api.store.load(targetWs).catch(() => null);
     if (seq !== canvasLoadSeq || activeWorkspaceId !== targetWs) return;
-    if (loaded.ok) canvasData = loaded.data ?? null;
-    if (presence?.ok) peerCount = Math.max(1, presence.peers.length);
+    if (!loaded?.ok) {
+      if (!canvasData && !navigation.busy() && window.innerWidth <= 768) void navigation.select(targetWs);
+      return;
+    }
+    canvasData = loaded.data ?? null;
     renderCardsGrid();
     if (selectedNodeId && !editingReader) renderReader();
   }
 
+  let manifestSeq = 0;
   async function refreshWorkspaces(): Promise<void> {
-    const { workspaces: list, folders, activeId } = await loadMobileWorkspaces((id) => api.store.load(id));
+    const ticket = ++manifestSeq;
+    const manifest = await loadMobileWorkspaces((id) => api.store.load(id)).catch(() => null);
+    if (!host.isConnected || ticket !== manifestSeq) return;
+    manifestKnown = Boolean(manifest);
+    if (!manifest) return dutyCenter.refresh();
+    const { workspaces: list, folders, activeId } = manifest;
     workspaceFolders = folders;
-    if (list.length > 0) {
-      workspaces = list;
-      if (!activeWorkspaceId || !workspaces.some((w) => w.id === activeWorkspaceId)) activeWorkspaceId = activeId || workspaces[0].id;
+    workspaces = list;
+    void dutyCenter.refresh();
+    const fallback = activeId || list[0]?.id || '';
+    if (activeWorkspaceId && canvasData && fallback && !list.some((item) => item.id === activeWorkspaceId)) {
+      return navigation.select(fallback);
     }
+    if (!list.some((item) => item.id === activeWorkspaceId)) activeWorkspaceId = fallback;
     renderWorkspaceOptions();
     await refreshCanvas();
   }
-
-  tabButtons.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const next = btn.dataset.h5Tab as MobileTab | undefined;
-      if (next) switchTab(next);
-    });
-  });
 
   filtersEl.addEventListener('click', (event) => {
     const next = resolveCardFilterClick(event.target as Element | null);
@@ -318,8 +322,8 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
 
   bindMobileReaderBodyActions({
     readerBodyEl,
-    api,
-    getSelectedNodeId: () => selectedNodeId,
+    forWrite: () => navigation.forWrite(),
+    getSelectedNodeId: () => navigation.busy() ? null : selectedNodeId,
     getActiveWorkspaceId: () => activeWorkspaceId,
     getMindmapZoom: () => mindmapZoom,
     setMindmapZoom: (next) => { mindmapZoom = next; },
@@ -347,23 +351,27 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     prefillChatComposer(`请帮我分析一下「${title}」这张卡片的内容：`);
   });
 
-  const selectWorkspaceById = (id: string) => {
+  const navigation = createWorkspaceSwitch(api, host, workspaceName, () => activeWorkspaceId, (id, data) => {
+    manifestSeq++;
+    canvasLoadSeq++;
+    canvasData = data;
+    peerCount = 1;
     activeWorkspaceId = id;
     chatScope = 'workspace';
     selectedNodeId = null;
     editingReader = false;
     activeFilter = { kind: 'all' };
-    renderWorkspaceOptions();
-    void api.store.save('__workspaces__', { activeId: activeWorkspaceId });
-    window.dispatchEvent(new CustomEvent(H5_SELECT_WORKSPACE_EVENT, { detail: { id: activeWorkspaceId } }));
-    void refreshCanvas();
-  };
+    searchInput.value = '';
+    readerBodyEl.replaceChildren();
+    renderCardsGrid();
+    switchTab(activeTab);
+  });
 
   const triggerQuickCreate = () => {
-    if (!activeWorkspaceId) return;
+    if (!activeWorkspaceId || navigation.busy()) return;
     const frames = (canvasData?.nodes ?? []).filter((n) => n.type === 'frame');
     openQuickCreateSheet({
-      api,
+      api: navigation.forWrite(),
       workspaceId: activeWorkspaceId,
       frames,
       onCreated: () => {
@@ -378,7 +386,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
       api,
       session,
       workspaceId: activeWorkspaceId,
-      workspaceName: getActiveWorkspaceName(),
+      workspaceName: workspaceName(),
     });
 
   host.querySelectorAll<HTMLButtonElement>('[data-h5-action="quick-create"]').forEach((btn) => {
@@ -392,7 +400,8 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
         folders: workspaceFolders,
         activeWorkspaceId,
         usesGlobalChat,
-        isGlobalActive: chatScope === 'global',
+        onToday: showDuty ? () => dutyCenter.setVisible(true) : undefined,
+        isGlobalActive: activeTab === 'chat' && chatScope === 'global' && !journey.target(),
         canCreateWorkspace,
         peerCount,
         currentEndpoint: session.endpoint,
@@ -403,10 +412,7 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
           chatScope = 'global';
           switchTab('chat', true);
         },
-        onSelectWorkspace: (id) => {
-          selectWorkspaceById(id);
-          if (activeTab === 'chat') switchTab('chat');
-        },
+        onSelectWorkspace: (id) => void navigation.select(id),
         onRemoveWorkspace: (id) => {
           void api.remoteVps?.removeConfig?.(id).then(() => {
             showH5Toast('已移除工作区');
@@ -427,7 +433,6 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     btn.addEventListener('click', openMenu);
   });
   bindChatTopbarActions(host);
-  runningPillEl.addEventListener('click', () => switchTab('chat'));
 
   const unbindCanvasNodeClick = bindCanvasNodeClick({
     isCanvasTab: () => activeTab === 'canvas',
@@ -443,35 +448,26 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
       prefillChatComposer(`请帮我分析一下「${node.title || '当前节点'}」：`);
     },
     onDelete: (node) => {
-      void deleteMobileNodeWithUndo(api, activeWorkspaceId, node.id, '已删除节点', refreshCanvas);
+      void deleteMobileNodeWithUndo(navigation.forWrite(), activeWorkspaceId, node.id, '已删除节点', refreshCanvas);
     },
   });
 
-  const refreshRunningTasks = async () => {
-    runningCount = await countRunningMobileTasks(api.agent, usesGlobalChat, activeWorkspaceId);
-    syncTabVisibility();
-  };
-  const unbindRunning = bindRunningTasksPolling(refreshRunningTasks);
-
   searchInput.addEventListener('input', (event) => {
-    if ((event as InputEvent).isComposing) return;
-    if (searchInput.value === searchQuery) return;
-    searchQuery = searchInput.value;
-    renderCardsGrid(false);
+    if (!(event as InputEvent).isComposing) renderCardsGrid(false);
   });
 
   const unbindViewport = bindMobileViewport();
-  const unbindChatUx = bindMobileChatUx(host, () => activeTab);
+  const unbindChatUx = bindMobileChatUx(host, () => activeTab, switchTab);
 
   const onWorkspaceCreated = (event: Event) => {
     const id = (event as CustomEvent<{ id?: string }>).detail?.id;
     if (!id) return;
-    activeWorkspaceId = id;
-    chatScope = 'workspace';
-    selectedNodeId = null;
-    editingReader = false;
-    activeFilter = { kind: 'all' };
-    void refreshWorkspaces().then(() => switchTab('canvas'));
+    void navigation.select(id).then(() => {
+      if (activeWorkspaceId === id) {
+        switchTab('canvas');
+        void refreshWorkspaces();
+      }
+    });
   };
   window.addEventListener(H5_WORKSPACE_CREATED_EVENT, onWorkspaceCreated);
 
@@ -483,11 +479,13 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
   syncModeDataset();
   if (activeTab === 'chat' && chatScope === 'global') window.dispatchEvent(new CustomEvent(H5_OPEN_GLOBAL_CHAT_EVENT));
   else if (activeTab === 'chat') canvasChatDrawer.ensureDockChatOpen();
-  void refreshWorkspaces().then(() => refreshRunningTasks());
+  void refreshWorkspaces();
 
   return () => {
     dutyCenter.destroy();
-    unbindRunning();
+    journey.destroy();
+    navigation.close();
+    canvasLoadSeq++;
     unbindCanvasNodeClick();
     canvasChatDrawer.destroy();
     unbindViewport();

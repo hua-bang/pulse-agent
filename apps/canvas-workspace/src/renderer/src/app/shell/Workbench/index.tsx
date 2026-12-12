@@ -108,7 +108,8 @@ export const Workbench: React.FC<WorkbenchProps> = ({
       setIsMobileViewport(mobile);
       setMobileCanvasAllowed(!mobile || tab === 'canvas');
       if (mobile) {
-        if (tab === 'chat' && !usesGlobalChat) dock.openChat();
+        const canvasChatOpen = tab === 'canvas' && document.documentElement.dataset.pulseH5CanvasChat;
+        if (canvasChatOpen || (tab === 'chat' && !usesGlobalChat)) dock.openChat();
         else dock.collapse();
       }
     };

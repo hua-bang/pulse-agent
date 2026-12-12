@@ -83,9 +83,12 @@ export function createMobileDutyCenter(options: {
   session: WebHostAuthSession;
   onToast: (message: string) => void;
   onOpenChat: (target: DutyChatTarget) => void;
+  onInbox?: (items: DutyInboxItem[] | null) => void;
+  onRenderInbox?: (body: HTMLElement) => void;
 }): MobileDutyCenterHandle {
   const { overlayEl, badgeEl, session, onToast, onOpenChat } = options;
-  if (!overlayEl || session.role !== 'admin') {
+  const admin = session.role === 'admin';
+  if (!overlayEl || (!admin && session.role !== 'collaborator')) {
     if (overlayEl) overlayEl.hidden = true;
     return { setVisible: () => {}, isOpen: () => false, refresh: async () => {}, destroy: () => {} };
   }
@@ -102,6 +105,9 @@ export function createMobileDutyCenter(options: {
   let triggers: DutyTrigger[] = [];
   let scheduledTasks: ScheduledTask[] = [];
   let loading = false;
+  let refreshId = 0;
+  let inboxUnknown = false;
+  if (!admin) tabsEl?.querySelector('[data-duty-sub="tasks"]')?.remove();
   const expandedIds = new Set<string>();
   const techIds = new Set<string>();
 
@@ -110,6 +116,7 @@ export function createMobileDutyCenter(options: {
     overlayEl.hidden = !next;
     overlayEl.classList.toggle('is-open', next);
     if (next) {
+      activeSub = 'inbox';
       render();
       void refresh();
     }
@@ -180,7 +187,7 @@ export function createMobileDutyCenter(options: {
               )
               .join('')
           : `<div class="pulse-h5-duty-empty">${
-              loading
+              inboxUnknown ? '今日动态暂时无法同步，请刷新' : loading
                 ? '加载中...'
                 : activeWatches > 0
                   ? `今天一切安静，Pulse 正在帮你盯着 ${activeWatches} 件事`
@@ -285,10 +292,13 @@ export function createMobileDutyCenter(options: {
         : '<div class="pulse-h5-duty-empty">暂无正在跟进的事。在对话里直接说“帮我盯着……”即可创建。</div>';
 
     bodyEl.innerHTML = `<div class="pulse-h5-duty-list">${activeSub === 'inbox' ? inboxHtml : tasksHtml}</div>`;
+    if (!admin) bodyEl.replaceChildren();
+    if (activeSub === 'inbox') options.onRenderInbox?.(bodyEl);
   };
 
   const refresh = async (): Promise<void> => {
-    if (destroyed) return;
+    if (destroyed || !admin || window.innerWidth > 768 && options.onInbox) return;
+    const ticket = ++refreshId;
     loading = true;
     try {
       const [inboxRes, trigRes, schedRes] = await Promise.all([
@@ -298,10 +308,10 @@ export function createMobileDutyCenter(options: {
           () => null,
         ),
       ]);
-      if (destroyed) return;
-      if (inboxRes?.ok) {
-        items = Array.isArray(inboxRes.body.items) ? inboxRes.body.items : [];
-      }
+      if (destroyed || ticket !== refreshId) return;
+      inboxUnknown = !inboxRes?.ok || !Array.isArray(inboxRes.body.items);
+      items = inboxUnknown ? [] : inboxRes?.body.items ?? [];
+      options.onInbox?.(inboxUnknown ? null : items);
       if (trigRes?.ok) {
         triggers = Array.isArray(trigRes.body.triggers) ? trigRes.body.triggers : [];
       }
@@ -311,8 +321,10 @@ export function createMobileDutyCenter(options: {
       updateBadge();
       syncHeaderTabs();
     } finally {
-      loading = false;
-      if (visible) render();
+      if (!destroyed && ticket === refreshId) {
+        loading = false;
+        if (visible) render();
+      }
     }
   };
 
@@ -335,7 +347,6 @@ export function createMobileDutyCenter(options: {
   closeBtn?.addEventListener('click', () => setVisible(false));
   refreshBtn?.addEventListener('click', () => {
     void refresh();
-    onToast('已更新');
   });
 
   const toggleEnabled = (path: string, nextEnabled: boolean, resumeMsg: string): void => {

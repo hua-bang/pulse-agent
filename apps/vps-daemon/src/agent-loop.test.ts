@@ -521,6 +521,27 @@ describe('vps-daemon lightweight agent loop', () => {
           answeredClarify = true;
           const reqPayload = JSON.parse(match[1]) as { id: string; question: string };
           expect(reqPayload.question).toBe('Proceed with grid layout?');
+          const attention = (id: string) => fetch(`${daemon.url}/v1/agent/runs?attention=1&workspaceId=${id}`, {
+            headers: authHeaders,
+          }).then((response) => response.json());
+          expect(await attention('ws-other')).toEqual({ ok: true, attention: [] });
+          expect(await attention('ws-media')).toMatchObject({ attention: [{
+            workspaceId: 'ws-media', sessionId: 'sess-media', runId: 'run-media-1', requestId: reqPayload.id,
+          }] });
+          for (const role of ['viewer', 'editor', 'collaborator']) {
+            const response = await fetch(`${daemon.url}/v1/shares`, {
+              method: 'POST', headers: authHeaders,
+              body: JSON.stringify({ workspaceId: 'ws-media', role, label: role }),
+            });
+            const { share } = await response.json() as { share: { token: string } };
+            const headers = { Authorization: `Bearer ${share.token}` };
+            const path = `${daemon.url}/v1/agent/runs?attention=1&workspaceId=ws-media`;
+            const own = await fetch(path, { headers });
+            expect(own.status).toBe(role === 'collaborator' ? 200 : 403);
+            if (own.ok) expect(await own.json()).toMatchObject({ attention: [{ requestId: reqPayload.id }] });
+            const mixed = await fetch(`${path}&workspaceId=ws-other`, { headers });
+            expect(mixed.status).toBe(403);
+          }
           const answerRes = await fetch(`${daemon.url}/v1/agent/clarify`, {
             method: 'POST',
             headers: authHeaders,
@@ -533,6 +554,7 @@ describe('vps-daemon lightweight agent loop', () => {
             }),
           });
           expect(answerRes.status).toBe(200);
+          expect(JSON.stringify(await attention('ws-media'))).not.toContain(reqPayload.id);
         }
       }
     }

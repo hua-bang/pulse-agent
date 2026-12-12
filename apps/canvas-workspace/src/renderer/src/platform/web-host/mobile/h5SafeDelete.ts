@@ -84,16 +84,12 @@ export async function deleteMobileNodeWithUndo(
   const loaded = await api.store.load(workspaceId);
   const snapshot = loaded.data;
   const deletedNode = snapshot?.nodes?.find((n) => n.id === nodeId);
+  if (!loaded.ok || !deletedNode || !snapshot) return false;
   const deletedEdges = (snapshot?.edges ?? []).filter((edge) => isIncidentEdge(edge, nodeId));
 
-  const ok = await deleteMobileNode(api, workspaceId, nodeId);
+  const ok = await deleteMobileNode(api, workspaceId, nodeId, snapshot);
   if (!ok) return false;
   await onChanged();
-
-  if (!deletedNode) {
-    showH5ActionToast(label);
-    return true;
-  }
 
   showH5ActionToast(label, {
     label: '撤销',
@@ -101,7 +97,7 @@ export async function deleteMobileNodeWithUndo(
       void (async () => {
         const current = await api.store.load(workspaceId);
         const doc = current.data;
-        if (!doc) return;
+        if (!current.ok || !doc) return showH5ActionToast('工作区或连接已变化，无法撤销');
         const nodes = (doc.nodes ?? []).some((n) => n.id === deletedNode.id)
           ? (doc.nodes ?? [])
           : [...(doc.nodes ?? []), deletedNode];

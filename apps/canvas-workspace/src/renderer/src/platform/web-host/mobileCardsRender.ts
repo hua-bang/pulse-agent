@@ -153,7 +153,7 @@ export function renderCardHtml(node: CanvasNode, frames: CanvasNode[]): string {
 
 export function renderReaderHtml(
   node: CanvasNode,
-  workspaceId: string,
+  workspaceName: string,
   terminalOutput?: string,
   mindmapZoom = 1,
   artifactState?: MobileArtifactPreviewState,
@@ -199,7 +199,7 @@ export function renderReaderHtml(
   return `
     <div class="pulse-h5-reader-meta">
       <span class="pulse-h5-badge">${escapeHtml(nodeTypeLabel(node.type))}</span>
-      <span>${escapeHtml(workspaceId)}</span>
+      <span>${escapeHtml(workspaceName)}</span>
     </div>
     <h1 class="pulse-h5-reader-title">${escapeHtml(node.title || '未命名节点')}</h1>
     <div class="pulse-h5-reader-body">${contentHtml}</div>
@@ -338,18 +338,6 @@ export function cleanupMobileShellDom(host: HTMLElement): void {
   delete document.documentElement.dataset.pulseH5Modal;
 }
 
-/** Poll running tasks on visibility resume and interval, returning an unbind callback. */
-export function bindRunningTasksPolling(refresh: () => Promise<void>, intervalMs = 20_000): () => void {
-  const onVisibilityChange = () => {
-    if (document.visibilityState === 'visible') void refresh();
-  };
-  document.addEventListener('visibilitychange', onVisibilityChange);
-  const timer = window.setInterval(() => void refresh(), intervalMs);
-  return () => {
-    window.clearInterval(timer);
-    document.removeEventListener('visibilitychange', onVisibilityChange);
-  };
-}
 
 export interface MobileWorkspaceItem {
   id: string;
@@ -368,15 +356,16 @@ export interface MobileWorkspaceFolder {
 /** Load the workspace manifest list, folders, and active workspace id from the Web store. */
 export async function loadMobileWorkspaces(
   loadStore: (id: string) => Promise<{ ok: boolean; data?: unknown }>,
-): Promise<{ workspaces: MobileWorkspaceItem[]; folders: MobileWorkspaceFolder[]; activeId?: string }> {
+): Promise<{ workspaces: MobileWorkspaceItem[]; folders: MobileWorkspaceFolder[]; activeId?: string } | null> {
   const manifest = await loadStore('__workspaces__');
   const raw = manifest.data as {
     workspaces?: MobileWorkspaceItem[];
     folders?: MobileWorkspaceFolder[];
     activeId?: string;
   } | null;
+  if (!manifest.ok || !Array.isArray(raw?.workspaces)) return null;
   return {
-    workspaces: Array.isArray(raw?.workspaces) ? raw.workspaces : [],
+    workspaces: raw.workspaces,
     folders: Array.isArray(raw?.folders) ? raw.folders : [],
     activeId: raw?.activeId,
   };

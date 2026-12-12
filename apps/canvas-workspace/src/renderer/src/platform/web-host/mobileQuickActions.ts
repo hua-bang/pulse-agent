@@ -158,6 +158,7 @@ export function openQuickCreateSheet(opts: {
       }
 
       const loaded = await opts.api.store.load(opts.workspaceId);
+      if (!loaded.ok) throw new Error('无法读取工作区，请重试');
       const existing = (loaded.data ?? { version: 1, nodes: [], edges: [] }) as CanvasSaveData;
       const nodes = Array.isArray(existing.nodes) ? [...existing.nodes] : [];
       const selectedFrame = frameEl?.value ? nodes.find((n) => n.id === frameEl.value) : undefined;
@@ -395,10 +396,8 @@ export async function deleteMobileNode(
   api: CanvasWorkspaceApi,
   workspaceId: string,
   nodeId: string,
+  existing: CanvasSaveData,
 ): Promise<boolean> {
-  const loaded = await api.store.load(workspaceId);
-  const existing = loaded.data;
-  if (!existing) return false;
   const nodes = (existing.nodes ?? []).filter((n) => n.id !== nodeId);
   const edges = (existing.edges ?? []).filter((e) => {
     const rec = e as unknown as {
@@ -428,8 +427,9 @@ export async function saveMobileNodeEdit(
 ): Promise<{ ok: boolean; error?: string }> {
   const loaded = await api.store.load(workspaceId);
   const existing = loaded.data;
-  if (!existing) return { ok: false, error: '无法加载工作区' };
+  if (!loaded.ok || !existing) return { ok: false, error: '无法加载工作区' };
   const targetNode = (existing.nodes ?? []).find((n) => n.id === nodeId);
+  if (!targetNode) return { ok: false, error: '卡片已不存在，请刷新' };
   const filePath =
     targetNode?.type === 'file' ? ((targetNode.data as { filePath?: string } | undefined)?.filePath ?? '') : '';
   if (filePath && bodyVal !== undefined) {

@@ -422,3 +422,110 @@
     font-size: 12.5px;
   }
 }
+.pulse-h5-switch {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  border: 0;
+  padding: 25dvh 20px 20px;
+  text-align: center;
+  background: var(--surface);
+  color: var(--text);
+  pointer-events: auto;
+}
+
+.pulse-h5-switch button {
+  display: block;
+  margin: 12px auto;
+  padding: 12px 20px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--bg-canvas);
+  color: var(--text);
+}
+
+.pulse-h5-switch button[hidden] {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .pulse-h5-return[hidden],
+  .is-task .pulse-h5-pill-group,
+  .pulse-h5-duty-scroll.has-runs .pulse-h5-duty-empty {
+    display: none;
+  }
+
+  .pulse-h5-float-topbar .pulse-h5-return {
+    flex-shrink: 0;
+    font-size: 13px;
+    color: var(--accent);
+  }
+
+  .pulse-h5-shell .pulse-h5-today-trigger {
+    pointer-events: auto;
+    background: var(--surface);
+    white-space: nowrap;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .pulse-h5-shell .has-request {
+    color: var(--text-warning);
+    background: var(--tint-warning);
+  }
+
+  .pulse-h5-shell .pulse-h5-today-backdrop {
+    z-index: calc(var(--layer-search) + 1);
+    top: var(--h5-vv-offset-top, 0px);
+    height: var(--h5-vv-height, 100dvh);
+  }
+
+  .pulse-h5-shell .pulse-h5-today-sheet {
+    max-height: 88%;
+  }
+
+  .pulse-h5-attention {
+    display: grid;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .pulse-h5-attention button {
+    padding: 12px 14px;
+    text-align: left;
+    background: var(--surface-alt);
+    color: var(--text-secondary);
+    border-radius: var(--radius-lg);
+    border: 0;
+    font-size: 14px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+
+  .pulse-h5-attention strong {
+    display: block;
+    font-size: 13px;
+  }
+
+  [data-h5-cards-ws-label],
+  [data-h5-canvas-ws-label] {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+@media (max-width: 375px) {
+  .pulse-h5-shell .pulse-h5-reader-actions,
+  .pulse-h5-shell .pulse-h5-topbar,
+  .pulse-h5-shell .pulse-h5-float-topbar {
+    gap: 4px;
+  }
+
+  .pulse-h5-shell .pulse-h5-topbar button,
+  .pulse-h5-shell .pulse-h5-today-trigger {
+    padding-inline: 7px;
+    font-size: 12px;
+  }
+}

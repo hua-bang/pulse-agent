@@ -146,6 +146,7 @@ export interface MobileDrawerOptions {
   primaryHostHtml?: string;
   onPrimaryHostAction?: (action: 'bind' | 'return' | 'unbind' | 'switch') => void;
   onSelectGlobal: () => void;
+  onToday?: () => void;
   onSelectWorkspace: (id: string) => void;
   onRemoveWorkspace?: (id: string) => void;
   onCreateWorkspace: () => void;
@@ -181,6 +182,7 @@ export function openMobileDrawer(opts: MobileDrawerOptions): void {
             ? `<button type="button" class="pulse-h5-drawer-item pulse-h5-drawer-item--global${opts.isGlobalActive ? ' is-active' : ''}" data-drawer-action="global"><span>◎ Pulse Agent</span></button>`
             : ''
         }
+        ${opts.onToday ? '<button type="button" class="pulse-h5-drawer-item" data-drawer-action="today">今日与任务动态</button>' : ''}
         <div class="pulse-h5-drawer-label">工作区</div>
         <div class="pulse-h5-drawer-list">${wsRows}</div>
       </div>
@@ -205,6 +207,10 @@ export function openMobileDrawer(opts: MobileDrawerOptions): void {
   backdrop.querySelector('[data-drawer-action="global"]')?.addEventListener('click', () => {
     close();
     opts.onSelectGlobal();
+  });
+  backdrop.querySelector('[data-drawer-action="today"]')?.addEventListener('click', () => {
+    close();
+    opts.onToday?.();
   });
   backdrop.querySelectorAll<HTMLButtonElement>('[data-drawer-ws]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -299,7 +305,7 @@ export function renderMobileShellHtml(opts: { canCreateWorkspace: boolean; canEd
       </div>
     </div>
     <div class="pulse-h5-float-topbar" data-h5-canvas-topbar hidden>
-      <button type="button" class="pulse-h5-circle-btn" data-h5-action="open-drawer" aria-label="打开工作区抽屉">${H5_ICONS.drawer}</button>
+      ${opts.showDuty ? renderMobileTodayTriggerHtml() : ''}
       <button type="button" class="pulse-h5-context-pill" data-h5-action="open-drawer">
         <span class="pulse-h5-dot"></span>
         <span data-h5-canvas-ws-label>工作区</span>
@@ -311,11 +317,10 @@ export function renderMobileShellHtml(opts: { canCreateWorkspace: boolean; canEd
           : `<button type="button" class="pulse-h5-circle-btn" data-h5-action="more" aria-label="更多">${H5_ICONS.more}</button>`
       }
     </div>
-    <button type="button" class="pulse-h5-running-pill" data-h5-running-pill hidden></button>
     ${opts.showDuty ? renderMobileTodaySheetHtml() : ''}
     <div class="pulse-h5-overlay" data-h5-view="cards">
       <div class="pulse-h5-topbar pulse-h5-topbar--floating">
-        <button type="button" class="pulse-h5-circle-btn" data-h5-action="open-drawer" aria-label="打开工作区抽屉">${H5_ICONS.drawer}</button>
+        ${opts.showDuty ? renderMobileTodayTriggerHtml() : ''}
         <button type="button" class="pulse-h5-context-pill" data-h5-action="open-drawer">
           <span class="pulse-h5-dot"></span>
           <span data-h5-cards-ws-label>工作区</span>
@@ -335,10 +340,11 @@ export function renderMobileShellHtml(opts: { canCreateWorkspace: boolean; canEd
     <div class="pulse-h5-overlay pulse-h5-reader-overlay" data-h5-view="reader" aria-hidden="true">
       <div class="pulse-h5-topbar">
         <button type="button" class="pulse-h5-back" data-h5-action="back">${H5_ICONS.back}<span>返回</span></button>
+        ${opts.showDuty ? renderMobileTodayTriggerHtml() : ''}
         <div class="pulse-h5-reader-actions">
           <button type="button" class="pulse-h5-ws-action" data-h5-action="locate-node">定位</button>
           ${opts.canEdit ? '<button type="button" class="pulse-h5-ws-action" data-h5-action="toggle-edit">编辑</button>' : ''}
-          <button type="button" class="pulse-h5-ask-btn" data-h5-action="ask-node">问 Agent</button>
+          ${opts.showDuty ? '<button type="button" class="pulse-h5-ask-btn" data-h5-action="ask-node">问 Agent</button>' : ''}
         </div>
       </div>
       <div class="pulse-h5-reader" data-h5-reader-body></div>
@@ -474,24 +480,4 @@ export function bindMobileViewport(): () => void {
     document.removeEventListener('focusout', onFocusOut, true);
     setKeyboard(false);
   };
-}
-
-/** Count currently running Agent sessions across global and active workspace scopes. */
-export async function countRunningMobileTasks(
-  agent: {
-    getScopeRunningSessions?: (ref: {
-      scope: { kind: 'global' } | { kind: 'workspace'; workspaceId: string };
-    }) => Promise<{ ok: boolean; conversationSessionIds: string[] }>;
-  } | undefined,
-  usesGlobalChat: boolean,
-  activeWorkspaceId: string,
-): Promise<number> {
-  if (!agent?.getScopeRunningSessions) return 0;
-  const scopes: Array<{ scope: { kind: 'global' } | { kind: 'workspace'; workspaceId: string } }> = [];
-  if (usesGlobalChat) scopes.push({ scope: { kind: 'global' } });
-  if (activeWorkspaceId) scopes.push({ scope: { kind: 'workspace', workspaceId: activeWorkspaceId } });
-  const results = await Promise.all(
-    scopes.map((ref) => agent.getScopeRunningSessions?.(ref).catch(() => null)),
-  );
-  return results.reduce((sum, r) => sum + (r?.ok ? r.conversationSessionIds.length : 0), 0);
 }

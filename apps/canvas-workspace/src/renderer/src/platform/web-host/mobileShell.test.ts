@@ -1,15 +1,26 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
 import { onOpenWorkerTerminal } from '../../shared/workerTerminalEvents';
 import { mountMobileWebShell } from './mobileShell';
+import { createWorkspaceSwitch } from './mobile/workspaceSwitch';
 import { writePendingWebNav } from './webWorkspaceList';
 import {
   H5_EXIT_GLOBAL_CHAT_EVENT,
   H5_OPEN_GLOBAL_CHAT_EVENT,
+  H5_OPEN_SESSION_EVENT,
   H5_SELECT_WORKSPACE_EVENT,
+  WEB_HOST_WORKSPACES_KEY,
+  type H5WorkspaceSelection,
   type WebHostAuthSession,
 } from './types';
+
+const emptyCanvas = () => ({
+  nodes: [],
+  edges: [],
+  transform: { x: 0, y: 0, scale: 1 },
+  savedAt: new Date(0).toISOString(),
+});
 
 function createMockApi(): CanvasWorkspaceApi {
   const canvasData = {
@@ -59,8 +70,18 @@ const session: WebHostAuthSession = {
 
 describe('mountMobileWebShell', () => {
   let unmount: (() => void) | null = null;
+  const confirmSelection = (event: Event) => {
+    (event as CustomEvent<H5WorkspaceSelection>).detail.confirmed = true;
+  };
+
+  beforeEach(() => {
+    window.addEventListener(H5_SELECT_WORKSPACE_EVENT, confirmSelection);
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, items: [], attention: [] })));
+  });
 
   afterEach(() => {
+    window.removeEventListener(H5_SELECT_WORKSPACE_EVENT, confirmSelection);
+    window.localStorage.removeItem(WEB_HOST_WORKSPACES_KEY);
     vi.unstubAllGlobals();
     unmount?.();
     unmount = null;
@@ -100,6 +121,237 @@ describe('mountMobileWebShell', () => {
     } finally {
       dispose();
     }
+  });
+
+  it('isolates a failed selection, cancels stale reads and commits only a successful retry', async () => {
+    const api = createMockApi();
+    let release!: () => void;
+    const previewWorkspace = vi.fn()
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ nodes: [{ id: 'stale-preview' }], edges: [] });
+    unmount = mountMobileWebShell({ ...api, previewWorkspace }, session);
+    const click = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!.click();
+    const select = () => {
+      click('[data-h5-view="cards"] [data-h5-action="open-drawer"]');
+      click('[data-drawer-ws="ws-2"]');
+    };
+    click('[data-h5-tab="cards"]');
+    await vi.waitFor(() => expect(document.querySelector('[data-h5-node]')).toBeTruthy());
+    expect(document.querySelector('[data-h5-running-pill]')).toBeNull();
+    const search = document.querySelector<HTMLInputElement>('#pulse-h5-search')!;
+    search.value = 'Design';
+    search.dispatchEvent(new Event('input'));
+    select();
+    click('dialog button:last-child');
+    select();
+    release();
+    await vi.waitFor(() => expect(document.querySelector('dialog[open]')?.textContent).toContain('无法加载Second'));
+    expect(api.store.save).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-h5-cards-ws-label]')?.textContent).toBe('Main');
+    expect(search.value).toBe('Design');
+    vi.mocked(api.store.load).mockResolvedValueOnce({ ok: true, data: emptyCanvas() });
+    click('dialog button');
+    await vi.waitFor(() => expect(document.querySelector('[data-h5-cards-ws-label]')?.textContent).toBe('Second'));
+    expect(search.value).toBe('');
+    expect(document.querySelector('[data-h5-node]')).toBeNull();
+    expect(api.store.save).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['load', 'manifest', 'activation'])('keeps the original project after successful preview and failed %s', async (stage) => {
+    const api = createMockApi();
+    const previewWorkspace = vi.fn(async () => null);
+    unmount = mountMobileWebShell({ ...api, previewWorkspace }, session);
+    const click = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!.click();
+    click('[data-h5-tab="cards"]');
+    await vi.waitFor(() => expect(document.querySelector('[data-h5-node="n1"]')).toBeTruthy());
+    const loaded = emptyCanvas();
+    vi.mocked(api.store.load).mockResolvedValueOnce(stage === 'load'
+      ? { ok: false, error: 'offline', data: loaded } : { ok: true, data: loaded });
+    if (stage === 'manifest') vi.mocked(api.store.save).mockResolvedValueOnce({ ok: false, error: 'denied' });
+    if (stage === 'activation') window.removeEventListener(H5_SELECT_WORKSPACE_EVENT, confirmSelection);
+    click('[data-h5-view="cards"] [data-h5-action="open-drawer"]');
+    click('[data-drawer-ws="ws-2"]');
+    await vi.waitFor(() => expect(document.querySelector('dialog[open]')?.textContent).toContain('无法加载Second'));
+    expect(previewWorkspace).toHaveBeenCalledWith('ws-2');
+    expect(api.store.load).toHaveBeenCalledWith('ws-2');
+    expect(document.querySelector('[data-h5-cards-ws-label]')?.textContent).toBe('Main');
+    click('[data-h5-action="quick-create"]');
+    expect(document.querySelector('#pulse-h5-create-form')).toBeNull();
+    click('dialog button:last-child');
+    expect(document.querySelector('[data-h5-node="n1"]')).toBeTruthy();
+    expect(vi.mocked(api.store.save).mock.calls.every(([key]) => key === '__workspaces__')).toBe(true);
+    if (stage === 'activation') expect(api.store.save).toHaveBeenLastCalledWith('__workspaces__', { activeId: 'ws-1' });
+  });
+
+  it.each(['load', 'manifest'])('discards a late %s after preview and keeps only the last selection writable', async (stage) => {
+    const api = createMockApi();
+    const commit = vi.fn();
+    let owner = 'ws-1';
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const previewWorkspace = vi.fn(async () => null);
+    vi.mocked(api.store.load).mockImplementation(async (id) => {
+      if (id === 'ws-2' && stage === 'load') await gate;
+      return { ok: true, data: { ...emptyCanvas(), revision: id === 'ws-3' ? 3 : 2 } };
+    });
+    vi.mocked(api.store.save).mockImplementation(async (_key, value) => {
+      if ((value as { activeId?: string }).activeId === 'ws-2' && stage === 'manifest') await gate;
+      return { ok: true };
+    });
+    const navigation = createWorkspaceSwitch({ ...api, previewWorkspace }, document.body, (id) => id,
+      () => owner, (id, data) => { owner = id; commit(id, data); });
+    const stale = navigation.forWrite();
+    const second = navigation.select('ws-2');
+    await vi.waitFor(() => expect(stage === 'load' ? api.store.load : api.store.save).toHaveBeenCalled());
+    const third = navigation.select('ws-3');
+    if (stage === 'load') await third;
+    release();
+    await Promise.all([second, third]);
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(commit).toHaveBeenCalledWith('ws-3', expect.objectContaining({ revision: 3 }));
+    expect(api.store.save).toHaveBeenLastCalledWith('__workspaces__', { activeId: 'ws-3' });
+    expect((await stale.store.save('ws-1', {})).ok).toBe(false);
+    expect((await navigation.forWrite().store.save('ws-2', {})).ok).toBe(false);
+    expect((await navigation.forWrite().store.save('ws-3', {})).ok).toBe(true);
+    navigation.close();
+  });
+
+  it('opens the exact waiting session across projects and restores the reader and draft', async () => {
+    vi.stubGlobal('innerWidth', 320);
+    const run = { workspaceId: 'ws-2', sessionId: 'session-b', runId: 'run-b', title: 'Review', requestId: 'ask' };
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, items: [], attention: [run] })));
+    const api = createMockApi();
+    const open = vi.fn();
+    window.addEventListener(H5_OPEN_SESSION_EVENT, open, { once: true });
+    unmount = mountMobileWebShell(api, session);
+    const click = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!.click();
+    click('[data-h5-tab="cards"]');
+    await vi.waitFor(() => expect(document.querySelector('.has-request')).toBeTruthy());
+    click('[data-h5-node="n1"]');
+    click('[data-h5-action="toggle-edit"]');
+    const reader = document.querySelector<HTMLElement>('[data-h5-reader-body]')!;
+    const draft = reader.querySelector<HTMLTextAreaElement>('textarea')!;
+    draft.value = 'unfinished';
+    reader.scrollTop = 42;
+    click('[data-h5-view="reader"] [data-h5-action="open-today"]');
+    await vi.waitFor(() => expect(open).toHaveBeenCalledWith(expect.objectContaining({
+      detail: { workspaceId: 'ws-2', sessionId: 'session-b' },
+    })));
+    expect(document.documentElement.dataset.pulseH5Global).toBe('true');
+    expect(document.querySelector('[data-h5-chat-scope-label]')?.textContent).toContain('Second');
+    reader.scrollTop = 0;
+    click('.pulse-h5-return');
+    expect(document.querySelector('[data-h5-view="reader"].is-open')).toBeTruthy();
+    expect(reader.scrollTop).toBe(42);
+    expect(reader.querySelector('textarea')?.value).toBe('unfinished');
+    expect(api.store.save).not.toHaveBeenCalled();
+  });
+
+  it('orders requests before runs, rechecks expired targets and reports unknown coverage', async () => {
+    vi.stubGlobal('innerWidth', 390);
+    const running = { workspaceId: 'ws-1', sessionId: 'same', runId: 'a', title: 'Working' };
+    const waiting = { ...running, workspaceId: '__global_chat__', runId: 'b', requestId: 'ask', title: 'Review' };
+    let rows: unknown = [running, waiting];
+    const fetch = vi.fn(async () => Response.json({ ok: true, attention: rows }));
+    vi.stubGlobal('fetch', fetch);
+    unmount = mountMobileWebShell(createMockApi(), { ...session, workspaceId: 'ws-1', role: 'collaborator' });
+    await vi.waitFor(() => expect(document.querySelector('.has-request')).toBeTruthy());
+    const button = document.querySelector<HTMLButtonElement>('[data-h5-action="open-today"]')!;
+    button.click();
+    await vi.waitFor(() => expect(document.querySelectorAll('.pulse-h5-attention button')).toHaveLength(2));
+    const first = document.querySelector<HTMLButtonElement>('.pulse-h5-attention button')!;
+    expect(first.textContent).toContain('Review');
+    expect(JSON.stringify(fetch.mock.calls)).not.toMatch(/ws-2|inbox|scheduled|triggers/);
+    rows = [running];
+    first.click();
+    await vi.waitFor(() => expect(button.textContent).toContain('运行中'));
+    expect(document.querySelector<HTMLButtonElement>('.pulse-h5-return')?.hidden).toBe(true);
+    rows = undefined;
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.waitFor(() => expect(button.getAttribute('aria-label')).toContain('未知'));
+    expect(document.querySelector('.pulse-h5-attention')?.textContent).toContain('未知');
+  });
+
+  it('keeps the original sign-in until the other host confirms the workspace read', async () => {
+    const api = createMockApi();
+    const credentials = { workspaceId: 'ws-2', endpoint: 'https://other.example.test', token: 'other' };
+    window.localStorage.setItem(WEB_HOST_WORKSPACES_KEY, JSON.stringify([credentials]));
+    let online = false;
+    const request = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer other');
+      if (String(input).endsWith('/v1/meta')) return Response.json({ ok: true, generation: 'test' });
+      expect(JSON.parse(String(init?.body))).toEqual({ method: 'canvas.read', args: ['ws-2'] });
+      return online ? Response.json({ ok: true, result: null }) : new Response('offline', { status: 503 });
+    });
+    vi.stubGlobal('fetch', request);
+    const commit = vi.fn();
+    const navigation = createWorkspaceSwitch({ ...api, requiresSignIn: () => true }, document.body,
+      (id) => id, () => 'ws-1', commit);
+    await navigation.select('ws-2');
+    expect(document.querySelector('dialog[open]')?.textContent).toContain('无法加载');
+    expect(api.store.save).not.toHaveBeenCalled();
+    expect(api.store.load).not.toHaveBeenCalled();
+    online = true;
+    await navigation.select('ws-2');
+    expect(api.store.save).toHaveBeenCalledWith('__workspaces__', { activeId: 'ws-2' });
+    expect(commit).not.toHaveBeenCalled();
+    navigation.close();
+  });
+
+  it.each(['half', 'full'])('restores %s canvas chat after the task route exits', async (mode) => {
+    vi.stubGlobal('innerWidth', 390);
+    const run = { workspaceId: 'ws-2', sessionId: 's2', runId: 'run2', title: 'Review', requestId: 'ask' };
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, items: [], attention: [run] })));
+    unmount = mountMobileWebShell(createMockApi(), session);
+    const click = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!.click();
+    click('[data-h5-tab="canvas"]');
+    await vi.waitFor(() => expect(document.querySelector('.has-request')).toBeTruthy());
+    document.documentElement.dataset.pulseH5CanvasChat = mode;
+    click('[data-h5-canvas-topbar] [data-h5-action="open-today"]');
+    await vi.waitFor(() => expect(document.documentElement.dataset.pulseH5Tab).toBe('chat'));
+    const opened = vi.fn();
+    window.addEventListener(H5_EXIT_GLOBAL_CHAT_EVENT, opened);
+    try {
+      click('.pulse-h5-return');
+      await vi.waitFor(() => expect(opened).toHaveBeenCalledWith(expect.objectContaining({ detail: { keepDockOpen: true } })));
+      expect(document.documentElement.dataset.pulseH5CanvasChat).toBe(mode);
+    } finally {
+      window.removeEventListener(H5_EXIT_GLOBAL_CHAT_EVENT, opened);
+    }
+  });
+
+  it('invalidates pending writes and undo on a round trip, including file and image writes', async () => {
+    const api = createMockApi();
+    const owner = 'ws-1';
+    const navigation = createWorkspaceSwitch(api, document.body, (id) => id, () => owner, vi.fn());
+    const before = navigation.forWrite();
+    const loading = before.store.load(owner);
+    const switching = navigation.select('ws-2');
+    navigation.close();
+    await switching;
+    expect((await loading).ok).toBe(false);
+    expect((await before.store.save(owner, {})).ok).toBe(false);
+    expect((await before.file.write('note.md', 'stale')).ok).toBe(false);
+    expect((await before.file.saveImage(owner, 'stale')).ok).toBe(false);
+    const after = navigation.forWrite();
+    expect((await after.store.save('ws-2', {})).ok).toBe(false);
+    vi.stubGlobal('navigator', { onLine: false });
+    expect((await after.store.save(owner, {})).ok).toBe(false);
+    expect(api.store.save).not.toHaveBeenCalled();
+  });
+
+  it('does not overwrite the canvas after a failed quick-create read', async () => {
+    const api = createMockApi();
+    unmount = mountMobileWebShell(api, session);
+    await vi.waitFor(() => expect(document.querySelector('[data-h5-node]')).toBeTruthy());
+    vi.mocked(api.store.load).mockResolvedValueOnce({ ok: false, error: 'offline' });
+    document.querySelector<HTMLButtonElement>('[data-h5-action="quick-create"]')!.click();
+    document.querySelector<HTMLInputElement>('#pulse-h5-create-title')!.value = 'New';
+    document.querySelector<HTMLTextAreaElement>('#pulse-h5-create-content')!.value = 'Test';
+    document.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(document.body.textContent).toContain('无法读取工作区'));
+    expect(api.store.save).not.toHaveBeenCalled();
   });
 
   it('filters masonry cards by type, frame, and search without recreating the search input', async () => {
@@ -159,7 +411,7 @@ describe('mountMobileWebShell', () => {
       triggers[0].click();
       expect(document.querySelector('.pulse-h5-drawer[role="dialog"]')).not.toBeNull();
       document.querySelector<HTMLButtonElement>('[data-drawer-ws="ws-2"]')!.click();
-      expect(selectedIds).toContain('ws-2');
+      await vi.waitFor(() => expect(selectedIds).toContain('ws-2'));
 
       document.querySelector<HTMLButtonElement>('[data-h5-tab="canvas"]')!.click();
       document.querySelector<HTMLButtonElement>('[data-h5-tab="chat"]')!.click();

@@ -180,6 +180,25 @@ export class AgentRunHub {
     return out;
   }
 
+  attention(scopes: ReadonlyMap<string, string>) {
+    return Array.from(this.active.values()).flatMap((run) => {
+      const workspaceId = scopes.get(run.info.workspaceId);
+      if (!workspaceId || run.info.status !== 'running') return [];
+      const request = run.pendingClarification?.request;
+      return [{
+        workspaceId,
+        sessionId: run.info.sessionId,
+        runId: run.info.runId,
+        title: run.info.prompt.trim().slice(0, 80),
+        ...(request ? {
+          requestId: request.id,
+          kind: request.kind ?? 'clarification',
+          question: request.question.slice(0, 160),
+        } : {}),
+      }];
+    });
+  }
+
   snapshot(runId: string): AgentRunSnapshot | null {
     const run = this.runs.get(runId);
     if (!run) return null;

@@ -124,12 +124,6 @@ export function createCanvasChatDrawer(
       if (wsId) window.dispatchEvent(new CustomEvent(H5_SELECT_WORKSPACE_EVENT, { detail: { id: wsId } }));
       return null;
     }
-    if (dock.dataset.expanded !== 'true') {
-      document.querySelector<HTMLButtonElement>('.chat-floating-button')?.click();
-    }
-    if (!dock.querySelector('.right-dock__pane--chat.right-dock__pane--active')) {
-      dock.querySelector<HTMLButtonElement>('.right-dock__tab--chat')?.click();
-    }
     return dock;
   };
 
@@ -185,7 +179,13 @@ export function createCanvasChatDrawer(
   triggerBtn.className = 'pulse-h5-canvas-agent-trigger';
   triggerBtn.dataset.h5Action = 'open-canvas-agent';
   triggerBtn.setAttribute('aria-label', '唤起 Pulse Agent');
-  triggerBtn.innerHTML = '<img src="/icon.png" width="24" height="24" alt="" draggable="false" />';
+  const icon = document.createElement('img');
+  icon.src = '/icon.png';
+  icon.width = 24;
+  icon.height = 24;
+  icon.alt = '';
+  icon.draggable = false;
+  triggerBtn.append(icon);
   triggerBtn.addEventListener('click', () => {
     open('half');
   });

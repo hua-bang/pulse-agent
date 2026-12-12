@@ -211,6 +211,11 @@ export const useChatPageBodyController = ({
   useEffect(() => {
     if (!pendingSessionId && !sessionLoading && activeSessionId) {
       onActiveSessionResolved?.(activeSessionId, sessionsStoreId);
+      if (typeof __PULSE_WEB_HOST__ !== 'undefined' && __PULSE_WEB_HOST__ && window.innerWidth <= 768) {
+        window.dispatchEvent(new CustomEvent('pulse-h5-session-resolved', {
+          detail: { sessionId: activeSessionId, workspaceId: sessionsStoreId },
+        }));
+      }
     }
   }, [activeSessionId, onActiveSessionResolved, pendingSessionId, sessionLoading, sessionsStoreId]);
   const retrySessionTransition = useChatPagePendingSession({ handleLoadSession, onAbandonCurrentTurn: disposeCurrentTurn, onJumpToSession, onSessionConsumed, pendingSessionId, pendingSessionIntentId, retrySession, sessionStoreId });
