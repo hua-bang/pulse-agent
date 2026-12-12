@@ -9,6 +9,7 @@ export type * from '../../shared/api/app-info';
 export type * from '../../shared/api/artifacts';
 export type * from '../../shared/api/canvas';
 export type * from '../../shared/api/channel-config';
+export type * from '../../shared/api/agy-sessions';
 export type * from '../../shared/api/codex-sessions';
 export type * from '../../shared/api/default-browser';
 export type * from '../../shared/api/dock';

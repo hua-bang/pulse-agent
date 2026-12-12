@@ -229,10 +229,16 @@ export interface AgentNodeData {
    */
   viewMode?: 'setup' | 'running' | 'restart';
   /**
-   * Caller-supplied session id for Claude Code. Claude accepts this on first
-   * spawn via `--session-id <uuid>` and later via `--resume <uuid>`.
+   * Conversation/session id for Claude Code (`--session-id` / `--resume`) or
+   * AGY (`--conversation`, captured after launch via hook or local scan).
    */
   cliSessionId?: string;
+  /**
+   * Ephemeral capture token passed to AGY PTYs via `PULSE_CANVAS_AGY_CAPTURE_TOKEN`
+   * so the env-gated `SessionStart` hook can bind the created AGY conversation id
+   * back to this node even if the first turn starts later or after app restart.
+   */
+  agySessionToken?: string;
   /**
    * Codex session id captured after first launch from Codex's local session
    * index. Codex does not accept caller-supplied ids on first spawn, but it

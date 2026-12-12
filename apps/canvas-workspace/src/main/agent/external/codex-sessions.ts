@@ -11,6 +11,8 @@ import {
   type CodexThreadMatch,
 } from '@pulse-coder/canvas-agent-tools/codex-sessions';
 
+import { setupAgySessionsIpc } from './agy-sessions';
+
 export {
   buildCodexThreadMarkerSql,
   findCodexThreadByMarker,
@@ -24,6 +26,7 @@ export {
 };
 
 export const setupCodexSessionsIpc = () => {
+  setupAgySessionsIpc();
   ipcMain.handle(
     'codex-sessions:list',
     async (_event, payload: { updatedAfter?: string } | undefined) => {

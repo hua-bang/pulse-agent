@@ -160,4 +160,111 @@ describe('owner terminal lifecycle', () => {
     await Promise.resolve();
     expect(pty.kill).not.toHaveBeenCalled();
   });
+
+  it('captures AGY conversation id via hook token + baseline on fresh launch and resumes via --conversation', async () => {
+    let shellData: ((chunk: string) => void) | undefined;
+    let data: AgentNodeData = {
+      agentType: 'agy',
+      sessionId: 'pty-agy-1',
+      status: 'running',
+      dangerousMode: true,
+    };
+    const pty = {
+      spawn: vi.fn().mockResolvedValue({ ok: true, leaseId: 'lease-agy-1' }),
+      write: vi.fn(),
+      resize: vi.fn(),
+      kill: vi.fn(),
+      getCwd: vi.fn().mockResolvedValue({ ok: true, cwd: '/repo' }),
+      checkCommand: vi.fn(),
+      onData: vi.fn((_id: string, listener: (chunk: string) => void) => { shellData = listener; return vi.fn(); }),
+      onExit: vi.fn(() => vi.fn()),
+    } as unknown as CanvasWorkspaceApi['pty'];
+    const agySessions = {
+      prepare: vi.fn().mockResolvedValue({
+        ok: true,
+        baseline: { sessionIds: ['old-id'] },
+        hook: { installed: true },
+      }),
+      findByToken: vi.fn().mockResolvedValue({
+        ok: true,
+        session: { id: 'agy-conv-42', source: 'hook' },
+      }),
+      detectNew: vi.fn().mockResolvedValue({ ok: true }),
+    };
+
+    const freshMount = mountOwnerTerminal({
+      container: document.createElement('div'),
+      request: {
+        nodeId: 'node-agy',
+        sessionId: 'pty-agy-1',
+        agentType: 'agy',
+        cwd: '/repo',
+        workspaceId: 'ws-1',
+        resume: false,
+      },
+      state: {
+        get: () => data,
+        update: (mutate) => { data = mutate(data); return data; },
+      },
+      adapters: { pty, agySessions },
+      events: { onLoadingChange: vi.fn(), onExit: vi.fn(), onKeyEvent: () => true },
+    });
+
+    await vi.waitFor(() => expect(pty.spawn).toHaveBeenCalledTimes(1));
+    const spawnEnv = (pty.spawn as ReturnType<typeof vi.fn>).mock.calls[0][5] as Record<string, string | undefined>;
+    expect(spawnEnv.PULSE_CANVAS_AGY_CAPTURE_TOKEN).toMatch(/^agy_[0-9a-f]+$/);
+    expect(data.agySessionToken).toBe(spawnEnv.PULSE_CANVAS_AGY_CAPTURE_TOKEN);
+    expect(data.cliSessionId).toBeUndefined();
+
+    shellData?.('$ ');
+    await vi.advanceTimersByTimeAsync(100);
+    await vi.waitFor(() => expect(pty.write).toHaveBeenCalledTimes(1));
+    expect(agySessions.prepare).toHaveBeenCalledWith({ cwd: '/repo', workspaceId: 'ws-1' });
+    expect(pty.write).toHaveBeenCalledWith(
+      'pty-agy-1',
+      expect.stringContaining('agy --dangerously-skip-permissions'),
+    );
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.waitFor(() => expect(data.cliSessionId).toBe('agy-conv-42'));
+    expect(data.agySessionToken).toBeUndefined();
+    freshMount.dispose();
+
+    // Now resume the same node using its persisted AGY cliSessionId.
+    (pty.write as ReturnType<typeof vi.fn>).mockClear();
+    (pty.spawn as ReturnType<typeof vi.fn>).mockClear();
+    agySessions.prepare.mockClear();
+
+    const resumeMount = mountOwnerTerminal({
+      container: document.createElement('div'),
+      request: {
+        nodeId: 'node-agy',
+        sessionId: 'pty-agy-2',
+        agentType: 'agy',
+        cwd: '/repo',
+        workspaceId: 'ws-1',
+        resume: true,
+      },
+      state: {
+        get: () => data,
+        update: (mutate) => { data = mutate(data); return data; },
+      },
+      adapters: { pty, agySessions },
+      events: { onLoadingChange: vi.fn(), onExit: vi.fn(), onKeyEvent: () => true },
+    });
+
+    await vi.waitFor(() => expect(pty.spawn).toHaveBeenCalledTimes(1));
+    const resumeEnv = (pty.spawn as ReturnType<typeof vi.fn>).mock.calls[0][5] as Record<string, string | undefined>;
+    expect(resumeEnv.PULSE_CANVAS_AGY_CAPTURE_TOKEN).toBeUndefined();
+    shellData?.('$ ');
+    await vi.advanceTimersByTimeAsync(100);
+    await vi.waitFor(() => expect(pty.write).toHaveBeenCalledTimes(1));
+    expect(agySessions.prepare).not.toHaveBeenCalled();
+    expect(pty.write).toHaveBeenCalledWith(
+      'pty-agy-2',
+      expect.stringContaining("agy --conversation 'agy-conv-42' --dangerously-skip-permissions"),
+    );
+    expect(data.cliSessionId).toBe('agy-conv-42');
+    resumeMount.dispose();
+  });
 });

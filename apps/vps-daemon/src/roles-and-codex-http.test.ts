@@ -83,5 +83,78 @@ describe('vps-daemon /v1/agent-roles and /v1/codex-sessions routes', () => {
     });
     expect(delRes.status).toBe(200);
     expect(await delRes.json()).toEqual({ ok: true, removed: true });
+
+    // Viewer cannot call /v1/agy-sessions/*
+    const viewerAgy = await fetch(`${daemon.url}/v1/agy-sessions/prepare`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${viewerToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cwd: dir }),
+    });
+    expect(viewerAgy.status).toBe(403);
+  });
+
+  it('serves /v1/agy-sessions/{prepare,find-by-token,detect-new} for admin runtime sessions', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'pulse-vps-agy-'));
+    tempDirs.push(dir);
+    const prevCliHome = process.env.AGY_CLI_HOME;
+    const prevHooks = process.env.AGY_HOOKS_PATH;
+    const prevCapture = process.env.PULSE_CANVAS_AGY_CAPTURE_DIR;
+    process.env.AGY_CLI_HOME = join(dir, 'antigravity-cli');
+    process.env.AGY_HOOKS_PATH = join(dir, 'config', 'hooks.json');
+    process.env.PULSE_CANVAS_AGY_CAPTURE_DIR = join(dir, 'captures');
+
+    try {
+      const token = 'admin-agy-tok';
+      const daemon = await startVpsDaemon({
+        host: '127.0.0.1',
+        port: 0,
+        token,
+        dataDir: join(dir, 'data'),
+        writeRuntimeDescriptor: false,
+      });
+      daemons.push(daemon);
+
+      const prepRes = await fetch(`${daemon.url}/v1/agy-sessions/prepare`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cwd: '/remote/repo' }),
+      });
+      expect(prepRes.status).toBe(200);
+      const prepJson = (await prepRes.json()) as {
+        ok: boolean;
+        baseline: { sessionIds: string[] };
+        hook: { installed: boolean };
+      };
+      expect(prepJson.ok).toBe(true);
+      expect(prepJson.baseline.sessionIds).toEqual([]);
+      expect(prepJson.hook.installed).toBe(true);
+
+      const findEmpty = await fetch(`${daemon.url}/v1/agy-sessions/find-by-token`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: 'agy_tok_12345678' }),
+      });
+      expect(findEmpty.status).toBe(200);
+      expect(await findEmpty.json()).toEqual({ ok: true });
+
+      const detectEmpty = await fetch(`${daemon.url}/v1/agy-sessions/detect-new`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          baselineIds: [],
+          launchStartedAtMs: Date.now(),
+          cwd: '/remote/repo',
+        }),
+      });
+      expect(detectEmpty.status).toBe(200);
+      expect(await detectEmpty.json()).toEqual({ ok: true });
+    } finally {
+      if (prevCliHome === undefined) delete process.env.AGY_CLI_HOME;
+      else process.env.AGY_CLI_HOME = prevCliHome;
+      if (prevHooks === undefined) delete process.env.AGY_HOOKS_PATH;
+      else process.env.AGY_HOOKS_PATH = prevHooks;
+      if (prevCapture === undefined) delete process.env.PULSE_CANVAS_AGY_CAPTURE_DIR;
+      else process.env.PULSE_CANVAS_AGY_CAPTURE_DIR = prevCapture;
+    }
   });
 });

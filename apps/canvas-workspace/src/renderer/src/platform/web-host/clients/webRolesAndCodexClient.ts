@@ -171,3 +171,95 @@ export function createWebCodexSessionsClient(
     },
   };
 }
+
+/**
+ * Web/H5 implementation of `CanvasWorkspaceApi['agySessions']` backed by
+ * `vps-daemon`'s `/v1/agy-sessions*` endpoints.
+ */
+export function createWebAgySessionsClient(
+  session: WebHostAuthSession,
+): CanvasWorkspaceApi['agySessions'] {
+  return {
+    prepare: async (payload) => {
+      try {
+        const { ok, body } = await fetchJson<
+          Awaited<ReturnType<CanvasWorkspaceApi['agySessions']['prepare']>>
+        >(session, '/v1/agy-sessions/prepare', {
+          method: 'POST',
+          body: JSON.stringify(payload?.cwd ? { cwd: payload.cwd } : {}),
+        });
+        if (!ok || !body.ok) {
+          return { ok: false, error: body.error || 'Failed to prepare AGY session capture' };
+        }
+        return {
+          ok: true,
+          ...(body.baseline ? { baseline: body.baseline } : {}),
+          ...(body.hook ? { hook: body.hook } : {}),
+        };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+
+    findByToken: async (payload) => {
+      try {
+        const { ok, body } = await fetchJson<
+          Awaited<ReturnType<CanvasWorkspaceApi['agySessions']['findByToken']>>
+        >(session, '/v1/agy-sessions/find-by-token', {
+          method: 'POST',
+          body: JSON.stringify({
+            token: payload.token,
+            ...(payload.consume !== undefined ? { consume: payload.consume } : {}),
+          }),
+        });
+        if (!ok || !body.ok) {
+          return { ok: false, error: body.error || 'Failed to find AGY session' };
+        }
+        return {
+          ok: true,
+          ...(body.session ? { session: body.session } : {}),
+        };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+
+    detectNew: async (payload) => {
+      try {
+        const { ok, body } = await fetchJson<
+          Awaited<ReturnType<CanvasWorkspaceApi['agySessions']['detectNew']>>
+        >(session, '/v1/agy-sessions/detect-new', {
+          method: 'POST',
+          body: JSON.stringify({
+            baselineIds: payload.baselineIds,
+            ...(payload.baselineLastConversationId
+              ? { baselineLastConversationId: payload.baselineLastConversationId }
+              : {}),
+            launchStartedAtMs: payload.launchStartedAtMs,
+            ...(payload.cwd ? { cwd: payload.cwd } : {}),
+          }),
+        });
+        if (!ok || !body.ok) {
+          return { ok: false, error: body.error || 'Failed to detect AGY session' };
+        }
+        return {
+          ok: true,
+          ...(body.session ? { session: body.session } : {}),
+          ...(body.ambiguous ? { ambiguous: true } : {}),
+        };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+  };
+}
+
+export function createWebRolesAndSessionsClients(
+  session: WebHostAuthSession,
+): Pick<CanvasWorkspaceApi, 'agentRoles' | 'codexSessions' | 'agySessions'> {
+  return {
+    agentRoles: createWebAgentRolesClient(session),
+    codexSessions: createWebCodexSessionsClient(session),
+    agySessions: createWebAgySessionsClient(session),
+  };
+}

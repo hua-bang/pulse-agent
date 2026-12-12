@@ -24,6 +24,7 @@ import type {
   BuiltInToolsConfigApi,
   SkillsApi,
 } from './settings-config';
+import type { AgySessionsApi } from './agy-sessions';
 import type { ChannelConfigApi } from './channel-config';
 import type { CodexSessionsApi } from './codex-sessions';
 import type { DefaultBrowserApi } from './default-browser';
@@ -245,6 +246,7 @@ export interface CanvasWorkspaceApi {
   agent: AgentApi;
   agentRoles: AgentRolesApi;
   codexSessions: CodexSessionsApi;
+  agySessions: AgySessionsApi;
   agentTeams: AgentTeamsApi;
   iframe: IframeApi;
   llm: LlmApi;

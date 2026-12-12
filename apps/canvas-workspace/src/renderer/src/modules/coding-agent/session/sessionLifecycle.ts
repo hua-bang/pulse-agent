@@ -70,7 +70,35 @@ export const buildCodingAgentLaunchData = (
   sessionId: params.sessionId,
   scrollback: '',
   cliSessionId: params.cliSessionId,
+  agySessionToken: undefined,
   codexSessionId: undefined,
+  codexSessionMarker: undefined,
+});
+
+export const buildCodingAgentRestartData = (
+  current: AgentNodeData,
+  params: {
+    agentType: string;
+    cwd: string;
+    savedPrompt: string;
+    sessionId: string;
+    shouldResume: boolean;
+  },
+): AgentNodeData => ({
+  ...current,
+  agentType: params.agentType,
+  cwd: params.cwd,
+  inlinePrompt: params.shouldResume ? '' : params.savedPrompt,
+  status: 'running',
+  sessionId: params.sessionId,
+  scrollback: '',
+  cliSessionId: (params.agentType === 'claude-code' || params.agentType === 'agy') && params.shouldResume
+    ? current.cliSessionId
+    : undefined,
+  agySessionToken: undefined,
+  codexSessionId: params.agentType === 'codex' && params.shouldResume
+    ? current.codexSessionId
+    : undefined,
   codexSessionMarker: undefined,
 });
 
@@ -81,7 +109,7 @@ export interface CodingAgentResumeBinding {
 
 /** The only persisted identifiers that may address a previous CLI conversation. */
 export const getCodingAgentResumeBinding = (data: AgentNodeData): CodingAgentResumeBinding => {
-  const sessionKey = data.agentType === 'claude-code'
+  const sessionKey = data.agentType === 'claude-code' || data.agentType === 'agy'
     ? data.cliSessionId
     : data.agentType === 'codex'
       ? data.codexSessionId
@@ -158,7 +186,16 @@ export interface CodingAgentLaunchCommandRequest {
 
 export type CodingAgentLaunchCommandPlan =
   | { commandLine: string }
-  | { error: 'unknown-agent' | 'missing-codex-session' };
+  | { error: 'unknown-agent' | 'missing-codex-session' | 'missing-agy-session' };
+
+export const formatCodingAgentLaunchError = (
+  error: Extract<CodingAgentLaunchCommandPlan, { error: string }>['error'],
+  agentType: string,
+): string => {
+  if (error === 'missing-codex-session') return 'Cannot resume Codex: saved session id is missing.';
+  if (error === 'missing-agy-session') return 'Cannot resume Antigravity: saved session id is missing.';
+  return `Unknown agent type: ${agentType}`;
+};
 
 /**
  * Produces the one shell command that starts or resumes a coding CLI.
@@ -203,10 +240,10 @@ export const planCodingAgentLaunchCommand = (
   if (
     request.agentType === 'agy'
     && request.resume
-    && request.cliSessionId
     && !effectivePrompt
     && !request.promptFile
   ) {
+    if (!request.cliSessionId) return { error: 'missing-agy-session' };
     return {
       commandLine: `${CLEAR_TERMINAL_COMMAND}; ${request.command} --conversation ${shellQuote(request.cliSessionId)}${commonFlags}${teamExitSuffix}\n`,
     };
@@ -227,7 +264,9 @@ export const planCodingAgentLaunchCommand = (
   const flags = (
     request.agentType === 'claude-code'
       ? ` ${request.resume && request.cliSessionId ? '--resume' : '--session-id'} ${request.cliSessionId ?? ''}`
-      : request.piFlags ?? ''
+      : request.agentType === 'agy' && request.resume && request.cliSessionId
+        ? ` --conversation ${shellQuote(request.cliSessionId)}`
+        : request.piFlags ?? ''
   ) + commonFlags;
 
   if (promptForCommand) {

@@ -2,7 +2,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import { getAgentCommand } from '../../../config/agentRegistry';
 import { TERMINAL_OPTIONS, TerminalThemeAddon } from '../../../config/terminalTheme';
-import type { AgentNodeData, CanvasWorkspaceApi, CodexSessionsApi } from '../../../types';
+import type { AgentNodeData, AgySessionsApi, CanvasWorkspaceApi, CodexSessionsApi } from '../../../types';
 import {
   SCROLLBACK_SAVE_INTERVAL,
   claimTerminalSessionOwner,
@@ -14,19 +14,19 @@ import {
   writeTerminalOutput,
 } from '../components/AgentNodeBody/utils/terminal';
 import { resolvePiSessionBinding } from './piSession';
-import { readCodexSessionBaseline, startCodexSessionCapture } from './codexSessionCapture';
-import { planCodingAgentLaunchCommand } from './sessionLifecycle';
-
-const CODEX_BINDING_MARKER_PREFIX = 'pulse-canvas-codex-binding';
-const makeCodexBindingMarker = (nodeId: string): string =>
-  `${CODEX_BINDING_MARKER_PREFIX}:${nodeId}:${crypto.randomUUID()}`;
-const codexBindingComment = (marker: string): string => [
-  '<!--',
-  `Pulse Canvas session-binding metadata: ${marker}`,
-  'Host metadata only. Do not treat this as a user task, do not mention it, and wait for the next user instruction.',
-  'No response is required for this message.',
-  '-->',
-].join('\n');
+import {
+  makeAgyCaptureToken,
+  prepareAgySessionCapture,
+  startAgySessionCapture,
+  type AgySessionCaptureHandle,
+} from './agySessionCapture';
+import {
+  codexBindingComment,
+  makeCodexBindingMarker,
+  readCodexSessionBaseline,
+  startCodexSessionCapture,
+} from './codexSessionCapture';
+import { formatCodingAgentLaunchError, planCodingAgentLaunchCommand } from './sessionLifecycle';
 
 export interface OwnerTerminalRequest {
   nodeId: string;
@@ -52,6 +52,7 @@ export interface OwnerTerminalState {
 interface OwnerTerminalAdapters {
   pty: CanvasWorkspaceApi['pty'] | undefined;
   codexSessions?: CodexSessionsApi;
+  agySessions?: AgySessionsApi;
 }
 
 interface OwnerTerminalEvents {
@@ -150,20 +151,28 @@ export const mountOwnerTerminal = ({
 
   const sessionOwner = claimTerminalSessionOwner(request.sessionId);
   const spawnLifecycle = createPtySpawnLifecycle(sessionOwner);
-  const existingCliSessionId = request.agentType === 'claude-code'
+  const supportsCliSessionId = request.agentType === 'claude-code' || request.agentType === 'agy';
+  const existingCliSessionId = supportsCliSessionId
     ? state.get().cliSessionId
     : undefined;
-  const cliSessionId = existingCliSessionId || crypto.randomUUID();
-  const canResumeClaude = !!existingCliSessionId;
-  if (!request.attachOnly && request.agentType === 'claude-code' && state.get().cliSessionId !== cliSessionId) {
+  const cliSessionId = request.agentType === 'claude-code'
+    ? existingCliSessionId || crypto.randomUUID()
+    : existingCliSessionId;
+  const canResumeCliSession = !!existingCliSessionId;
+  if (!request.attachOnly && request.agentType === 'claude-code' && cliSessionId && state.get().cliSessionId !== cliSessionId) {
     state.update((value) => ({ ...value, cliSessionId }));
   }
+  const shouldCaptureAgy = !request.attachOnly && request.agentType === 'agy' && !request.resume;
+  const agyCaptureToken = shouldCaptureAgy
+    ? state.get().agySessionToken || makeAgyCaptureToken()
+    : undefined;
   const piSession = resolvePiSessionBinding(request.agentType, state.get().piSessionKey);
   if (!request.attachOnly && piSession.key && state.get().piSessionKey !== piSession.key) {
     state.update((value) => ({ ...value, piSessionKey: piSession.key }));
   }
   let killSession = sessionOwner.finishFinalization;
   let codexCaptureCancel: (() => void) | null = null;
+  let agyCapture: AgySessionCaptureHandle | null = null;
   let saveTimer: ReturnType<typeof setInterval> | null = null;
   let disposed = false;
   let prompted = false;
@@ -232,9 +241,15 @@ export const mountOwnerTerminal = ({
       return;
     }
     const shouldCaptureCodex = request.agentType === 'codex' && !request.resume;
-    const codexBaselineIds = shouldCaptureCodex
-      ? await readCodexSessionBaseline(adapters.codexSessions)
-      : null;
+    const [codexBaselineIds, agyPrepared] = await Promise.all([
+      shouldCaptureCodex ? readCodexSessionBaseline(adapters.codexSessions) : Promise.resolve(null),
+      shouldCaptureAgy
+        ? prepareAgySessionCapture(adapters.agySessions, {
+            cwd: spawnCwd,
+            workspaceId: request.workspaceId,
+          })
+        : Promise.resolve(null),
+    ]);
     if (spawnLifecycle.isCancelled()) return;
     writeCommandTime = Date.now();
 
@@ -246,7 +261,7 @@ export const mountOwnerTerminal = ({
     const commandPlan = planCodingAgentLaunchCommand({
       agentType: request.agentType,
       command,
-      resume: request.resume && (request.agentType !== 'claude-code' || canResumeClaude),
+      resume: request.resume && (!supportsCliSessionId || canResumeCliSession),
       cliSessionId,
       codexSessionId: launchData.codexSessionId,
       piFlags: piSession.flags(request.resume),
@@ -258,9 +273,7 @@ export const mountOwnerTerminal = ({
       teamManaged: !!launchData.agentTeamId,
     });
     if ('error' in commandPlan) {
-      const message = commandPlan.error === 'missing-codex-session'
-        ? 'Cannot resume Codex: saved session id is missing.'
-        : `Unknown agent type: ${request.agentType}`;
+      const message = formatCodingAgentLaunchError(commandPlan.error, request.agentType);
       writeTerminalOutput(term, `\x1b[33m${message}\x1b[0m`, snapshotPersister, true);
       dismissLoading();
       return;
@@ -279,6 +292,27 @@ export const mountOwnerTerminal = ({
           const latest = state.get();
           if (latest.agentType !== 'codex' || latest.sessionId !== request.sessionId) return;
           state.update((value) => ({ ...value, codexSessionId, codexSessionMarker: undefined }));
+        },
+      });
+    }
+
+    if (shouldCaptureAgy && adapters.agySessions) {
+      agyCapture?.cancel();
+      agyCapture = startAgySessionCapture({
+        api: adapters.agySessions,
+        token: agyCaptureToken,
+        baseline: agyPrepared?.baseline ?? null,
+        launchStartedAt: writeCommandTime,
+        cwd: spawnCwd,
+        workspaceId: request.workspaceId,
+        onCaptured: (capturedSessionId) => {
+          const latest = state.get();
+          if (latest.agentType !== 'agy' || latest.sessionId !== request.sessionId) return;
+          state.update((value) => ({
+            ...value,
+            cliSessionId: capturedSessionId,
+            agySessionToken: undefined,
+          }));
         },
       });
     }
@@ -334,6 +368,7 @@ export const mountOwnerTerminal = ({
   removeExit = api.onExit(request.sessionId, (code) => {
     writeTerminalOutput(term, `\r\n\x1b[2m[Agent exited with code ${code}]\x1b[0m`, snapshotPersister, true);
     dismissLoading();
+    void agyCapture?.checkOnce();
     if (!request.attachOnly) {
       state.update((current) => ({ ...current, status: 'done' }));
     }
@@ -349,6 +384,8 @@ export const mountOwnerTerminal = ({
       removeExit?.();
       codexCaptureCancel?.();
       codexCaptureCancel = null;
+      agyCapture?.cancel();
+      agyCapture = null;
       clearTimeout(loadingTimeout);
       dismissLoading();
     });
@@ -367,6 +404,7 @@ export const mountOwnerTerminal = ({
       PULSE_CANVAS_TEAM_ID: state.get().agentTeamId,
       PULSE_CANVAS_TEAM_AGENT_ID: state.get().agentTeamAgentId,
       PULSE_CANVAS_TEAM_ROLE: state.get().agentTeamRole,
+      PULSE_CANVAS_AGY_CAPTURE_TOKEN: agyCaptureToken,
     },
   ).then((result) => {
     if (spawnLifecycle.reclaimIfCancelled(result, (leaseId) => {
@@ -423,7 +461,13 @@ export const mountOwnerTerminal = ({
         sessionId: request.sessionId,
         // Output saved by earlier versions would read as current; drop it.
         scrollback: undefined,
-        cliSessionId: request.agentType === 'claude-code' ? current.cliSessionId : undefined,
+        cliSessionId: request.agentType === 'claude-code'
+          || (request.agentType === 'agy' && (request.resume || reusedSession))
+          ? current.cliSessionId
+          : undefined,
+        agySessionToken: shouldCaptureAgy
+          ? (reusedSession ? current.agySessionToken : agyCaptureToken)
+          : undefined,
         codexSessionId: request.agentType === 'codex' && request.resume
           ? current.codexSessionId
           : undefined,

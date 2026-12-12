@@ -6,6 +6,7 @@ export default defineConfig({
     'mcp-apps': 'src/mcp-apps.ts',
     'pty-locale': 'src/pty-locale.ts',
     'codex-sessions': 'src/codex-sessions.ts',
+    'agy-sessions': 'src/agy-sessions.ts',
     'agent-roles': 'src/agent-roles.ts',
     'worker-dispatch': 'src/worker-dispatch.ts',
   },
