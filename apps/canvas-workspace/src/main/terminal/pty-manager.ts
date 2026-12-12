@@ -23,6 +23,7 @@ import type { RemotePtyAdapter } from "../remote/pty-bridge";
 
 /** Session output held in memory; readers of terminal nodes prefer it to saved text. */
 export { readSessionOutput } from "./session-output";
+import { waitForSessionShellReady } from "./session-output";
 
 const sessions = new Map<string, pty.IPty | RemotePtyAdapter>();
 const isRemotePty = (proc: pty.IPty | RemotePtyAdapter): proc is RemotePtyAdapter =>
@@ -316,11 +317,12 @@ export const spawnBackendSession = (payload: SpawnPtyOptions) =>
 
 export const setupPtyIpc = () => {
   ipcMain.handle("pty:spawn", async (_event, payload: SpawnPtyOptions) => {
+    const isWorker = sharedStructuredWorkerManager.has(payload.id);
     const takeoverCmd = !sessions.has(payload.id) ? sharedStructuredWorkerManager.prepareTakeover(payload.id) : null;
-    const res = await spawnPtyInternal(payload, _event.sender, false);
+    const res = await spawnPtyInternal(payload, _event.sender, Boolean(takeoverCmd || isWorker));
     if (res.ok && takeoverCmd) {
       sharedStructuredWorkerManager.markTakeoverConsumed(payload.id);
-      if (!res.reused) setTimeout(() => writeToSession(payload.id, takeoverCmd), 220);
+      if (!res.reused) void waitForSessionShellReady(payload.id).then(() => writeToSession(payload.id, takeoverCmd));
     }
     return res;
   });

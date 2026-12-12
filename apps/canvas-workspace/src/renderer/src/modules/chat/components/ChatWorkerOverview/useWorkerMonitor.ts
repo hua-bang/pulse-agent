@@ -230,6 +230,12 @@ export function useWorkerMonitor(
     );
     return lines.length ? lines : workerProgressLines([reading.summaryLine || ''], zh);
   }, [reading, language]);
+  const resumable =
+    snapshot?.resumable ??
+    Boolean(
+      ((agentType === 'claude-code' || agentType === 'agy') && (snapshot?.cliSessionId || card.cliSessionId)) ||
+        (agentType === 'codex' && snapshot?.codexSessionId),
+    );
   const entry: WorkerOverviewEntry = {
     dispatchId: card.dispatchId,
     ptySessionId,
@@ -238,7 +244,12 @@ export function useWorkerMonitor(
     agentLabel,
     title: title.replace(new RegExp(`^${escaped}\\s*[:：\\-·—]\\s*`, 'i'), '').trim() || title,
     cwd: snapshot?.cwd || card.cwd,
-    cliSessionId: snapshot?.cliSessionId,
+    cliSessionId: snapshot?.cliSessionId || card.cliSessionId,
+    codexSessionId: snapshot?.codexSessionId,
+    resumable,
+    promptPreview: snapshot?.promptPreview || card.prompt,
+    steps: snapshot?.steps,
+    deniedActions: snapshot?.deniedActions,
     state: card.error || card.status === 'failed' ? 'error' : reading.state,
     stopStatus,
     mode: snapshot?.mode,
@@ -259,7 +270,10 @@ export function useWorkerMonitor(
     if (!pty || !controls.current) return;
     pty.write(ptySessionId, text);
     controls.current.resume();
-    if (submit && snapshot?.mode !== 'structured') {
+    // Only send an extra Enter keystroke when writing to a live interactive PTY.
+    // Structured workers and exited terminals route pty.write directly to sendFollowUp.
+    const isLivePty = !snapshot || (snapshot.mode === 'terminal' && !WORKER_TERMINAL_STATES.has(snapshot.state));
+    if (submit && isLivePty) {
       await new Promise((resolve) => window.setTimeout(resolve, 40));
       pty.write(ptySessionId, '\r');
     }

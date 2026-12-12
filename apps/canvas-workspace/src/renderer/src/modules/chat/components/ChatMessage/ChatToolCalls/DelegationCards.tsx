@@ -85,6 +85,7 @@ export interface WorkerDispatchCardData {
   ptySessionId: string;
   agentType: string;
   title: string;
+  prompt?: string;
   cwd?: string;
   cliSessionId?: string;
   codexSessionMarker?: string;
@@ -117,7 +118,8 @@ export function parseWorkerDispatchCard(
   const dispatchId = readString(parsedResult, 'dispatchId') ?? '';
   const ptySessionId = readString(parsedResult, 'ptySessionId') ?? '';
   const agentType = readString(parsedResult, 'agentType') ?? readString(args, 'agentType') ?? 'claude-code';
-  const title = readString(parsedResult, 'title') ?? readString(args, 'title') ?? readString(args, 'prompt') ?? agentType;
+  const prompt = readString(args, 'prompt');
+  const title = readString(parsedResult, 'title') ?? readString(args, 'title') ?? prompt ?? agentType;
   const cwd = readString(parsedResult, 'cwd') ?? readString(args, 'cwd');
   const cliSessionId = readString(parsedResult, 'cliSessionId');
   const codexSessionMarker = readString(parsedResult, 'codexSessionMarker');
@@ -133,6 +135,7 @@ export function parseWorkerDispatchCard(
     ptySessionId,
     agentType,
     title,
+    prompt: prompt ? prompt.slice(0, 400) : undefined,
     cwd,
     cliSessionId,
     codexSessionMarker,

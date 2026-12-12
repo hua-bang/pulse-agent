@@ -75,3 +75,19 @@ export function readSessionOutput(sessionId: unknown, saved: unknown): string {
 export function dropRawScrollback(id: string): void {
   scrollback.delete(id);
 }
+
+/**
+ * Wait briefly for login shell prompt output so launch/takeover commands are not
+ * swallowed or truncated during shell init.
+ */
+export async function waitForSessionShellReady(id: string, timeoutMs = 800): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const snap = getSessionScrollback(id, 128);
+    if (snap.ok && (snap.text?.length ?? 0) > 0) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 50));
+      return;
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, 30));
+  }
+}

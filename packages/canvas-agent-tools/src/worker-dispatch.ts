@@ -183,6 +183,17 @@ export type WorkerLiveState =
   | 'exited'
   | 'error';
 
+export interface StructuredWorkerStep {
+  id: string;
+  kind: 'tool' | 'note' | 'error' | 'followup';
+  toolName?: string;
+  detail?: string;
+  status: 'running' | 'done' | 'error';
+  startedAt?: number;
+  durationMs?: number;
+  turn?: number;
+}
+
 export interface StructuredWorkerSnapshot {
   dispatchId: string;
   ptySessionId: string;
@@ -200,11 +211,21 @@ export interface StructuredWorkerSnapshot {
   exitCode?: number | null;
   cliSessionId?: string;
   codexSessionId?: string;
+  /** Whether a concrete session/conversation ID is bound for lossless --resume / --conversation. */
+  resumable?: boolean;
+  /** Persisted so follow-up / takeover after host restart keeps the original permission policy. */
+  dangerousMode?: boolean;
+  /** Truncated initial prompt sent by Router so users can inspect what was dispatched. */
+  promptPreview?: string;
   stepCount: number;
   currentTool?: string;
   /** Only the model reported by the responding agent. */
   model?: string;
   device?: string;
+  /** Structured tool/lifecycle steps for semantic timeline rendering. */
+  steps?: StructuredWorkerStep[];
+  /** Actions soft-denied by headless permission policy (e.g. AGY denied_actions). */
+  deniedActions?: string[];
   /** Hook history retained separately when logLines contains the raw PTY tail. */
   progressLines?: string[];
   summaryLine: string;
@@ -328,34 +349,104 @@ export type StructuredWorkerDelta =
   | { kind: 'model'; model: string }
   | { kind: 'session'; sessionId: string }
   | { kind: 'tool_start'; toolName: string; detail?: string }
-  | { kind: 'tool_end'; toolName?: string; failed?: boolean }
+  | { kind: 'tool_end'; toolName?: string; failed?: boolean; detail?: string; durationMs?: number }
   | { kind: 'text'; text: string }
-  | { kind: 'result'; text: string; isError?: boolean }
+  | { kind: 'result'; text: string; isError?: boolean; deniedActions?: string[] }
   | { kind: 'error'; message: string };
 
+const TOOL_DETAIL_KEYS = [
+  // Commands (Claude Code / Codex / AGY PascalCase)
+  'command',
+  'CommandLine',
+  'cmd',
+  'script',
+  // File & directory paths (Claude Code / Codex / AGY)
+  'file_path',
+  'AbsolutePath',
+  'TargetFile',
+  'FilePath',
+  'Path',
+  'path',
+  'SearchPath',
+  'DirectoryPath',
+  'SearchDirectory',
+  'TargetDirectory',
+  // Search / web queries
+  'pattern',
+  'Pattern',
+  'query',
+  'Query',
+  'url',
+  'Url',
+] as const;
+
 function compactToolDetail(input: unknown): string | undefined {
-  if (!input || typeof input !== 'object') return undefined;
-  const rec = input as Record<string, unknown>;
-  const raw =
-    typeof rec.command === 'string'
-      ? rec.command
-      : typeof rec.file_path === 'string'
-        ? rec.file_path
-        : typeof rec.path === 'string'
-          ? rec.path
-          : typeof rec.pattern === 'string'
-            ? rec.pattern
-            : typeof rec.query === 'string'
-              ? rec.query
-              : undefined;
+  let rec: Record<string, unknown> | null = null;
+  if (typeof input === 'string') {
+    const trimmed = input.trim();
+    if (trimmed.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          rec = parsed as Record<string, unknown>;
+        }
+      } catch {
+        return undefined;
+      }
+    }
+  } else if (input && typeof input === 'object' && !Array.isArray(input)) {
+    rec = input as Record<string, unknown>;
+  }
+  if (!rec) return undefined;
+
+  let raw: string | undefined;
+  let isPathKey = false;
+  for (const key of TOOL_DETAIL_KEYS) {
+    const val = rec[key];
+    if (typeof val === 'string' && val.trim()) {
+      raw = val;
+      isPathKey = /path|file|dir/i.test(key);
+      break;
+    }
+  }
   if (!raw) return undefined;
   const clean = raw.replace(/\s+/g, ' ').trim();
-  return clean.length > 72 ? `${clean.slice(0, 70)}…` : clean;
+  if (clean.length <= 72) return clean;
+  if (isPathKey) {
+    const parts = clean.split(/[\\/]/).filter(Boolean);
+    if (parts.length >= 2) {
+      const tail = parts.slice(-2).join('/');
+      if (tail.length <= 68) return `…/${tail}`;
+    }
+  }
+  return `${clean.slice(0, 70)}…`;
+}
+
+function extractDeniedActions(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string' && item.trim()) {
+      out.push(item.trim());
+    } else if (item && typeof item === 'object') {
+      const rec = item as Record<string, unknown>;
+      const label =
+        (typeof rec.tool_name === 'string' && rec.tool_name) ||
+        (typeof rec.tool === 'string' && rec.tool) ||
+        (typeof rec.name === 'string' && rec.name) ||
+        (typeof rec.action === 'string' && rec.action) ||
+        (typeof rec.reason === 'string' && rec.reason) ||
+        '';
+      if (label.trim()) out.push(label.trim());
+    }
+  }
+  return out;
 }
 
 /**
- * Parse a single JSONL line from headless Claude Code (`--output-format stream-json`)
- * or Codex (`codex exec --json`) into normalized worker deltas.
+ * Parse a single JSONL line from headless Claude Code (`--output-format stream-json`),
+ * Antigravity CLI (`agy --output-format stream-json`), or Codex (`codex exec --json`)
+ * into normalized worker deltas.
  */
 export function parseStructuredWorkerJsonlLine(
   agentType: WorkerAgentType,
@@ -417,7 +508,22 @@ export function parseStructuredWorkerJsonlLine(
     if (topConvId) {
       deltas.push({ kind: 'session', sessionId: topConvId });
     }
-    if (event.event === 'step_update') {
+    if (event.event === 'init') {
+      const initObj =
+        event.init && typeof event.init === 'object'
+          ? (event.init as Record<string, unknown>)
+          : null;
+      if (!topConvId && typeof initObj?.conversation_id === 'string' && initObj.conversation_id) {
+        deltas.push({ kind: 'session', sessionId: initObj.conversation_id });
+      }
+      const initModel =
+        (typeof initObj?.model === 'string' && initObj.model.trim()) ||
+        (typeof event.model === 'string' && event.model.trim()) ||
+        '';
+      if (initModel) {
+        deltas.push({ kind: 'model', model: initModel });
+      }
+    } else if (event.event === 'step_update') {
       const step =
         event.step_update && typeof event.step_update === 'object'
           ? (event.step_update as Record<string, unknown>)
@@ -425,6 +531,9 @@ export function parseStructuredWorkerJsonlLine(
       if (step) {
         if (!topConvId && typeof step.conversation_id === 'string' && step.conversation_id) {
           deltas.push({ kind: 'session', sessionId: step.conversation_id });
+        }
+        if (typeof step.model === 'string' && step.model.trim()) {
+          deltas.push({ kind: 'model', model: step.model.trim() });
         }
         const stepType = typeof step.step_type === 'string' ? step.step_type : '';
         if (stepType === 'agent_response' && typeof step.text_delta === 'string' && step.text_delta.trim()) {
@@ -438,17 +547,24 @@ export function parseStructuredWorkerJsonlLine(
             (typeof step.tool_name === 'string' && step.tool_name) ||
             (typeof toolInfo?.name === 'string' && toolInfo.name) ||
             'tool';
+          const detail = compactToolDetail(toolInfo?.parameters ?? toolInfo?.args);
           if (step.state === 'ACTIVE') {
             deltas.push({
               kind: 'tool_start',
               toolName,
-              detail: compactToolDetail(toolInfo?.parameters),
+              detail,
             });
           } else if (step.state === 'DONE') {
+            const durationMs =
+              typeof step.duration_seconds === 'number' && Number.isFinite(step.duration_seconds)
+                ? Math.max(0, Math.round(step.duration_seconds * 1000))
+                : undefined;
             deltas.push({
               kind: 'tool_end',
               toolName,
               failed: Boolean(toolInfo?.error),
+              ...(detail ? { detail } : {}),
+              ...(durationMs !== undefined ? { durationMs } : {}),
             });
           }
         }
@@ -461,15 +577,24 @@ export function parseStructuredWorkerJsonlLine(
       if (!topConvId && typeof resultObj?.conversation_id === 'string' && resultObj.conversation_id) {
         deltas.push({ kind: 'session', sessionId: resultObj.conversation_id });
       }
+      if (typeof resultObj?.model === 'string' && resultObj.model.trim()) {
+        deltas.push({ kind: 'model', model: resultObj.model.trim() });
+      }
       const status = typeof resultObj?.status === 'string' ? resultObj.status.toUpperCase() : 'SUCCESS';
       const isError = status !== 'SUCCESS';
+      const deniedActions = extractDeniedActions(resultObj?.denied_actions);
       const text =
         typeof resultObj?.response === 'string' && resultObj.response.trim()
           ? resultObj.response.trim()
           : typeof resultObj?.error === 'string'
             ? resultObj.error.trim()
             : '';
-      deltas.push({ kind: 'result', text, isError });
+      deltas.push({
+        kind: 'result',
+        text,
+        isError,
+        ...(deniedActions.length > 0 ? { deniedActions } : {}),
+      });
     }
     return deltas;
   }

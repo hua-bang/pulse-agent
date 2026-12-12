@@ -443,3 +443,151 @@ it('takes the model from assistant responses only', () => {
   expect(parseStructuredWorkerJsonlLine('codex', JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', model: 'response' } })))
     .toContainEqual({ kind: 'model', model: 'response' });
 });
+
+it('extracts AGY PascalCase tool parameters, init model, step durations, and denied_actions', () => {
+  expect(
+    parseStructuredWorkerJsonlLine(
+      'agy',
+      JSON.stringify({
+        event: 'init',
+        init: { conversation_id: 'agy-nested-1', model: 'gemini-3-pro' },
+      }),
+    ),
+  ).toEqual([
+    { kind: 'session', sessionId: 'agy-nested-1' },
+    { kind: 'model', model: 'gemini-3-pro' },
+  ]);
+
+  expect(
+    parseStructuredWorkerJsonlLine(
+      'agy',
+      JSON.stringify({
+        event: 'step_update',
+        step_update: {
+          step_type: 'tool',
+          state: 'ACTIVE',
+          tool_name: 'read_file',
+          tool_info: {
+            name: 'read_file',
+            parameters: { AbsolutePath: '/workspace/apps/canvas-workspace/src/WorkerDispatchCard.tsx' },
+          },
+        },
+      }),
+    ),
+  ).toEqual([
+    {
+      kind: 'tool_start',
+      toolName: 'read_file',
+      detail: '/workspace/apps/canvas-workspace/src/WorkerDispatchCard.tsx',
+    },
+  ]);
+
+  expect(
+    parseStructuredWorkerJsonlLine(
+      'agy',
+      JSON.stringify({
+        event: 'step_update',
+        step_update: {
+          step_type: 'tool',
+          state: 'DONE',
+          tool_name: 'run_command',
+          duration_seconds: 1.25,
+          tool_info: {
+            name: 'run_command',
+            parameters: { CommandLine: 'gh pr checks 1429' },
+          },
+        },
+      }),
+    ),
+  ).toEqual([
+    {
+      kind: 'tool_end',
+      toolName: 'run_command',
+      failed: false,
+      detail: 'gh pr checks 1429',
+      durationMs: 1250,
+    },
+  ]);
+
+  expect(
+    parseStructuredWorkerJsonlLine(
+      'agy',
+      JSON.stringify({
+        event: 'result',
+        result: {
+          conversation_id: 'agy-nested-1',
+          status: 'SUCCESS',
+          response: '',
+          denied_actions: [{ tool_name: 'run_command' }],
+        },
+      }),
+    ),
+  ).toEqual([
+    { kind: 'session', sessionId: 'agy-nested-1' },
+    { kind: 'result', text: '', isError: false, deniedActions: ['run_command'] },
+  ]);
+});
+
+it('preserves AGY dangerousMode and structured steps across persistence restart and flags denied_actions as needs_attention', async () => {
+  const { chmodSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'pulse-worker-agy-persist-'));
+  const persistFile = join(dir, 'worker-snapshots.json');
+  const bin = join(dir, 'fake-agy-denied.cjs');
+  writeFileSync(
+    bin,
+    [
+      '#!/usr/bin/env node',
+      'const fs = require("node:fs");',
+      'fs.readFileSync(0, "utf8");',
+      'console.log(JSON.stringify({ event: "init", conversation_id: "agy-conv-persist", init: { model: "gemini-3-pro" } }));',
+      'console.log(JSON.stringify({ event: "step_update", step_update: { step_type: "tool", state: "ACTIVE", tool_name: "read_file", tool_info: { parameters: { Path: "src/app.ts" } } } }));',
+      'console.log(JSON.stringify({ event: "step_update", step_update: { step_type: "tool", state: "DONE", tool_name: "read_file", duration_seconds: 0.4, tool_info: {} } }));',
+      'console.log(JSON.stringify({ event: "result", result: { conversation_id: "agy-conv-persist", status: "SUCCESS", response: "", denied_actions: [{ tool_name: "run_command" }] } }));',
+    ].join('\n'),
+    'utf8',
+  );
+  chmodSync(bin, 0o755);
+
+  try {
+    const mgr1 = createStructuredWorkerManager();
+    mgr1.enablePersistence(persistFile);
+    mgr1.start({
+      dispatchId: 'w-agy-p1',
+      ptySessionId: 'worker:w-agy-p1',
+      agentType: 'agy',
+      title: 'Review PRs',
+      prompt: 'Inspect diff and run checks',
+      cwd: dir,
+      dangerousMode: true,
+      commandOverride: bin,
+    });
+
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline && mgr1.isRunning('worker:w-agy-p1')) {
+      await new Promise((r) => setTimeout(r, 30));
+    }
+
+    const snap = mgr1.getSnapshot('worker:w-agy-p1');
+    expect(snap?.state).toBe('needs_attention');
+    expect(snap?.model).toBe('gemini-3-pro');
+    expect(snap?.resumable).toBe(true);
+    expect(snap?.dangerousMode).toBe(true);
+    expect(snap?.deniedActions).toEqual(['run_command']);
+    expect(snap?.steps?.some((s) => s.toolName === 'read_file' && s.detail === 'src/app.ts' && s.durationMs === 400)).toBe(true);
+
+    await new Promise((r) => setTimeout(r, 500));
+
+    const mgr2 = createStructuredWorkerManager();
+    mgr2.enablePersistence(persistFile);
+    const restored = mgr2.getSnapshot('worker:w-agy-p1');
+    expect(restored?.dangerousMode).toBe(true);
+    expect(restored?.resumable).toBe(true);
+    const takeover = mgr2.buildTakeoverCommand('worker:w-agy-p1');
+    expect(takeover).toContain("--conversation 'agy-conv-persist'");
+    expect(takeover).toContain('--dangerously-skip-permissions');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
