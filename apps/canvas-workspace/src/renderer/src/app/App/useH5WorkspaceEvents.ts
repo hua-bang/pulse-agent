@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { flushSync } from 'react-dom';
 import type { ChatTarget } from '../../shared/chatTarget';
 import {
   H5_CREATE_WORKSPACE_EVENT,
@@ -9,6 +10,7 @@ import {
   H5_OPEN_SESSION_EVENT,
   H5_SELECT_WORKSPACE_EVENT,
   H5_WORKSPACE_CREATED_EVENT,
+  type H5WorkspaceSelection,
 } from '../../platform/web-host/types';
 
 interface H5WorkspaceActions {
@@ -43,8 +45,12 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
       window.dispatchEvent(new CustomEvent(H5_WORKSPACE_CREATED_EVENT, { detail: { id } }));
     };
     const onSelect = (event: Event) => {
-      const id = (event as CustomEvent<{ id?: string }>).detail?.id;
-      if (id) latest.current.select(id);
+      const request = (event as CustomEvent<H5WorkspaceSelection>).detail;
+      if (!request?.id) return;
+      if (request.confirmed === undefined) return latest.current.select(request.id);
+      if (window.innerWidth > 768) return;
+      flushSync(() => latest.current.select(request.id));
+      request.confirmed = latest.current.activeWorkspaceId === request.id;
     };
     const openGlobal = () => {
       latest.current.collapseDock?.();

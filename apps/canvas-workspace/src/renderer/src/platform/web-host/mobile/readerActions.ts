@@ -6,7 +6,7 @@ import { deleteMobileNodeWithUndo } from './h5SafeDelete';
 
 export function bindMobileReaderBodyActions(options: {
   readerBodyEl: HTMLElement;
-  api: CanvasWorkspaceApi;
+  forWrite: () => CanvasWorkspaceApi;
   getSelectedNodeId: () => string | null;
   getActiveWorkspaceId: () => string;
   getMindmapZoom: () => number;
@@ -19,7 +19,7 @@ export function bindMobileReaderBodyActions(options: {
 }): void {
   const {
     readerBodyEl,
-    api,
+    forWrite,
     getSelectedNodeId,
     getActiveWorkspaceId,
     getMindmapZoom,
@@ -50,7 +50,7 @@ export function bindMobileReaderBodyActions(options: {
       delBtn.disabled = true;
       delBtn.textContent = '删除中...';
       void deleteMobileNodeWithUndo(
-        api,
+        forWrite(),
         activeWorkspaceId,
         selectedNodeId,
         '已删除卡片',
@@ -61,7 +61,7 @@ export function bindMobileReaderBodyActions(options: {
           delBtn.textContent = '删除卡片';
           return;
         }
-        closeReader();
+        if (getActiveWorkspaceId() === activeWorkspaceId && getSelectedNodeId() === selectedNodeId) closeReader();
       });
     }
   });
@@ -72,7 +72,8 @@ export function bindMobileReaderBodyActions(options: {
     const activeWorkspaceId = getActiveWorkspaceId();
     if (!form || !selectedNodeId || !activeWorkspaceId) return;
     event.preventDefault();
-    void submitMobileEditForm(form, api, activeWorkspaceId, selectedNodeId, async () => {
+    void submitMobileEditForm(form, forWrite(), activeWorkspaceId, selectedNodeId, async () => {
+      if (!form.isConnected || getActiveWorkspaceId() !== activeWorkspaceId || getSelectedNodeId() !== selectedNodeId) return;
       setEditingReader(false);
       await refreshCanvas();
       showH5Toast('已保存修改');

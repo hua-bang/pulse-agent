@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { H5_EXIT_GLOBAL_CHAT_EVENT } from '../../platform/web-host/types';
+import { H5_EXIT_GLOBAL_CHAT_EVENT, H5_SELECT_WORKSPACE_EVENT } from '../../platform/web-host/types';
 import { useH5WorkspaceEvents } from './useH5WorkspaceEvents';
 
 describe('useH5WorkspaceEvents', () => {
@@ -30,6 +30,24 @@ describe('useH5WorkspaceEvents', () => {
     Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
     delete document.documentElement.dataset.pulseH5Tab;
     delete document.documentElement.dataset.pulseH5Global;
+  });
+
+  it('confirms only a workspace that React actually activated', () => {
+    function Harness() {
+      const [activeWorkspaceId, select] = useState('ws-1');
+      useH5WorkspaceEvents({
+        activeWorkspaceId, create: () => 'new',
+        select: (id) => { if (id === 'ws-2') select(id); },
+      });
+      return <div>{activeWorkspaceId}</div>;
+    }
+    act(() => root.render(<Harness />));
+    for (const id of ['ws-2', 'denied']) {
+      const detail = { id, confirmed: false };
+      act(() => { window.dispatchEvent(new CustomEvent(H5_SELECT_WORKSPACE_EVENT, { detail })); });
+      expect(detail.confirmed).toBe(id === 'ws-2');
+      expect(container.textContent).toBe('ws-2');
+    }
   });
 
   it('opens dock chat on H5 workspace chat mount, exit-global keepDockOpen, and workspace switch', () => {

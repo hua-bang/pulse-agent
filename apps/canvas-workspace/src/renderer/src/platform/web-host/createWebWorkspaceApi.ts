@@ -35,12 +35,14 @@ import {
   persistDaemonWorkspaceNames,
 } from './webWorkspaceList';
 import { setWebFileUrlResolver } from '../../utils/fileUrl';
+import { isMobileWebViewport } from '../../shared/canvasMotion';
+import type { MobileApi } from './mobile/workspaceSwitch';
 
 const MANIFEST_ID = '__workspaces__';
 
 type ExternalUpdateEvent = Parameters<Parameters<CanvasWorkspaceApi['store']['onExternalUpdate']>[0]>[0];
 
-export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorkspaceApi {
+export function createWebWorkspaceApi(session: WebHostAuthSession): MobileApi {
   const remoteOptions = {
     endpoint: session.endpoint,
     token: session.token,
@@ -56,6 +58,8 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
     return storagePromise;
   };
   const getCanvasStore = async () => createCanvasCompatibilityStore((await getStorage()).canvas);
+  const previewWorkspace = async (id: string) =>
+    normalizeCanvasData((await (await getCanvasStore()).readCanvas(id)) as CanvasSaveData | null);
   const remoteFiles = createRemoteWorkspaceFiles(remoteOptions);
   const remoteVps = createWebRemoteVpsApi(session);
 
@@ -74,6 +78,7 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
   };
 
   function ensureCanvasStream(workspaceId: string): void {
+    if (isMobileWebViewport() && currentWorkspaceId && currentWorkspaceId !== workspaceId) return;
     if (!workspaceId || workspaceId === MANIFEST_ID || activeStream?.workspaceId === workspaceId) return;
     // Keep at most one active canvas SSE stream to avoid exhausting HTTP/1.1's 6-connection browser cap.
     activeStream?.stop();
@@ -139,10 +144,9 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
         if (workspaceList.otherSignIn(id)) {
           return { ok: false, error: 'This workspace uses another sign-in. Open it from the workspace list.' };
         }
-        currentWorkspaceId = id;
+        if (!isMobileWebViewport()) currentWorkspaceId = id;
         ensureCanvasStream(id);
-        const canvasStore = await getCanvasStore();
-        const data = normalizeCanvasData((await canvasStore.readCanvas(id)) as CanvasSaveData | null);
+        const data = await previewWorkspace(id);
         return { ok: true, data };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -152,6 +156,7 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
       if (id === MANIFEST_ID) {
         const result = workspaceList.saveManifest(data as Parameters<typeof workspaceList.saveManifest>[0]);
         if (result.activeId) currentWorkspaceId = result.activeId;
+        if (result.activeId && isMobileWebViewport()) ensureCanvasStream(result.activeId);
         return { ok: true };
       }
       if (session.role === 'viewer') {
@@ -439,6 +444,8 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): CanvasWorksp
 
   return {
     version: session.version ?? 'web',
+    previewWorkspace,
+    requiresSignIn: (id) => Boolean(workspaceList.otherSignIn(id)),
     runtimeConfig: {
       perfMode: typeof window !== 'undefined' && window.innerWidth <= 768,
       webviewInitialLoadConcurrency: 0,

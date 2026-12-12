@@ -28,8 +28,15 @@ export function syncMobileModeDataset(
 export function bindMobileChatUx(
   host: HTMLElement,
   getActiveTab: () => MobileTab,
+  switchTab: (tab: MobileTab) => void,
 ): () => void {
-  const cardsScroller = host.querySelector<HTMLElement>('[data-h5-view="cards"]');
+  host.querySelectorAll<HTMLButtonElement>('[data-h5-tab]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const next = button.dataset.h5Tab as MobileTab | undefined;
+      if (next) switchTab(next);
+    });
+  });
+  const cardsScroller = host.querySelector<HTMLElement>('.pulse-h5-card-scroll');
   let cardsScrollTop = 0;
   const rememberCardsScroll = () => {
     if (cardsScroller?.clientHeight && getActiveTab() === 'cards') {

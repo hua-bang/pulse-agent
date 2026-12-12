@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bindChatTopbarActions } from '../mobileChatUx';
+import { H5_EXIT_GLOBAL_CHAT_EVENT } from '../types';
 import { createCanvasChatDrawer } from './canvasChatDrawer';
 
 describe('createCanvasChatDrawer', () => {
@@ -18,12 +19,10 @@ describe('createCanvasChatDrawer', () => {
   });
 
   it('opens half-screen Pulse Agent drawer on capture-phase .node-add-to-chat click even when stopPropagation is called', () => {
-    const floatClick = vi.fn(() => {
-      dock.dataset.expanded = 'true';
-    });
-    const chatTabClick = vi.fn(() => {
-      chatPane.classList.add('right-dock__pane--active');
-    });
+    const floatClick = vi.fn();
+    const chatTabClick = vi.fn();
+    const openDock = vi.fn();
+    window.addEventListener(H5_EXIT_GLOBAL_CHAT_EVENT, openDock, { once: true });
 
     const floatBtn = document.createElement('button');
     floatBtn.className = 'chat-floating-button';
@@ -53,8 +52,9 @@ describe('createCanvasChatDrawer', () => {
 
     expect(drawer.isOpen()).toBe(true);
     expect(document.documentElement.dataset.pulseH5CanvasChat).toBe('half');
-    expect(floatClick).toHaveBeenCalledTimes(1);
-    expect(chatTabClick).toHaveBeenCalledTimes(1);
+    expect(openDock).toHaveBeenCalledWith(expect.objectContaining({ detail: { keepDockOpen: true } }));
+    expect(floatClick).not.toHaveBeenCalled();
+    expect(chatTabClick).not.toHaveBeenCalled();
     expect(dock.querySelector('.pulse-h5-canvas-chat-handle')).not.toBeNull();
 
     // Toggle to full screen and back, then close
