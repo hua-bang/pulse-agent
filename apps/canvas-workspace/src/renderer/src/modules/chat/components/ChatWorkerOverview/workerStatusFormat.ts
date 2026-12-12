@@ -1,4 +1,11 @@
-import type { WorkerOverviewState } from './context';
+import type { WorkerOverviewEntry, WorkerOverviewState } from './context';
+
+export function getWorkerStopNotice(status: WorkerOverviewEntry['stopStatus'], zh: boolean) {
+  if (status === 'pending') return zh ? '等待停止确认' : 'Awaiting stop confirmation';
+  if (status === 'failed') return zh ? '停止请求失败' : 'Stop request failed';
+  if (status === 'unconfirmed') return zh ? '停止未确认' : 'Stop unconfirmed';
+  return '';
+}
 
 export const WORKER_ACTIVE_STATES = new Set<WorkerOverviewState>([
   'starting',
@@ -36,6 +43,8 @@ export function getWorkerStatusLabel(
   const steps = stepCount > 0 ? (zh ? ` · ${stepCount} 步` : ` · ${stepCount} steps`) : '';
   const dur = duration ? ` · ${duration}` : '';
   switch (state) {
+    case 'unavailable':
+      return zh ? '状态未知' : 'Unknown';
     case 'unknown':
       return zh ? '同步中' : 'Syncing';
     case 'starting':

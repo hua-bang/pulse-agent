@@ -11,7 +11,7 @@ import {
 } from 'react';
 import type { WorkerLiveState } from '@pulse-coder/canvas-agent-tools/worker-dispatch';
 
-export type WorkerOverviewState = WorkerLiveState | 'unknown';
+export type WorkerOverviewState = WorkerLiveState | 'unknown' | 'unavailable';
 
 export interface WorkerOverviewEntry {
   dispatchId: string;
@@ -20,6 +20,7 @@ export interface WorkerOverviewEntry {
   title: string;
   mode?: 'structured' | 'terminal';
   state: WorkerOverviewState;
+  stopStatus?: 'pending' | 'failed' | 'unconfirmed';
   startedAt?: number;
   finishedAt?: number;
   stepCount?: number;
@@ -31,6 +32,7 @@ export interface WorkerOverviewEntry {
   device?: string;
   logLines?: string[];
   ptySessionId: string;
+  cliSessionId?: string;
   cwd?: string;
   workspaceId?: string;
 }
@@ -57,6 +59,7 @@ interface ChatWorkerOverviewActions {
 interface ChatWorkerOverviewState {
   entries: WorkerOverviewEntry[];
   activeDetailId: string | null;
+  historyManaged: boolean;
 }
 
 const ChatWorkerOverviewStateContext = createContext<ChatWorkerOverviewState | null>(null);
@@ -78,10 +81,12 @@ function sameLogs(a?: string[], b?: string[]): boolean {
 export const ChatWorkerOverviewProvider = ({
   rootRef,
   conversationKey,
+  historyManaged = false,
   children,
 }: {
   rootRef: RefObject<HTMLDivElement | null>;
   conversationKey?: string;
+  historyManaged?: boolean;
   children: ReactNode;
 }) => {
   const [entriesMap, setEntriesMap] = useState<Map<string, WorkerOverviewEntry>>(() => new Map());
@@ -122,6 +127,7 @@ export const ChatWorkerOverviewProvider = ({
         if (
           existing &&
           existing.state === entry.state &&
+          existing.stopStatus === entry.stopStatus &&
           existing.mode === entry.mode &&
           existing.title === entry.title &&
           existing.agentLabel === entry.agentLabel &&
@@ -132,6 +138,10 @@ export const ChatWorkerOverviewProvider = ({
           existing.finalResult === entry.finalResult &&
           existing.error === entry.error &&
           existing.ptySessionId === entry.ptySessionId &&
+          existing.agentType === entry.agentType &&
+          existing.workspaceId === entry.workspaceId &&
+          existing.cwd === entry.cwd &&
+          existing.cliSessionId === entry.cliSessionId &&
           existing.model === entry.model &&
           existing.device === entry.device &&
           sameLogs(existing.progressLines, entry.progressLines) &&
@@ -214,8 +224,8 @@ export const ChatWorkerOverviewProvider = ({
 
   const entries = useMemo(() => Array.from(entriesMap.values()), [entriesMap]);
   const state = useMemo<ChatWorkerOverviewState>(
-    () => ({ entries, activeDetailId }),
-    [entries, activeDetailId],
+    () => ({ entries, activeDetailId, historyManaged }),
+    [entries, activeDetailId, historyManaged],
   );
   const actions = useMemo<ChatWorkerOverviewActions>(
     () => ({
@@ -252,6 +262,7 @@ export const ChatWorkerOverviewProvider = ({
 };
 
 export function useChatWorkerOverview(): {
+  historyManaged: boolean;
   entries: WorkerOverviewEntry[];
   activeDetailId: string | null;
   locateWorker: (dispatchId: string) => void;
@@ -266,6 +277,7 @@ export function useChatWorkerOverview(): {
   const actions = useContext(ChatWorkerOverviewActionsContext);
   if (!state || !actions) return null;
   return {
+    historyManaged: state.historyManaged,
     entries: state.entries,
     activeDetailId: state.activeDetailId,
     locateWorker: actions.locateWorker,
@@ -281,8 +293,10 @@ export function useChatWorkerOverview(): {
 export function useReportWorkerCard(
   entry: WorkerOverviewEntry,
   callbacks?: WorkerOverviewCallbacks | (() => void),
+  enabled = true,
 ): void {
-  const actions = useContext(ChatWorkerOverviewActionsContext);
+  const context = useContext(ChatWorkerOverviewActionsContext);
+  const actions = enabled ? context : null;
   const callbacksRef = useRef(callbacks);
   callbacksRef.current = callbacks;
 
@@ -320,6 +334,7 @@ export function useReportWorkerCard(
     entry.title,
     entry.mode,
     entry.state,
+    entry.stopStatus,
     entry.startedAt,
     entry.finishedAt,
     entry.stepCount,
@@ -331,6 +346,7 @@ export function useReportWorkerCard(
     entry.device,
     entry.logLines,
     entry.ptySessionId,
+    entry.cliSessionId,
     entry.cwd,
     entry.workspaceId,
     stableCallbacks,

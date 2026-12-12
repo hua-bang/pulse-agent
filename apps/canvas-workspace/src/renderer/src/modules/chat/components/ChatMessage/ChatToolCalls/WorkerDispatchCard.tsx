@@ -1,11 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import {
-  decodeStructuredWorkerSnapshot,
-  stripAnsiControlChars,
-  summarizeWorkerTerminalOutput,
-  type StructuredWorkerSnapshot,
-  type WorkerLiveState,
-} from '@pulse-coder/canvas-agent-tools/worker-dispatch';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../../../../../i18n';
 import { SpinnerIcon } from '../../../../../components/icons';
 import { Button, TextField } from '../../../../../components/ui';
@@ -15,37 +8,22 @@ import {
   useReportWorkerCard,
   type WorkerOverviewState,
 } from '../../ChatWorkerOverview/context';
+import { useWorkerMonitor } from '../../ChatWorkerOverview/useWorkerMonitor';
 import {
   formatWorkerDuration,
   getWorkerStatusLabel,
+  getWorkerStopNotice,
   WORKER_ACTIVE_STATES,
   WORKER_TERMINAL_STATES,
 } from '../../ChatWorkerOverview/workerStatusFormat';
 import { MarkdownPreview } from '../MarkdownContent/MarkdownPreview';
 import type { WorkerDispatchCardData } from './DelegationCards';
-import { extractCompactResultPreview, parseWorkerStepLine, workerProgressLines } from './workerCardSteps';
-
-const WORKER_LABELS: Record<string, string> = {
-  'claude-code': 'Claude Code',
-  codex: 'Codex',
-  agy: 'Antigravity (agy)',
-};
-
-const ACTIVE_POLL_MS = 800;
-const IDLE_POLL_MS = 6000;
+import { extractCompactResultPreview, parseWorkerStepLine } from './workerCardSteps';
 
 interface WorkerDispatchCardProps {
   card: WorkerDispatchCardData;
   onOpenTerminal: (card: WorkerDispatchCardData) => void;
-  onStateChange?: (dispatchId: string, state: WorkerLiveState) => void;
-}
-
-/** Strip redundant leading agent name (e.g. "Claude Code：...") from Router-generated titles. */
-function cleanWorkerTitle(raw: string, agentLabel: string): string {
-  const trimmed = raw.trim();
-  const escaped = agentLabel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const stripped = trimmed.replace(new RegExp(`^${escaped}\\s*[:：\\-·—]\\s*`, 'i'), '').trim();
-  return stripped || trimmed;
+  onStateChange?: (dispatchId: string, state: WorkerOverviewState) => void;
 }
 
 export const WorkerDispatchCard = ({
@@ -58,16 +36,16 @@ export const WorkerDispatchCard = ({
   const overview = useChatWorkerOverview();
   const isDispatching = card.status === 'running' || card.status === 'queued';
   const isFailed = card.status === 'failed' || Boolean(card.error);
-  const canInteract = Boolean(card.ptySessionId && !card.error);
-
-  // Never falsely assume historical cards are 'running' before host snapshot sync.
-  const [liveState, setLiveState] = useState<WorkerOverviewState>(
-    isFailed ? 'error' : isDispatching ? 'starting' : 'unknown',
-  );
-  const [structuredSnap, setStructuredSnap] = useState<StructuredWorkerSnapshot | null>(null);
-  const [summaryLine, setSummaryLine] = useState('');
-  const [logLines, setLogLines] = useState<string[]>([]);
+  const canInteract = Boolean(card.ptySessionId && !isFailed);
+  const managed = overview?.historyManaged;
+  const local = useWorkerMonitor(card, { enabled: !managed });
+  const shared = managed && overview.entries.find((entry) => entry.ptySessionId === card.ptySessionId);
+  const entry = shared || local.entry;
+  const { agentLabel, title: detailText, logLines = [], progressLines = [], summaryLine } = entry;
+  const structuredSnap = entry.mode ? entry : undefined;
+  const liveState = isDispatching && !card.ptySessionId ? 'starting' : entry.state;
   const logId = useId();
+
   const followLog = useRef(true);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [resultExpanded, setResultExpanded] = useState(false);
@@ -75,9 +53,6 @@ export const WorkerDispatchCard = ({
   const [sending, setSending] = useState(false);
   const [copiedResult, setCopiedResult] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
-  const lastApplied = useRef(0);
-  const pollId = useRef(0);
-  const stoppedRef = useRef(false);
   const logRef = useRef<HTMLPreElement | null>(null);
 
   const isMobileViewport =
@@ -86,79 +61,8 @@ export const WorkerDispatchCard = ({
     window.matchMedia('(max-width: 640px)').matches;
 
   useEffect(() => {
-    if (liveState !== 'unknown') {
-      onStateChange?.(card.dispatchId, liveState);
-    }
+    if (card.dispatchId) onStateChange?.(card.dispatchId, liveState);
   }, [card.dispatchId, liveState, onStateChange]);
-
-  const pollOutput = useCallback(async () => {
-    if (!canInteract) return;
-    const pty = window.canvasWorkspace?.pty;
-    if (!pty?.getScrollback) return;
-    const request = ++pollId.current;
-    const unavailable = () => {
-      if (request <= lastApplied.current || stoppedRef.current) return;
-      lastApplied.current = request;
-      setLiveState(previous => WORKER_TERMINAL_STATES.has(previous) ? previous : 'unknown');
-    };
-    try {
-      const res = await pty.getScrollback(card.ptySessionId, 8000, card.workspaceId);
-      if (!res.ok) return unavailable();
-      if (request <= lastApplied.current) return;
-      lastApplied.current = request;
-      const structured = decodeStructuredWorkerSnapshot(res.text);
-      if (structured) {
-        if (stoppedRef.current && structured.state !== 'stopped' && !WORKER_ACTIVE_STATES.has(structured.state)) {
-          return;
-        }
-        if (WORKER_ACTIVE_STATES.has(structured.state)) stoppedRef.current = false;
-        setStructuredSnap(structured);
-        setLiveState(structured.state);
-        setSummaryLine(structured.error || structured.summaryLine);
-        setLogLines(structured.logLines);
-        return;
-      }
-      setStructuredSnap(null);
-      const parsed = summarizeWorkerTerminalOutput(res.text ?? '', true, 12);
-      // A scrollback buffer alone does not establish that the process is alive.
-      setLiveState(parsed.state === 'running' || parsed.state === 'starting' ? 'unknown' : parsed.state);
-      setSummaryLine(parsed.state === 'running' ? '' : parsed.summaryLine);
-      const cleaned = stripAnsiControlChars(res.text ?? '');
-      setLogLines(cleaned ? cleaned.split('\n') : []);
-    } catch {
-      unavailable();
-    }
-  }, [canInteract, card.ptySessionId, card.workspaceId]);
-
-  const isDetailOpen = overview?.activeDetailId === card.dispatchId;
-
-  useEffect(() => {
-    if (!canInteract || isFailed) {
-      if (isFailed) setLiveState('error');
-      return;
-    }
-    void pollOutput();
-    const onFocusSync = () => {
-      if (!document.hidden) void pollOutput();
-    };
-    window.addEventListener('focus', onFocusSync);
-    document.addEventListener('visibilitychange', onFocusSync);
-
-    const shouldPoll = isDetailOpen || !WORKER_TERMINAL_STATES.has(liveState);
-    let timer: number | undefined;
-    if (shouldPoll) {
-      const intervalMs = liveState === 'idle' && !isDetailOpen ? IDLE_POLL_MS : ACTIVE_POLL_MS;
-      timer = window.setInterval(() => {
-        if (document.hidden) return;
-        void pollOutput();
-      }, intervalMs);
-    }
-    return () => {
-      window.removeEventListener('focus', onFocusSync);
-      document.removeEventListener('visibilitychange', onFocusSync);
-      if (timer !== undefined) window.clearInterval(timer);
-    };
-  }, [canInteract, isFailed, liveState, isDetailOpen, pollOutput]);
 
   useEffect(() => {
     if (!canInteract || !WORKER_ACTIVE_STATES.has(liveState) || !structuredSnap?.startedAt) return;
@@ -173,29 +77,17 @@ export const WorkerDispatchCard = ({
       logRef.current.scrollTop = logRef.current.scrollHeight;
     }
   }, [previewOpen, logLines]);
-
-  const sendInput = useCallback(
-    async (text: string, submit = true) => {
-      const pty = window.canvasWorkspace?.pty;
-      if (!pty || !card.ptySessionId) return;
-      setSending(true);
-      try {
-        stoppedRef.current = false;
-        pty.write(card.ptySessionId, text);
-        if (submit && (!structuredSnap || structuredSnap.mode === 'terminal')) {
-          await new Promise((r) => window.setTimeout(r, 40));
-          pty.write(card.ptySessionId, '\r');
-        }
-        if (structuredSnap && structuredSnap.mode !== 'terminal') {
-          setLiveState('starting');
-        }
-        window.setTimeout(() => void pollOutput(), 350);
-      } finally {
-        setSending(false);
-      }
-    },
-    [card.ptySessionId, pollOutput, structuredSnap],
-  );
+  const pollOutput = () => managed ? overview.refreshWorker(entry.dispatchId) : local.refresh();
+  const handleStop = () => managed ? overview.stopWorker(entry.dispatchId) : local.stop();
+  const sendInput = async (text: string, submit: boolean) => {
+    setSending(true);
+    try {
+      if (managed) await overview.sendWorkerInput(entry.dispatchId, text, submit);
+      else await local.sendInput(text, submit);
+    } finally {
+      setSending(false);
+    }
+  };
 
   const handleReplySubmit = () => {
     const trimmed = replyText.trim();
@@ -203,15 +95,6 @@ export const WorkerDispatchCard = ({
     setReplyText('');
     void sendInput(trimmed, true);
   };
-
-  const handleStop = useCallback(() => {
-    const pty = window.canvasWorkspace?.pty;
-    if (!pty || !card.ptySessionId) return;
-    lastApplied.current = pollId.current;
-    stoppedRef.current = true;
-    pty.kill(card.ptySessionId);
-    setLiveState('stopped');
-  }, [card.ptySessionId]);
 
   const logText = useMemo(() => logLines.join('\n'), [logLines]);
 
@@ -227,7 +110,7 @@ export const WorkerDispatchCard = ({
   const handleHeaderClick = () => {
     if (!canInteract) return;
     if (isMobileViewport && overview) {
-      overview.openWorkerDetail(card.dispatchId);
+      overview.openWorkerDetail(entry.dispatchId);
       return;
     }
     const next = !previewOpen;
@@ -236,15 +119,12 @@ export const WorkerDispatchCard = ({
     if (next) void pollOutput();
   };
 
-  const agentLabel = WORKER_LABELS[card.agentType] ?? card.agentType;
-  const detailText = cleanWorkerTitle(card.title, agentLabel) || agentLabel;
   const isActivelyRunning = canInteract && WORKER_ACTIVE_STATES.has(liveState);
   const canSendFollowUp =
     canInteract &&
     (isActivelyRunning ||
       liveState === 'idle' ||
       Boolean(structuredSnap && liveState !== 'starting'));
-  const stepCount = structuredSnap?.stepCount ?? 0;
   const effectiveStart = structuredSnap?.startedAt;
   const durationLabel = isActivelyRunning
     ? formatWorkerDuration(effectiveStart, undefined, nowTick)
@@ -252,11 +132,6 @@ export const WorkerDispatchCard = ({
       ? formatWorkerDuration(effectiveStart, structuredSnap.finishedAt)
       : undefined;
 
-  const progressLines = useMemo(() => {
-    const source = structuredSnap?.progressLines ?? logLines;
-    const progress = workerProgressLines(source, zh);
-    return progress.length ? progress : workerProgressLines([summaryLine], zh);
-  }, [structuredSnap, logLines, summaryLine, zh]);
   const recentSteps = progressLines.slice(-3).map((line, index, list) => {
     const current = liveState === 'running' && index === list.length - 1;
     const step = parseWorkerStepLine(line, current);
@@ -270,37 +145,12 @@ export const WorkerDispatchCard = ({
     [structuredSnap?.finalResult],
   );
 
-  useReportWorkerCard(
-    {
-      dispatchId: card.dispatchId,
-      agentType: card.agentType,
-      agentLabel,
-      title: detailText,
-      mode: structuredSnap?.mode,
-      state: liveState,
-      startedAt: effectiveStart,
-      finishedAt: structuredSnap?.finishedAt,
-      stepCount,
-      summaryLine: failure || progressLines.at(-1),
-      progressLines,
-      device: structuredSnap?.device,
-      model: structuredSnap?.model,
-      finalResult: structuredSnap?.finalResult,
-      error: card.error || structuredSnap?.error,
-      logLines,
-      ptySessionId: card.ptySessionId,
-      cwd: card.cwd,
-      workspaceId: card.workspaceId,
-    },
-    canInteract
-      ? {
-          onOpenTerminal: () => onOpenTerminal(card),
-          onSendInput: sendInput,
-          onStop: handleStop,
-          onRefresh: pollOutput,
-        }
-      : undefined,
-  );
+  useReportWorkerCard(local.entry, {
+    onOpenTerminal: () => onOpenTerminal(card),
+    onSendInput: local.sendInput,
+    onStop: local.stop,
+    onRefresh: local.refresh,
+  }, !managed);
 
   const Header = canInteract ? Button : 'div';
   const statusText = getWorkerStatusLabel(liveState, zh, 0);
@@ -345,6 +195,11 @@ export const WorkerDispatchCard = ({
           </span>
         )}
       </Header>
+      {entry.stopStatus && (
+        <div className="chat-worker-stop-notice" role="status">
+          {getWorkerStopNotice(entry.stopStatus, zh)}
+        </div>
+      )}
 
       {!failure && !WORKER_TERMINAL_STATES.has(liveState) && !previewOpen && recentSteps.length > 0 && (
         <div
@@ -511,6 +366,7 @@ export const WorkerDispatchCard = ({
                 variant="secondary"
                 size="xs"
                 className="chat-worker-card__action-btn chat-worker-card__stop-btn"
+                disabled={entry.stopStatus === 'pending'}
                 onClick={handleStop}
               >
                 {zh ? '停止' : 'Stop'}

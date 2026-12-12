@@ -1,0 +1,274 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  decodeStructuredWorkerSnapshot,
+  stripAnsiControlChars,
+  summarizeWorkerTerminalOutput,
+  type StructuredWorkerSnapshot,
+} from '@pulse-coder/canvas-agent-tools/worker-dispatch';
+import { useI18n } from '../../../../i18n';
+import type { WorkerDispatchCardData } from '../ChatMessage/ChatToolCalls/DelegationCards';
+import { workerProgressLines } from '../ChatMessage/ChatToolCalls/workerCardSteps';
+import type { WorkerOverviewEntry, WorkerOverviewState } from './context';
+import { WORKER_ACTIVE_STATES, WORKER_TERMINAL_STATES } from './workerStatusFormat';
+
+const labels: Record<string, string> = {
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+  agy: 'Antigravity (agy)',
+  worker: 'Worker',
+};
+
+type Reading = {
+  state: WorkerOverviewState;
+  snapshot?: StructuredWorkerSnapshot;
+  summaryLine?: string;
+  logLines?: string[];
+};
+
+function readOutput(
+  text: string,
+  id: string,
+  conversationKey?: string,
+  workspaceId?: string,
+): Reading {
+  const snapshot = decodeStructuredWorkerSnapshot(text);
+  if (snapshot) {
+    if (
+      snapshot.ptySessionId !== id ||
+      (workspaceId && snapshot.workspaceId && snapshot.workspaceId !== workspaceId) ||
+      (conversationKey && snapshot.sessionId && snapshot.sessionId !== conversationKey) ||
+      !(
+        WORKER_ACTIVE_STATES.has(snapshot.state) ||
+        WORKER_TERMINAL_STATES.has(snapshot.state) ||
+        snapshot.state === 'idle'
+      )
+    ) {
+      return { state: 'unavailable' };
+    }
+    return {
+      snapshot,
+      state: snapshot.state,
+      summaryLine: snapshot.summaryLine,
+      logLines: snapshot.logLines,
+    };
+  }
+  const parsed = summarizeWorkerTerminalOutput(text, true, 12);
+  const uncertain = parsed.state === 'running' || parsed.state === 'starting';
+  return {
+    state: uncertain ? 'unavailable' : parsed.state,
+    summaryLine: uncertain ? undefined : parsed.summaryLine,
+    logLines: stripAnsiControlChars(text).split('\n'),
+  };
+}
+
+export function useWorkerMonitor(
+  card: WorkerDispatchCardData,
+  {
+    revision = '',
+    enabled = true,
+    conversationKey,
+  }: {
+    revision?: string;
+    enabled?: boolean;
+    conversationKey?: string;
+  },
+) {
+  const { language } = useI18n();
+  const { ptySessionId, workspaceId } = card;
+  const [reading, setReading] = useState<Reading>({ state: 'unknown' });
+  const [stopStatus, setStopStatus] = useState<WorkerOverviewEntry['stopStatus']>();
+  const controls = useRef<{
+    refresh: () => Promise<void>;
+    stop: () => void;
+    resume: () => void;
+  } | null>(null);
+  const latest = useRef<StructuredWorkerSnapshot | undefined>(undefined);
+  const previousRevision = useRef(revision);
+  const canRead = enabled && Boolean(ptySessionId && !card.error && card.status !== 'failed');
+
+  useEffect(() => {
+    if (!canRead) return;
+    let generation = 0;
+    let pending: Promise<void> | undefined;
+    let timer: number | undefined;
+    let stopTimer: number | undefined;
+    let staleReads = 0;
+    let awaitingChange = previousRevision.current !== revision;
+    previousRevision.current = revision;
+    let verifyRestoredSend = Boolean(revision) && !latest.current;
+
+    function clearStop() {
+      window.clearTimeout(stopTimer);
+      stopTimer = undefined;
+      setStopStatus(undefined);
+    }
+
+    function invalidate() {
+      generation++;
+      pending = undefined;
+      window.clearTimeout(timer);
+    }
+
+    async function poll(request: number) {
+      let next: Reading;
+      try {
+        const response = await window.canvasWorkspace?.pty?.getScrollback?.(
+          ptySessionId,
+          8000,
+          workspaceId,
+        );
+        next =
+          response?.ok && response.text
+            ? readOutput(response.text, ptySessionId, conversationKey, workspaceId)
+            : { state: 'unavailable' };
+      } catch {
+        next = { state: 'unavailable' };
+      }
+      if (generation !== request) return;
+      pending = undefined;
+      const snapshot = next.snapshot;
+      const previous = latest.current;
+      const terminal = WORKER_TERMINAL_STATES.has(next.state);
+      const timestamp = snapshot?.updatedAt ?? snapshot?.finishedAt ?? snapshot?.startedAt;
+      const lastTimestamp = previous?.updatedAt ?? previous?.finishedAt ?? previous?.startedAt;
+      const stale =
+        snapshot &&
+        previous &&
+        (snapshot.startedAt < previous.startedAt ||
+          (timestamp !== undefined && lastTimestamp !== undefined && timestamp < lastTimestamp) ||
+          (terminal &&
+            (awaitingChange || WORKER_ACTIVE_STATES.has(previous.state)) &&
+            timestamp === lastTimestamp &&
+            snapshot.finishedAt === previous.finishedAt));
+      staleReads = stale ? staleReads + 1 : 0;
+      if (staleReads >= 3) setReading({ state: 'unavailable' });
+      if (!stale) {
+        if (snapshot) latest.current = snapshot;
+        if (next.state !== 'unavailable') awaitingChange = false;
+        if (terminal) clearStop();
+        setReading(next);
+      }
+      if (terminal && !stale && !verifyRestoredSend) return;
+      verifyRestoredSend = false;
+      const delay =
+        staleReads >= 3 || next.state === 'idle' || next.state === 'unavailable' ? 6000 : 800;
+      timer = window.setTimeout(() => {
+        if (!document.hidden) void refresh();
+      }, delay);
+    }
+
+    function refresh() {
+      if (pending) return pending;
+      window.clearTimeout(timer);
+      const request = generation;
+      pending = Promise.resolve().then(() => {
+        if (generation === request) return poll(request);
+      });
+      return pending;
+    }
+
+    async function stop() {
+      if (stopTimer !== undefined) return;
+      invalidate();
+      const request = generation;
+      setStopStatus('pending');
+      stopTimer = window.setTimeout(() => {
+        stopTimer = undefined;
+        setStopStatus('unconfirmed');
+      }, 5000);
+      try {
+        const result = window.canvasWorkspace.pty.kill(ptySessionId);
+        void refresh();
+        await result;
+      } catch {
+        if (request !== generation || stopTimer === undefined) return;
+        clearStop();
+        setStopStatus('failed');
+        void refresh();
+      }
+    }
+
+    controls.current = {
+      refresh,
+      stop,
+      resume: () => {
+        invalidate();
+        clearStop();
+        awaitingChange = true;
+        setReading({ state: 'unknown' });
+        timer = window.setTimeout(refresh, 350);
+      },
+    };
+    clearStop();
+    if (awaitingChange) setReading({ state: 'unknown' });
+    void refresh();
+    const sync = () => {
+      if (!document.hidden) void refresh();
+    };
+    window.addEventListener('focus', sync);
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      invalidate();
+      window.clearTimeout(stopTimer);
+      controls.current = null;
+      window.removeEventListener('focus', sync);
+      document.removeEventListener('visibilitychange', sync);
+    };
+  }, [canRead, ptySessionId, workspaceId, revision, conversationKey]);
+
+  const snapshot = reading.snapshot;
+  const error = card.error || (reading.state === 'error' ? snapshot?.error : undefined);
+  const agentType = snapshot?.agentType || card.agentType;
+  const agentLabel = labels[agentType] ?? agentType;
+  const escaped = agentLabel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const title = (snapshot?.title || card.title).trim();
+  const progressLines = useMemo(() => {
+    const zh = language === 'zh';
+    const lines = workerProgressLines(
+      reading.snapshot?.progressLines ?? reading.logLines ?? [],
+      zh,
+    );
+    return lines.length ? lines : workerProgressLines([reading.summaryLine || ''], zh);
+  }, [reading, language]);
+  const entry: WorkerOverviewEntry = {
+    dispatchId: card.dispatchId,
+    ptySessionId,
+    workspaceId,
+    agentType,
+    agentLabel,
+    title: title.replace(new RegExp(`^${escaped}\\s*[:：\\-·—]\\s*`, 'i'), '').trim() || title,
+    cwd: snapshot?.cwd || card.cwd,
+    cliSessionId: snapshot?.cliSessionId,
+    state: card.error || card.status === 'failed' ? 'error' : reading.state,
+    stopStatus,
+    mode: snapshot?.mode,
+    startedAt: snapshot?.startedAt,
+    finishedAt: snapshot?.finishedAt,
+    stepCount: snapshot?.stepCount,
+    model: snapshot?.model,
+    device: snapshot?.device,
+    finalResult: snapshot?.finalResult,
+    error,
+    summaryLine: error || progressLines.at(-1),
+    progressLines,
+    logLines: reading.logLines,
+  };
+
+  async function sendInput(text: string, submit = true) {
+    const pty = window.canvasWorkspace?.pty;
+    if (!pty || !controls.current) return;
+    pty.write(ptySessionId, text);
+    controls.current.resume();
+    if (submit && snapshot?.mode !== 'structured') {
+      await new Promise((resolve) => window.setTimeout(resolve, 40));
+      pty.write(ptySessionId, '\r');
+    }
+  }
+
+  return {
+    entry,
+    sendInput,
+    stop: () => controls.current?.stop(),
+    refresh: async () => controls.current?.refresh(),
+  };
+}

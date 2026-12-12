@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import type { WorkerLiveState } from '@pulse-coder/canvas-agent-tools/worker-dispatch';
+import type { WorkerOverviewState } from '../../ChatWorkerOverview/context';
 import { useI18n } from '../../../../../i18n';
 import { SpinnerIcon } from '../../../../../components/icons';
 import { Button } from '../../../../../components/ui';
@@ -92,7 +92,7 @@ export interface WorkerDispatchCardData {
   error?: string;
 }
 
-const parseWorkerResult = (raw: string): Record<string, unknown> | null => {
+export const parseWorkerResult = (raw: string): Record<string, unknown> | null => {
   try {
     return asRecord(JSON.parse(raw));
   } catch {
@@ -148,8 +148,8 @@ interface DelegationCardsProps {
 export const DelegationCards = ({ items }: DelegationCardsProps) => {
   const { t, language } = useI18n();
   const zh = language === 'zh';
-  const [workerStates, setWorkerStates] = useState<Record<string, WorkerLiveState>>({});
-  const handleWorkerStateChange = useCallback((dispatchId: string, state: WorkerLiveState) => {
+  const [workerStates, setWorkerStates] = useState<Record<string, WorkerOverviewState>>({});
+  const handleWorkerStateChange = useCallback((dispatchId: string, state: WorkerOverviewState) => {
     setWorkerStates((prev) => (prev[dispatchId] === state ? prev : { ...prev, [dispatchId]: state }));
   }, []);
 

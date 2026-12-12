@@ -7,6 +7,7 @@ import { ChatMentionPopup } from '../ChatMentionPopup';
 import { ChatMessages } from '../ChatMessages';
 import { ChatWorkerOverview } from '../ChatWorkerOverview';
 import { ChatWorkerOverviewProvider } from '../ChatWorkerOverview/context';
+import { WorkerHistory } from '../ChatWorkerOverview/WorkerHistory';
 import { RelayBar } from './RelayBar';
 import { useChatShortcuts } from './useChatShortcuts';
 import { restoreComposerFocusAfterRender } from '../utils/focusRecovery';
@@ -190,7 +191,21 @@ export const ChatView = ({ chrome, thread, context, composer }: ChatViewProps) =
       {header}
       {banner}
       {hasMessages ? (
-        <ChatWorkerOverviewProvider rootRef={rootRef} conversationKey={conversationKey}>
+        <ChatWorkerOverviewProvider
+          key={JSON.stringify([workspaceId, conversationKey])}
+          rootRef={rootRef}
+          conversationKey={conversationKey}
+          historyManaged
+        >
+          {!sessionLoading && (
+            <WorkerHistory
+              conversationKey={conversationKey}
+              messages={messages}
+              messageTools={messageTools}
+              streamingTools={streamingTools}
+              workspaceId={workspaceId}
+            />
+          )}
           <ChatWorkerOverview />
           <McpAppsProvider scope={mcpAppScope}>
             <ChatMessages
