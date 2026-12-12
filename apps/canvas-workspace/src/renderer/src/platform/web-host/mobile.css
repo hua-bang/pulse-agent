@@ -1678,7 +1678,7 @@ html[data-pulse-web='true'] .canvas-container {
   }
 
   .pulse-h5-drawer-item.is-active::after {
-    content: '';
+    content: "";
     position: absolute;
     right: 15px;
     top: 50%;
