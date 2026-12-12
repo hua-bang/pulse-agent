@@ -1,4 +1,5 @@
 import { Suspense, type ComponentProps } from 'react';
+import { useI18n } from '../../i18n';
 import { preloadableLazy } from '../../shared/preloadableLazy';
 import { loadHighlighter } from '../../utils/syntaxHighlighter';
 
@@ -26,8 +27,17 @@ export const ChatPageLazy = (props: ComponentProps<typeof ChatPageInner>) => (
   </Suspense>
 );
 
+const ChatPanelLoading = () => {
+  const { t } = useI18n();
+  return (
+    <div role="status" style={{ margin: 'auto', color: 'var(--text-secondary)' }}>
+      {t('chat.loadingSession')}
+    </div>
+  );
+};
+
 export const ChatPanelLazy = (props: ComponentProps<typeof ChatPanelInner>) => (
-  <Suspense fallback={null}>
+  <Suspense fallback={<ChatPanelLoading />}>
     <ChatPanelInner {...props} />
   </Suspense>
 );
