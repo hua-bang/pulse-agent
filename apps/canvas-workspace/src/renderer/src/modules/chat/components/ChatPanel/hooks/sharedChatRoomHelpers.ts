@@ -144,6 +144,8 @@ export function buildSharedDisplayMessages(
     }
   }
   for (const item of queue) {
+    // The queue bar already shows pending triggers. Render their prompt only once active.
+    if (item.clientId.startsWith('admin:trigger:')) continue;
     const alreadyLast = next[next.length - 1];
     if (alreadyLast?.role === 'user' && alreadyLast.content === item.message) continue;
     next.push({
