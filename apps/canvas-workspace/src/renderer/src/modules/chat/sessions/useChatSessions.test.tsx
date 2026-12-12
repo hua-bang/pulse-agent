@@ -128,6 +128,28 @@ afterEach(() => {
 });
 
 describe('useChatSessions — session detail loading', () => {
+  it('ignores both late histories after switching A → B → A with the same session ID', async () => {
+    const first = deferred<ThreadResult>();
+    const second = deferred<ThreadResult>();
+    const workspace = { kind: 'workspace', workspaceId: 'A' } as const;
+    agent.getHistory
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+      .mockResolvedValueOnce({ ok: true, activeSessionId: 'shared', messages: [message('current A')] });
+    host = document.createElement('div');
+    root = createRoot(host);
+    await rerender(false, workspace);
+    await rerender(false, { kind: 'workspace', workspaceId: 'B' });
+    await rerender(false, workspace);
+    expect(onMessagesLoaded).toHaveBeenLastCalledWith([message('current A')]);
+    onMessagesLoaded.mockClear();
+    await act(async () => {
+      second.resolve({ ok: true, activeSessionId: 'shared', messages: [message('late B')] });
+      first.resolve({ ok: true, activeSessionId: 'shared', messages: [message('old A')] });
+    });
+    expect(onMessagesLoaded).not.toHaveBeenCalled();
+    expect(latest?.sessionLoading).toBe(false);
+  });
 
   it('adopts the acknowledged branch and refreshes the session list', async () => {
     agent.branchSession.mockResolvedValue({ ok: true, activeSessionId: 'branch', messages: [message('prefix')] });

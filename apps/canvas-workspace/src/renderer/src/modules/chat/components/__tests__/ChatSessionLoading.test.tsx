@@ -3,11 +3,14 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../../../../i18n';
+import { ChatPanelLazy } from '../../lazy';
 import { ChatMessages } from '../ChatMessages';
 import { ChatView } from '../ChatView';
 import type { AgentChatMessage, CanvasModelStatus } from '../../../../types';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+vi.mock('../ChatPanel', () => new Promise(() => {}));
 
 let root: Root | null = null;
 let host: HTMLDivElement | null = null;
@@ -81,6 +84,14 @@ async function render(ui: React.ReactNode): Promise<HTMLDivElement> {
 }
 
 describe('session-detail loading state', () => {
+  it('shows a status while the workspace panel code is still loading', async () => {
+    const el = await render(
+      <ChatPanelLazy workspaceId="ws-1" onClose={vi.fn()} onOpenAppSettings={vi.fn()} />,
+    );
+    expect(el.querySelector('[role="status"]')?.textContent).toBeTruthy();
+    expect(el.querySelector('.chat-empty-state')).toBeNull();
+  });
+
   it('keeps the previous thread unchanged while the next session is fetched', async () => {
     const el = await render(
       <ChatMessages {...messagesProps} messages={PRIOR_SESSION} loading={false} sessionLoading />,
