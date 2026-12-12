@@ -42,14 +42,11 @@ export const WorkerDetailSheet = ({
 
   const isActive = WORKER_ACTIVE_STATES.has(entry.state);
   const needsTakeoverConfirm = isActive && entry.mode !== 'terminal';
-  const durationLabel = formatWorkerDuration(entry.startedAt, entry.finishedAt, nowTick);
-  const statusLabel = getWorkerStatusLabel(
-    entry.state,
-    zh,
-    entry.stepCount ?? 0,
-    durationLabel,
-    entry.mode,
-  );
+  const durationLabel =
+    isActive || entry.finishedAt
+      ? formatWorkerDuration(entry.startedAt, entry.finishedAt, nowTick)
+      : undefined;
+  const statusLabel = getWorkerStatusLabel(entry.state, zh, 0, undefined, entry.mode);
 
   // Sync dataset flag so mobile scroll-to-bottom pill hides behind the sheet.
   useEffect(() => {
@@ -77,7 +74,7 @@ export const WorkerDetailSheet = ({
     if (followLogRef.current && logRef.current) {
       logRef.current.scrollTop = logRef.current.scrollHeight;
     }
-  }, [entry.logLines, entry.finalResult]);
+  }, [entry.progressLines, entry.logLines, entry.finalResult]);
 
   const handleSubmitFollowUp = async () => {
     const trimmed = replyText.trim();
@@ -111,6 +108,8 @@ export const WorkerDetailSheet = ({
   };
 
   const logLines = entry.logLines ?? [];
+  const progressLines = entry.progressLines ?? [];
+  const isRunning = entry.state === 'running';
 
   return createPortal(
     <>
@@ -140,15 +139,27 @@ export const WorkerDetailSheet = ({
         <div className="chat-worker-detail__header">
           <div className="chat-worker-detail__header-top">
             <div className="chat-worker-detail__meta-col">
-              <div className={`chat-worker-detail__status chat-worker-detail__status--${entry.state}`}>
-                {entry.state === 'starting' || entry.state === 'running' ? (
+              <div
+                className={`chat-worker-detail__status chat-worker-detail__status--${entry.state}`}
+              >
+                {entry.state === 'unknown' ||
+                entry.state === 'starting' ||
+                entry.state === 'running' ? (
                   <SpinnerIcon size={11} className="chat-spin" />
                 ) : (
-                  <span className={`chat-worker-overview__dot chat-worker-overview__dot--${entry.state === 'needs_attention' ? 'warning' : entry.state === 'error' ? 'error' : 'done'}`} />
+                  <span
+                    className={`chat-worker-overview__dot chat-worker-overview__dot--${entry.state === 'needs_attention' ? 'warning' : entry.state === 'error' ? 'error' : 'done'}`}
+                  />
                 )}
                 <AgentIcon id={entry.agentType} size={13} />
                 <span className="chat-worker-detail__agent">{entry.agentLabel}</span>
                 <span aria-hidden="true">·</span>
+                {entry.model && (
+                  <>
+                    <span className="chat-worker-detail__model">{entry.model}</span>
+                    <span aria-hidden="true">·</span>
+                  </>
+                )}
                 <span>{statusLabel}</span>
               </div>
               <div className="chat-worker-detail__title">{entry.title}</div>
@@ -229,31 +240,74 @@ export const WorkerDetailSheet = ({
           ref={logRef}
           className="chat-worker-detail__body"
           onScroll={({ currentTarget }) => {
-            const remaining = currentTarget.scrollHeight - currentTarget.clientHeight - currentTarget.scrollTop;
+            const remaining =
+              currentTarget.scrollHeight - currentTarget.clientHeight - currentTarget.scrollTop;
             followLogRef.current = remaining < 16;
           }}
         >
-          {entry.error && (
-            <div className="chat-worker-detail__error">{entry.error}</div>
-          )}
-          {logLines.length > 0 ? (
-            <div className="chat-worker-detail__logs">
-              {logLines.map((line, i) => (
-                <div key={`${i}-${line.slice(0, 24)}`} className="chat-worker-detail__log-line">
-                  {line}
-                </div>
-              ))}
+          {entry.error && <div className="chat-worker-detail__error">{entry.error}</div>}
+          {(entry.device || durationLabel) && (
+            <div className="chat-worker-detail__pair">
+              <span>{entry.device ?? ''}</span>
+              {durationLabel && (
+                <span>{zh ? `已运行 ${durationLabel}` : `Elapsed ${durationLabel}`}</span>
+              )}
             </div>
-          ) : (
+          )}
+          {progressLines.length > 0 && (
+            <div className="chat-worker-detail__section">
+              <div className="chat-worker-detail__section-label">
+                {zh ? '执行进度' : 'Progress'}
+              </div>
+              <div className="chat-worker-detail__timeline">
+                {progressLines.map((line, i) => {
+                  const active = isRunning && i === progressLines.length - 1;
+                  return (
+                    <div
+                      key={`${i}-${line.slice(0, 24)}`}
+                      className={`chat-worker-detail__event${active ? ' chat-worker-detail__event--active' : ''}`}
+                    >
+                      {active ? (
+                        <SpinnerIcon size={12} className="chat-spin" />
+                      ) : (
+                        <span
+                          className="chat-worker-overview__dot chat-worker-overview__dot--done"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="chat-worker-detail__event-text">
+                        {line.replace(/^▶ /, '')}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          {progressLines.length === 0 && logLines.length === 0 && (
             <div className="chat-worker-detail__empty">
               {entry.summaryLine || (zh ? '正在等待 Worker 输出…' : 'Waiting for worker output…')}
             </div>
           )}
           {entry.state === 'completed' && entry.finalResult && (
             <div className="chat-worker-detail__result">
-              <div className="chat-worker-detail__result-label">{zh ? '最终结论' : 'Final result'}</div>
+              <div className="chat-worker-detail__result-label">
+                {zh ? '最终结论' : 'Final result'}
+              </div>
               <div className="chat-worker-detail__result-text">{entry.finalResult}</div>
             </div>
+          )}
+          {logLines.length > 0 && (
+            <details className="chat-worker-detail__raw">
+              <summary>{zh ? '原始日志' : 'Raw log'}</summary>
+              <div className="chat-worker-detail__logs">
+                {logLines.map((line, i) => (
+                  <div key={`${i}-${line.slice(0, 24)}`} className="chat-worker-detail__log-line">
+                    {line}
+                  </div>
+                ))}
+              </div>
+            </details>
           )}
         </div>
 
@@ -264,13 +318,28 @@ export const WorkerDetailSheet = ({
                 {zh ? 'Worker 正在等待确认' : 'Worker is waiting for confirmation'}
               </span>
               <div className="chat-worker-detail__attention-btns">
-                <Button variant="primary" size="xs" disabled={sending} onClick={() => void handleQuickAction('y', true)}>
+                <Button
+                  variant="primary"
+                  size="xs"
+                  disabled={sending}
+                  onClick={() => void handleQuickAction('y', true)}
+                >
                   {zh ? '允许 (y)' : 'Allow (y)'}
                 </Button>
-                <Button variant="secondary" size="xs" disabled={sending} onClick={() => void handleQuickAction('n', true)}>
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  disabled={sending}
+                  onClick={() => void handleQuickAction('n', true)}
+                >
                   {zh ? '拒绝 (n)' : 'Deny (n)'}
                 </Button>
-                <Button variant="secondary" size="xs" disabled={sending} onClick={() => void handleQuickAction('\r', false)}>
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  disabled={sending}
+                  onClick={() => void handleQuickAction('\r', false)}
+                >
                   Enter
                 </Button>
               </div>

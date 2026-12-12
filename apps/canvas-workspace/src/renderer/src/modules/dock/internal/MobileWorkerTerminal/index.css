@@ -12,6 +12,14 @@
   overscroll-behavior: contain;
 }
 
+.orca-term::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: inherit;
+}
+
 .orca-term__topbar {
   position: relative;
   display: flex;
@@ -224,6 +232,10 @@
   gap: 8px;
   padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px));
   background: #131519;
+}
+
+html[data-pulse-h5-keyboard='true'] .orca-term__dock {
+  padding-bottom: 10px;
 }
 
 .orca-term__subbar {

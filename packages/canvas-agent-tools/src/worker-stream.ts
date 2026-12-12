@@ -69,6 +69,9 @@ function appendLog(lines: string[], line: string): void {
 function applyDelta(run: ManagedStructuredRun, delta: StructuredWorkerDelta): void {
   const s = run.snapshot;
   switch (delta.kind) {
+    case 'model':
+      s.model = delta.model;
+      return;
     case 'session':
       if (s.agentType === 'claude-code' || s.agentType === 'agy') s.cliSessionId = delta.sessionId;
       else s.codexSessionId = delta.sessionId;
@@ -286,6 +289,8 @@ export class StructuredWorkerManager {
     });
 
     s.state = 'starting';
+    s.model = undefined;
+    s.finalResult = undefined;
     s.error = undefined;
     s.exitCode = undefined;
     s.finishedAt = undefined;
@@ -450,6 +455,7 @@ export class StructuredWorkerManager {
 
   start(input: StartStructuredWorkerInput): StructuredWorkerSnapshot {
     const snapshot: StructuredWorkerSnapshot = {
+      device: process.platform === 'darwin' ? 'Mac' : process.platform === 'win32' ? 'Windows' : process.platform,
       dispatchId: input.dispatchId,
       ptySessionId: input.ptySessionId,
       agentType: input.agentType,
@@ -486,6 +492,7 @@ export class StructuredWorkerManager {
   registerTerminalWorker(input: Omit<StartStructuredWorkerInput, 'prompt'>): StructuredWorkerSnapshot {
     this.ensureHookWatcher();
     const snapshot: StructuredWorkerSnapshot = {
+      device: process.platform === 'darwin' ? 'Mac' : process.platform === 'win32' ? 'Windows' : process.platform,
       dispatchId: input.dispatchId,
       ptySessionId: input.ptySessionId,
       agentType: input.agentType,
@@ -553,6 +560,7 @@ export class StructuredWorkerManager {
         .filter(Boolean)
         .slice(-40);
       if (cleaned.length > 0) {
+        snap.progressLines = snap.logLines;
         snap.logLines = cleaned;
       }
     }
@@ -641,6 +649,7 @@ export class StructuredWorkerManager {
     this.ensureHookWatcher();
     run.takeoverConsumed = true;
     run.snapshot.mode = 'terminal';
+    run.snapshot.model = undefined;
     run.snapshot.state = 'running';
     run.snapshot.finishedAt = undefined;
     run.snapshot.currentTool = undefined;
@@ -651,7 +660,7 @@ export class StructuredWorkerManager {
   /** Apply a turn-level status update reported by a lightweight PTY hook. */
   applyHookEvent(event: WorkerHookStatusEvent): void {
     const run = this.runs.get(event.ptySessionId);
-    if (!run || run.snapshot.state === 'stopped') return;
+    if (!run || run.snapshot.state === 'stopped' || run.snapshot.finishedAt !== undefined) return;
     const s = run.snapshot;
     s.state = event.state;
     if (event.codexSessionId && s.agentType === 'codex') {

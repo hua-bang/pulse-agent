@@ -23,7 +23,7 @@ import {
 } from '../../ChatWorkerOverview/workerStatusFormat';
 import { MarkdownPreview } from '../MarkdownContent/MarkdownPreview';
 import type { WorkerDispatchCardData } from './DelegationCards';
-import { extractCompactResultPreview, parseWorkerStepLine } from './workerCardSteps';
+import { extractCompactResultPreview, parseWorkerStepLine, workerProgressLines } from './workerCardSteps';
 
 const WORKER_LABELS: Record<string, string> = {
   'claude-code': 'Claude Code',
@@ -75,6 +75,8 @@ export const WorkerDispatchCard = ({
   const [sending, setSending] = useState(false);
   const [copiedResult, setCopiedResult] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
+  const lastApplied = useRef(0);
+  const pollId = useRef(0);
   const stoppedRef = useRef(false);
   const logRef = useRef<HTMLPreElement | null>(null);
 
@@ -93,12 +95,17 @@ export const WorkerDispatchCard = ({
     if (!canInteract) return;
     const pty = window.canvasWorkspace?.pty;
     if (!pty?.getScrollback) return;
+    const request = ++pollId.current;
+    const unavailable = () => {
+      if (request <= lastApplied.current || stoppedRef.current) return;
+      lastApplied.current = request;
+      setLiveState(previous => WORKER_TERMINAL_STATES.has(previous) ? previous : 'unknown');
+    };
     try {
       const res = await pty.getScrollback(card.ptySessionId, 8000, card.workspaceId);
-      if (!res.ok) {
-        if (!stoppedRef.current) setLiveState('exited');
-        return;
-      }
+      if (!res.ok) return unavailable();
+      if (request <= lastApplied.current) return;
+      lastApplied.current = request;
       const structured = decodeStructuredWorkerSnapshot(res.text);
       if (structured) {
         if (stoppedRef.current && structured.state !== 'stopped' && !WORKER_ACTIVE_STATES.has(structured.state)) {
@@ -113,12 +120,13 @@ export const WorkerDispatchCard = ({
       }
       setStructuredSnap(null);
       const parsed = summarizeWorkerTerminalOutput(res.text ?? '', true, 12);
-      setLiveState(parsed.state);
+      // A scrollback buffer alone does not establish that the process is alive.
+      setLiveState(parsed.state === 'running' || parsed.state === 'starting' ? 'unknown' : parsed.state);
       setSummaryLine(parsed.state === 'running' ? '' : parsed.summaryLine);
       const cleaned = stripAnsiControlChars(res.text ?? '');
       setLogLines(cleaned ? cleaned.split('\n') : []);
     } catch {
-      // Transient polling errors should not kill the card state.
+      unavailable();
     }
   }, [canInteract, card.ptySessionId, card.workspaceId]);
 
@@ -199,6 +207,7 @@ export const WorkerDispatchCard = ({
   const handleStop = useCallback(() => {
     const pty = window.canvasWorkspace?.pty;
     if (!pty || !card.ptySessionId) return;
+    lastApplied.current = pollId.current;
     stoppedRef.current = true;
     pty.kill(card.ptySessionId);
     setLiveState('stopped');
@@ -228,7 +237,7 @@ export const WorkerDispatchCard = ({
   };
 
   const agentLabel = WORKER_LABELS[card.agentType] ?? card.agentType;
-  const detailText = card.error || cleanWorkerTitle(card.title, agentLabel);
+  const detailText = cleanWorkerTitle(card.title, agentLabel) || agentLabel;
   const isActivelyRunning = canInteract && WORKER_ACTIVE_STATES.has(liveState);
   const canSendFollowUp =
     canInteract &&
@@ -243,12 +252,18 @@ export const WorkerDispatchCard = ({
       ? formatWorkerDuration(effectiveStart, structuredSnap.finishedAt)
       : undefined;
 
-  const recentSteps = useMemo(() => {
-    const source = logLines.length > 0 ? logLines.slice(-3) : summaryLine ? [summaryLine] : [];
-    return source.map((line, idx) =>
-      parseWorkerStepLine(line, isActivelyRunning && idx === source.length - 1),
-    );
-  }, [isActivelyRunning, logLines, summaryLine]);
+  const progressLines = useMemo(() => {
+    const source = structuredSnap?.progressLines ?? logLines;
+    const progress = workerProgressLines(source, zh);
+    return progress.length ? progress : workerProgressLines([summaryLine], zh);
+  }, [structuredSnap, logLines, summaryLine, zh]);
+  const recentSteps = progressLines.slice(-3).map((line, index, list) => {
+    const current = liveState === 'running' && index === list.length - 1;
+    const step = parseWorkerStepLine(line, current);
+    if (current && step.tone === 'note') step.tone = 'active';
+    return step;
+  });
+  const failure = liveState === 'error' ? card.error || structuredSnap?.error || summaryLine : undefined;
 
   const compactResult = useMemo(
     () => extractCompactResultPreview(structuredSnap?.finalResult ?? ''),
@@ -266,7 +281,10 @@ export const WorkerDispatchCard = ({
       startedAt: effectiveStart,
       finishedAt: structuredSnap?.finishedAt,
       stepCount,
-      summaryLine,
+      summaryLine: failure || progressLines.at(-1),
+      progressLines,
+      device: structuredSnap?.device,
+      model: structuredSnap?.model,
       finalResult: structuredSnap?.finalResult,
       error: card.error || structuredSnap?.error,
       logLines,
@@ -285,7 +303,7 @@ export const WorkerDispatchCard = ({
   );
 
   const Header = canInteract ? Button : 'div';
-  const statusText = getWorkerStatusLabel(liveState, zh, stepCount, durationLabel, structuredSnap?.mode);
+  const statusText = getWorkerStatusLabel(liveState, zh, 0);
 
   return (
     <div
@@ -311,10 +329,10 @@ export const WorkerDispatchCard = ({
           >
             {detailText}
           </span>
-          <span className="chat-worker-card__name">{agentLabel}</span>
+          <span className="chat-worker-card__name">{[agentLabel, structuredSnap?.model, durationLabel].filter(Boolean).join(' · ')}</span>
         </span>
         <span className={`chat-worker-card__status chat-worker-card__status--${liveState}`}>
-          {isDispatching || liveState === 'starting' || liveState === 'running' ? (
+          {liveState === 'starting' || liveState === 'running' ? (
             <SpinnerIcon size={10} className="chat-tool-call-spinner" />
           ) : (
             <span className="chat-worker-card__status-dot" aria-hidden="true" />
@@ -328,7 +346,7 @@ export const WorkerDispatchCard = ({
         )}
       </Header>
 
-      {!isFailed && liveState !== 'completed' && !previewOpen && recentSteps.length > 0 && (
+      {!failure && !WORKER_TERMINAL_STATES.has(liveState) && !previewOpen && recentSteps.length > 0 && (
         <div
           className="chat-worker-card__steps"
           aria-label={zh ? '实时运行过程' : 'Live worker progress'}
@@ -343,6 +361,12 @@ export const WorkerDispatchCard = ({
         </div>
       )}
 
+      {failure && <div className="chat-worker-card__failure">{failure}</div>}
+      {liveState === 'completed' && !structuredSnap?.finalResult && progressLines.length > 0 && (
+        <div className="chat-worker-card__result-box">
+          <span className="chat-worker-card__result-text">{progressLines.at(-1)}</span>
+        </div>
+      )}
       {liveState === 'completed' && structuredSnap?.finalResult && (
         <div className="chat-worker-card__result-box">
           {resultExpanded ? (
@@ -420,6 +444,22 @@ export const WorkerDispatchCard = ({
         </div>
       )}
 
+      {canInteract && isMobileViewport && !['completed', 'stopped', 'exited'].includes(liveState) && (
+        <div className="chat-worker-card__mobile-actions">
+          {overview && (
+            <Button variant="secondary" size="sm" onClick={handleHeaderClick}>
+              {progressLines.length > 0 && liveState !== 'error'
+                ? zh ? `查看 ${progressLines.length} 条记录 ›` : `View activity (${progressLines.length}) ›`
+                : zh ? '查看详情 ›' : 'View details ›'}
+            </Button>
+          )}
+          {(!isActivelyRunning || structuredSnap?.mode === 'terminal') && (
+          <Button variant="secondary" size="sm" data-action="worker-terminal-open" onClick={() => onOpenTerminal(card)}>
+            {zh ? '打开终端 ↗' : 'Terminal ↗'}
+          </Button>
+          )}
+        </div>
+      )}
       {canInteract && !isMobileViewport && (
         <div className="chat-worker-card__footer">
           {canSendFollowUp && (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractCompactResultPreview, parseWorkerStepLine } from '../workerCardSteps';
+import { extractCompactResultPreview, parseWorkerStepLine, workerProgressLines } from '../workerCardSteps';
 
 describe('workerCardSteps', () => {
   it('parses tool, done, error, and follow-up worker lines into semantic step items', () => {
@@ -44,4 +44,10 @@ describe('workerCardSteps', () => {
     expect(compact.preview).toContain('Summary');
     expect(compact.preview).not.toContain('```');
   });
+});
+
+it('filters terminal decorations before taking the three latest useful steps', () => {
+  expect(workerProgressLines(['▶ Read: /Users/name/hello.ts', '••1••2••3', '? for shortcuts', '▶ Bash: /bin/zsh -lc pnpm test', '▶ Bash: pnpm test', '验证完成'], true))
+    .toEqual(['▶ 读取: hello.ts', '▶ 运行测试', '验证完成']);
+  expect(workerProgressLines(['▶ Bash: cd /Users/private', '123', '/home/me', '⠸ Working'], false)).toEqual(['▶ Run command']);
 });

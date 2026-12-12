@@ -26,6 +26,9 @@ export interface WorkerOverviewEntry {
   summaryLine?: string;
   finalResult?: string;
   error?: string;
+  progressLines?: string[];
+  model?: string;
+  device?: string;
   logLines?: string[];
   ptySessionId: string;
   cwd?: string;
@@ -69,7 +72,7 @@ function escapeAttrValue(value: string): string {
 function sameLogs(a?: string[], b?: string[]): boolean {
   if (a === b) return true;
   if (!a || !b || a.length !== b.length) return false;
-  return a[a.length - 1] === b[b.length - 1] && a[0] === b[0];
+  return a.every((line, index) => line === b[index]);
 }
 
 export const ChatWorkerOverviewProvider = ({
@@ -129,6 +132,9 @@ export const ChatWorkerOverviewProvider = ({
           existing.finalResult === entry.finalResult &&
           existing.error === entry.error &&
           existing.ptySessionId === entry.ptySessionId &&
+          existing.model === entry.model &&
+          existing.device === entry.device &&
+          sameLogs(existing.progressLines, entry.progressLines) &&
           sameLogs(existing.logLines, entry.logLines)
         ) {
           return prev;
@@ -320,6 +326,9 @@ export function useReportWorkerCard(
     entry.summaryLine,
     entry.finalResult,
     entry.error,
+    entry.progressLines,
+    entry.model,
+    entry.device,
     entry.logLines,
     entry.ptySessionId,
     entry.cwd,

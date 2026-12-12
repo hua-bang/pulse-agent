@@ -31,13 +31,10 @@ export function getWorkerStatusLabel(
   zh: boolean,
   stepCount: number,
   duration?: string,
-  mode?: 'structured' | 'terminal',
+  _mode?: 'structured' | 'terminal',
 ): string {
   const steps = stepCount > 0 ? (zh ? ` · ${stepCount} 步` : ` · ${stepCount} steps`) : '';
   const dur = duration ? ` · ${duration}` : '';
-  if (mode === 'terminal' && WORKER_ACTIVE_STATES.has(state)) {
-    return `${zh ? '终端接管中' : 'Terminal'}${dur}`;
-  }
   switch (state) {
     case 'unknown':
       return zh ? '同步中' : 'Syncing';
@@ -46,7 +43,7 @@ export function getWorkerStatusLabel(
     case 'running':
       return `${zh ? '运行中' : 'Running'}${steps}${dur}`;
     case 'needs_attention':
-      return zh ? '需确认' : 'Needs input';
+      return zh ? '待确认' : 'Needs input';
     case 'idle':
       return zh ? '等待输入' : 'Ready';
     case 'completed':

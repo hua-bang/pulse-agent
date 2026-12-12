@@ -66,3 +66,31 @@ export function extractCompactResultPreview(
   }
   return { preview: `${cleaned.slice(0, maxChars).trimEnd()}…`, truncated: true };
 }
+
+/** Keep terminal decoration and shell arguments in the raw log only. */
+export function workerProgressLines(lines: string[], zh: boolean): string[] {
+  const result: string[] = [];
+  for (const raw of lines) {
+    let line = raw.trim().replace(/^(?:\[?\d+;\d+H)+/, '').trim();
+    if (!/[\p{L}]/u.test(line) || /[⠁-⣿]|[•·━─]{3}|^\? for shortcuts|context left|esc to interrupt|^[$❯›>]|^```/i.test(line)) continue;
+    const command = line.match(/^(▶ )?(?:Bash:|Shell:|(?:\/bin\/)?(?:zsh|bash|sh) -\w*c\s)(.*)/i);
+    if (command) {
+      const body = command[2];
+      const action = /\b(?:vitest|jest|pytest|test|playwright)\b/.test(body) ? (zh ? '运行测试' : 'Run tests')
+        : /\b(?:pnpm|npm|yarn) (?:run )?build\b/.test(body) ? (zh ? '构建项目' : 'Build project')
+        : /\bgit (?:status|diff|log)\b/.test(body) ? (zh ? '检查 Git 变更' : 'Inspect Git changes')
+        : /\b(?:rg|grep|cat|sed|head|tail)\s/.test(body) ? (zh ? '查看代码' : 'Inspect code')
+        : (zh ? '执行命令' : 'Run command');
+      line = (command[1] ?? '') + action;
+    } else {
+      line = line.replace(/^(▶ )?(Read|Edit|Write):\s*(.+)$/i, (_, prefix, verb: string, file: string) => {
+        const labels: Record<string, string> = { read: '读取', edit: '编辑', write: '写入' };
+        return `${prefix ?? ''}${zh ? labels[verb.toLowerCase()] : verb}: ${file.split(/[\\/]/).pop()}`;
+      });
+      if (/^(?:cd |\/|~\/)|\/Users\/|\/home\/|^\s*\[\d+[A-Z]/.test(line)) continue;
+    }
+    line = line.slice(0, 180);
+    if (line !== result[result.length - 1]) result.push(line);
+  }
+  return result;
+}

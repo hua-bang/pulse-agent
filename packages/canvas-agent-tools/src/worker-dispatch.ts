@@ -202,6 +202,11 @@ export interface StructuredWorkerSnapshot {
   codexSessionId?: string;
   stepCount: number;
   currentTool?: string;
+  /** Only the model reported by the responding agent. */
+  model?: string;
+  device?: string;
+  /** Hook history retained separately when logLines contains the raw PTY tail. */
+  progressLines?: string[];
   summaryLine: string;
   finalResult?: string;
   error?: string;
@@ -320,6 +325,7 @@ export function buildStructuredWorkerSpec(input: StructuredWorkerArgsInput): {
 }
 
 export type StructuredWorkerDelta =
+  | { kind: 'model'; model: string }
   | { kind: 'session'; sessionId: string }
   | { kind: 'tool_start'; toolName: string; detail?: string }
   | { kind: 'tool_end'; toolName?: string; failed?: boolean }
@@ -371,7 +377,10 @@ export function parseStructuredWorkerJsonlLine(
       deltas.push({ kind: 'session', sessionId: event.session_id });
     }
     if (event.type === 'assistant') {
-      const msg = event.message as { content?: unknown } | undefined;
+      const msg = event.message as { content?: unknown; model?: unknown } | undefined;
+      if (typeof msg?.model === 'string' && msg.model.trim() && msg.model !== '<synthetic>') {
+        deltas.push({ kind: 'model', model: msg.model.trim() });
+      }
       if (Array.isArray(msg?.content)) {
         for (const block of msg.content) {
           if (!block || typeof block !== 'object') continue;
@@ -470,6 +479,9 @@ export function parseStructuredWorkerJsonlLine(
     deltas.push({ kind: 'session', sessionId: event.thread_id });
   }
   const item = event.item && typeof event.item === 'object' ? (event.item as Record<string, unknown>) : null;
+  if (event.type === 'item.completed' && item?.type === 'agent_message' && typeof item.model === 'string' && item.model.trim()) {
+    deltas.push({ kind: 'model', model: item.model.trim() });
+  }
   if (event.type === 'item.started' && item) {
     const itemType = String(item.type ?? '');
     if (itemType === 'command_execution') {

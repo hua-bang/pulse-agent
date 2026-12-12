@@ -281,6 +281,11 @@ describe('structured worker stream-json kernel', () => {
       expect(updated?.codexSessionId).toBe('thr-hook-42');
       expect(updated?.summaryLine).toBe('Waiting for permission');
 
+      const snapshot = decodeStructuredWorkerSnapshot(mgr1.getEncodedScrollback('worker:w-cdx-hook1', 'raw output')!);
+      expect(snapshot?.logLines).toEqual(['raw output']);
+      expect(snapshot?.progressLines).toContain('Waiting for permission');
+      expect(snapshot?.device).toBeTruthy();
+
       // Wait for debounced atomic persistence.
       await new Promise((r) => setTimeout(r, 500));
 
@@ -293,6 +298,8 @@ describe('structured worker stream-json kernel', () => {
 
       // Terminal exit marks completed on exitCode 0 and allows future takeover again.
       mgr1.markTerminalExited('worker:w-cdx-hook1', 0);
+      expect(mgr1.getSnapshot('worker:w-cdx-hook1')?.state).toBe('completed');
+      mgr1.applyHookEvent({ dispatchId: 'w-cdx-hook1', ptySessionId: 'worker:w-cdx-hook1', state: 'running', ts: Date.now() });
       expect(mgr1.getSnapshot('worker:w-cdx-hook1')?.state).toBe('completed');
       cleanupWorkerHookFiles('w-cc-hook1', dir);
       cleanupWorkerHookFiles('w-cdx-hook1', dir);
@@ -426,4 +433,13 @@ describe('structured worker stream-json kernel', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+it('takes the model from assistant responses only', () => {
+  const message = { model: 'actual-model', content: [] };
+  expect(parseStructuredWorkerJsonlLine('claude-code', JSON.stringify({ type: 'user', message }))).toEqual([]);
+  expect(parseStructuredWorkerJsonlLine('claude-code', JSON.stringify({ type: 'assistant', message })))
+    .toContainEqual({ kind: 'model', model: 'actual-model' });
+  expect(parseStructuredWorkerJsonlLine('codex', JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', model: 'response' } })))
+    .toContainEqual({ kind: 'model', model: 'response' });
 });

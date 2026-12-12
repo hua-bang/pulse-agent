@@ -310,6 +310,31 @@ describe('useSharedChatRoom streaming deduplication', () => {
     });
   });
 
+  it('shows a follow-up only in the queue until it starts', async () => {
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(createElement(I18nProvider, null, createElement(Harness, { messages: [], loading: false })));
+    });
+    const room = { workspaceId: 'ws-1', conversationId: 'sess-1' };
+    const sender = { clientId: 'admin:trigger:followup', senderName: '自动回访' };
+    const item = { ...sender, id: 'run-1', message: '[Follow-up Event] check', createdAt: 1 };
+    act(() => emitEvent?.({ ...room, activeTurn: null, queue: [item] }));
+    expect(latest?.queue).toEqual([item]);
+    expect(latest?.displayMessages).toEqual([]);
+
+    act(() => emitEvent?.({
+      ...room,
+      activeTurn: {
+        ...sender, conversationId: room.conversationId, prompt: item.message,
+        text: 'Checking', startedAt: 2, updatedAt: 3,
+      },
+      queue: [],
+    }));
+    expect(latest?.queue).toEqual([]);
+    expect(latest?.displayMessages.map((message) => message.content)).toEqual([item.message, 'Checking']);
+    await act(async () => root.unmount());
+  });
+
   it('merges a live peer turn into a checkpointed interrupted assistant message without duplicating or losing tool calls', async () => {
     const root = createRoot(host);
     const checkpointedMessages = [
