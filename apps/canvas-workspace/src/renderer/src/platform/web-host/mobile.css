@@ -1534,7 +1534,7 @@ html[data-pulse-web='true'] .canvas-container {
   [data-h5-chat-topbar] .pulse-h5-context-pill {
     min-width: 0;
     font-size: 15px;
-    font-weight: 600;
+    font-weight: 500;
   }
 
   [data-h5-chat-scope-label] {

@@ -183,4 +183,152 @@ describe('DelegationCards in ChatToolCalls', () => {
       agentType: 'claude-code',
     });
   });
+
+  it('guards AGY takeover until conversation_id is bound, confirms active takeover, and renders semantic timeline drawer', async () => {
+    const { encodeStructuredWorkerSnapshot } = await import('@pulse-coder/canvas-agent-tools/worker-dispatch');
+    const getScrollback = vi.fn().mockResolvedValue({
+      ok: true,
+      text: encodeStructuredWorkerSnapshot({
+        dispatchId: 'w-agy-1',
+        ptySessionId: 'worker:w-agy-1',
+        agentType: 'agy',
+        title: 'AGY PR review',
+        cwd: '/repo',
+        mode: 'structured',
+        state: 'running',
+        startedAt: Date.now() - 3000,
+        stepCount: 3,
+        resumable: false,
+        promptPreview: 'Inspect PR #1429 and #1430 read-only',
+        steps: [
+          { id: 's1', kind: 'tool', toolName: 'read_file', detail: '/repo/a.ts', status: 'done', durationMs: 300 },
+          { id: 's2', kind: 'tool', toolName: 'read_file', detail: '/repo/b.ts', status: 'done', durationMs: 400 },
+          { id: 's3', kind: 'tool', toolName: 'run_command', detail: 'gh pr checks 1429', status: 'running' },
+        ],
+        summaryLine: '▶ run_command: gh pr checks 1429',
+        logLines: ['▶ read_file: /repo/a.ts', '▶ read_file: /repo/b.ts', '▶ run_command: gh pr checks 1429'],
+      }),
+    });
+    vi.stubGlobal('canvasWorkspace', { pty: { getScrollback, write: vi.fn(), kill: vi.fn() } });
+
+    try {
+      const tool: ToolCallStatus = {
+        id: 7,
+        name: 'worker_dispatch',
+        status: 'succeeded',
+        args: { agentType: 'agy', title: 'AGY PR review', prompt: 'Inspect PR #1429 and #1430 read-only' },
+        result: JSON.stringify({
+          ok: true,
+          dispatchId: 'w-agy-1',
+          ptySessionId: 'worker:w-agy-1',
+          agentType: 'agy',
+          title: 'AGY PR review',
+          cwd: '/repo',
+        }),
+      };
+
+      const el = renderCalls([tool], { collapsed: true });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      const terminalBtn = el.querySelector<HTMLButtonElement>('[data-action="worker-terminal-open"]');
+      expect(terminalBtn?.disabled).toBe(true);
+
+      // Expand semantic timeline drawer
+      const header = el.querySelector<HTMLButtonElement>('.chat-worker-card__header');
+      await act(async () => {
+        header?.click();
+      });
+      expect(el.textContent).toContain('Read 2 files');
+      expect(el.textContent).toContain('gh pr checks 1429');
+
+      // Switch to Prompt tab
+      const promptTab = Array.from(el.querySelectorAll<HTMLButtonElement>('.chat-worker-card__tab')).find(
+        (b) => b.textContent?.includes('Prompt'),
+      );
+      await act(async () => {
+        promptTab?.click();
+      });
+      expect(el.textContent).toContain('Inspect PR #1429 and #1430 read-only');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('requires inline confirmation before taking over an active structured worker and supports on-demand resume composer when exited', async () => {
+    const { encodeStructuredWorkerSnapshot } = await import('@pulse-coder/canvas-agent-tools/worker-dispatch');
+    const write = vi.fn();
+    const getScrollback = vi.fn().mockResolvedValue({
+      ok: true,
+      text: encodeStructuredWorkerSnapshot({
+        dispatchId: 'w-agy-2',
+        ptySessionId: 'worker:w-agy-2',
+        agentType: 'agy',
+        title: 'AGY review',
+        cwd: '/repo',
+        cliSessionId: 'conv-1234567890',
+        resumable: true,
+        mode: 'structured',
+        state: 'running',
+        startedAt: Date.now() - 4000,
+        stepCount: 1,
+        summaryLine: '▶ run_command: git diff',
+        logLines: ['▶ run_command: git diff'],
+      }),
+    });
+    vi.stubGlobal('canvasWorkspace', { pty: { getScrollback, write, kill: vi.fn() } });
+    const received: unknown[] = [];
+    const listener = (event: Event) => received.push((event as CustomEvent).detail);
+    window.addEventListener('pulse:open-worker-terminal', listener);
+
+    try {
+      const tool: ToolCallStatus = {
+        id: 8,
+        name: 'worker_dispatch',
+        status: 'succeeded',
+        args: { agentType: 'agy', title: 'AGY review', prompt: 'Review' },
+        result: JSON.stringify({
+          ok: true,
+          dispatchId: 'w-agy-2',
+          ptySessionId: 'worker:w-agy-2',
+          agentType: 'agy',
+          title: 'AGY review',
+          cwd: '/repo',
+        }),
+      };
+
+      const el = renderCalls([tool], { collapsed: true });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      const terminalBtn = el.querySelector<HTMLButtonElement>('[data-action="worker-terminal-open"]');
+      expect(terminalBtn?.disabled).toBe(false);
+
+      // First click opens inline takeover confirmation instead of killing stream immediately
+      await act(async () => {
+        terminalBtn?.click();
+      });
+      expect(received).toHaveLength(0);
+      expect(el.querySelector('.chat-worker-card__takeover-confirm')).not.toBeNull();
+
+      // Confirm button fires terminal takeover with bound cliSessionId
+      const confirmBtn = el.querySelector<HTMLButtonElement>('.chat-worker-card__takeover-actions .ui-btn--primary');
+      await act(async () => {
+        confirmBtn?.click();
+        await Promise.resolve();
+      });
+      expect(received).toHaveLength(1);
+      expect(received[0]).toMatchObject({
+        ptySessionId: 'worker:w-agy-2',
+        cliSessionId: 'conv-1234567890',
+      });
+    } finally {
+      window.removeEventListener('pulse:open-worker-terminal', listener);
+      vi.unstubAllGlobals();
+    }
+  });
 });

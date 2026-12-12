@@ -13,7 +13,7 @@ import {
 } from '@pulse-coder/canvas-agent-tools';
 import { z } from 'zod';
 import { hasSession, spawnBackendSession, writeToSession } from '../../../terminal/pty-manager';
-import { getSessionScrollback } from '../../../terminal/session-output';
+import { getSessionScrollback, waitForSessionShellReady } from '../../../terminal/session-output';
 import { writeWorkerPromptFile } from '../../../terminal/session-subscribers';
 import { readWorkspaceMeta } from '../../workspace/workspace-meta';
 import type { CanvasTool } from '../types';
@@ -26,16 +26,6 @@ const activeDispatchSessionByWorkspace = new Map<string, string>();
 export function setActiveWorkerDispatchSession(workspaceId: string, sessionId: string): void {
   const key = workspaceId || '__global__';
   if (sessionId) activeDispatchSessionByWorkspace.set(key, sessionId);
-}
-
-/** Wait briefly for login shell prompt output so the launch command is not swallowed during shell init. */
-async function waitForPtyShellReady(ptySessionId: string, timeoutMs = 240): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const snap = getSessionScrollback(ptySessionId, 128);
-    if (snap.ok && (snap.text?.length ?? 0) > 0) return;
-    await delay(30);
-  }
 }
 
 export function createWorkerTools(workspaceId: string): Record<string, CanvasTool> {
@@ -161,7 +151,7 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
           return JSON.stringify({ ok: false, error: spawnRes.error });
         }
 
-        await waitForPtyShellReady(ids.ptySessionId);
+        await waitForSessionShellReady(ids.ptySessionId);
         const wrote = writeToSession(ids.ptySessionId, plan.commandLine);
         if (!wrote) {
           return JSON.stringify({

@@ -13,6 +13,7 @@ vi.mock('../../../terminal/pty-manager', () => ({
 
 vi.mock('../../../terminal/session-output', () => ({
   getSessionScrollback: (...args: unknown[]) => getSessionScrollbackMock(...args),
+  waitForSessionShellReady: vi.fn(async () => {}),
 }));
 
 vi.mock('../../workspace/workspace-meta', () => ({

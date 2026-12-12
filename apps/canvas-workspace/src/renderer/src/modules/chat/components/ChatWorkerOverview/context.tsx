@@ -9,7 +9,10 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import type { WorkerLiveState } from '@pulse-coder/canvas-agent-tools/worker-dispatch';
+import type {
+  StructuredWorkerStep,
+  WorkerLiveState,
+} from '@pulse-coder/canvas-agent-tools/worker-dispatch';
 
 export type WorkerOverviewState = WorkerLiveState | 'unknown' | 'unavailable';
 
@@ -28,11 +31,16 @@ export interface WorkerOverviewEntry {
   finalResult?: string;
   error?: string;
   progressLines?: string[];
+  steps?: StructuredWorkerStep[];
+  deniedActions?: string[];
+  promptPreview?: string;
+  resumable?: boolean;
   model?: string;
   device?: string;
   logLines?: string[];
   ptySessionId: string;
   cliSessionId?: string;
+  codexSessionId?: string;
   cwd?: string;
   workspaceId?: string;
 }
@@ -76,6 +84,18 @@ function sameLogs(a?: string[], b?: string[]): boolean {
   if (a === b) return true;
   if (!a || !b || a.length !== b.length) return false;
   return a.every((line, index) => line === b[index]);
+}
+
+function sameSteps(a?: StructuredWorkerStep[], b?: StructuredWorkerStep[]): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  return a.every(
+    (step, index) =>
+      step.id === b[index].id &&
+      step.status === b[index].status &&
+      step.detail === b[index].detail &&
+      step.durationMs === b[index].durationMs,
+  );
 }
 
 export const ChatWorkerOverviewProvider = ({
@@ -142,10 +162,15 @@ export const ChatWorkerOverviewProvider = ({
           existing.workspaceId === entry.workspaceId &&
           existing.cwd === entry.cwd &&
           existing.cliSessionId === entry.cliSessionId &&
+          existing.codexSessionId === entry.codexSessionId &&
+          existing.resumable === entry.resumable &&
+          existing.promptPreview === entry.promptPreview &&
           existing.model === entry.model &&
           existing.device === entry.device &&
           sameLogs(existing.progressLines, entry.progressLines) &&
-          sameLogs(existing.logLines, entry.logLines)
+          sameLogs(existing.logLines, entry.logLines) &&
+          sameLogs(existing.deniedActions, entry.deniedActions) &&
+          sameSteps(existing.steps, entry.steps)
         ) {
           return prev;
         }
@@ -342,11 +367,16 @@ export function useReportWorkerCard(
     entry.finalResult,
     entry.error,
     entry.progressLines,
+    entry.steps,
+    entry.deniedActions,
+    entry.promptPreview,
+    entry.resumable,
     entry.model,
     entry.device,
     entry.logLines,
     entry.ptySessionId,
     entry.cliSessionId,
+    entry.codexSessionId,
     entry.cwd,
     entry.workspaceId,
     stableCallbacks,

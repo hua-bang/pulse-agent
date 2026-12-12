@@ -662,6 +662,18 @@ export class PtyHub {
     }
   }
 
+  private async waitForShellReady(id: string, timeoutMs = 800): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const raw = this.getScrollback(id, 128);
+      if (raw && raw.length > 0) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 50));
+        return;
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 30));
+    }
+  }
+
   async handleHttp(
     req: IncomingMessage,
     res: ServerResponse,
@@ -693,7 +705,7 @@ export class PtyHub {
       if (result.ok && takeoverCmd) {
         sharedStructuredWorkerManager.markTakeoverConsumed(body.id);
         if (!result.reused) {
-          setTimeout(() => this.write(body.id, takeoverCmd), 220);
+          void this.waitForShellReady(body.id).then(() => this.write(body.id, takeoverCmd));
         }
       }
       const status = result.ok ? 200 : result.forbidden ? 403 : 400;

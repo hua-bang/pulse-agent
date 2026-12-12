@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { extractCompactResultPreview, parseWorkerStepLine, workerProgressLines } from '../workerCardSteps';
+import {
+  buildWorkerTimelineItems,
+  extractCompactResultPreview,
+  parseWorkerStepLine,
+  workerProgressLines,
+} from '../workerCardSteps';
 
 describe('workerCardSteps', () => {
   it('parses tool, done, error, and follow-up worker lines into semantic step items', () => {
@@ -44,10 +49,79 @@ describe('workerCardSteps', () => {
     expect(compact.preview).toContain('Summary');
     expect(compact.preview).not.toContain('```');
   });
+
+  it('coalesces consecutive AGY file reads into one semantic timeline group and formats durations', () => {
+    const items = buildWorkerTimelineItems(
+      [
+        { id: 's1', kind: 'tool', toolName: 'read_file', detail: '/repo/a.ts', status: 'done', durationMs: 300 },
+        { id: 's2', kind: 'tool', toolName: 'view_file', detail: '/repo/b.ts', status: 'done', durationMs: 400 },
+        { id: 's3', kind: 'tool', toolName: 'read_file', detail: '/repo/c.ts', status: 'done', durationMs: 500 },
+        { id: 's4', kind: 'tool', toolName: 'run_command', detail: 'gh pr checks 1429', status: 'running' },
+      ],
+      [],
+      true,
+      true,
+    );
+    expect(items).toEqual([
+      {
+        id: 's1',
+        tone: 'ok',
+        label: '读取 3 个文件',
+        detail: 'a.ts, b.ts, c.ts',
+        durationLabel: '1.2s',
+        count: 3,
+      },
+      {
+        id: 's4',
+        tone: 'active',
+        label: '核对 PR / CI',
+        detail: 'gh pr checks 1429',
+        durationLabel: undefined,
+      },
+    ]);
+  });
+
+  it('appends live terminal progress lines after a takeover note instead of freezing the timeline', () => {
+    const items = buildWorkerTimelineItems(
+      [
+        { id: 's1', kind: 'tool', toolName: 'read_file', detail: '/repo/a.ts', status: 'done', durationMs: 200 },
+        { id: 's2', kind: 'note', detail: 'Switched to interactive terminal', status: 'done' },
+      ],
+      ['▶ Bash: pnpm test', 'Tests passing now'],
+      true,
+      true,
+    );
+    expect(items.map((item) => item.label)).toEqual([
+      '读取文件',
+      '已切入交互终端',
+      '运行测试',
+      'Tests passing now',
+    ]);
+    expect(items.at(-1)?.tone).toBe('active');
+  });
 });
 
 it('filters terminal decorations before taking the three latest useful steps', () => {
-  expect(workerProgressLines(['▶ Read: /Users/name/hello.ts', '••1••2••3', '? for shortcuts', '▶ Bash: /bin/zsh -lc pnpm test', '▶ Bash: pnpm test', '验证完成'], true))
-    .toEqual(['▶ 读取: hello.ts', '▶ 运行测试', '验证完成']);
-  expect(workerProgressLines(['▶ Bash: cd /Users/private', '123', '/home/me', '⠸ Working'], false)).toEqual(['▶ Run command']);
+  expect(
+    workerProgressLines(
+      [
+        '▶ Read: /Users/name/hello.ts',
+        '••1••2••3',
+        '? for shortcuts',
+        '▶ Bash: /bin/zsh -lc pnpm test',
+        '▶ Bash: pnpm test',
+        '验证完成',
+      ],
+      true,
+    ),
+  ).toEqual(['▶ 读取: hello.ts', '▶ 运行测试', '验证完成']);
+  expect(workerProgressLines(['▶ Bash: cd /Users/private', '123', '/home/me', '⠸ Working'], false)).toEqual([
+    '▶ Run command',
+  ]);
+  expect(
+    workerProgressLines(
+      ['▶ read_file: /repo/WorkerDispatchCard.tsx', '▶ run_command: gh pr checks 1429'],
+      true,
+    ),
+  ).toEqual(['▶ 读取: WorkerDispatchCard.tsx', '▶ 核对 PR / CI']);
 });
