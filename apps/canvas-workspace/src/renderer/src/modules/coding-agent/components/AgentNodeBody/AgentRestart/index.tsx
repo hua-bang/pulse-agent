@@ -4,6 +4,7 @@ import { AgentIcon } from '../AgentIcon';
 import { truncatePath } from '../utils/terminal';
 import { useI18n } from '../../../../../i18n';
 import { agentCardCopy } from '../copy';
+import { getCodingAgentResumeBinding } from '../../../session/sessionLifecycle';
 
 interface AgentRestartProps {
   agentType: string;
@@ -98,17 +99,17 @@ export const AgentRestart = ({
   const promptPreview = hasPrompt ? t('agent.promptSaved') : t('agent.promptNotProvided');
   // Only offer "resume" when this node's conversation is addressable on its
   // own. Never a bare "continue the latest session" fallback (Codex `--last`,
-  // `pi -c` against the shared default directory) — that can attach the node
-  // to a sibling node's conversation, or to one the user started by hand.
-  // Pi qualifies via its per-node `--session-dir`, which makes `--continue`
-  // scan only this node's directory (`piSessionDirArg`).
-  const canResume = agentType === 'claude-code'
-    ? !!cliSessionId
-    : agentType === 'codex'
-      ? !!codexSessionId
-      : agentType === 'pi'
-        ? !!piSessionKey
-        : false;
+  // AGY `-c`, `pi -c` against the shared default directory) — that can attach
+  // the node to a sibling node's conversation, or to one the user started by
+  // hand. Pi qualifies via its per-node `--session-dir`, which makes
+  // `--continue` scan only this node's directory (`piSessionDirArg`).
+  const { canResume } = getCodingAgentResumeBinding({
+    sessionId: '',
+    agentType,
+    cliSessionId,
+    codexSessionId,
+    piSessionKey,
+  });
   const restartLabel = canResume ? t('agent.resumeSession') : t('agent.restartSession');
   const restartTitle = canResume
     ? copy.resumeTitle.replace('{agent}', agentDef?.label ?? 'agent')

@@ -26,6 +26,11 @@
       "import": "./dist/codex-sessions.js",
       "require": "./dist/codex-sessions.cjs"
     },
+    "./agy-sessions": {
+      "types": "./dist/agy-sessions.d.ts",
+      "import": "./dist/agy-sessions.js",
+      "require": "./dist/agy-sessions.cjs"
+    },
     "./agent-roles": {
       "types": "./dist/agent-roles.d.ts",
       "import": "./dist/agent-roles.js",

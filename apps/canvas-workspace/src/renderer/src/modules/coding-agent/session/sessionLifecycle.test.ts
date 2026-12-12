@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentNodeData } from '../../../types';
 import {
+  buildCodingAgentRestartData,
   getCodingAgentResumeBinding,
   getTeamAutoResumeDecision,
   nextTeamAutoResumeState,
   planCodingAgentLaunchCommand,
   resolveCodingAgentView,
   shouldAutoResumeCodingAgentSession,
-} from '..';
+} from './sessionLifecycle';
 
 const agent = (patch: Partial<AgentNodeData> = {}): AgentNodeData => ({
   agentType: 'claude-code',
@@ -26,12 +27,18 @@ describe('coding-agent session lifecycle', () => {
 
   it('auto-resumes a running node from its session ids alone, without saved output', () => {
     expect(shouldAutoResumeCodingAgentSession(agent({ cliSessionId: 'claude-1', scrollback: undefined }))).toBe(true);
+    expect(shouldAutoResumeCodingAgentSession(agent({ agentType: 'agy', cliSessionId: 'agy-1', scrollback: undefined }))).toBe(true);
+    expect(shouldAutoResumeCodingAgentSession(agent({ agentType: 'agy', cliSessionId: undefined, scrollback: undefined }))).toBe(false);
     expect(shouldAutoResumeCodingAgentSession(agent({ cliSessionId: undefined, scrollback: undefined }))).toBe(false);
   });
 
   it('addresses each CLI conversation only through its persisted binding', () => {
     expect(getCodingAgentResumeBinding(agent({ cliSessionId: 'claude-1' })))
       .toEqual({ canResume: true, sessionKey: 'claude-1' });
+    expect(getCodingAgentResumeBinding(agent({ agentType: 'agy', cliSessionId: 'agy-1' })))
+      .toEqual({ canResume: true, sessionKey: 'agy-1' });
+    expect(getCodingAgentResumeBinding(agent({ agentType: 'agy' })))
+      .toEqual({ canResume: false, sessionKey: undefined });
     expect(getCodingAgentResumeBinding(agent({ agentType: 'codex', codexSessionId: 'codex-1' })))
       .toEqual({ canResume: true, sessionKey: 'codex-1' });
     expect(getCodingAgentResumeBinding(agent({ agentType: 'pi', piSessionKey: 'pi-1' })))
@@ -56,6 +63,9 @@ describe('coding-agent session lifecycle', () => {
       agentType: 'codex', command: 'codex', resume: true,
     })).toEqual({ error: 'missing-codex-session' });
     expect(planCodingAgentLaunchCommand({
+      agentType: 'agy', command: 'agy', resume: true,
+    })).toEqual({ error: 'missing-agy-session' });
+    expect(planCodingAgentLaunchCommand({
       agentType: 'pi', command: 'pi', resume: true,
       piFlags: ' --session-dir "$HOME/.pi/agent/sessions/pulse-canvas/pi-1" --continue',
       teamManaged: true,
@@ -72,6 +82,14 @@ describe('coding-agent session lifecycle', () => {
     })).toEqual({
       commandLine: "printf '\\033[2J\\033[H'; agy --conversation 'agy-conv-1' --dangerously-skip-permissions\n",
     });
+    expect(buildCodingAgentRestartData(
+      agent({ agentType: 'agy', cliSessionId: 'agy-conv-1', agySessionToken: 'tok-1' }),
+      { agentType: 'agy', cwd: '/repo', savedPrompt: 'hi', sessionId: 'pty-2', shouldResume: true },
+    )).toMatchObject({ cliSessionId: 'agy-conv-1', agySessionToken: undefined, inlinePrompt: '' });
+    expect(buildCodingAgentRestartData(
+      agent({ agentType: 'agy', cliSessionId: 'agy-conv-1', agySessionToken: 'tok-1' }),
+      { agentType: 'agy', cwd: '/repo', savedPrompt: 'hi', sessionId: 'pty-2', shouldResume: false },
+    )).toMatchObject({ cliSessionId: undefined, agySessionToken: undefined, inlinePrompt: 'hi' });
   });
 
   it('pins Codex tool commands to this PTY canvas identity, not a shared daemon env', () => {

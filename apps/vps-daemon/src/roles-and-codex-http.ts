@@ -7,13 +7,20 @@ import {
   findCodexThreadByMarker,
   readCodexSessionIndex,
 } from '@pulse-coder/canvas-agent-tools/codex-sessions';
+import {
+  detectNewAgySession,
+  ensureAgySessionCaptureHook,
+  findAgySessionByToken,
+  readAgySessionBaseline,
+} from '@pulse-coder/canvas-agent-tools/agy-sessions';
 import { join } from 'node:path';
 import { readJsonBody, sendJson } from './auth.js';
 import { canUseRuntime, type AuthPrincipal } from './shares.js';
 
 /**
- * HTTP routes for Agent Roles (`/v1/agent-roles*`) and Codex Sessions
- * (`/v1/codex-sessions*`) backed by `@pulse-coder/canvas-agent-tools`.
+ * HTTP routes for Agent Roles (`/v1/agent-roles*`), Codex Sessions
+ * (`/v1/codex-sessions*`), and AGY Sessions (`/v1/agy-sessions*`) backed by
+ * `@pulse-coder/canvas-agent-tools`.
  */
 export function createRolesAndCodexHandler(dataDir: string): {
   handleRequest: (
@@ -120,6 +127,78 @@ export function createRolesAndCodexHandler(dataDir: string): {
           const result = await findCodexThreadByMarker({
             marker: body.marker,
             updatedAfterMs: body.updatedAfterMs,
+            cwd: body.cwd,
+          });
+          sendJson(res, 200, { ok: true, ...result });
+          return true;
+        } catch (err) {
+          sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
+          return true;
+        }
+      }
+
+      if (req.method === 'POST' && url.pathname === '/v1/agy-sessions/prepare') {
+        if (!canUseRuntime(principal)) {
+          sendJson(res, 403, { ok: false, code: 'forbidden', error: 'Collaborator or admin role required' });
+          return true;
+        }
+        try {
+          const body = await readJsonBody<{ cwd?: string }>(req).catch(() => ({} as { cwd?: string }));
+          const [hook, baseline] = await Promise.all([
+            ensureAgySessionCaptureHook(),
+            readAgySessionBaseline(body.cwd),
+          ]);
+          sendJson(res, 200, { ok: true, baseline, hook });
+          return true;
+        } catch (err) {
+          sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
+          return true;
+        }
+      }
+
+      if (req.method === 'POST' && url.pathname === '/v1/agy-sessions/find-by-token') {
+        if (!canUseRuntime(principal)) {
+          sendJson(res, 403, { ok: false, code: 'forbidden', error: 'Collaborator or admin role required' });
+          return true;
+        }
+        try {
+          const body = await readJsonBody<{ token?: string; consume?: boolean }>(req);
+          if (!body.token) {
+            sendJson(res, 400, { ok: false, error: 'token is required' });
+            return true;
+          }
+          const result = await findAgySessionByToken({
+            token: body.token,
+            consume: body.consume,
+          });
+          sendJson(res, 200, { ok: true, ...result });
+          return true;
+        } catch (err) {
+          sendJson(res, 500, { ok: false, error: err instanceof Error ? err.message : String(err) });
+          return true;
+        }
+      }
+
+      if (req.method === 'POST' && url.pathname === '/v1/agy-sessions/detect-new') {
+        if (!canUseRuntime(principal)) {
+          sendJson(res, 403, { ok: false, code: 'forbidden', error: 'Collaborator or admin role required' });
+          return true;
+        }
+        try {
+          const body = await readJsonBody<{
+            baselineIds?: string[];
+            baselineLastConversationId?: string;
+            launchStartedAtMs?: number;
+            cwd?: string;
+          }>(req);
+          if (!Array.isArray(body.baselineIds) || !Number.isFinite(body.launchStartedAtMs)) {
+            sendJson(res, 400, { ok: false, error: 'baselineIds and launchStartedAtMs are required' });
+            return true;
+          }
+          const result = await detectNewAgySession({
+            baselineIds: body.baselineIds,
+            baselineLastConversationId: body.baselineLastConversationId,
+            launchStartedAtMs: body.launchStartedAtMs as number,
             cwd: body.cwd,
           });
           sendJson(res, 200, { ok: true, ...result });

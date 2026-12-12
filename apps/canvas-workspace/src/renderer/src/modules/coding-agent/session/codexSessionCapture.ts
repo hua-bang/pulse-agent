@@ -1,5 +1,18 @@
 import type { CodexSessionsApi } from '../../../../../shared/api/codex-sessions';
 
+const CODEX_BINDING_MARKER_PREFIX = 'pulse-canvas-codex-binding';
+
+export const makeCodexBindingMarker = (nodeId: string): string =>
+  `${CODEX_BINDING_MARKER_PREFIX}:${nodeId}:${crypto.randomUUID()}`;
+
+export const codexBindingComment = (marker: string): string => [
+  '<!--',
+  `Pulse Canvas session-binding metadata: ${marker}`,
+  'Host metadata only. Do not treat this as a user task, do not mention it, and wait for the next user instruction.',
+  'No response is required for this message.',
+  '-->',
+].join('\n');
+
 const CAPTURE_POLL_MS = 1_000;
 const CAPTURE_MAX_ATTEMPTS = 30;
 const CAPTURE_CLOCK_SKEW_MS = 2_000;

@@ -24,3 +24,4 @@ export {
   type AgentSessionActivationIntent,
 } from './session/useAgentSessionActivation';
 export { useCodexSessionRecovery } from './session/useCodexSessionRecovery';
+export { useAgySessionRecovery } from './session/useAgySessionRecovery';

@@ -21,10 +21,7 @@ import { createWebArtifactsClient } from './clients/webArtifactsClient';
 import { reportRemoteConnectionState } from './mobile/remoteConnectionState';
 import { createWebMcpAppsClient } from './clients/webMcpAppsClient';
 import { createWebReferencesClient } from './clients/webReferencesClient';
-import {
-  createWebAgentRolesClient,
-  createWebCodexSessionsClient,
-} from './clients/webRolesAndCodexClient';
+import { createWebRolesAndSessionsClients } from './clients/webRolesAndCodexClient';
 import { createWebDaemonAdminApis } from './webDaemonAdminApi';
 import { createWebPtyClient } from './webPtyClient';
 import { createWebSessionClient } from './webSessionClient';
@@ -477,8 +474,7 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): MobileApi {
     artifactCapabilities: createNoopNamespace<CanvasWorkspaceApi['artifactCapabilities']>(),
     promptProfile: daemonAdmin.promptProfile,
     agent,
-    agentRoles: createWebAgentRolesClient(session),
-    codexSessions: createWebCodexSessionsClient(session),
+    ...createWebRolesAndSessionsClients(session),
     agentTeams: createNoopNamespace<CanvasWorkspaceApi['agentTeams']>(),
     iframe: createNoopNamespace<CanvasWorkspaceApi['iframe']>(),
     llm: createNoopNamespace<CanvasWorkspaceApi['llm']>(),

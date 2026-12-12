@@ -5,6 +5,7 @@ import type { AgentNodeData, CanvasNode } from '../../../../types';
 import { handleTerminalShortcut } from '../../../../shortcuts/terminalShortcuts';
 import {
   buildCodingAgentLaunchData,
+  buildCodingAgentRestartData,
   getCodingAgentResumeBinding,
   resolveInitialCodingAgentView,
   shouldAutoResumeCodingAgentSession,
@@ -19,7 +20,7 @@ import {
   useAgentSessionActivation,
   type AgentSessionActivationIntent,
 } from '../../session/useAgentSessionActivation';
-import { useCodexSessionRecovery } from '../../session/useCodexSessionRecovery';
+import { useExternalSessionRecovery } from '../../session/useAgySessionRecovery';
 import { createTerminalKeyArbiter } from './utils/terminalFocus';
 import { findMissingAgentCommand } from './utils/agentCommandCheck';
 import { useAgentPromptDraft } from './useAgentPromptDraft';
@@ -116,21 +117,20 @@ export const useAgentNodeController = ({
     getActiveSessionId,
     onActivate: handleSessionActivation,
   });
-  const handleCodexSessionRecovered = useCallback((codexSessionId: string) => {
-    const nextData = {
-      ...dataRef.current,
-      codexSessionId,
-      codexSessionMarker: undefined,
-    };
+  const updateRecoveredSession = useCallback((patch: Partial<AgentNodeData>) => {
+    const nextData = { ...dataRef.current, ...patch };
     dataRef.current = nextData;
     onUpdateRef.current(nodeIdRef.current, { data: nextData });
   }, []);
-  useCodexSessionRecovery({
+  useExternalSessionRecovery({
     data,
     disabled: readOnly || isMirrorTerminal,
     rootFolder,
-    api: window.canvasWorkspace?.codexSessions,
-    onRecovered: handleCodexSessionRecovered,
+    workspaceId,
+    codexApi: window.canvasWorkspace?.codexSessions,
+    agyApi: window.canvasWorkspace?.agySessions,
+    onCodexRecovered: (codexSessionId) => updateRecoveredSession({ codexSessionId, codexSessionMarker: undefined }),
+    onAgyRecovered: (cliSessionId) => updateRecoveredSession({ cliSessionId, agySessionToken: undefined }),
   });
 
   useEffect(() => {
@@ -232,6 +232,7 @@ export const useAgentNodeController = ({
         adapters: {
           pty: window.canvasWorkspace?.pty,
           codexSessions: window.canvasWorkspace?.codexSessions,
+          agySessions: window.canvasWorkspace?.agySessions,
         },
         events: {
           onLoadingChange: setLoading,
@@ -417,19 +418,13 @@ export const useAgentNodeController = ({
     const oldSessionId = dataRef.current.sessionId;
     if (api && oldSessionId) api.kill(oldSessionId);
     const freshSessionId = mintCodingAgentSessionId(nodeIdRef.current);
-    const nextData = {
-      ...dataRef.current,
+    const nextData = buildCodingAgentRestartData(dataRef.current, {
       agentType: savedAgent,
       cwd: savedCwd,
-      inlinePrompt: shouldResumeSavedSession ? '' : savedPrompt,
-      status: 'running' as const,
+      savedPrompt,
       sessionId: freshSessionId,
-      scrollback: '',
-      codexSessionId: savedAgent === 'codex' && shouldResumeSavedSession
-        ? dataRef.current.codexSessionId
-        : undefined,
-      codexSessionMarker: undefined,
-    };
+      shouldResume: shouldResumeSavedSession,
+    });
     dataRef.current = nextData;
     onUpdateRef.current(nodeIdRef.current, {
       data: nextData,

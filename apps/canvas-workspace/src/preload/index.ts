@@ -6,7 +6,7 @@ import { createAgentTeamsApi } from "./bridge/agent-teams";
 import { createAppInfoApi } from "./bridge/app-info";
 import { createArtifactsApi } from "./bridge/artifacts";
 import { createReferencesApi } from "./bridge/references";
-import { createCodexSessionsApi } from "./bridge/codex-sessions";
+import { createAgySessionsApi, createCodexSessionsApi } from "./bridge/codex-sessions";
 import { createDefaultBrowserApi } from "./bridge/default-browser";
 import { createMemoryReportApi } from "./bridge/memory-report";
 import { createScheduledApi } from "./bridge/scheduled";
@@ -93,6 +93,7 @@ const canvasWorkspace: CanvasWorkspaceApi = {
   agent: createAgentApi(ipcRenderer),
   agentRoles: createAgentRolesApi(ipcRenderer),
   codexSessions: createCodexSessionsApi(ipcRenderer),
+  agySessions: createAgySessionsApi(ipcRenderer),
   agentTeams: createAgentTeamsApi(ipcRenderer),
   artifacts: createArtifactsApi(ipcRenderer),
   references: createReferencesApi(ipcRenderer),

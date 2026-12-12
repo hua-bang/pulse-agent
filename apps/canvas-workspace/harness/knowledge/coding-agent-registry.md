@@ -107,6 +107,7 @@ each mechanism is what decides whether resume is offered at all.
 | Agent | Mechanism | Where it lives |
 |---|---|---|
 | Claude Code | caller-supplied id: `--session-id <uuid>` on first launch, `--resume <uuid>` after | `cliSessionId` on the node; `modules/coding-agent/session/ownerTerminal.ts` |
+| Antigravity (`agy`) | env-gated `SessionStart` hook (`PULSE_CANVAS_AGY_CAPTURE_TOKEN` -> capture file) with zero-config on-disk fallback (`~/.gemini/antigravity-cli/{brain,conversations,cache/last_conversations.json}` baseline diff), then `agy --conversation <id>` | `cliSessionId` / `agySessionToken`; `packages/canvas-agent-tools/src/agy-sessions.ts`, `main/agent/external/agy-sessions.ts`, `modules/coding-agent/session/agySessionCapture.ts` |
 | Codex | discovered after the fact: a marker comment is appended to the first prompt, then `~/.codex/state_5.sqlite` is polled for the thread containing it (session-index diffing as fallback), then `codex exec resume <id>` | `codexSessionId` / `codexSessionMarker`; `main/agent/external/codex-sessions.ts` |
 | Pi | private storage: `--session-dir <node dir>` on every launch, plus `--continue` to resume | `piSessionKey` on the node; `modules/coding-agent/session/piSession.ts` |
 
