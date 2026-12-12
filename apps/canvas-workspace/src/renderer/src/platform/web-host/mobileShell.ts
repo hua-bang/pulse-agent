@@ -1,5 +1,7 @@
-import type { CanvasSaveData } from '../../../../shared/canvas';
+import type { CanvasNode, CanvasSaveData } from '../../../../shared/canvas';
 import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
+import { isMobileH5Viewport, nodeTerminalTarget, requestOpenWorkerTerminal } from '../../shared/workerTerminalEvents';
+import { createWebPtyClient } from './webPtyClient';
 import {
   type CardFilter,
   bindRunningTasksPolling,
@@ -275,6 +277,17 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     renderCardsGrid();
   });
 
+  function openReader(node: CanvasNode): void {
+    selectedNodeId = node.id;
+    editingReader = false;
+    terminalOutput = '';
+    mindmapZoom = 1;
+    renderReader();
+    syncTabVisibility();
+    if (node.type === 'terminal') void loadTerminalOutput(node.id);
+  }
+
+  const { subscribe } = createWebPtyClient(session, () => activeWorkspaceId);
   cardsEl.addEventListener('click', (event) => {
     const target = event.target as Element | null;
     if (target?.closest('[data-h5-action="quick-create"]')) {
@@ -283,14 +296,11 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     }
     const btn = target?.closest<HTMLButtonElement>('[data-h5-node]');
     if (!btn?.dataset.h5Node) return;
-    selectedNodeId = btn.dataset.h5Node;
-    editingReader = false;
-    terminalOutput = '';
-    mindmapZoom = 1;
-    const node = (canvasData?.nodes ?? []).find((n) => n.id === selectedNodeId);
-    renderReader();
-    syncTabVisibility();
-    if (node?.type === 'terminal') void loadTerminalOutput(node.id);
+    const node = canvasData?.nodes.find((item) => item.id === btn.dataset.h5Node);
+    if (!node) return;
+    const terminal = node.type === 'agent' && canEdit && isMobileH5Viewport() && nodeTerminalTarget(node, activeWorkspaceId);
+    if (terminal) requestOpenWorkerTerminal({ ...terminal, subscribe });
+    else openReader(node);
   });
 
   const closeReader = () => {
@@ -425,13 +435,8 @@ export function mountMobileWebShell(api: CanvasWorkspaceApi, session: WebHostAut
     findNode: (id) => (canvasData?.nodes ?? []).find((n) => n.id === id),
     canEdit,
     onOpenReader: (node) => {
-      selectedNodeId = node.id;
-      editingReader = false;
-      mindmapZoom = 1;
       switchTab('cards');
-      renderReader();
-      syncTabVisibility();
-      if (node.type === 'terminal') void loadTerminalOutput(node.id);
+      openReader(node);
     },
     onAskAgent: (node) => {
       canvasChatDrawer.open('half');

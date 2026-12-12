@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
+import { onOpenWorkerTerminal } from '../../shared/workerTerminalEvents';
 import { mountMobileWebShell } from './mobileShell';
 import { writePendingWebNav } from './webWorkspaceList';
 import {
@@ -60,9 +61,45 @@ describe('mountMobileWebShell', () => {
   let unmount: (() => void) | null = null;
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     unmount?.();
     unmount = null;
     document.body.innerHTML = '';
+  });
+
+  it.each([
+    ['admin', ' pty-42 ', true],
+    ['collaborator', 'pty-42', true],
+    ['viewer', 'pty-42', false],
+    ['admin', '   ', false],
+  ] as const)('opens the original Agent terminal only when allowed (%s, "%s")', async (role, sessionId, opens) => {
+    vi.stubGlobal('innerWidth', 390);
+    const api = createMockApi();
+    const node = {
+      id: 'agent-1', type: 'agent', title: 'AGY', x: 0, y: 0, width: 300, height: 200,
+      data: { sessionId, agentType: 'agy', cwd: '/work', cliSessionId: 'cli', inlinePrompt: 'once' },
+    };
+    await api.store.save('ws-1', { nodes: [node], edges: [] });
+    const open = vi.fn();
+    const dispose = onOpenWorkerTerminal(open);
+    try {
+      unmount = mountMobileWebShell(api, { ...session, role });
+      await vi.waitFor(() => expect(document.querySelector('[data-h5-node="agent-1"]')).toBeTruthy());
+      document.querySelector<HTMLButtonElement>('[data-h5-tab="cards"]')!.click();
+      document.querySelector<HTMLButtonElement>('[data-filter-value="agent"]')!.click();
+      document.querySelector<HTMLButtonElement>('[data-h5-node="agent-1"]')!.click();
+      expect(document.documentElement.dataset.pulseH5Tab).toBe('cards');
+      expect(document.querySelector('[data-h5-view="reader"]')?.classList.contains('is-open')).toBe(!opens);
+      expect(open).toHaveBeenCalledTimes(opens ? 1 : 0);
+      if (opens) {
+        expect(open).toHaveBeenCalledWith({
+          dispatchId: 'agent-1', ptySessionId: 'pty-42', workspaceId: 'ws-1',
+          agentType: 'agy', title: 'AGY', cwd: '/work', subscribe: expect.any(Function),
+        });
+      }
+    } finally {
+      dispose();
+    }
   });
 
   it('filters masonry cards by type, frame, and search without recreating the search input', async () => {

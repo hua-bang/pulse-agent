@@ -6,7 +6,9 @@ type PtyApi = CanvasWorkspaceApi['pty'];
 export function createWebPtyClient(
   session: WebHostAuthSession,
   getActiveWorkspaceId: () => string | undefined,
-): PtyApi {
+): PtyApi & {
+  subscribe: (id: string, onData: (data: string) => void, onExit: (code: number) => void) => () => void;
+} {
   const dataListeners = new Map<string, Set<(data: string) => void>>();
   const exitListeners = new Map<string, Set<(exitCode: number) => void>>();
   const streamControllers = new Map<string, AbortController>();
@@ -274,7 +276,7 @@ export function createWebPtyClient(
     };
   }
 
-  return {
+  const client: PtyApi = {
     spawn: async (id, cols, rows, cwd, workspaceId, env) => {
       if (session.role === 'viewer') {
         return { ok: false, error: 'Read-only viewer role cannot open remote terminals.' };
@@ -464,6 +466,20 @@ export function createWebPtyClient(
       return () => {
         set?.delete(callback);
         if (set && set.size === 0) exitListeners.delete(id);
+      };
+    },
+  };
+
+  return {
+    ...client,
+    subscribe(id, onData, onExit) {
+      if (session.role === 'viewer') return () => {};
+      const removeData = client.onData(id, onData);
+      const removeExit = client.onExit(id, onExit);
+      startStream(id, true);
+      return () => {
+        removeData();
+        removeExit();
       };
     },
   };
