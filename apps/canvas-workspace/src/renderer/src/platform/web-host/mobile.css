@@ -474,10 +474,16 @@ html[data-pulse-web='true'] .canvas-container {
   }
 
   .pulse-h5-drawer-item-inner {
+    max-width: 100%;
     display: inline-flex;
     align-items: center;
     gap: 8px;
     min-width: 0;
+  }
+
+  .pulse-h5-drawer-item-inner > span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .pulse-h5-ws-svg,
@@ -1525,6 +1531,21 @@ html[data-pulse-web='true'] .canvas-container {
     white-space: nowrap;
   }
 
+  [data-h5-chat-topbar] .pulse-h5-context-pill {
+    min-width: 0;
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  [data-h5-chat-scope-label] {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  [data-h5-chat-topbar] .pulse-h5-context-pill svg {
+    flex-shrink: 0;
+  }
+
   /* Background running tasks indicator pill */
   .pulse-h5-running-pill {
     position: fixed;
@@ -1586,6 +1607,7 @@ html[data-pulse-web='true'] .canvas-container {
   }
 
   .pulse-h5-drawer-head {
+    padding: 0 6px;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1601,6 +1623,7 @@ html[data-pulse-web='true'] .canvas-container {
   }
 
   .pulse-h5-drawer-label {
+    margin-top: 12px;
     font-size: 11px;
     color: var(--text-secondary);
     padding: 8px 6px 2px;
@@ -1625,7 +1648,7 @@ html[data-pulse-web='true'] .canvas-container {
 
   .pulse-h5-drawer-item {
     flex-shrink: 0;
-    min-height: 40px;
+    min-height: 44px;
     width: 100%;
     text-align: left;
     padding: 9px 10px;
@@ -1633,7 +1656,7 @@ html[data-pulse-web='true'] .canvas-container {
     border: none;
     background: transparent;
     color: var(--text);
-    font-size: 13px;
+    font-size: 15px;
     cursor: pointer;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1646,10 +1669,24 @@ html[data-pulse-web='true'] .canvas-container {
     transform: scale(0.98);
   }
 
-  .pulse-h5-drawer-item.is-active,
-  .pulse-h5-drawer-item--global.is-active {
-    background: var(--surface-alt);
+  .pulse-h5-drawer-item.is-active {
+    position: relative;
+    padding-right: 34px;
+    background: var(--accent-soft);
+    color: color-mix(in srgb, var(--accent) 65%, var(--text));
     font-weight: 500;
+  }
+
+  .pulse-h5-drawer-item.is-active::after {
+    content: "";
+    position: absolute;
+    right: 15px;
+    top: 50%;
+    width: 5px;
+    height: 10px;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: translateY(-60%) rotate(45deg);
   }
 
   .pulse-h5-drawer-remove {

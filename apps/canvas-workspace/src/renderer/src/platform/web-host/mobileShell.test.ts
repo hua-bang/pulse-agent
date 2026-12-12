@@ -114,7 +114,13 @@ describe('mountMobileWebShell', () => {
 
       const chatTopbar = document.querySelector<HTMLElement>('[data-h5-chat-topbar]')!;
       expect(chatTopbar.hidden).toBe(false);
-      chatTopbar.querySelector<HTMLButtonElement>('[data-h5-action="open-drawer"]')!.click();
+      const triggers = chatTopbar.querySelectorAll<HTMLButtonElement>(
+        '[data-h5-action="open-drawer"]',
+      );
+      expect(triggers).toHaveLength(1);
+      expect(triggers[0].querySelector('[data-h5-chat-scope-label]')).not.toBeNull();
+      triggers[0].click();
+      expect(document.querySelector('.pulse-h5-drawer[role="dialog"]')).not.toBeNull();
       document.querySelector<HTMLButtonElement>('[data-drawer-ws="ws-2"]')!.click();
       expect(selectedIds).toContain('ws-2');
 

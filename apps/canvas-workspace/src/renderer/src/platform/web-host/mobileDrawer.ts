@@ -287,8 +287,7 @@ export function openCanvasNodeSheet(opts: CanvasNodeSheetOptions): void {
 export function renderMobileShellHtml(opts: { canCreateWorkspace: boolean; canEdit: boolean; showDuty?: boolean }): string {
   return `
     <div class="pulse-h5-float-topbar" data-h5-chat-topbar hidden>
-      <button type="button" class="pulse-h5-circle-btn" data-h5-action="open-drawer" aria-label="打开工作区抽屉">${H5_ICONS.drawer}</button>
-      <button type="button" class="pulse-h5-context-pill" data-h5-action="open-drawer">
+      <button type="button" class="pulse-h5-context-pill" data-h5-action="open-drawer" aria-haspopup="dialog" aria-description="打开工作区抽屉">
         <span class="pulse-h5-dot" data-h5-chat-dot></span>
         <span data-h5-chat-scope-label>Pulse Agent</span>
         ${H5_ICONS.chevronDown}
