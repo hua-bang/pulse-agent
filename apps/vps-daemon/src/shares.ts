@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { resolveRemoteFilePath } from './auth.js';
@@ -125,6 +125,8 @@ export class ShareTokenStore {
   private readonly filePath: string;
   private records: ShareTokenRecord[] = [];
   private lastPersistedUsageAt = 0;
+  private persistChain: Promise<void> = Promise.resolve();
+  private persistSeq = 0;
 
   constructor(dataDir: string) {
     this.filePath = join(dataDir, 'share-tokens.json');
@@ -150,10 +152,22 @@ export class ShareTokenStore {
     }
   }
 
-  private async persist(): Promise<void> {
-    const tmp = `${this.filePath}.tmp`;
-    await writeFile(tmp, JSON.stringify(this.records, null, 2), { encoding: 'utf8', mode: 0o600 });
-    await rename(tmp, this.filePath);
+  private persist(): Promise<void> {
+    const run = this.persistChain
+      .catch(() => undefined)
+      .then(async () => {
+        const tmp = `${this.filePath}.${process.pid}.${++this.persistSeq}.tmp`;
+        const payload = JSON.stringify(this.records, null, 2);
+        try {
+          await writeFile(tmp, payload, { encoding: 'utf8', mode: 0o600 });
+          await rename(tmp, this.filePath);
+        } catch (err) {
+          await unlink(tmp).catch(() => undefined);
+          throw err;
+        }
+      });
+    this.persistChain = run.catch(() => undefined);
+    return run;
   }
 
   private isExpired(record: ShareTokenRecord): boolean {
