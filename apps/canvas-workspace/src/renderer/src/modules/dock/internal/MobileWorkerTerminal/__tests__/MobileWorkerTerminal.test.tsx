@@ -76,6 +76,30 @@ describe('MobileWorkerTerminal (Orca UX)', () => {
     delete (window as unknown as Record<string, unknown>).canvasWorkspace;
   });
 
+  it('subscribes once across repeated Agent opens and detaches without launching or killing the session', async () => {
+    const detach = vi.fn();
+    const subscribe = vi.fn(() => detach);
+    const target = { dispatchId: 'node', ptySessionId: 'original', agentType: 'agy', title: 'AGY', subscribe };
+    const close = () => root.render(null);
+    for (let click = 0; click < 2; click++) {
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <MobileWorkerTerminal target={{ ...target }} onClose={close} />
+          </I18nProvider>,
+        );
+      });
+    }
+    expect(subscribe).toHaveBeenCalledTimes(1);
+    expect(subscribe).toHaveBeenCalledWith('original', expect.any(Function), expect.any(Function));
+    expect(spawnMock).not.toHaveBeenCalled();
+    expect(writeMock).not.toHaveBeenCalled();
+    act(() => document.querySelector<HTMLButtonElement>('.orca-term__circle-btn')!.click());
+    expect(detach).toHaveBeenCalledTimes(1);
+    expect(killMock).not.toHaveBeenCalled();
+    expect(document.documentElement.dataset.pulseMobileTerminal).toBeUndefined();
+  });
+
   it('renders Orca topbar, floating pill accessory bar, Ctrl strip, D-pad, and session switcher', async () => {
     const onClose = vi.fn();
     const onSelectSession = vi.fn();

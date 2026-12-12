@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
-import type { AgentNodeData, CanvasNode, CanvasTransform, TerminalNodeData } from '../../../../../../types';
-import { isMobileH5Viewport, requestOpenWorkerTerminal } from '../../../../../../shared/workerTerminalEvents';
+import type { CanvasNode, CanvasTransform } from '../../../../../../types';
+import { isMobileH5Viewport, nodeTerminalTarget, requestOpenWorkerTerminal } from '../../../../../../shared/workerTerminalEvents';
 import { OVERVIEW_SCALE_THRESHOLD } from '../../../../runtime/useCanvas';
 import { FULLSCREEN_NODE_TYPES } from '../../CanvasNodeView/constants';
 
@@ -60,23 +60,12 @@ export const useCanvasFocusMode = ({
 
   const handleToggleFullscreen = useCallback((nodeId: string) => {
     const node = nodesById.get(nodeId);
-    if (isMobileH5Viewport() && node && (node.type === 'agent' || node.type === 'terminal')) {
-      const data = node.data as Partial<AgentNodeData & TerminalNodeData> | undefined;
-      const ptySessionId = typeof data?.sessionId === 'string' ? data.sessionId.trim() : '';
-      if (ptySessionId) {
-        const agentType = node.type === 'agent' ? (data?.agentType || 'claude-code') : 'terminal';
-        requestOpenWorkerTerminal({
-          dispatchId: node.id,
-          ptySessionId,
-          agentType,
-          title: node.title || (node.type === 'agent' ? agentType : 'Terminal'),
-          cwd: data?.cwd,
-          workspaceId,
-        });
-        setSelectedNodeIds([nodeId]);
-        setSelectedEdgeId(null);
-        return;
-      }
+    const target = isMobileH5Viewport() && node && nodeTerminalTarget(node, workspaceId);
+    if (target) {
+      requestOpenWorkerTerminal(target);
+      setSelectedNodeIds([nodeId]);
+      setSelectedEdgeId(null);
+      return;
     }
     setFullscreenNodeId((current) => {
       if (current === nodeId) return null;

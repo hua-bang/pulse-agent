@@ -1,3 +1,5 @@
+import type { AgentNodeData, CanvasNode } from '../../../shared/canvas';
+
 export interface WorkerTerminalTarget {
   dispatchId: string;
   ptySessionId: string;
@@ -7,6 +9,23 @@ export interface WorkerTerminalTarget {
   cliSessionId?: string;
   codexSessionMarker?: string;
   workspaceId?: string;
+  subscribe?: (id: string, onData: (data: string) => void, onExit: (code: number) => void) => () => void;
+}
+
+export function nodeTerminalTarget(node: CanvasNode, workspaceId?: string): WorkerTerminalTarget | null {
+  if (node.type !== 'agent' && node.type !== 'terminal') return null;
+  const data = node.data as Partial<AgentNodeData> | undefined;
+  const ptySessionId = typeof data?.sessionId === 'string' ? data.sessionId.trim() : '';
+  if (!ptySessionId) return null;
+  const agentType = node.type === 'agent' ? data?.agentType || 'claude-code' : 'terminal';
+  return {
+    dispatchId: node.id,
+    ptySessionId,
+    agentType,
+    title: node.title || (node.type === 'agent' ? agentType : 'Terminal'),
+    cwd: data?.cwd,
+    workspaceId,
+  };
 }
 
 const OPEN_WORKER_TERMINAL_EVENT = 'pulse:open-worker-terminal';

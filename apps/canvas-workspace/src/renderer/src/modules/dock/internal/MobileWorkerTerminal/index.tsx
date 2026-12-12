@@ -171,28 +171,28 @@ export const MobileWorkerTerminal = ({
     let resizeDisp: { dispose(): void } | undefined;
 
     void (async () => {
-      const res = await api.spawn(
-        target.ptySessionId,
-        term.cols,
-        term.rows,
-        target.cwd,
-        target.workspaceId,
-      );
-      if (disposed) return;
-      if (!res.ok) {
-        term.writeln(`\x1b[31mFailed to attach terminal: ${res.error ?? 'unknown error'}\x1b[0m`);
-        setExited(true);
-        return;
-      }
-      leaseIdRef.current = res.leaseId;
-      removeData = api.onData(target.ptySessionId, (data) => {
+      const onData = (data: string) => {
         if (!disposed) term.write(data);
-      });
-      removeExit = api.onExit(target.ptySessionId, (code) => {
+      };
+      const onExit = (code: number) => {
         if (disposed) return;
         setExited(true);
         term.writeln(`\r\n\x1b[2m[Process exited with code ${code}]\x1b[0m`);
-      });
+      };
+      if (target.subscribe) {
+        removeData = target.subscribe(target.ptySessionId, onData, onExit);
+      } else {
+        const res = await api.spawn(target.ptySessionId, term.cols, term.rows, target.cwd, target.workspaceId);
+        if (disposed) return;
+        if (!res.ok) {
+          term.writeln(`\x1b[31mFailed to attach terminal: ${res.error ?? 'unknown error'}\x1b[0m`);
+          setExited(true);
+          return;
+        }
+        leaseIdRef.current = res.leaseId;
+        removeData = api.onData(target.ptySessionId, onData);
+        removeExit = api.onExit(target.ptySessionId, onExit);
+      }
       inputDisp = term.onData((data) => {
         if (ctrlArmedRef.current) {
           const ctrlChar = toControlChar(data);
@@ -221,10 +221,10 @@ export const MobileWorkerTerminal = ({
       inputDisp?.dispose();
       resizeDisp?.dispose();
       // Pass leaseId so closing the H5 overlay only detaches and keeps the daemon PTY alive.
-      api.kill(target.ptySessionId, leaseIdRef.current ?? 'h5-detach');
+      if (!target.subscribe) api.kill(target.ptySessionId, leaseIdRef.current ?? 'h5-detach');
       term.dispose();
     };
-  }, [target.cwd, target.ptySessionId, target.workspaceId]);
+  }, [target.cwd, target.ptySessionId, target.workspaceId, target.subscribe]);
 
   // Apply font size changes live without re-spawning the PTY.
   useEffect(() => {
