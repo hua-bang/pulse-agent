@@ -8,6 +8,7 @@ import type { WorkerOverviewEntry } from './context';
 import {
   formatWorkerDuration,
   getWorkerStatusLabel,
+  getWorkerStopNotice,
   WORKER_ACTIVE_STATES,
 } from './workerStatusFormat';
 
@@ -41,6 +42,7 @@ export const WorkerDetailSheet = ({
   const touchStartYRef = useRef<number | null>(null);
 
   const isActive = WORKER_ACTIVE_STATES.has(entry.state);
+  const unavailable = entry.state === 'unavailable' && !entry.logLines?.length;
   const needsTakeoverConfirm = isActive && entry.mode !== 'terminal';
   const durationLabel =
     isActive || entry.finishedAt
@@ -148,7 +150,7 @@ export const WorkerDetailSheet = ({
                   <SpinnerIcon size={11} className="chat-spin" />
                 ) : (
                   <span
-                    className={`chat-worker-overview__dot chat-worker-overview__dot--${entry.state === 'needs_attention' ? 'warning' : entry.state === 'error' ? 'error' : 'done'}`}
+                    className={`chat-worker-overview__dot chat-worker-overview__dot--${entry.state === 'needs_attention' ? 'warning' : entry.state === 'error' ? 'error' : entry.state === 'unavailable' ? 'unavailable' : 'done'}`}
                   />
                 )}
                 <AgentIcon id={entry.agentType} size={13} />
@@ -180,6 +182,7 @@ export const WorkerDetailSheet = ({
                 variant="secondary"
                 size="xs"
                 className="chat-worker-detail__btn chat-worker-detail__btn--stop"
+                disabled={entry.stopStatus === 'pending'}
                 onClick={onStop}
               >
                 {zh ? '停止' : 'Stop'}
@@ -208,6 +211,7 @@ export const WorkerDetailSheet = ({
               variant="secondary"
               size="xs"
               className="chat-worker-detail__btn chat-worker-detail__btn--terminal"
+              disabled={unavailable}
               data-action="worker-terminal-open"
               data-worker-dispatch-id={entry.dispatchId}
               data-pty-session-id={entry.ptySessionId}
@@ -217,6 +221,11 @@ export const WorkerDetailSheet = ({
             </Button>
           </div>
 
+          {entry.stopStatus && (
+            <div className="chat-worker-stop-notice" role="status">
+              {getWorkerStopNotice(entry.stopStatus, zh)}
+            </div>
+          )}
           {confirmTakeover && (
             <div className="chat-worker-detail__confirm">
               <span>
@@ -286,7 +295,9 @@ export const WorkerDetailSheet = ({
           )}
           {progressLines.length === 0 && logLines.length === 0 && (
             <div className="chat-worker-detail__empty">
-              {entry.summaryLine || (zh ? '正在等待 Worker 输出…' : 'Waiting for worker output…')}
+              {entry.state === 'unavailable'
+                ? zh ? '无法读取 Worker 状态，请刷新重试。' : 'Worker status unavailable. Refresh to retry.'
+                : entry.summaryLine || (zh ? '正在等待 Worker 输出…' : 'Waiting for worker output…')}
             </div>
           )}
           {entry.state === 'completed' && entry.finalResult && (
@@ -347,6 +358,7 @@ export const WorkerDetailSheet = ({
           ) : (
             <div className="chat-worker-detail__reply">
               <TextField
+                disabled={unavailable}
                 value={replyText}
                 placeholder={
                   !isActive
@@ -368,7 +380,7 @@ export const WorkerDetailSheet = ({
               <Button
                 variant="primary"
                 size="xs"
-                disabled={!replyText.trim() || sending}
+                disabled={unavailable || !replyText.trim() || sending}
                 onClick={() => void handleSubmitFollowUp()}
               >
                 {zh ? '发送' : 'Send'}

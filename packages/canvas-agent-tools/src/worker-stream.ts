@@ -22,7 +22,7 @@ import {
 
 const MAX_LOG_LINES = 80;
 const MAX_RETAINED_RUNS = 40;
-const DEFAULT_RUN_TIMEOUT_MS = 15 * 60_000;
+const DEFAULT_RUN_TIMEOUT_MS = 60 * 60_000;
 const DEFAULT_PERSIST_PATH = join(homedir(), '.pulse-coder', 'worker-snapshots.json');
 const ACTIVE_STATES = new Set(['starting', 'running', 'needs_attention']);
 

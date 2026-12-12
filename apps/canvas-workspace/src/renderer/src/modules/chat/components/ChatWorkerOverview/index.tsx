@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useI18n } from '../../../../i18n';
 import { SpinnerIcon } from '../../../../components/icons';
+import { Button } from '../../../../components/ui';
 import { AgentIcon } from '../../../coding-agent/icon';
 import {
   useChatWorkerOverview,
@@ -9,7 +10,7 @@ import {
   type WorkerOverviewState,
 } from './context';
 import { WorkerDetailSheet } from './WorkerDetailSheet';
-import { getWorkerStatusLabel } from './workerStatusFormat';
+import { getWorkerStatusLabel, getWorkerStopNotice } from './workerStatusFormat';
 import './index.css';
 
 const ACTIVE_STATES = new Set<WorkerOverviewState>(['needs_attention', 'running', 'starting']);
@@ -120,34 +121,24 @@ export const ChatWorkerOverview = () => {
   }, [open]);
 
   const visibleCount = activeEntries.length + completedEntries.length;
-  if (!ctx || visibleCount === 0) {
-    return activeDetailEntry && ctx ? (
-      <WorkerDetailSheet
-        entry={activeDetailEntry}
-        onClose={ctx.closeWorkerDetail}
-        onLocate={() => ctx.locateWorker(activeDetailEntry.dispatchId)}
-        onOpenTerminal={() => ctx.openWorkerTerminal(activeDetailEntry.dispatchId)}
-        onStop={() => ctx.stopWorker(activeDetailEntry.dispatchId)}
-        onSendInput={(text, submit) =>
-          ctx.sendWorkerInput(activeDetailEntry.dispatchId, text, submit)
-        }
-        onRefresh={() => ctx.refreshWorker(activeDetailEntry.dispatchId)}
-      />
-    ) : null;
-  }
+  if (!ctx || visibleCount === 0) return null;
 
   const waitingCount = waitingEntries.length;
   const runningCount = runningEntries.length;
   const tone = waitingCount > 0 ? 'warning' : runningCount > 0 ? 'running' : 'done';
   const waitingLabel = zh ? `${waitingCount} 待确认` : `${waitingCount} needs input`;
   const runningLabel = zh ? `${runningCount} 运行中` : `${runningCount} Running`;
-  const passiveGroups = (['unknown', 'error', 'idle', 'completed', 'stopped', 'exited'] as const)
+  const passiveGroups = (
+    ['unknown', 'unavailable', 'error', 'idle', 'completed', 'stopped', 'exited'] as const
+  )
     .map((state) => ({ state, items: completedEntries.filter((entry) => entry.state === state) }))
     .filter((group) => group.items.length > 0);
   const readyLabel =
     passiveGroups.length === 1
-      ? `${visibleCount} ${getWorkerStatusLabel(passiveGroups[0].state, zh, 0)}`
-      : `${visibleCount} Workers`;
+      ? getWorkerStatusLabel(passiveGroups[0].state, zh, 0)
+      : zh
+        ? '全部任务'
+        : 'All tasks';
   const activeGroups = [
     {
       key: 'waiting',
@@ -163,12 +154,28 @@ export const ChatWorkerOverview = () => {
     },
   ].filter((group) => group.items.length > 0);
 
+  const showDetails = (entry: WorkerOverviewEntry) => {
+    setOpen(false);
+    setConfirmTakeoverId(null);
+    ctx.openWorkerDetail(entry.dispatchId);
+  };
+
+  const detailsButton = (entry: WorkerOverviewEntry) =>
+    !isMobileSheet && (
+      <Button
+        variant="secondary"
+        size="xs"
+        className="chat-worker-overview__details"
+        aria-label={zh ? `查看详情 ${entry.title}` : `Details for ${entry.title}`}
+        onClick={() => showDetails(entry)}
+      >
+        {zh ? '详情' : 'Details'}
+      </Button>
+    );
+
   const handleInspect = (entry: WorkerOverviewEntry) => {
-    if (isMobileSheet) {
-      setOpen(false);
-      setConfirmTakeoverId(null);
-      ctx.openWorkerDetail(entry.dispatchId);
-      return;
+    if (isMobileSheet || entry.state === 'unavailable' || entry.state === 'unknown') {
+      return showDetails(entry);
     }
     if (isActiveState(entry.state) && entry.mode !== 'terminal') {
       ctx.locateWorker(entry.dispatchId);
@@ -200,7 +207,7 @@ export const ChatWorkerOverview = () => {
         id={panelId}
         className="chat-worker-overview__panel"
         role="dialog"
-        aria-label={zh ? '当前对话 Agent 概览' : 'Chat Agents Overview'}
+        aria-label={zh ? '当前对话 Worker 列表' : 'Conversation Workers'}
       >
         <div
           className="chat-worker-overview__handle-zone"
@@ -220,10 +227,10 @@ export const ChatWorkerOverview = () => {
           <span className="chat-worker-overview__head-title">
             {isMobileSheet
               ? zh
-                ? '任务概览 · 点击查看详情'
+                ? 'Worker 列表 · 点击查看详情'
                 : 'Workers · Tap for details'
               : zh
-                ? '任务概览 · 点击打开标签页'
+                ? 'Worker 列表 · 点击打开标签页'
                 : 'Workers · Open in tab'}
           </span>
           <button
@@ -287,31 +294,32 @@ export const ChatWorkerOverview = () => {
                             {entry.agentLabel}
                           </span>
                           <span className="chat-worker-overview__row-title">{entry.title}</span>
-                          {(entry.state === 'needs_attention' || elapsed) && (
-                            <span
-                              className={`chat-worker-overview__row-meta${
-                                entry.state === 'needs_attention'
-                                  ? ' chat-worker-overview__row-meta--warning'
-                                  : ''
-                              }`}
-                            >
-                              {entry.state === 'needs_attention'
-                                ? zh
-                                  ? '待确认'
-                                  : 'Needs input'
-                                : elapsed}
-                            </span>
-                          )}
+                          <span
+                            className={`chat-worker-overview__row-meta${
+                              entry.state === 'needs_attention'
+                                ? ' chat-worker-overview__row-meta--warning'
+                                : ''
+                            }`}
+                          >
+                            {getWorkerStatusLabel(entry.state, zh, 0, elapsed)}
+                          </span>
                         </div>
                         {subText && (
                           <div className="chat-worker-overview__row-sub">
                             <span className="chat-worker-overview__row-sub-text">{subText}</span>
                           </div>
                         )}
+                        {entry.stopStatus && (
+                          <span className="chat-worker-stop-notice" role="status">
+                            {getWorkerStopNotice(entry.stopStatus, zh)}
+                          </span>
+                        )}
                       </button>
+                      {detailsButton(entry)}
                       <button
                         type="button"
                         className="chat-worker-overview__row-stop"
+                        disabled={entry.stopStatus === 'pending'}
                         aria-label={zh ? `停止 ${entry.title}` : `Stop ${entry.title}`}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -364,38 +372,45 @@ export const ChatWorkerOverview = () => {
                 const isError = entry.state === 'error';
                 const statusText = getWorkerStatusLabel(entry.state, zh, 0, undefined, entry.mode);
                 return (
-                  <button
-                    key={entry.dispatchId}
-                    type="button"
-                    className="chat-worker-overview__row chat-worker-overview__row--done"
-                    onClick={() => handleInspect(entry)}
-                  >
-                    <div className="chat-worker-overview__row-main">
-                      <span className="chat-worker-overview__row-status" aria-hidden="true">
-                        {entry.state === 'unknown' ? (
-                          <SpinnerIcon
-                            size={12}
-                            className="chat-spin chat-worker-overview__spinner"
-                          />
-                        ) : (
-                          <span
-                            className={`chat-worker-overview__dot chat-worker-overview__dot--${isError ? 'error' : 'done'}`}
-                          />
-                        )}
-                      </span>
-                      <AgentIcon id={entry.agentType} size={13} />
-                      <span className="chat-worker-overview__row-agent">{entry.agentLabel}</span>
-                      <span className="chat-worker-overview__row-title">{entry.title}</span>
-                      <span className="chat-worker-overview__row-meta">{statusText}</span>
-                    </div>
-                    {entry.summaryLine && (
-                      <div className="chat-worker-overview__row-sub">
-                        <span className="chat-worker-overview__row-sub-text">
-                          {entry.summaryLine.replace(/^▶ /, '')}
+                  <div key={entry.dispatchId} className="chat-worker-overview__row-wrap">
+                    <button
+                      type="button"
+                      className="chat-worker-overview__row chat-worker-overview__row--done"
+                      onClick={() => handleInspect(entry)}
+                    >
+                      <div className="chat-worker-overview__row-main">
+                        <span className="chat-worker-overview__row-status" aria-hidden="true">
+                          {entry.state === 'unknown' ? (
+                            <SpinnerIcon
+                              size={12}
+                              className="chat-spin chat-worker-overview__spinner"
+                            />
+                          ) : (
+                            <span
+                              className={`chat-worker-overview__dot chat-worker-overview__dot--${isError ? 'error' : state === 'unavailable' ? 'unavailable' : 'done'}`}
+                            />
+                          )}
                         </span>
+                        <AgentIcon id={entry.agentType} size={13} />
+                        <span className="chat-worker-overview__row-agent">{entry.agentLabel}</span>
+                        <span className="chat-worker-overview__row-title">{entry.title}</span>
+                        <span className="chat-worker-overview__row-meta">{statusText}</span>
                       </div>
-                    )}
-                  </button>
+                      {entry.summaryLine && (
+                        <div className="chat-worker-overview__row-sub">
+                          <span className="chat-worker-overview__row-sub-text">
+                            {entry.summaryLine.replace(/^▶ /, '')}
+                          </span>
+                        </div>
+                      )}
+                      {entry.stopStatus && (
+                        <span className="chat-worker-stop-notice" role="status">
+                          {getWorkerStopNotice(entry.stopStatus, zh)}
+                        </span>
+                      )}
+                    </button>
+                    {detailsButton(entry)}
+                  </div>
                 );
               })}
             </div>
@@ -416,6 +431,8 @@ export const ChatWorkerOverview = () => {
           onClick={() => setOpen((prev) => !prev)}
         >
           <span className="chat-worker-overview__trigger-left">
+            <strong>Worker {visibleCount}</strong>
+            <span className="chat-worker-overview__divider" aria-hidden="true" />
             {waitingCount === 0 && runningCount === 0 ? (
               <span className="chat-worker-overview__summary">{readyLabel}</span>
             ) : (
@@ -445,10 +462,8 @@ export const ChatWorkerOverview = () => {
             )}
           </span>
           <span className="chat-worker-overview__trigger-right" aria-hidden="true">
-            {isMobileSheet ? (
+            {isMobileSheet && activeEntries.length > 0 && (
               <span className="chat-worker-overview__all">{zh ? '全部任务' : 'All tasks'}</span>
-            ) : (
-              <span className="chat-worker-overview__badge">{visibleCount}</span>
             )}
             <span className="chat-worker-overview__chevron">{open ? '▴' : '▾'}</span>
           </span>
