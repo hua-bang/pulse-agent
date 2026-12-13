@@ -458,6 +458,9 @@ describe('mountMobileWebShell', () => {
       expect(Array.from(buttons, button => button.dataset.h5Action)).toEqual(actions);
       expect(Array.from(buttons).every(button => button.hasAttribute('aria-label'))).toBe(true);
     }
+    document.querySelector<HTMLButtonElement>('[data-h5-tab="canvas"]')!.click();
+    document.querySelector<HTMLButtonElement>('[data-h5-canvas-topbar] [data-h5-action="more"]')!.click();
+    expect(document.querySelectorAll('[data-canvas-zoom]')).toHaveLength(4);
   });
 
   it('syncs workspace selection to React and switches to chat without double-toggling the FAB', async () => {

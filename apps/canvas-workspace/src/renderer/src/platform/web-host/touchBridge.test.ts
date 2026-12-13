@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { installMobileTouchBridge } from './touchBridge';
+import { installMobileTouchBridge, wasRecentCanvasGesture } from './touchBridge';
 
 function makeTouchEvent(
   type: 'touchstart' | 'touchmove' | 'touchend',
@@ -89,6 +89,33 @@ describe('installMobileTouchBridge', () => {
     const wheelEv = onWheel.mock.calls[0][0] as WheelEvent;
     expect(wheelEv.deltaX).toBe(-45);
     expect(wheelEv.deltaY).toBe(-35);
+  });
+
+  it('only unlocks preview title drags and suppresses the trailing tap', () => {
+    vi.useFakeTimers();
+    try {
+      document.body.innerHTML = '<div class="canvas-container"><div class="canvas-node canvas-node--mobile-lite">'
+        + '<span class="canvas-node-mobile-lite__title">Title</span><span class="canvas-node-mobile-lite__snippet">Body</span>'
+        + '</div></div>';
+      cleanup = installMobileTouchBridge();
+      const node = document.querySelector('.canvas-node')!;
+      const start = vi.fn();
+      node.addEventListener('mousedown', start);
+      for (const target of node.querySelectorAll('span')) {
+        const title = target.textContent === 'Title';
+        target.dispatchEvent(makeTouchEvent('touchstart', [{ clientX: 50, clientY: 50 }]));
+        vi.advanceTimersByTime(350);
+        expect(node.classList.contains('pulse-h5-node-dragging')).toBe(title);
+        target.dispatchEvent(makeTouchEvent('touchmove', [{ clientX: 80, clientY: 50 }]));
+        target.dispatchEvent(makeTouchEvent('touchend', [], [{ clientX: 80, clientY: 50 }]));
+        expect(wasRecentCanvasGesture()).toBe(true);
+        vi.advanceTimersByTime(270);
+        expect(wasRecentCanvasGesture()).toBe(false);
+      }
+      expect(start).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('ignores touch events when H5 is on a non-canvas tab', () => {

@@ -641,10 +641,18 @@ async function checkDrawer(editor, nodeId, stage) {
 
 async function openCanvasAsk(page, tap, capture) {
   await tap('[data-h5-tab="canvas"]');
-  await tap('.canvas-node[data-node-id="note-1"]');
+  const note = page.locator('.canvas-node[data-node-id="note-1"]');
+  await note.waitFor();
   await page.waitForTimeout(350);
-  await capture('selected');
-  await page.locator('.canvas-node[data-node-id="note-1"] .node-header').tap({ position: { x: 10, y: 6 } });
+  const title = note.locator('.canvas-node-mobile-lite__title');
+  if (await title.isVisible()) {
+    await capture('preview');
+    await title.tap();
+  } else {
+    await note.tap();
+    await capture('selected');
+    await note.locator('.node-header').tap({ position: { x: 10, y: 6 } });
+  }
   await page.locator('[data-ns-action="ask"]').waitFor({ timeout: 4000 });
   await page.waitForTimeout(320);
   await capture('sheet');
@@ -784,16 +792,19 @@ async function verifyDrawerTaps(browser, appUrl, width, browserName, outDir) {
       const visible = left >= 0 && right <= width && top >= offsetTop && bottom <= offsetTop + height
         && [left + 1, (left + right) / 2, right - 1].every(horizontal =>
           [top + 1, bottom - 1].every(vertical => element.contains(document.elementFromPoint(horizontal, vertical))));
-      return { left, top, right, bottom, visible };
+      const panel = element.closest('.chat-panel');
+      const boxes = ['.chat-messages', '.chat-message-assistant', '.chat-input-container', '.chat-input'].map(selector => {
+        const item = panel.querySelector(selector);
+        const rect = item.getBoundingClientRect();
+        return { selector, top: rect.top, height: rect.height, scrollTop: item.scrollTop, scrollHeight: item.scrollHeight };
+      });
+      return { left, top, right, bottom, visible, boxes };
     });
     const initialReply = await measureReply();
-    if (!initialReply.visible) {
-      await answer.evaluate(element => element.scrollIntoView({ block: 'start', behavior: 'instant' }));
-      await page.waitForTimeout(350);
-    }
-    const visibleReply = await measureReply();
-    await capture('reply');
-    assert.ok(visibleReply.visible, `Reply obscured: ${JSON.stringify(visibleReply)}`);
+    assert.ok(initialReply.visible, `Reply obscured: ${JSON.stringify(initialReply)}`);
+    await thread.evaluate(element => { element.scrollTop = 0; });
+    await page.waitForTimeout(350);
+    assert.ok(await thread.evaluate(element => element.scrollHeight > element.clientHeight && element.scrollTop <= 1));
     await inspect(close, 'close');
     await closeCanvasAsk(page);
     await capture('closed');
@@ -803,7 +814,7 @@ async function verifyDrawerTaps(browser, appUrl, width, browserName, outDir) {
     assert.deepEqual(failedRequests, []);
     assert.equal(requests.length, 1);
     const result = {
-      width, checks, layout, beforeTap, afterTap, typed, requests, rendered, reply, initialReply, visibleReply,
+      width, checks, layout, beforeTap, afterTap, typed, requests, rendered, reply, initialReply,
       cleared: true, closed: true, blocked,
     };
     fs.writeFileSync(`${prefix}.json`, JSON.stringify(result, null, 2));
@@ -909,7 +920,12 @@ async function verifyNodeAsk(page, appUrl, width, outDir, browserName) {
   await tap('[data-h5-tab="chat"]');
   await editor.fill('这是一段比较长的草稿，确保能看到最后一行。'.repeat(9));
   await tap('[data-h5-tab="canvas"]');
-  await tap('.canvas-node[data-node-id="note-2"]');
+  const secondNote = page.locator('.canvas-node[data-node-id="note-2"]');
+  await secondNote.waitFor();
+  await page.waitForTimeout(350);
+  const snippet = secondNote.locator('.canvas-node-mobile-lite__snippet');
+  await (await snippet.isVisible() ? snippet : secondNote).tap();
+  assert.equal(await page.locator('[data-ns-close]').count(), 0);
   await tap('.canvas-node[data-node-id="note-2"] .node-add-to-chat');
   await editor.locator('[data-node-id="note-2"]').waitFor({ timeout: 5000 });
   await page.waitForTimeout(350);
@@ -1097,6 +1113,62 @@ async function verifyWorkspaceTopbars(page, appUrl, width, outDir, browserName) 
     });
   }
   return { width, measurements };
+}
+
+async function verifyPreviewGestures(page, browserName, outDir) {
+  const tap = selector => page.locator(selector).tap({ timeout: 5000 });
+  const more = '[data-h5-canvas-topbar] [data-h5-action="more"]';
+  await tap('[data-h5-tab="canvas"]');
+  await tap(more);
+  await tap('[data-canvas-zoom="fit-all"]');
+  await page.waitForTimeout(550);
+  await tap(more);
+  await tap('[data-canvas-zoom="zoom-out"]');
+  await tap('[data-sheet-close]');
+  const note = page.locator('.canvas-node[data-node-id="note-1"][data-mobile-lod="summary"]');
+  const title = note.locator('.canvas-node-mobile-lite__title');
+  await title.waitFor({ timeout: 5000 });
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: path.join(outDir, `${browserName}-preview-before.png`), scale: 'css' });
+  const agent = page.locator('.canvas-node[data-node-id="agent-2"]');
+  await agent.locator('.canvas-node-mobile-lite__title').tap({ timeout: 5000 });
+  await tap('[data-ns-action="ask"]');
+  await page.locator('.right-dock .chat-input:visible [data-node-id="agent-2"]').waitFor({ timeout: 5000 });
+  await closeCanvasAsk(page);
+  await page.waitForTimeout(400);
+  const movement = await title.evaluate(async element => {
+    const rect = element.getBoundingClientRect();
+    const dispatch = (type, delta) => {
+      const point = { clientX: rect.left + rect.width / 2 + delta, clientY: rect.top + rect.height / 2 };
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.assign(event, { touches: type === 'touchend' ? [] : [point], changedTouches: [point] });
+      element.dispatchEvent(event);
+    };
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    dispatch('touchstart', 0);
+    await wait(370);
+    dispatch('touchmove', 10);
+    await wait(60);
+    dispatch('touchmove', 26);
+    await wait(60);
+    dispatch('touchend', 26);
+    element.click();
+    await wait(300);
+    return { connected: element.isConnected, delta: element.getBoundingClientRect().left - rect.left };
+  });
+  assert.ok(movement.connected && Math.abs(movement.delta - 26) < 5, `Preview drag lost: ${JSON.stringify(movement)}`);
+  assert.equal(await page.locator('[data-ns-close]').count(), 0);
+  await page.screenshot({ path: path.join(outDir, `${browserName}-preview-after.png`), scale: 'css' });
+  await note.locator('.canvas-node-mobile-lite__snippet').tap({ timeout: 5000 });
+  await note.waitFor({ state: 'detached', timeout: 4000 });
+  assert.equal(await page.locator('[data-ns-close]').count(), 0);
+  await tap(more);
+  await tap('[data-canvas-zoom="reset-100"]');
+  await page.waitForFunction(() => {
+    const layer = document.querySelector('.canvas-host[data-active="on"] .canvas-transform');
+    return layer && new DOMMatrix(getComputedStyle(layer).transform).a === 1;
+  }, undefined, { timeout: 4000 });
+  return movement;
 }
 
 async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs) {
@@ -1431,6 +1503,7 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
       taskReturn.push(await verifyTaskReturn(page, appUrl, width, outDir, browserName));
       topbars.push(await verifyWorkspaceTopbars(page, appUrl, width, outDir, browserName));
     }
+    const previewDrag = await verifyPreviewGestures(page, browserName, outDir);
 
     if (pageErrors.length > 0) {
       throw new Error(`[${browserName}/mobile] Observed ${pageErrors.length} pageerror(s): ${pageErrors.join(' | ')}`);
@@ -1439,7 +1512,7 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
       throw new Error(`[${browserName}/mobile] Observed failed /v1/ API requests: ${failedRequests.join(' | ')}`);
     }
 
-    return { viewport: '390x844', tabs, nodeAsk, drawerTaps, taskReturn, topbars };
+    return { viewport: '390x844', tabs, nodeAsk, drawerTaps, taskReturn, topbars, previewDrag };
   } finally {
     await context.close();
   }
@@ -1493,12 +1566,7 @@ async function verifyDesktopWebRegression(browser, browserName, appUrl, timeoutM
   }
 }
 
-async function main() {
-  const opts = parseArgs(process.argv.slice(2));
-  fs.mkdirSync(opts.outDir, { recursive: true });
-  ensureArtifacts(opts);
-
-  const playwright = loadPlaywright();
+async function verifyBrowser(opts, playwright, browserName) {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pulse-h5-verify-'));
   const homeDir = path.join(tmpRoot, 'home');
   const dataDir = path.join(tmpRoot, 'data');
@@ -1535,7 +1603,7 @@ async function main() {
 
   let viteProc = null;
   let viteStderr = '';
-  const openBrowsers = [];
+  let browser;
 
   try {
     await waitForHttpReady(`${daemonEndpoint}/health`, opts.timeoutMs);
@@ -1574,59 +1642,52 @@ async function main() {
     }
 
     const appUrl = `${appOrigin}/?endpoint=${encodeURIComponent(daemonEndpoint)}&token=${encodeURIComponent(VERIFY_TOKEN)}`;
-    const results = [];
-
-    for (const browserName of opts.browsers) {
-      const launcher = playwright[browserName];
-      if (!launcher) {
-        throw new Error(`Playwright browser "${browserName}" is unavailable.`);
-      }
-      const launchOptions = { headless: true };
-      if (browserName === 'chromium') {
-        const executablePath = findChromeExecutable();
-        if (executablePath) launchOptions.executablePath = executablePath;
-        launchOptions.args = ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu'];
-      }
-      const browser = await launcher.launch(launchOptions);
-      openBrowsers.push(browser);
-      const mobile = await verifyMobileFlow(browser, browserName, appUrl, opts.outDir, opts.timeoutMs);
-      const desktop = await verifyDesktopWebRegression(browser, browserName, appUrl, opts.timeoutMs, opts.outDir);
-      await browser.close();
-      results.push({ browser: browserName, mobile, desktop });
+    const launcher = playwright[browserName];
+    if (!launcher) throw new Error(`Playwright browser "${browserName}" is unavailable.`);
+    const launchOptions = { headless: true };
+    if (browserName === 'chromium') {
+      const executablePath = findChromeExecutable();
+      if (executablePath) launchOptions.executablePath = executablePath;
+      launchOptions.args = ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu'];
     }
-
-    console.log(
-      JSON.stringify(
-        {
-          ok: true,
-          mode: opts.devMode ? 'vite-dev + real-vps-daemon' : 'dist-web + real-vps-daemon',
-          outDir: opts.outDir,
-          results,
-        },
-        null,
-        2,
-      ),
-    );
+    browser = await launcher.launch(launchOptions);
+    const mobile = await verifyMobileFlow(browser, browserName, appUrl, opts.outDir, opts.timeoutMs);
+    const desktop = await verifyDesktopWebRegression(browser, browserName, appUrl, opts.timeoutMs, opts.outDir);
+    return { browser: browserName, mobile, desktop };
   } catch (err) {
-    console.error(err instanceof Error ? err.message : String(err));
     if (daemonStderr.trim()) console.error('vps-daemon stderr:', daemonStderr.trim().slice(-1200));
     if (viteStderr.trim()) console.error('vite stderr:', viteStderr.trim().slice(-1200));
-    process.exitCode = 1;
+    throw err;
   } finally {
-    for (const browser of openBrowsers) {
-      await browser.close().catch(() => {});
-    }
+    await browser?.close();
     for (const proc of [viteProc, daemonProc]) {
-      if (proc?.pid) {
+      if (proc?.pid && proc.exitCode === null && proc.signalCode === null) {
+        const exited = new Promise(resolve => proc.once('exit', resolve));
         try {
           process.kill(-proc.pid, 'SIGTERM');
         } catch {
           proc.kill('SIGTERM');
         }
+        const timer = setTimeout(() => proc.kill('SIGKILL'), 5000);
+        await exited;
+        clearTimeout(timer);
       }
     }
-    fs.rmSync(tmpRoot, { recursive: true, force: true });
+    fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 3 });
   }
 }
 
-await main();
+const opts = parseArgs(process.argv.slice(2));
+fs.mkdirSync(opts.outDir, { recursive: true });
+ensureArtifacts(opts);
+const playwright = loadPlaywright();
+const results = [];
+for (const browserName of opts.browsers) {
+  results.push(await verifyBrowser(opts, playwright, browserName));
+}
+console.log(JSON.stringify({
+  ok: true,
+  mode: opts.devMode ? 'vite-dev + real-vps-daemon' : 'dist-web + real-vps-daemon',
+  outDir: opts.outDir,
+  results,
+}, null, 2));

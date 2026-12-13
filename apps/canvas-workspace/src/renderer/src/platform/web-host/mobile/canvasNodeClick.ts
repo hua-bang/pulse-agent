@@ -17,11 +17,15 @@ export interface CanvasNodeClickOptions {
  */
 export function bindCanvasNodeClick(options: CanvasNodeClickOptions): () => void {
   const onCanvasNodeClick = (event: MouseEvent) => {
-    if (!options.isCanvasTab() || window.innerWidth > 768 || wasRecentCanvasGesture()) return;
+    if (!options.isCanvasTab() || window.innerWidth > 768) return;
     const target = event.target as Element | null;
     if (!target || target.closest('button, a, input, textarea, [contenteditable="true"]')) return;
+    if (wasRecentCanvasGesture()) {
+      if (target.closest('.canvas-node--mobile-lite')) event.stopPropagation();
+      return;
+    }
     const nodeId = target
-      .closest('.node-header')
+      .closest('.node-header, .canvas-node-mobile-lite__title')
       ?.closest<HTMLElement>('.canvas-node[data-node-id]')?.dataset.nodeId;
     const workspaceId = options.getActiveWorkspaceId();
     if (!nodeId || !workspaceId) return;

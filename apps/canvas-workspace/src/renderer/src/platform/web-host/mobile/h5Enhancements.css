@@ -150,6 +150,21 @@
     max-height: clamp(48px, calc(var(--h5-vv-height, 100dvh) - 160px), 128px);
   }
 
+  html[data-pulse-web='true'][data-pulse-h5-canvas-chat][data-pulse-h5-keyboard='true'] .chat-panel:has(.chat-messages) {
+    .chat-messages {
+      padding-block: 4px;
+    }
+
+    .chat-input {
+      min-height: 24px;
+      margin-block: 6px 0;
+    }
+
+    .chat-input-container {
+      padding-block: 4px;
+    }
+  }
+
   html[data-pulse-web='true'][data-pulse-h5-canvas-chat][data-pulse-h5-keyboard='true'] .chat-panel:has(> .chat-empty-state) {
     .chat-empty-state {
       display: none;

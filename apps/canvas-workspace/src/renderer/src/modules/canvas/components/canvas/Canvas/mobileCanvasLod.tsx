@@ -128,10 +128,14 @@ export const MobileLiteNodeCard = ({
   node,
   lod,
   workspaceId,
+  onMouseDown,
+  onSelect,
 }: {
   node: CanvasNode;
   lod: 'outline' | 'summary';
   workspaceId?: string;
+  onMouseDown?: React.MouseEventHandler<HTMLDivElement>;
+  onSelect: (id: string) => void;
 }) => {
   const bg = mobileNodeBackground(node);
   const isPty = node.type === 'agent' || node.type === 'terminal';
@@ -141,9 +145,17 @@ export const MobileLiteNodeCard = ({
 
   return (
     <div
-      className={`canvas-node canvas-node--${node.type} canvas-node--mobile-lite canvas-node--mobile-${lod}`}
+      className={`canvas-node canvas-node--mobile-lite canvas-node--mobile-${lod}`}
       data-node-id={node.id}
       data-mobile-lod={lod}
+      onMouseDown={onMouseDown}
+      onContextMenu={event => {
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+      onClick={event => {
+        if (!(event.target as Element).closest('.canvas-node-mobile-lite__title')) onSelect(node.id);
+      }}
       style={{
         transform: `translate(${node.x}px, ${node.y}px)`,
         width: node.width,
@@ -152,11 +164,11 @@ export const MobileLiteNodeCard = ({
       }}
     >
       {lod === 'summary' && isPty ? (
-        <div className="node-header canvas-node-mobile-lite__header canvas-node-mobile-lite__header--pty">
+        <div className="canvas-node-mobile-lite__header canvas-node-mobile-lite__header--pty">
           <MobilePtyPreview node={node} workspaceId={workspaceId} maxLines={4} compact showTitle />
         </div>
       ) : (
-        <div className="node-header canvas-node-mobile-lite__header">
+        <div className="canvas-node-mobile-lite__header">
           <div className="canvas-node-mobile-lite__top">
             <span className="canvas-node-mobile-lite__badge">
               {ptyMeta ? ptyMeta.kindLabel : mobileNodeTypeLabel(node.type)}

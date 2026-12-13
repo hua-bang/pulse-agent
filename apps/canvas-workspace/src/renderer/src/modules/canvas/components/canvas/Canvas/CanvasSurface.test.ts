@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  MOBILE_CONTENT_SCALE,
-  MOBILE_OUTLINE_SCALE,
   getCanvasTransformClassName,
   getCanvasTransformTransition,
   getPaddedCanvasViewport,
@@ -208,13 +206,17 @@ describe('mobile H5 overview and viewport culling', () => {
     };
 
     // < 20% -> outline
-    expect(resolveMobileNodeLod(baseNode, { ...common, settledScale: MOBILE_OUTLINE_SCALE - 0.02 })).toBe('outline');
+    expect(resolveMobileNodeLod(baseNode, { ...common, settledScale: 0.19 })).toBe('outline');
     // 20%-50% in viewport -> summary
-    expect(resolveMobileNodeLod(baseNode, { ...common, settledScale: 0.35 })).toBe('summary');
+    for (const settledScale of [0.2, 0.35, 0.49]) {
+      expect(resolveMobileNodeLod(baseNode, { ...common, settledScale })).toBe('summary');
+    }
     // 20%-50% offscreen -> outline (viewport culling preserved)
     expect(resolveMobileNodeLod({ ...baseNode, x: 5000, y: 5000 }, { ...common, settledScale: 0.35 })).toBe('outline');
     // >= 50% in viewport -> full content
-    expect(resolveMobileNodeLod(baseNode, { ...common, settledScale: MOBILE_CONTENT_SCALE })).toBe('full');
+    for (const settledScale of [0.5, 1]) {
+      expect(resolveMobileNodeLod(baseNode, { ...common, settledScale })).toBe('full');
+    }
     // >= 50% exceeding live iframe cap -> summary
     expect(
       resolveMobileNodeLod(
