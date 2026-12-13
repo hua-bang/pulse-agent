@@ -7,6 +7,8 @@ import { createWorkspaceSwitch } from './mobile/workspaceSwitch';
 import { writePendingWebNav } from './webWorkspaceList';
 import {
   H5_CANVAS_ZOOM_EVENT,
+  H5_ASK_NODE_EVENT,
+  H5_COMPOSER_READY_EVENT,
   H5_EXIT_GLOBAL_CHAT_EVENT,
   H5_OPEN_GLOBAL_CHAT_EVENT,
   H5_OPEN_SESSION_EVENT,
@@ -235,18 +237,72 @@ describe('mountMobileWebShell', () => {
     const draft = reader.querySelector<HTMLTextAreaElement>('textarea')!;
     draft.value = 'unfinished';
     reader.scrollTop = 42;
-    click('[data-h5-view="reader"] [data-h5-action="open-today"]');
+    click('.pulse-h5-priority');
     await vi.waitFor(() => expect(open).toHaveBeenCalledWith(expect.objectContaining({
       detail: { workspaceId: 'ws-2', sessionId: 'session-b' },
     })));
     expect(document.documentElement.dataset.pulseH5Global).toBe('true');
-    expect(document.querySelector('[data-h5-chat-scope-label]')?.textContent).toContain('Second');
+    expect(document.querySelector('[data-h5-chat-topbar] .pulse-h5-today-trigger strong')?.textContent).toBe('Second');
     reader.scrollTop = 0;
     click('.pulse-h5-return');
     expect(document.querySelector('[data-h5-view="reader"].is-open')).toBeTruthy();
     expect(reader.scrollTop).toBe(42);
     expect(reader.querySelector('textarea')?.value).toBe('unfinished');
     expect(api.store.save).not.toHaveBeenCalled();
+  });
+
+  it('cycles waiting sessions without losing the origin and refuses a replaced request', async () => {
+    vi.stubGlobal('innerWidth', 320);
+    const queue = ['one', 'two', 'three'].map((title, index) => ({
+      workspaceId: index === 1 ? 'ws-2' : 'ws-1',
+      sessionId: title, runId: title, title, requestId: title, kind: 'approval',
+    }));
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, items: [], attention: queue })));
+    const opened: string[] = [];
+    const record = (event: Event) => opened.push((event as CustomEvent).detail.sessionId);
+    window.addEventListener(H5_OPEN_SESSION_EVENT, record);
+    const click = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!.click();
+    try {
+      unmount = mountMobileWebShell(createMockApi(), session);
+      click('[data-h5-tab="cards"]');
+      await vi.waitFor(() => expect(document.querySelector('.pulse-h5-priority')?.textContent).toContain('待处理 3'));
+      click('.pulse-h5-priority');
+      click('.pulse-h5-attention button');
+      await vi.waitFor(() => expect(opened).toEqual(['one']));
+      click('[data-h5-next]');
+      await vi.waitFor(() => expect(opened).toEqual(['one', 'two']));
+      expect(document.querySelector('[data-h5-next]')?.textContent).toContain('three');
+      queue[2].requestId = 'replacement';
+      click('[data-h5-next]');
+      await vi.waitFor(() => expect(document.querySelector('[data-h5-view="duty"].is-open')).toBeTruthy());
+      expect(opened).toEqual(['one', 'two']);
+      expect(document.querySelector('.pulse-h5-attention [aria-current]')?.textContent).toContain('two');
+      click('[data-h5-action="close-today"]');
+      click('.pulse-h5-keyboard-back');
+      expect(document.documentElement.dataset.pulseH5Tab).toBe('cards');
+    } finally {
+      window.removeEventListener(H5_OPEN_SESSION_EVENT, record);
+    }
+  });
+
+  it('opens only an unambiguous reader result on Enter outside IME composition', async () => {
+    vi.stubGlobal('innerWidth', 320);
+    unmount = mountMobileWebShell(createMockApi(), { ...session, role: 'viewer' });
+    document.querySelector<HTMLButtonElement>('[data-h5-tab="cards"]')!.click();
+    await vi.waitFor(() => expect(document.querySelector('[data-h5-node="n1"]')).toBeTruthy());
+    expect(document.querySelector('.pulse-h5-priority')).toBeNull();
+    const search = document.querySelector<HTMLInputElement>('#pulse-h5-search')!;
+    const enter = (isComposing = false) => search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing }));
+    search.value = 'a';
+    enter();
+    expect(document.querySelector('.pulse-h5-reader-overlay.is-open')).toBeNull();
+    search.value = 'Architecture';
+    search.dispatchEvent(new Event('input'));
+    enter(true);
+    expect(document.querySelector('.pulse-h5-reader-overlay.is-open')).toBeNull();
+    enter();
+    expect(document.querySelector('.is-open .pulse-h5-reader-title')?.textContent).toBe('Architecture');
+    expect(search.value).toBe('Architecture');
   });
 
   it('orders requests before runs, rechecks expired targets and reports unknown coverage', async () => {
@@ -309,7 +365,7 @@ describe('mountMobileWebShell', () => {
     click('[data-h5-tab="canvas"]');
     await vi.waitFor(() => expect(document.querySelector('.has-request')).toBeTruthy());
     document.documentElement.dataset.pulseH5CanvasChat = mode;
-    click('[data-h5-canvas-topbar] [data-h5-action="open-today"]');
+    click('.pulse-h5-priority');
     await vi.waitFor(() => expect(document.documentElement.dataset.pulseH5Tab).toBe('chat'));
     const opened = vi.fn();
     window.addEventListener(H5_EXIT_GLOBAL_CHAT_EVENT, opened);
@@ -383,6 +439,30 @@ describe('mountMobileWebShell', () => {
     expect(document.querySelector('.pulse-h5-card-title')?.textContent).toBe('Architecture');
   });
 
+  it.each(['admin', 'collaborator', 'editor', 'viewer'] as const)('shares menu and action placement across tabs for %s', role => {
+    vi.stubGlobal('innerWidth', 320);
+    unmount = mountMobileWebShell(createMockApi(), { ...session, role });
+    const today = role === 'admin' || role === 'collaborator' ? ['open-today'] : [];
+    const expected = {
+      chat: [...today, 'chat-history', 'chat-new'],
+      cards: [...today, 'more'],
+      canvas: [...today, 'more', ...(role === 'viewer' ? [] : ['quick-create'])],
+    };
+    for (const [tab, actions] of Object.entries(expected)) {
+      const bar = document.querySelector<HTMLElement>(`[data-h5-${tab}-topbar]`)!;
+      expect(bar.classList.contains('pulse-h5-float-topbar')).toBe(true);
+      const menu = bar.querySelector('[data-h5-action="open-drawer"]');
+      expect(menu?.querySelector('.pulse-h5-context-label')).toBeTruthy();
+      expect(menu?.nextElementSibling?.classList.contains('pulse-h5-pill-group')).toBe(true);
+      const buttons = bar.querySelectorAll<HTMLButtonElement>('.pulse-h5-pill-group button');
+      expect(Array.from(buttons, button => button.dataset.h5Action)).toEqual(actions);
+      expect(Array.from(buttons).every(button => button.hasAttribute('aria-label'))).toBe(true);
+    }
+    document.querySelector<HTMLButtonElement>('[data-h5-tab="canvas"]')!.click();
+    document.querySelector<HTMLButtonElement>('[data-h5-canvas-topbar] [data-h5-action="more"]')!.click();
+    expect(document.querySelectorAll('[data-canvas-zoom]')).toHaveLength(4);
+  });
+
   it('syncs workspace selection to React and switches to chat without double-toggling the FAB', async () => {
     const fab = document.createElement('button');
     fab.className = 'chat-floating-button';
@@ -426,15 +506,74 @@ describe('mountMobileWebShell', () => {
     }
   });
 
-  it('supports quick-create note, inline card edit/delete, and Ask Agent contentEditable prefill', async () => {
-    const dock = document.createElement('div');
-    dock.className = 'right-dock';
-    const editable = document.createElement('div');
-    editable.setAttribute('contenteditable', 'true');
-    editable.setAttribute('role', 'textbox');
-    dock.appendChild(editable);
-    document.body.appendChild(dock);
+  it.each(['admin', 'collaborator', 'editor', 'viewer'] as const)('gates both node ask paths for %s', async role => {
+    vi.stubGlobal('innerWidth', 390);
+    const api = createMockApi();
+    unmount = mountMobileWebShell(api, { ...session, role });
+    await vi.waitFor(() => expect(document.querySelector('[data-h5-node="n1"]')).toBeTruthy());
+    const canAsk = role === 'admin' || role === 'collaborator';
+    expect(Boolean(document.querySelector('[data-h5-action="ask-node"]'))).toBe(canAsk);
+    document.querySelector<HTMLButtonElement>('[data-h5-tab="canvas"]')!.click();
+    const node = document.createElement('div');
+    node.className = 'canvas-node';
+    node.dataset.nodeId = 'n1';
+    const header = document.createElement('div');
+    header.className = 'node-header';
+    header.onclick = event => event.stopPropagation();
+    const add = document.createElement('button');
+    add.className = 'node-add-to-chat';
+    const original = vi.fn();
+    add.onclick = original;
+    header.append(add);
+    node.append(header);
+    document.body.append(node);
+    const requests: unknown[] = [];
+    const accept = (event: Event) => {
+      const detail = (event as CustomEvent).detail;
+      detail.accepted = true;
+      requests.push(detail);
+    };
+    window.addEventListener(H5_ASK_NODE_EVENT, accept);
+    try {
+      add.click();
+      window.dispatchEvent(new Event(H5_COMPOSER_READY_EVENT));
+      expect(original).not.toHaveBeenCalled();
+      expect(requests).toEqual(canAsk ? [{ nodeId: 'n1', workspaceId: 'ws-1', accepted: true }] : []);
+      document.querySelector<HTMLButtonElement>('[data-h5-canvas-chat="close"]')?.click();
+      header.click();
+      expect(Boolean(document.querySelector('[data-ns-action="ask"]'))).toBe(canAsk);
+      const remove = document.querySelector<HTMLButtonElement>('[data-ns-action="delete"]');
+      expect(Boolean(remove)).toBe(role !== 'viewer');
+      remove?.click();
+      if (remove) expect(remove.textContent).toBe('再次点击删除');
+      document.querySelector<HTMLButtonElement>('[data-ns-close]')!.click();
+      expect(api.store.save).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener(H5_ASK_NODE_EVENT, accept);
+    }
+  });
 
+  it.each(['chat-history', 'chat-new'])('drops undelivered mentions before %s', async action => {
+    vi.stubGlobal('innerWidth', 390);
+    unmount = mountMobileWebShell(createMockApi(), session);
+    const click = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!.click();
+    click('[data-h5-tab="cards"]');
+    await vi.waitFor(() => expect(document.querySelector('[data-h5-node="n1"]')).toBeTruthy());
+    click('[data-h5-node="n1"]');
+    const request = vi.fn();
+    window.addEventListener(H5_ASK_NODE_EVENT, request);
+    try {
+      click('[data-h5-action="ask-node"]');
+      click(`[data-h5-action="${action}"]`);
+      window.dispatchEvent(new Event(H5_COMPOSER_READY_EVENT));
+      expect(request).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener(H5_ASK_NODE_EVENT, request);
+    }
+  });
+
+  it('supports quick-create, edit/delete and cancels a pending node mention when leaving chat', async () => {
+    vi.stubGlobal('innerWidth', 320);
     unmount = mountMobileWebShell(createMockApi(), session);
     await new Promise((r) => setTimeout(r, 10));
 
@@ -448,13 +587,21 @@ describe('mountMobileWebShell', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(document.querySelectorAll('.pulse-h5-card')).toHaveLength(4);
 
-    // Open first card -> Ask Agent prefills contentEditable
+    const request = vi.fn();
+    window.addEventListener(H5_ASK_NODE_EVENT, request);
+    document.querySelector<HTMLButtonElement>('[data-h5-tab="cards"]')!.click();
     document.querySelector<HTMLButtonElement>('[data-h5-node="n1"]')!.click();
     document.querySelector<HTMLButtonElement>('[data-h5-action="ask-node"]')!.click();
-    expect(editable.textContent).toContain('Architecture');
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({
+      detail: { workspaceId: 'ws-1', nodeId: 'n1', accepted: false },
+    }));
+    expect(document.documentElement.dataset.pulseH5Global).toBeUndefined();
 
     // Switch back to cards -> edit and delete n1
     document.querySelector<HTMLButtonElement>('[data-h5-tab="cards"]')!.click();
+    window.dispatchEvent(new Event(H5_COMPOSER_READY_EVENT));
+    window.removeEventListener(H5_ASK_NODE_EVENT, request);
+    expect(request).toHaveBeenCalledTimes(1);
     document.querySelector<HTMLButtonElement>('[data-h5-action="toggle-edit"]')!.click();
     const editTitle = document.querySelector<HTMLInputElement>('#pulse-h5-edit-title')!;
     editTitle.value = 'Updated Architecture';

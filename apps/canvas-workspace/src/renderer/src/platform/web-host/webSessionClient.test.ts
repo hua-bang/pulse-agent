@@ -171,6 +171,34 @@ describe('createWebSessionClient', () => {
     expect(result.groups?.map((g) => g.workspaceId)).toEqual(['ws-1']);
   });
 
+  it('keeps an unsent workspace draft local when returning from another project', async () => {
+    const { storage, commitScope } = makeMockStorage();
+    const client = createWebSessionClient(
+      { endpoint: 'https://vps.example', token: 'tok', role: 'admin', clientId: 'c1', senderName: 'Alice' },
+      async () => storage,
+      () => 'empty',
+    );
+    const ref = { scope: { kind: 'workspace' as const, workspaceId: 'empty' } };
+    const draft = await client.getCurrentSession(ref);
+    expect(draft.sessionId).toBeTruthy();
+    expect(await client.loadSession(ref, draft.sessionId!)).toMatchObject({
+      ok: true, messages: [], activeSessionId: draft.sessionId,
+    });
+    expect(commitScope).not.toHaveBeenCalled();
+  });
+
+  it('reads shared history without moving the pointer for a viewer', async () => {
+    const { storage, commitScope } = makeMockStorage();
+    const client = createWebSessionClient(
+      { endpoint: 'https://vps.example', token: 'tok', role: 'viewer', workspaceId: 'ws-1', clientId: 'c1', senderName: 'Bob' },
+      async () => storage,
+      () => 'ws-1',
+    );
+    const result = await client.loadSession({ scope: { kind: 'workspace', workspaceId: 'ws-1' } }, 'vps-old');
+    expect(result.messages).toHaveLength(2);
+    expect(commitScope).not.toHaveBeenCalled();
+  });
+
   it('loads a previous session and updates currentSessionId', async () => {
     const { storage, commitScope } = makeMockStorage();
     const client = createWebSessionClient(

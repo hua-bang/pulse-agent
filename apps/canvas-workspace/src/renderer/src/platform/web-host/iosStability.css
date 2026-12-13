@@ -46,6 +46,7 @@
 
   /* Lightweight mobile canvas shells (overview/offscreen nodes & deferred terminal/agent nodes). */
   html[data-pulse-web='true'] .canvas-node--mobile-lite {
+    container-type: size;
     display: flex;
     flex-direction: column;
     background: var(--surface);
@@ -90,6 +91,15 @@
     -webkit-box-orient: vertical;
   }
 
+  html[data-pulse-web='true'] .canvas-node-mobile-lite__title {
+    cursor: grab;
+    user-select: none;
+    -webkit-touch-callout: none;
+    flex-shrink: 0;
+    padding-block: 6px;
+    margin-block: -6px;
+  }
+
   html[data-pulse-web='true'] .canvas-node-mobile-lite__snippet {
     font-size: 13px;
     line-height: 1.45;
@@ -99,6 +109,12 @@
     display: -webkit-box;
     -webkit-line-clamp: 5;
     -webkit-box-orient: vertical;
+  }
+
+  @container (height < 200px) {
+    html[data-pulse-web='true'] .canvas-node-mobile-lite__snippet {
+      -webkit-line-clamp: 2;
+    }
   }
 
   html[data-pulse-web='true'] .canvas-node-mobile-lite__top {

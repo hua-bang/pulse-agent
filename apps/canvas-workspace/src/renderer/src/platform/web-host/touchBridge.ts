@@ -54,6 +54,7 @@ export function installMobileTouchBridge(): () => void {
   /** Match canvas node drag/resize handles whose React handlers listen to mouse events. */
   const findNodeDragHandle = (target: EventTarget | null): Element | null => {
     if (!(target instanceof Element)) return null;
+    if (target.closest('.canvas-node--mobile-lite')) return target.closest('.canvas-node-mobile-lite__title');
     return target.closest(
       '.node-header, .resize-handle, .canvas-node--image, .canvas-node--shape, .text-node-body:not(.text-node-body--editing)',
     );
@@ -401,6 +402,7 @@ export function installMobileTouchBridge(): () => void {
   };
 
   const onTouchEnd = (event: TouchEvent) => {
+    if (dragUnlocked && dragNodeEl) lastCanvasGestureAt = Date.now();
     if (event.touches.length < 2) {
       if (lastPinchDist !== null) lastCanvasGestureAt = Date.now();
       clearPendingPinch();

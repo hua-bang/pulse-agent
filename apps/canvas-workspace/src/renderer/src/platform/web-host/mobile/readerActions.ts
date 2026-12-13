@@ -4,6 +4,23 @@ import { showH5Toast } from '../mobileDrawer';
 import { submitMobileEditForm } from '../mobileQuickActions';
 import { deleteMobileNodeWithUndo } from './h5SafeDelete';
 
+export function bindMobileCardSearch(input: HTMLInputElement, grid: HTMLElement, render: () => void) {
+  input.enterKeyHint = 'search';
+  input.addEventListener('input', event => {
+    if (!(event as InputEvent).isComposing) render();
+  });
+  input.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    input.blur();
+    render();
+    const results = grid.querySelectorAll<HTMLButtonElement>('[data-h5-node]');
+    if (!input.value.trim() || results.length !== 1) return;
+    if (results[0].dataset.type === 'agent' || results[0].dataset.type === 'terminal') return;
+    results[0].click();
+  });
+}
+
 export function bindMobileReaderBodyActions(options: {
   readerBodyEl: HTMLElement;
   forWrite: () => CanvasWorkspaceApi;

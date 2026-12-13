@@ -1,4 +1,5 @@
 import { H5_EXIT_GLOBAL_CHAT_EVENT, H5_SELECT_WORKSPACE_EVENT } from '../types';
+import { wasRecentCanvasGesture } from '../touchBridge';
 
 export type CanvasChatDrawerMode = 'half' | 'full';
 
@@ -19,12 +20,19 @@ const HANDLE_CLASS = 'pulse-h5-canvas-chat-handle';
 export function createCanvasChatDrawer(
   getActiveWorkspaceId: () => string | null,
   isCanvasTabActive: () => boolean,
+  options?: {
+    onClose: () => void;
+    workspaceName: () => string;
+    askNode: (nodeId: string) => void;
+  },
 ): CanvasChatDrawerController {
   let mode: CanvasChatDrawerMode | null = null;
   let handleEl: HTMLDivElement | null = null;
   let dragStartY: number | null = null;
 
   const syncHandleLabel = () => {
+    const title = handleEl?.querySelector('.pulse-h5-canvas-chat-handle__title');
+    if (title && options) title.textContent = options.workspaceName();
     const toggleBtn = handleEl?.querySelector<HTMLButtonElement>('[data-h5-canvas-chat="toggle"]');
     if (toggleBtn) {
       toggleBtn.textContent = mode === 'full' ? '半屏' : '展开';
@@ -51,11 +59,24 @@ export function createCanvasChatDrawer(
       '</div>',
     ].join('');
 
+    const dismissKeyboard = () => {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && dock.contains(active)) active.blur();
+    };
+    const keyboard = document.createElement('button');
+    keyboard.type = 'button';
+    keyboard.className = 'pulse-h5-canvas-chat-handle__btn';
+    keyboard.dataset.h5CanvasChat = 'keyboard';
+    keyboard.textContent = '收起键盘';
+    keyboard.addEventListener('click', dismissKeyboard);
+    bar.querySelector('[data-h5-canvas-chat="toggle"]')?.after(keyboard);
+
     bar.querySelector('[data-h5-canvas-chat="toggle"]')?.addEventListener('click', () => {
       if (!mode) return;
       open(mode === 'full' ? 'half' : 'full');
     });
     bar.querySelector('[data-h5-canvas-chat="close"]')?.addEventListener('click', () => {
+      dismissKeyboard();
       close();
     });
 
@@ -89,6 +110,10 @@ export function createCanvasChatDrawer(
       dragDelta = 0;
       dock.style.transition = '';
       dock.style.transform = '';
+      if (document.documentElement.dataset.pulseH5Keyboard === 'true') {
+        if (dy > 44) dismissKeyboard();
+        return;
+      }
       if (dy < -36 && mode === 'half') {
         open('full');
       } else if (dy > 44) {
@@ -143,6 +168,7 @@ export function createCanvasChatDrawer(
   };
 
   const close = () => {
+    options?.onClose();
     mode = null;
     delete document.documentElement.dataset.pulseH5CanvasChat;
   };
@@ -159,9 +185,12 @@ export function createCanvasChatDrawer(
   // AddToChatButton's React handler calls `e.stopPropagation()`.
   const onCaptureClick = (event: MouseEvent) => {
     if (!isCanvasTabActive() || window.innerWidth > 768) return;
-    if ((event.target as Element | null)?.closest('.node-add-to-chat')) {
-      scheduleOpen();
-    }
+    const button = (event.target as Element | null)?.closest('.node-add-to-chat');
+    if (!button) return;
+    const nodeId = button.closest<HTMLElement>('.canvas-node[data-node-id]')?.dataset.nodeId;
+    if (!nodeId || !options) return scheduleOpen();
+    event.stopPropagation();
+    if (!wasRecentCanvasGesture()) options.askNode(nodeId);
   };
 
   const onNodeAskSubmit = (event: Event) => {

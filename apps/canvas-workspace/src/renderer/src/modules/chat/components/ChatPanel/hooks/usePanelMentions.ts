@@ -1,0 +1,68 @@
+import { type RefObject, useEffect } from 'react';
+import { H5_ASK_NODE_EVENT, H5_COMPOSER_READY_EVENT, type H5NodeRequest } from '../../../../../platform/web-host/types';
+import type { CanvasNode } from '../../../../../types';
+import type { ChatPanelProps } from '../types';
+
+export function useMentionRegistration<Mention>(
+  register: ((insert: Mention) => () => void) | undefined,
+  insert: Mention,
+  disabled: boolean,
+) {
+  useEffect(() => {
+    if (!disabled) return register?.(insert);
+  }, [disabled, insert, register]);
+}
+
+export function useH5NodeAsk(
+  workspaceId: string | undefined,
+  nodes: ChatPanelProps['nodes'],
+  editableRef: RefObject<HTMLDivElement>,
+  insertNode: (node: CanvasNode) => void,
+) {
+  useEffect(() => {
+    if (typeof __PULSE_WEB_HOST__ === 'undefined' || !__PULSE_WEB_HOST__ || !workspaceId) return;
+    let resize: ResizeObserver | undefined;
+    const stopTracking = () => {
+      resize?.disconnect();
+      resize = undefined;
+    };
+    const onAsk = (event: Event) => {
+      const request = (event as CustomEvent<H5NodeRequest>).detail;
+      if (window.innerWidth > 768 || request?.workspaceId !== workspaceId || request.accepted) return;
+      const node = nodes?.find(item => item.id === request.nodeId);
+      const editor = editableRef.current;
+      if (!node || !editor?.isContentEditable || !editor.getClientRects().length) return;
+      const chips = editor.querySelectorAll<HTMLElement>('[data-mention-kind="node"]');
+      const existing = Array.from(chips).find(({ dataset }) =>
+        dataset.nodeId === node.id && (!dataset.workspaceId || dataset.workspaceId === workspaceId));
+      stopTracking();
+      if (existing) {
+        editor.focus();
+        existing.scrollIntoView({ block: 'nearest' });
+      } else {
+        insertNode(node);
+        editor.scrollTop = editor.scrollHeight;
+        if (document.documentElement.dataset.pulseH5CanvasChat) {
+          resize = new ResizeObserver(() => {
+            if (document.activeElement !== editor || !document.documentElement.dataset.pulseH5CanvasChat) {
+              return stopTracking();
+            }
+            editor.scrollTop = editor.scrollHeight;
+          });
+          resize.observe(editor);
+        }
+      }
+      request.accepted = true;
+    };
+    window.addEventListener(H5_ASK_NODE_EVENT, onAsk);
+    const editor = editableRef.current;
+    const interactions = ['pointerdown', 'keydown', 'input', 'wheel', 'blur'];
+    for (const type of interactions) editor?.addEventListener(type, stopTracking);
+    window.dispatchEvent(new Event(H5_COMPOSER_READY_EVENT));
+    return () => {
+      stopTracking();
+      for (const type of interactions) editor?.removeEventListener(type, stopTracking);
+      window.removeEventListener(H5_ASK_NODE_EVENT, onAsk);
+    };
+  }, [workspaceId, nodes, editableRef, insertNode]);
+}

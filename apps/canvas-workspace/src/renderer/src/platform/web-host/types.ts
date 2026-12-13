@@ -94,3 +94,10 @@ export const H5_EXIT_GLOBAL_CHAT_EVENT = 'pulse-h5-exit-global-chat';
 export const H5_FOCUS_NODE_EVENT = 'pulse-h5-focus-node';
 export const H5_CANVAS_ZOOM_EVENT = 'pulse-h5-canvas-zoom';
 export type H5CanvasZoomAction = 'zoom-in' | 'zoom-out' | 'fit-all' | 'reset-100';
+export const H5_ASK_NODE_EVENT = 'pulse-h5-ask-node';
+export const H5_COMPOSER_READY_EVENT = 'pulse-h5-composer-ready';
+export interface H5NodeRequest {
+  workspaceId: string;
+  nodeId: string;
+  accepted: boolean;
+}

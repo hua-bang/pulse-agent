@@ -246,7 +246,7 @@ export const CanvasSurface = ({
       renderMode,
       isFullscreen: nodeIsFullscreen,
       isSelected: nodeIsSelected,
-      isDragging: nodeIsDragging,
+      isDragging: nodeIsDragging && draggingId !== node.id,
       isResizing: nodeIsResizing,
       settledScale,
       mobileViewportBounds,
@@ -265,9 +265,18 @@ export const CanvasSurface = ({
       return (
         <MobileLiteNodeCard
           key={`${node.id}:${renderMode}`}
-          node={renderedNode}
+          node={nodeIsDragging && dragOffset ? {
+            ...renderedNode,
+            x: renderedNode.x + dragOffset.dx,
+            y: renderedNode.y + dragOffset.dy,
+          } : renderedNode}
           lod={mobileLod}
           workspaceId={canvasId}
+          onSelect={onSelect}
+          onMouseDown={readOnly ? undefined : event => {
+            if (!event.currentTarget.classList.contains('pulse-h5-node-dragging')) return;
+            onDragStart(event, node);
+          }}
         />
       );
     }

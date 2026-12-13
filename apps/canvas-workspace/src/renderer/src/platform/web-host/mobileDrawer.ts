@@ -1,4 +1,5 @@
 import type { CanvasNode } from '../../../../shared/canvas';
+import type { MobileTab } from './mobileChatUx';
 import {
   H5_ICONS,
   escapeHtml,
@@ -55,8 +56,8 @@ export function mountAnimatedBackdrop(
     syncModalScrollLock();
     backdrop.classList.remove('is-open');
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const shouldRestoreFocus = backdrop.contains(document.activeElement);
     const cleanup = () => {
+      const shouldRestoreFocus = backdrop.contains(document.activeElement);
       backdrop.remove();
       if (shouldRestoreFocus && previousFocus?.isConnected) {
         previousFocus.focus({ preventScroll: true });
@@ -247,7 +248,7 @@ export interface CanvasNodeSheetOptions {
   node: CanvasNode;
   canEdit: boolean;
   onOpenReader: () => void;
-  onAskAgent: () => void;
+  onAskAgent?: () => void;
   onDelete: () => void;
 }
 
@@ -267,7 +268,7 @@ export function openCanvasNodeSheet(opts: CanvasNodeSheetOptions): void {
       </div>
       <div class="pulse-h5-node-sheet-actions">
         <button type="button" class="pulse-h5-menu-btn" data-ns-action="read">阅读 / 编辑</button>
-        <button type="button" class="pulse-h5-menu-btn" data-ns-action="ask">✦ 问 Agent</button>
+        ${opts.onAskAgent ? '<button type="button" class="pulse-h5-menu-btn" data-ns-action="ask">问 Agent</button>' : ''}
         ${opts.canEdit ? '<button type="button" class="pulse-h5-menu-btn pulse-h5-menu-btn--danger" data-ns-action="delete">删除节点</button>' : ''}
       </div>
     </div>
@@ -281,51 +282,51 @@ export function openCanvasNodeSheet(opts: CanvasNodeSheetOptions): void {
   });
   backdrop.querySelector('[data-ns-action="ask"]')?.addEventListener('click', () => {
     close();
-    opts.onAskAgent();
+    opts.onAskAgent?.();
   });
-  backdrop.querySelector('[data-ns-action="delete"]')?.addEventListener('click', () => {
+  const remove = backdrop.querySelector<HTMLButtonElement>('[data-ns-action="delete"]');
+  remove?.addEventListener('click', () => {
+    if (!armTwoTapConfirm(remove, '再次点击删除')) return;
+    remove.disabled = true;
     close();
     opts.onDelete();
   });
 }
 
-/** Build the static outer DOM skeleton for the H5 mobile shell. */
-export function renderMobileShellHtml(opts: { canCreateWorkspace: boolean; canEdit: boolean; showDuty?: boolean }): string {
+type ShellOptions = { canCreateWorkspace: boolean; canEdit: boolean; showDuty?: boolean };
+
+function renderTabTopbar(tab: MobileTab, opts: ShellOptions): string {
+  const chat = tab === 'chat';
+  const create = tab === 'canvas' && opts.canEdit;
+  const action = chat ? 'chat-new' : create ? 'quick-create' : 'more';
+  const label = chat ? '新建对话' : create ? '新建卡片' : '连接与更多';
+  const title = chat ? 'chat-scope' : `${tab}-ws`;
   return `
-    <div class="pulse-h5-float-topbar" data-h5-chat-topbar hidden>
+    <div class="pulse-h5-float-topbar" data-h5-${tab}-topbar ${tab === 'cards' ? '' : 'hidden'}>
       <button type="button" class="pulse-h5-context-pill" data-h5-action="open-drawer" aria-haspopup="dialog" aria-description="打开工作区抽屉">
-        <span class="pulse-h5-dot" data-h5-chat-dot></span>
-        <span data-h5-chat-scope-label>Pulse Agent</span>
+        <span class="pulse-h5-dot" ${chat ? 'data-h5-chat-dot' : ''}></span>
+        <span class="pulse-h5-context-label" data-h5-${title}-label>${chat ? 'Pulse Agent' : '工作区'}</span>
         ${H5_ICONS.chevronDown}
       </button>
       <div class="pulse-h5-pill-group">
         ${opts.showDuty ? renderMobileTodayTriggerHtml() : ''}
-        <button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="chat-history" aria-label="会话列表">${H5_ICONS.history}</button>
-        <button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="chat-new" aria-label="新建对话">${H5_ICONS.plus}</button>
+        ${chat ? `<button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="chat-history" aria-label="会话列表">${H5_ICONS.history}</button>` : ''}
+        ${create ? `<button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="more" aria-label="更多">${H5_ICONS.more}</button>` : ''}
+        <button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="${action}" aria-label="${label}">
+          ${action === 'more' ? H5_ICONS.more : H5_ICONS.plus}
+        </button>
       </div>
-    </div>
-    <div class="pulse-h5-float-topbar" data-h5-canvas-topbar hidden>
-      ${opts.showDuty ? renderMobileTodayTriggerHtml() : ''}
-      <button type="button" class="pulse-h5-context-pill" data-h5-action="open-drawer">
-        <span class="pulse-h5-dot"></span>
-        <span data-h5-canvas-ws-label>工作区</span>
-        ${H5_ICONS.chevronDown}
-      </button>
-      ${opts.canEdit
-        ? `<div class="pulse-h5-pill-group"><button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="quick-create" aria-label="新建卡片">${H5_ICONS.plus}</button><button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="more" aria-label="更多">${H5_ICONS.more}</button></div>`
-        : `<button type="button" class="pulse-h5-circle-btn" data-h5-action="more" aria-label="更多">${H5_ICONS.more}</button>`}
-    </div>
+    </div>`;
+}
+
+/** Build the static outer DOM skeleton for the H5 mobile shell. */
+export function renderMobileShellHtml(opts: ShellOptions): string {
+  return `
+    ${renderTabTopbar('chat', opts)}
+    ${renderTabTopbar('canvas', opts)}
     ${opts.showDuty ? renderMobileTodaySheetHtml() : ''}
     <div class="pulse-h5-overlay" data-h5-view="cards">
-      <div class="pulse-h5-topbar pulse-h5-topbar--floating">
-        ${opts.showDuty ? renderMobileTodayTriggerHtml() : ''}
-        <button type="button" class="pulse-h5-context-pill" data-h5-action="open-drawer">
-          <span class="pulse-h5-dot"></span>
-          <span data-h5-cards-ws-label>工作区</span>
-          ${H5_ICONS.chevronDown}
-        </button>
-        <button type="button" class="pulse-h5-circle-btn" data-h5-action="more" aria-label="连接与更多">${H5_ICONS.more}</button>
-      </div>
+      ${renderTabTopbar('cards', opts)}
       <div class="pulse-h5-search-bar">
         <input id="pulse-h5-search" type="search" placeholder="搜索节点标题或内容..." autocomplete="off" />
       </div>
@@ -337,7 +338,7 @@ export function renderMobileShellHtml(opts: { canCreateWorkspace: boolean; canEd
     </div>
     <div class="pulse-h5-overlay pulse-h5-reader-overlay" data-h5-view="reader" aria-hidden="true">
       <div class="pulse-h5-topbar">
-        <button type="button" class="pulse-h5-back" data-h5-action="back">${H5_ICONS.back}<span>返回</span></button>
+        <button type="button" class="pulse-h5-back" data-h5-action="back" aria-label="返回">${H5_ICONS.back}<span>返回</span></button>
         ${opts.showDuty ? renderMobileTodayTriggerHtml() : ''}
         <div class="pulse-h5-reader-actions">
           <button type="button" class="pulse-h5-ws-action" data-h5-action="locate-node">定位</button>

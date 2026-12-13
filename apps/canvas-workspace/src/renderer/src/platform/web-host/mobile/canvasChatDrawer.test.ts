@@ -16,6 +16,7 @@ describe('createCanvasChatDrawer', () => {
     vi.useRealTimers();
     document.body.innerHTML = '';
     delete document.documentElement.dataset.pulseH5CanvasChat;
+    delete document.documentElement.dataset.pulseH5Keyboard;
   });
 
   it('opens half-screen Pulse Agent drawer on capture-phase .node-add-to-chat click even when stopPropagation is called', () => {
@@ -65,6 +66,31 @@ describe('createCanvasChatDrawer', () => {
     expect(document.documentElement.dataset.pulseH5CanvasChat).toBeUndefined();
 
     drawer.destroy();
+  });
+
+  it('dismisses the keyboard without discarding the draft or closing the drawer', () => {
+    const dock = document.createElement('aside');
+    dock.className = 'right-dock';
+    const editor = document.createElement('textarea');
+    editor.value = '继续这段草稿';
+    dock.append(editor);
+    document.body.append(dock);
+    const drawer = createCanvasChatDrawer(() => 'ws-1', () => true);
+    try {
+      drawer.open('half');
+      document.documentElement.dataset.pulseH5Keyboard = 'true';
+      editor.focus();
+      dock.querySelector<HTMLButtonElement>('[data-h5-canvas-chat="keyboard"]')!.click();
+      expect(document.activeElement).not.toBe(editor);
+      expect(editor.value).toBe('继续这段草稿');
+      expect(document.documentElement.dataset.pulseH5CanvasChat).toBe('half');
+      editor.focus();
+      dock.querySelector<HTMLButtonElement>('[data-h5-canvas-chat="close"]')!.click();
+      expect(document.activeElement).not.toBe(editor);
+      expect(drawer.isOpen()).toBe(false);
+    } finally {
+      drawer.destroy();
+    }
   });
 
   it('opens half-screen drawer when form.node-ask-bar submits on H5 Canvas', () => {

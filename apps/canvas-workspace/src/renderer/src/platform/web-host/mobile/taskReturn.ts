@@ -2,7 +2,7 @@ import type { MobileTab } from '../mobileChatUx';
 import type { DutyChatTarget } from './dutyCenterTypes';
 
 export type PageSession = { workspaceId: string; sessionId: string };
-type Source = { tab: MobileTab; scope: 'workspace' | 'global' };
+type Source = { tab: MobileTab; scope: 'workspace' | 'global'; project: string };
 
 export function createTaskReturn(
   host: HTMLElement,
@@ -11,13 +11,19 @@ export function createTaskReturn(
   reopen: (mode: 'half' | 'full') => void,
 ) {
   const header = host.querySelector<HTMLElement>('[data-h5-chat-topbar]')!;
+  const nav = host.querySelector<HTMLElement>('.pulse-h5-tabbar')!;
   const reader = host.querySelector<HTMLElement>('[data-h5-reader-body]')!;
   const cards = host.querySelector<HTMLElement>('.pulse-h5-card-scroll')!;
   const back = document.createElement('button');
   back.type = 'button';
-  back.className = 'pulse-h5-context-pill pulse-h5-return';
+  back.className = 'pulse-h5-return';
   back.hidden = true;
-  header.prepend(back);
+  nav.append(back);
+  const compactBack = document.createElement('button');
+  compactBack.type = 'button';
+  compactBack.className = 'pulse-h5-context-pill pulse-h5-keyboard-back';
+  compactBack.textContent = '‹ 返回';
+  header.prepend(compactBack);
   let page: PageSession | undefined;
   let target: DutyChatTarget | undefined;
   let resume: (() => void) | undefined;
@@ -32,7 +38,7 @@ export function createTaskReturn(
     target = undefined;
     resume = undefined;
     back.hidden = true;
-    header.classList.remove('is-task');
+    host.classList.remove('is-task');
   }
 
   back.onclick = () => {
@@ -40,6 +46,7 @@ export function createTaskReturn(
     clear();
     action?.();
   };
+  compactBack.onclick = back.onclick;
 
   function begin(next: DutyChatTarget) {
     target = next;
@@ -50,10 +57,17 @@ export function createTaskReturn(
     const reading = reader.parentElement?.classList.contains('is-open');
     const readerTop = reader.scrollTop;
     const cardsTop = cards.scrollTop;
-    const label = origin.tab === 'cards' ? reading ? '阅读' : '卡片' : origin.tab === 'canvas' ? '画布' : '原对话';
-    back.textContent = `‹ 返回${label}`;
+    const edit = reader.querySelector<HTMLInputElement>('#pulse-h5-edit-title');
+    const label = reading ? edit ? '继续编辑' : '返回阅读'
+      : origin.tab === 'cards' ? '返回卡片' : origin.tab === 'canvas' ? '返回画布' : '返回原对话';
+    const title = edit?.value || reader.querySelector('.pulse-h5-reader-title')?.textContent;
+    const sourceLabel = document.createElement('span');
+    sourceLabel.textContent = reading && title ? title : origin.tab === 'chat' && origin.scope === 'global'
+      ? 'Pulse Agent' : origin.project;
+    back.replaceChildren(`‹ ${label}`, sourceLabel);
+    compactBack.setAttribute('aria-label', `${label}，${sourceLabel.textContent}`);
     back.hidden = false;
-    header.classList.add('is-task');
+    host.classList.add('is-task');
     resume = () => {
       restore(origin, originalPage);
       if (origin.tab === 'cards') {
