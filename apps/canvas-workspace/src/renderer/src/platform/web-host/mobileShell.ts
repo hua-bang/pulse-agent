@@ -387,6 +387,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
       session,
       workspaceId: activeWorkspaceId,
       workspaceName: workspaceName(),
+      showCanvasZoom: activeTab === 'canvas',
     });
 
   host.querySelectorAll<HTMLButtonElement>('[data-h5-action="quick-create"]').forEach((btn) => {

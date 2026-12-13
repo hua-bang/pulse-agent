@@ -240,6 +240,56 @@ async function seedRealDaemon(endpoint, token, workDir) {
         autoSize: false,
       },
     },
+    {
+      id: 'agent-1',
+      type: 'agent',
+      title: 'Claude Live Session',
+      x: 40,
+      y: 390,
+      width: 220,
+      height: 210,
+      data: {
+        sessionId: 'sess-agent-live',
+        agentType: 'claude-code',
+        status: 'running',
+        viewMode: 'running',
+        cwd: workDir,
+      },
+    },
+    {
+      id: 'agent-2',
+      type: 'agent',
+      title: 'Codex E2E',
+      x: 276,
+      y: 390,
+      width: 220,
+      height: 210,
+      data: {
+        sessionId: 'sess-agent-2',
+        agentType: 'codex',
+        status: 'error',
+        viewMode: 'restart',
+        cwd: workDir,
+        scrollback: 'Running mobile H5 suite...\nAssertionError: zoom hud hidden\nExited with code 1\n',
+      },
+    },
+    {
+      id: 'agent-3',
+      type: 'agent',
+      title: 'Gemini Audit',
+      x: 512,
+      y: 390,
+      width: 220,
+      height: 210,
+      data: {
+        sessionId: 'sess-agent-3',
+        agentType: 'gemini-cli',
+        status: 'idle',
+        viewMode: 'setup',
+        cwd: workDir,
+        lastInitPrompt: 'Audit mobile LOD thresholds and memory guards',
+      },
+    },
   ];
   const sampleEdges = [{ id: 'edge-1', source: 'note-1', target: 'note-2' }];
 
@@ -410,6 +460,49 @@ async function seedRealDaemon(endpoint, token, workDir) {
     throw new Error(
       `Expected /v1/agent/status cwd="${workDir}" after __workspaces__ commit, got status=${statusRes.status} body=${JSON.stringify(statusBody)}`,
     );
+  }
+
+  // 5. Spawn a real live PTY on vps-daemon so H5 MobilePtyPreview verifies real /v1/pty/:id/scrollback.
+  const spawnRes = await fetch(`${endpoint}/v1/pty/spawn`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      id: 'sess-agent-live',
+      cols: 80,
+      rows: 24,
+      cwd: workDir,
+      workspaceId: WORKSPACE_ID,
+    }),
+  });
+  if (!spawnRes.ok) {
+    throw new Error(`Failed to spawn live verify PTY: HTTP ${spawnRes.status}`);
+  }
+  await fetch(`${endpoint}/v1/pty/sess-agent-live/write`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ data: 'echo H5_REAL_SCROLLBACK_OK\n' }),
+  });
+  const scrollbackDeadline = Date.now() + 5_000;
+  let scrollbackReady = false;
+  while (Date.now() < scrollbackDeadline) {
+    const sbRes = await fetch(`${endpoint}/v1/pty/sess-agent-live/scrollback?maxChars=1024`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const sbBody = await sbRes.json().catch(() => null);
+    if (sbRes.ok && typeof sbBody?.text === 'string' && sbBody.text.includes('H5_REAL_SCROLLBACK_OK')) {
+      scrollbackReady = true;
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  if (!scrollbackReady) {
+    throw new Error('Live verify PTY did not produce H5_REAL_SCROLLBACK_OK in scrollback');
   }
 }
 
@@ -664,14 +757,79 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
     await page.locator('[data-h5-canvas-chat="close"]').click();
     await page.waitForFunction(() => !document.documentElement.dataset.pulseH5CanvasChat, { timeout: 5_000 });
 
-    // Record the first rendered canvas frame after a tab switch with a custom zoom.
+    // Verify persistent zoom group is hidden on phones, and 3 Coding Agents are readable without xterm.
+    const persistentZoomCount = await page.locator('.zoom-indicator-group').count();
+    if (persistentZoomCount !== 0) {
+      throw new Error(`[${browserName}] Expected persistent .zoom-indicator-group to be hidden on mobile, found ${persistentZoomCount}`);
+    }
+
+    // Open Canvas "更多" menu, verify single-hand zoom controls, fit all to see multi-node + 3 Coding Agents, then zoom in.
+    const canvasMoreBtn = page.locator('[data-h5-canvas-topbar] [data-h5-action="more"]');
+    await canvasMoreBtn.click();
+    await page.waitForSelector('[data-h5-canvas-zoom-section]', { state: 'visible', timeout: 5_000 });
+    await page.waitForTimeout(220);
+    const zoomMenuShot = path.join(outDir, `h5-${browserName}-canvas-zoom-menu.png`);
+    await page.screenshot({ path: zoomMenuShot });
+
+    await page.locator('[data-canvas-zoom="fit-all"]').click();
+    await page.waitForFunction(
+      () => Array.from(document.querySelectorAll('.canvas-node-mobile-pty')).some(
+        (el) => (el.textContent ?? '').includes('H5_REAL_SCROLLBACK_OK'),
+      ),
+      undefined,
+      { timeout: 6_000 },
+    );
+    await page.waitForTimeout(250);
+    const multiAgentCheck = await page.evaluate(() => {
+      const ptyCards = Array.from(document.querySelectorAll('.canvas-node-mobile-pty'));
+      const xtermCount = document.querySelectorAll('.xterm').length;
+      const summaries = ptyCards.map((el) => ({
+        status: el.getAttribute('data-mobile-pty-status'),
+        text: el.textContent ?? '',
+      }));
+      return {
+        ptyCount: ptyCards.length,
+        xtermCount,
+        hasLiveOnlineScrollback: summaries.some(
+          (s) => s.status === 'online' && s.text.includes('会话在线') && s.text.includes('H5_REAL_SCROLLBACK_OK'),
+        ),
+        hasCodexError: summaries.some((s) => s.status === 'error' && s.text.includes('Exited with code 1')),
+        hasGeminiEmpty: summaries.some((s) => s.status === 'setup' && s.text.includes('暂无可用输出')),
+      };
+    });
+    if (
+      multiAgentCheck.ptyCount < 3 ||
+      multiAgentCheck.xtermCount !== 0 ||
+      !multiAgentCheck.hasLiveOnlineScrollback ||
+      !multiAgentCheck.hasCodexError ||
+      !multiAgentCheck.hasGeminiEmpty
+    ) {
+      throw new Error(`[${browserName}] Multi-agent mobile preview check failed: ${JSON.stringify(multiAgentCheck)}`);
+    }
+    const agentsShot = path.join(outDir, `h5-${browserName}-canvas-agents.png`);
+    await page.screenshot({ path: agentsShot });
+
+    // Record the first rendered canvas frame after a tab switch with a custom zoom (via "更多" menu).
     const canvasTransform = page.locator('.canvas-host[data-active="on"] .canvas-transform');
     const initialTransform = await canvasTransform.evaluate((el) => el.style.transform);
-    await page.locator('.zoom-indicator__step:visible').last().click();
+    await canvasMoreBtn.click();
+    await page.waitForSelector('[data-canvas-zoom="zoom-in"]', { state: 'visible', timeout: 5_000 });
+    await page.locator('[data-canvas-zoom="zoom-in"]').click();
     await page.waitForFunction((initial) => {
       const layer = document.querySelector('.canvas-host[data-active="on"] .canvas-transform');
       return layer && layer.style.transform !== initial && !layer.classList.contains('canvas-transform--moving');
     }, initialTransform, { timeout: 5_000 });
+    const hudVisibleNow = await page.locator('.zoom-indicator-mobile-hud').getAttribute('data-visible');
+    if (hudVisibleNow !== 'true') {
+      throw new Error(`[${browserName}] Expected transient .zoom-indicator-mobile-hud to show after zoom, got data-visible=${hudVisibleNow}`);
+    }
+    // Close the "更多" sheet and confirm HUD auto-hides after ~1s.
+    await page.locator('[data-sheet-close]').click();
+    await page.waitForFunction(
+      () => document.querySelector('.zoom-indicator-mobile-hud')?.getAttribute('data-visible') === 'false',
+      undefined,
+      { timeout: 3_000 },
+    );
     const zoomedTransform = await canvasTransform.evaluate((el) => getComputedStyle(el).transform);
     for (const tab of ['cards', 'chat']) {
       await page.click(`[data-h5-tab="${tab}"]`);

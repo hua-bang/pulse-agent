@@ -29,8 +29,31 @@ export const HEAVY_EMBED_THRESHOLD = 8;
 
 const state: CanvasMotionState = { mode: 'idle', heavy: false };
 const listeners = new Set<(s: CanvasMotionState) => void>();
+let liveCanvasScale = 1;
+const scaleListeners = new Set<(scale: number) => void>();
 
 export const getCanvasMotion = (): CanvasMotionState => state;
+export const getLiveCanvasScale = (): number => liveCanvasScale;
+
+export const subscribeLiveCanvasScale = (
+  listener: (scale: number) => void,
+): (() => void) => {
+  scaleListeners.add(listener);
+  return () => scaleListeners.delete(listener);
+};
+
+export const notifyLiveCanvasScale = (scale: number, showHud = false): void => {
+  if (!Number.isFinite(scale) || scale <= 0) return;
+  liveCanvasScale = scale;
+  if (!showHud) return;
+  for (const listener of [...scaleListeners]) {
+    try {
+      listener(scale);
+    } catch {
+      // a subscriber's failure must not wedge zoom gestures
+    }
+  }
+};
 
 /** True while a heavy zoom-out gesture is active — the condition the webview
  * frame-rate lease and inline static-ization both switch on. */

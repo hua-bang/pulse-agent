@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useMemo, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { CanvasEdge, CanvasNode, CanvasTransform } from '../../../../../types';
 import { ChatFloatingButton } from '../../../../chat/floating';
 import type { EdgeInteractionState } from '../../../runtime/useEdgeInteraction';
@@ -7,6 +7,9 @@ import { EdgeLabel } from '../EdgeLabel';
 import { FloatingToolbar } from '../FloatingToolbar';
 import { ZoomIndicator } from '../ZoomIndicator';
 import { toggleMinimap, useMinimapOpen } from '../../../runtime/minimapPreference';
+import { ZOOM_BUTTON_STEP } from '../../../runtime/useCanvasZoomControls';
+import { isMobileWebViewport } from '../../../../../shared/canvasMotion';
+import { H5_CANVAS_ZOOM_EVENT, type H5CanvasZoomAction } from '../../../../../platform/web-host/types';
 import { useI18n } from '../../../../../i18n';
 import { formatShortcutId } from '../../../../../shortcuts/registry';
 import type { CanvasOverlaysProps } from './CanvasOverlays.types';
@@ -111,6 +114,25 @@ export const CanvasOverlays = ({
   const { t } = useI18n();
   const [nextSteps, setNextSteps] = useState<('file' | 'agent')[]>([]);
   const minimapOpen = useMinimapOpen();
+  const bottomChromeRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onH5Zoom = (event: Event) => {
+      if (!isMobileWebViewport()) return;
+      const host = bottomChromeRef.current?.closest('.canvas-host');
+      if (host && host.getAttribute('data-active') === 'off') return;
+      const action = (event as CustomEvent<{ action?: H5CanvasZoomAction }>).detail?.action;
+      if (action === 'zoom-in') zoom?.zoomBy(ZOOM_BUTTON_STEP);
+      else if (action === 'zoom-out') zoom?.zoomBy(1 / ZOOM_BUTTON_STEP);
+      else if (action === 'fit-all') onFitAll?.();
+      else if (action === 'reset-100') {
+        if (zoom) zoom.zoomTo(1);
+        else onResetTransform();
+      }
+    };
+    window.addEventListener(H5_CANVAS_ZOOM_EVENT, onH5Zoom);
+    return () => window.removeEventListener(H5_CANVAS_ZOOM_EVENT, onH5Zoom);
+  }, [onFitAll, onResetTransform, zoom]);
   const renderEdgeLabels = shouldRenderEdgeLabels({ moving, editingEdgeLabelId });
   const renderEdgeStylePanel = shouldRenderEdgeStylePanel(moving);
   const overlayEdges = useMemo(
@@ -243,6 +265,7 @@ export const CanvasOverlays = ({
           ))}
 
       <div
+        ref={bottomChromeRef}
         className={[
           'canvas-bottom-chrome',
           moving ? 'canvas-bottom-chrome--moving' : '',

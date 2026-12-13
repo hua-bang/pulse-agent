@@ -17,6 +17,17 @@ import { CanvasNodeView } from '../CanvasNodeView';
 import type { CanvasNodeRenderMode } from '../CanvasNodeView/types';
 import { CanvasGestureHud, MarqueePreview, ShapeDraftPreview } from './CanvasGestureOverlays';
 import type { CanvasSurfaceProps } from './CanvasSurface.types';
+import {
+  type CanvasViewportBounds,
+  MOBILE_CONTENT_SCALE,
+  MOBILE_MAX_LIVE_IFRAMES,
+  MOBILE_OUTLINE_SCALE,
+  MobileLiteNodeCard,
+  intersectsViewportBounds,
+  resolveMobileNodeLod,
+} from './mobileCanvasLod';
+
+export { MOBILE_CONTENT_SCALE, MOBILE_OUTLINE_SCALE, resolveMobileNodeLod } from './mobileCanvasLod';
 
 const CanvasPeerHalos = lazy(() =>
   import('./CanvasPresenceOverlay').then((module) => ({ default: module.CanvasPeerHalos })),
@@ -85,13 +96,6 @@ export const resolveSurfaceTransform = (
   return { transform: { x: -node.x, y: -node.y, scale: 1 }, pinned: true };
 };
 
-interface CanvasViewportBounds {
-  minX: number;
-  minY: number;
-  maxX: number;
-  maxY: number;
-}
-
 export const shouldRenderMobileLiteNode = (
   node: Pick<CanvasNode, 'type' | 'x' | 'y' | 'width' | 'height'>,
   opts: {
@@ -114,7 +118,7 @@ export const shouldRenderMobileLiteNode = (
   !opts.isDragging &&
   !opts.isResizing &&
   (opts.mobileOverview ||
-    (opts.mobileViewportBounds !== null && !intersectsBounds(node, opts.mobileViewportBounds)));
+    (opts.mobileViewportBounds !== null && !intersectsViewportBounds(node, opts.mobileViewportBounds)));
 
 export const getPaddedCanvasViewport = (
   transform: { x: number; y: number; scale: number },
@@ -134,60 +138,6 @@ export const getPaddedCanvasViewport = (
     maxX: (-transform.x + vw + padX) * invScale,
     maxY: (-transform.y + vh + padY) * invScale,
   };
-};
-
-const intersectsBounds = (
-  node: Pick<CanvasNode, 'x' | 'y' | 'width' | 'height'>,
-  bounds: CanvasViewportBounds,
-): boolean =>
-  node.x + node.width >= bounds.minX &&
-  node.x <= bounds.maxX &&
-  node.y + node.height >= bounds.minY &&
-  node.y <= bounds.maxY;
-
-const MOBILE_MAX_LIVE_IFRAMES = 2;
-
-const mobileNodeTypeLabel = (type: CanvasNode['type']): string => {
-  switch (type) {
-    case 'text': return '笔记';
-    case 'file': return '文件';
-    case 'image': return '图片';
-    case 'mindmap': return '导图';
-    case 'iframe': return '网页';
-    case 'terminal': return '终端';
-    case 'agent': return 'Agent';
-    default: return type;
-  }
-};
-
-const mobileNodeSnippet = (node: CanvasNode): string => {
-  const data = (node.data ?? {}) as Record<string, unknown>;
-  if (node.type === 'mindmap') {
-    const root = data.root as { text?: string; children?: Array<{ text?: string }> } | undefined;
-    const parts: string[] = [];
-    if (typeof root?.text === 'string' && root.text.trim()) parts.push(root.text.trim());
-    if (Array.isArray(root?.children)) {
-      for (const child of root.children.slice(0, 4)) {
-        if (typeof child?.text === 'string' && child.text.trim()) parts.push(`· ${child.text.trim()}`);
-      }
-    }
-    return parts.join(' ').slice(0, 140);
-  }
-  const raw = typeof data.content === 'string'
-    ? data.content
-    : typeof data.text === 'string'
-      ? data.text
-      : typeof data.url === 'string'
-        ? data.url
-        : '';
-  return raw.replace(/^#+\s*/gm, '').replace(/[*`]/g, '').trim().slice(0, 160);
-};
-
-const mobileNodeBackground = (node: CanvasNode): string | undefined => {
-  const data = (node.data ?? {}) as Record<string, unknown>;
-  if (typeof data.backgroundColor === 'string' && data.backgroundColor) return data.backgroundColor;
-  if (typeof data.fillColor === 'string' && data.fillColor && data.fillColor !== 'transparent') return data.fillColor;
-  return undefined;
 };
 
 export const CanvasSurface = ({
@@ -263,8 +213,7 @@ export const CanvasSurface = ({
   );
   const isWebHost = typeof __PULSE_WEB_HOST__ === 'undefined' || __PULSE_WEB_HOST__;
   const mobileWeb = isWebHost && isMobileWebViewport();
-  const mobileOverview = mobileWeb && !fullscreenPinned && settledScale < OVERVIEW_SCALE_THRESHOLD;
-  const mobileViewportBounds = mobileWeb && !fullscreenPinned && !mobileOverview
+  const mobileViewportBounds = mobileWeb && !fullscreenPinned && settledScale >= MOBILE_OUTLINE_SCALE
     ? getPaddedCanvasViewport(effectiveTransform)
     : null;
   // Cap simultaneously mounted live iframes on mobile H5 to prevent iOS WebKit Jetsam OOM kills.
@@ -292,47 +241,34 @@ export const CanvasSurface = ({
     const renderedNode = applyNodeResizePreview(node, resizePreview);
 
     const isIframeLike = node.type === 'iframe' || node.type === 'dynamic-app';
-    let forceLite = shouldRenderMobileLiteNode(renderedNode, {
+    let mobileLod = resolveMobileNodeLod(renderedNode, {
       mobileWeb,
       renderMode,
       isFullscreen: nodeIsFullscreen,
       isSelected: nodeIsSelected,
       isDragging: nodeIsDragging,
       isResizing: nodeIsResizing,
-      mobileOverview,
+      settledScale,
       mobileViewportBounds,
     });
-    if (mobileWeb && !forceLite && isIframeLike && !nodeIsFullscreen && !nodeIsSelected) {
+    if (mobileWeb && mobileLod === 'full' && isIframeLike && !nodeIsFullscreen && !nodeIsSelected) {
       if (mobileLiveIframeCount >= MOBILE_MAX_LIVE_IFRAMES) {
-        forceLite = true;
+        mobileLod = 'summary';
       } else {
         mobileLiveIframeCount += 1;
       }
     }
 
-    // On mobile H5, degrade regular nodes to rich lightweight shells during overview zoom,
-    // outside the tight viewport, or beyond the live-iframe cap so iOS Safari never OOM-crashes.
-    if (forceLite) {
-      const snippet = mobileNodeSnippet(renderedNode);
-      const bg = mobileNodeBackground(renderedNode);
+    // On mobile H5, use semantic LOD (<20% outline, 20-50% readable summary, >=50% content)
+    // with viewport culling and live-iframe caps so iOS Safari never OOM-crashes.
+    if (mobileLod !== 'full') {
       return (
-        <div
+        <MobileLiteNodeCard
           key={`${node.id}:${renderMode}`}
-          className={`canvas-node canvas-node--${node.type} canvas-node--mobile-lite`}
-          data-node-id={node.id}
-          style={{
-            transform: `translate(${renderedNode.x}px, ${renderedNode.y}px)`,
-            width: renderedNode.width,
-            height: renderedNode.height,
-            ...(bg ? { backgroundColor: bg } : {}),
-          }}
-        >
-          <div className="node-header canvas-node-mobile-lite__header">
-            <span className="canvas-node-mobile-lite__badge">{mobileNodeTypeLabel(node.type)}</span>
-            <span className="canvas-node-mobile-lite__title">{node.title || mobileNodeTypeLabel(node.type)}</span>
-            {snippet && <span className="canvas-node-mobile-lite__snippet">{snippet}</span>}
-          </div>
-        </div>
+          node={renderedNode}
+          lod={mobileLod}
+          workspaceId={canvasId}
+        />
       );
     }
 

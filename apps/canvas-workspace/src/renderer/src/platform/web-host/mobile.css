@@ -248,12 +248,6 @@ html[data-pulse-web='true'] .canvas-container {
     pointer-events: none !important;
   }
 
-  /* Show Fit + Zoom only on the Canvas tab */
-  html[data-pulse-web='true'][data-pulse-h5-tab='cards'] .zoom-indicator-group,
-  html[data-pulse-web='true'][data-pulse-h5-tab='chat'] .zoom-indicator-group {
-    display: none !important;
-  }
-
   /* Full-screen Global Agent chat page on mobile (messages scroll cleanly under floating glass pills) */
   html[data-pulse-web='true'][data-pulse-h5-tab='chat'] .chat-page {
     position: fixed !important;
@@ -398,9 +392,8 @@ html[data-pulse-web='true'] .canvas-container {
     display: none !important;
   }
 
-  /* Hide minimap toggle on phones, and hide desktop FloatingToolbar outside Canvas tab */
-  html[data-pulse-web='true']:not([data-pulse-h5-tab='canvas']) .floating-toolbar,
-  html[data-pulse-web='true'] .zoom-indicator-group > .zoom-indicator--stepper:first-child {
+  /* Hide desktop FloatingToolbar outside Canvas tab */
+  html[data-pulse-web='true']:not([data-pulse-h5-tab='canvas']) .floating-toolbar {
     display: none !important;
   }
 
@@ -433,12 +426,6 @@ html[data-pulse-web='true'] .canvas-container {
 
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .floating-toolbar > .toolbar-group:last-child {
     flex-wrap: nowrap !important;
-  }
-
-  /* Position Fit + Zoom cleanly above the single-row floating creation toolbar */
-  html[data-pulse-web='true'] .zoom-indicator-group {
-    left: 16px !important;
-    bottom: calc(134px + env(safe-area-inset-bottom)) !important;
   }
 
   /* Floating Pulse Agent launcher on the right side of the H5 Canvas tab */

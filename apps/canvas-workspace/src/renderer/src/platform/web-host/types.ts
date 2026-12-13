@@ -92,3 +92,5 @@ export const H5_OPEN_GLOBAL_CHAT_EVENT = 'pulse-h5-open-global-chat';
 export const H5_OPEN_SESSION_EVENT = 'pulse-h5-open-session';
 export const H5_EXIT_GLOBAL_CHAT_EVENT = 'pulse-h5-exit-global-chat';
 export const H5_FOCUS_NODE_EVENT = 'pulse-h5-focus-node';
+export const H5_CANVAS_ZOOM_EVENT = 'pulse-h5-canvas-zoom';
+export type H5CanvasZoomAction = 'zoom-in' | 'zoom-out' | 'fit-all' | 'reset-100';

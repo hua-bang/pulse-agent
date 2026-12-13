@@ -2,6 +2,7 @@ import type { CanvasNode, CanvasSaveData } from '../../../../shared/canvas';
 import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
 import { clearWebHostCredentials } from './authGate';
 import { H5_ICONS, escapeHtml } from './mobileCardsRender';
+import { bindCanvasZoomMenu, renderCanvasZoomMenuHtml } from './mobile/canvasZoomMenu';
 import { mountAnimatedBackdrop } from './mobileDrawer';
 import { WEB_HOST_PRIMARY_KEY, type WebHostAuthSession } from './types';
 
@@ -266,6 +267,7 @@ export function openConnectionMenuSheet(opts: {
   session: WebHostAuthSession;
   workspaceId: string;
   workspaceName?: string;
+  showCanvasZoom?: boolean;
 }): void {
   document.getElementById('pulse-h5-sheet-backdrop')?.remove();
   const backdrop = document.createElement('div');
@@ -291,6 +293,7 @@ export function openConnectionMenuSheet(opts: {
         <button type="button" class="pulse-h5-sheet-close" data-sheet-close aria-label="关闭">${H5_ICONS.close}</button>
       </div>
       <div class="pulse-h5-sheet-body">
+        ${opts.showCanvasZoom ? renderCanvasZoomMenuHtml() : ''}
         <div class="pulse-h5-conn-meta">
           <div>节点：${escapeHtml(opts.session.endpoint)}</div>
           <div>身份：${escapeHtml(opts.session.senderName || 'Web')} · ${roleLabel}</div>
@@ -310,6 +313,7 @@ export function openConnectionMenuSheet(opts: {
   const statusEl = backdrop.querySelector<HTMLElement>('#pulse-h5-menu-status')!;
   const close = mountAnimatedBackdrop(backdrop, backdrop.querySelector<HTMLElement>('.pulse-h5-sheet'), 'y');
   backdrop.querySelector('[data-sheet-close]')?.addEventListener('click', close);
+  if (opts.showCanvasZoom) bindCanvasZoomMenu(backdrop, close);
 
   backdrop.querySelector('[data-menu-action="model"]')?.addEventListener('click', () => {
     close();

@@ -1,11 +1,14 @@
 import './index.css';
-import { lazy, Suspense, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useI18n } from '../../../../../i18n';
 import { Button } from '../../../../../components/ui';
 import { PlusIcon } from '../../../../../components/icons';
 import { ZOOM_BUTTON_STEP, ZOOM_PRESETS } from '../../../runtime/useCanvasZoomControls';
 import { formatShortcutId } from '../../../../../shortcuts/registry';
+import { isMobileWebViewport, subscribeLiveCanvasScale } from '../../../../../shared/canvasMotion';
 import type { ZoomPresetMenuItem } from './ZoomPresetMenu';
+
+const MOBILE_ZOOM_HUD_HIDE_MS = 1000;
 
 const ZoomPresetMenu = lazy(() => import('./ZoomPresetMenu')
   .then((module) => ({ default: module.ZoomPresetMenu })));
@@ -63,8 +66,88 @@ export const ZoomIndicator = ({
 }: Props) => {
   const { t } = useI18n();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [mobileWeb, setMobileWeb] = useState(() => isMobileWebViewport());
   const percentRef = useRef<HTMLButtonElement>(null);
+  const mobileHudRef = useRef<HTMLDivElement>(null);
+  const mobileHudTimerRef = useRef<number | null>(null);
+  const prevMobilePctRef = useRef<number | null>(null);
   const pct = Math.round(scale * 100);
+
+  useEffect(() => {
+    const syncViewport = () => setMobileWeb(isMobileWebViewport());
+    window.addEventListener('resize', syncViewport);
+    return () => window.removeEventListener('resize', syncViewport);
+  }, []);
+
+  useEffect(() => {
+    if (!mobileWeb) {
+      prevMobilePctRef.current = null;
+      return;
+    }
+    const flashHud = (nextPct: number) => {
+      const el = mobileHudRef.current;
+      if (!el) return;
+      el.textContent = `${nextPct}%`;
+      el.dataset.visible = 'true';
+      if (mobileHudTimerRef.current !== null) {
+        window.clearTimeout(mobileHudTimerRef.current);
+      }
+      mobileHudTimerRef.current = window.setTimeout(() => {
+        mobileHudTimerRef.current = null;
+        if (mobileHudRef.current) {
+          mobileHudRef.current.dataset.visible = 'false';
+        }
+      }, MOBILE_ZOOM_HUD_HIDE_MS);
+    };
+
+    const unsubscribe = subscribeLiveCanvasScale((nextScale) => {
+      flashHud(Math.round(nextScale * 100));
+    });
+    return () => {
+      unsubscribe();
+      if (mobileHudTimerRef.current !== null) {
+        window.clearTimeout(mobileHudTimerRef.current);
+        mobileHudTimerRef.current = null;
+      }
+    };
+  }, [mobileWeb]);
+
+  useEffect(() => {
+    if (!mobileWeb) return;
+    if (prevMobilePctRef.current === null) {
+      prevMobilePctRef.current = pct;
+      return;
+    }
+    if (prevMobilePctRef.current === pct) return;
+    prevMobilePctRef.current = pct;
+    const el = mobileHudRef.current;
+    if (!el) return;
+    el.textContent = `${pct}%`;
+    el.dataset.visible = 'true';
+    if (mobileHudTimerRef.current !== null) {
+      window.clearTimeout(mobileHudTimerRef.current);
+    }
+    mobileHudTimerRef.current = window.setTimeout(() => {
+      mobileHudTimerRef.current = null;
+      if (mobileHudRef.current) {
+        mobileHudRef.current.dataset.visible = 'false';
+      }
+    }, MOBILE_ZOOM_HUD_HIDE_MS);
+  }, [mobileWeb, pct]);
+
+  if (mobileWeb) {
+    return (
+      <div
+        ref={mobileHudRef}
+        className="zoom-indicator-mobile-hud"
+        role="status"
+        aria-live="polite"
+        data-visible="false"
+      >
+        {pct}%
+      </div>
+    );
+  }
 
   const menuItems: ZoomPresetMenuItem[] = [];
   if (onZoomTo) {

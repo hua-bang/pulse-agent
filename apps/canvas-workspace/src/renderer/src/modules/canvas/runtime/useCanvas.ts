@@ -3,6 +3,7 @@ import type { CanvasTransform } from "../../../types";
 import {
   HEAVY_EMBED_THRESHOLD,
   isMobileWebViewport,
+  notifyLiveCanvasScale,
   setCanvasMotion,
   type CanvasMotionMode,
 } from '../../../shared/canvasMotion';
@@ -191,6 +192,7 @@ export const useCanvas = (
           ? (value as (p: CanvasTransform) => CanvasTransform)(prev)
           : value;
         transformRef.current = next;
+        notifyLiveCanvasScale(next.scale, false);
         return next;
       });
     },
@@ -257,6 +259,7 @@ export const useCanvas = (
       const factor = Math.exp(-clampedDelta * ZOOM_SENSITIVITY);
       const newScale = clampScale(prev.scale * factor);
       const ratio = newScale / prev.scale;
+      notifyLiveCanvasScale(newScale, true);
       commitTransform({
         x: safeNum(mx - (mx - prev.x) * ratio),
         y: safeNum(my - (my - prev.y) * ratio),

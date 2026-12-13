@@ -311,11 +311,9 @@ export function renderMobileShellHtml(opts: { canCreateWorkspace: boolean; canEd
         <span data-h5-canvas-ws-label>工作区</span>
         ${H5_ICONS.chevronDown}
       </button>
-      ${
-        opts.canEdit
-          ? `<button type="button" class="pulse-h5-circle-btn" data-h5-action="quick-create" aria-label="新建卡片">${H5_ICONS.plus}</button>`
-          : `<button type="button" class="pulse-h5-circle-btn" data-h5-action="more" aria-label="更多">${H5_ICONS.more}</button>`
-      }
+      ${opts.canEdit
+        ? `<div class="pulse-h5-pill-group"><button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="quick-create" aria-label="新建卡片">${H5_ICONS.plus}</button><button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="more" aria-label="更多">${H5_ICONS.more}</button></div>`
+        : `<button type="button" class="pulse-h5-circle-btn" data-h5-action="more" aria-label="更多">${H5_ICONS.more}</button>`}
     </div>
     ${opts.showDuty ? renderMobileTodaySheetHtml() : ''}
     <div class="pulse-h5-overlay" data-h5-view="cards">

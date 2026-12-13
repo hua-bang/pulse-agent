@@ -6,6 +6,7 @@ import { mountMobileWebShell } from './mobileShell';
 import { createWorkspaceSwitch } from './mobile/workspaceSwitch';
 import { writePendingWebNav } from './webWorkspaceList';
 import {
+  H5_CANVAS_ZOOM_EVENT,
   H5_EXIT_GLOBAL_CHAT_EVENT,
   H5_OPEN_GLOBAL_CHAT_EVENT,
   H5_OPEN_SESSION_EVENT,
@@ -610,6 +611,32 @@ describe('mountMobileWebShell', () => {
     } finally {
       window.removeEventListener(H5_OPEN_GLOBAL_CHAT_EVENT, onOpen);
       window.removeEventListener(H5_EXIT_GLOBAL_CHAT_EVENT, onExit);
+    }
+  });
+
+  it('exposes single-hand canvas zoom actions inside the Canvas "更多" menu sheet', async () => {
+    const actions: string[] = [];
+    const onZoom = (e: Event) => actions.push((e as CustomEvent<{ action: string }>).detail.action);
+    window.addEventListener(H5_CANVAS_ZOOM_EVENT, onZoom);
+    try {
+      unmount = mountMobileWebShell(createMockApi(), session);
+      await new Promise((r) => setTimeout(r, 10));
+
+      document.querySelector<HTMLButtonElement>('[data-h5-tab="canvas"]')!.click();
+      const moreBtn = document.querySelector<HTMLButtonElement>('[data-h5-canvas-topbar] [data-h5-action="more"]');
+      expect(moreBtn).toBeTruthy();
+      moreBtn!.click();
+
+      expect(document.querySelector('[data-h5-canvas-zoom-section]')).toBeTruthy();
+      document.querySelector<HTMLButtonElement>('[data-canvas-zoom="zoom-in"]')!.click();
+      document.querySelector<HTMLButtonElement>('[data-canvas-zoom="zoom-out"]')!.click();
+      document.querySelector<HTMLButtonElement>('[data-canvas-zoom="fit-all"]')!.click();
+      moreBtn!.click();
+      document.querySelector<HTMLButtonElement>('[data-canvas-zoom="reset-100"]')!.click();
+
+      expect(actions).toEqual(['zoom-in', 'zoom-out', 'fit-all', 'reset-100']);
+    } finally {
+      window.removeEventListener(H5_CANVAS_ZOOM_EVENT, onZoom);
     }
   });
 });
