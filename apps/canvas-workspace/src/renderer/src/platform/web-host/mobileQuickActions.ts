@@ -196,13 +196,20 @@ export function bindReaderEdgeSwipe(
 ): void {
   let start: { x: number; y: number } | null = null;
   let swipeDx = 0;
+  const reset = () => {
+    if (!start) return;
+    readerOverlay.style.transition = '';
+    readerOverlay.style.transform = '';
+    start = null;
+    swipeDx = 0;
+  };
   readerOverlay.addEventListener(
     'touchstart',
     (e) => {
+      reset();
       if (e.touches.length !== 1 || !isOpen()) return;
       const x = e.touches[0].clientX;
       start = x < 36 ? { x, y: e.touches[0].clientY } : null;
-      swipeDx = 0;
     },
     { passive: true },
   );
@@ -212,24 +219,23 @@ export function bindReaderEdgeSwipe(
       if (!start || e.touches.length !== 1) return;
       const dx = e.touches[0].clientX - start.x;
       const dy = Math.abs(e.touches[0].clientY - start.y);
-      if (dx > 10 && dx > dy * 1.2) {
-        swipeDx = dx;
+      swipeDx = dx > 10 && dx > dy * 1.2 ? dx : 0;
+      if (swipeDx) {
         readerOverlay.style.transition = 'none';
         readerOverlay.style.transform = `translate3d(${dx}px, 0, 0)`;
+      } else {
+        readerOverlay.style.transform = '';
       }
     },
     { passive: true },
   );
-  const finish = () => {
-    if (!start) return;
-    readerOverlay.style.transition = '';
-    readerOverlay.style.transform = '';
-    if (swipeDx > 80) onClose();
-    start = null;
-    swipeDx = 0;
+  const finish = (event: TouchEvent) => {
+    const close = !event.touches.length && swipeDx > 80 && isOpen();
+    reset();
+    if (close) onClose();
   };
   readerOverlay.addEventListener('touchend', finish, { passive: true });
-  readerOverlay.addEventListener('touchcancel', finish, { passive: true });
+  readerOverlay.addEventListener('touchcancel', reset, { passive: true });
 }
 
 export function openCreateWorkspaceSheet(opts: { onCreate: (name: string) => void }): void {
@@ -449,16 +455,14 @@ export async function submitMobileEditForm(
     submitBtn.disabled = true;
     submitBtn.textContent = '保存中...';
   }
-  const res = await saveMobileNodeEdit(api, workspaceId, nodeId, titleVal, bodyVal);
-  if (res.ok) {
-    await onSaved();
-    return;
-  }
+  const res = await saveMobileNodeEdit(api, workspaceId, nodeId, titleVal, bodyVal)
+    .catch(() => ({ ok: false, error: '保存失败，请检查连接后重试' }));
+  if (res.ok) await onSaved();
   if (submitBtn) {
     submitBtn.disabled = false;
     submitBtn.textContent = '保存修改';
   }
-  if (errorEl) {
+  if (errorEl && !res.ok) {
     errorEl.textContent = res.error || '保存失败';
     errorEl.hidden = false;
   }

@@ -1,4 +1,4 @@
-import { useMemo, type ClipboardEventHandler, type KeyboardEventHandler, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
+import { useRef, useEffect, useState, useMemo, type ClipboardEventHandler, type KeyboardEventHandler, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
 import './index.css';
 import type { CanvasModelStatus, ChatImageAttachment } from '../../../../types';
 import { NodeTypeIcon, PlusIcon } from '../../../../components/icons';
@@ -122,6 +122,32 @@ export const ChatInput = ({
   composerAccessory,
 }: ChatInputProps) => {
   const { t } = useI18n();
+  const [stop,setStop]=useState('');
+  const [jobs,setJobs]=useState<{file:File,failed:boolean}[]>([]);
+  const active=useRef(new Set<File>());
+  useEffect(()=>{if(loading)setStop('')},[loading]);
+  useEffect(()=>()=>active.current.clear(),[]);
+  function remove(file:File){ active.current.delete(file);setJobs(prev=>prev.filter(j=>j.file!==file)) }
+  function stage(file:File){
+    if(!onInsertFile || file.type.startsWith('image/')){
+      routeSelectedFiles([file],{onAttachFiles,onInsertFile,scopeId,onStageError});return;
+    }
+    active.current.add(file);
+    setJobs(prev=>[...prev.filter(j=>j.file!==file),{file,failed:false}]);
+    routeSelectedFiles([file],{scopeId,onInsertFile:(path,dir)=>{
+      if(!active.current.has(file))return;
+      onInsertFile(path,dir);remove(file);
+    },onStageError:()=>setJobs(prev=>prev.map(j=>j.file===file?{file,failed:true}:j))});
+  }
+  async function requestStop(event: { currentTarget: HTMLButtonElement }) {
+    const trigger = event.currentTarget;
+    setStop('正在停止…');
+    const confirmed = await onAbort().catch(() => false);
+    if (confirmed && (document.activeElement === trigger || document.activeElement === document.body)) {
+      editableRef.current?.focus();
+    }
+    setStop(confirmed?'已停止':'停止未确认，任务可能仍在运行');
+  }
   const fileDrop = useChatFileDrop({
     disabled: interactionDisabled,
     onAttachFiles,
@@ -138,7 +164,7 @@ export const ChatInput = ({
     () => attachments.filter(attachment => (attachment.status ?? 'ready') === 'ready' && attachment.path),
     [attachments],
   );
-  const attachmentSendBlocked = attachments.some(
+  const attachmentSendBlocked = jobs.length>0 || attachments.some(
     attachment => attachment.status === 'uploading' || attachment.status === 'failed',
   );
   const hasSendableContent = Boolean(input.trim() || readyAttachments.length > 0);
@@ -179,6 +205,10 @@ export const ChatInput = ({
         />
       )}
       {composerAccessory}
+      {(stop || jobs.length > 0) && <div aria-live="polite" className="v2-feedback">
+      {stop && <div>{stop}{loading && stop.startsWith('停止未') && <button onClick={requestStop}>重试</button>}</div>}
+      {jobs.map(({file,failed},index)=><div key={index}><span>{file.name}</span>{failed?'上传失败':'上传中…'}{failed&&<button onClick={()=>stage(file)}>重试</button>}<button onClick={()=>remove(file)}>移除</button></div>)}
+      </div>}
       <div
         className={`chat-input-box${loading ? ' chat-input-box--generating' : ''}${fileDrop.active ? ' chat-input-box--file-drop' : ''}`}
         onMouseDown={focusInputFromBox}
@@ -252,7 +282,7 @@ export const ChatInput = ({
                 : t('chat.askCanvas'))
             : (loading ? t('chat.generatingPlaceholder') : t('chat.askAnything')))}
           onInput={onInput}
-          onKeyDown={onKeyDown}
+          onKeyDown={event=>{if(active.current.size && event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();return}onKeyDown(event)}}
           onPaste={onPaste}
           onClick={(event) => {
             const chip = (event.target as HTMLElement).closest<HTMLElement>(
@@ -297,9 +327,7 @@ export const ChatInput = ({
                   input.type = 'file';
                   input.multiple = true;
                   input.onchange = () => {
-                    if (input.files) routeSelectedFiles(input.files, {
-                      onAttachFiles, onInsertFile, scopeId, onStageError,
-                    });
+                    if(input.files)Array.from(input.files).forEach(stage);
                   };
                   input.click();
                 }}
@@ -347,17 +375,7 @@ export const ChatInput = ({
                 </svg>
               </Button>}
               <button
-                className="chat-send-btn chat-send-btn--stop"
-                onClick={async (event) => {
-                  const trigger = event.currentTarget;
-                  const stopped = await onAbort();
-                  if (
-                    stopped
-                    && (document.activeElement === trigger || document.activeElement === document.body)
-                  ) {
-                    editableRef.current?.focus();
-                  }
-                }}
+                className="chat-send-btn chat-send-btn--stop" disabled={stop==='正在停止…'} onClick={requestStop}
                 title={t('chat.stopGenerating')}
                 aria-label={t('chat.stopGenerating')}
               >

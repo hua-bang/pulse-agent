@@ -70,15 +70,11 @@ export function mountAttention(options: {
   const overlay = host.querySelector<HTMLElement>('[data-h5-view="duty"]');
   const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>('[data-h5-action="open-today"]'));
   const nav = host.querySelector<HTMLElement>('.pulse-h5-tabbar')!;
-  const priority = document.createElement('button');
-  priority.type = 'button';
-  priority.className = 'pulse-h5-priority';
-  priority.hidden = true;
   const next = document.createElement('button');
   next.type = 'button';
   next.dataset.h5Next = '';
   next.hidden = true;
-  if (overlay) nav.append(priority, next);
+  if (overlay) nav.append(next);
   const list = document.createElement('section');
   list.className = 'pulse-h5-attention';
   let runs: Run[] | null = null;
@@ -104,17 +100,6 @@ export function mountAttention(options: {
     const index = actionable.findIndex(matches);
     const another = actionable[index + 1] ?? (index > 0 ? first : undefined);
     const active = runs?.find(matches);
-    priority.hidden = !needs || Boolean(task);
-    priority.classList.toggle('has-request', !priority.hidden);
-    host.classList.toggle('has-priority', !priority.hidden);
-    if (!priority.hidden) {
-      const name = document.createElement('span');
-      name.textContent = first ? project(first) : pendingInbox[0]?.title;
-      const headline = needs > 1 ? `待处理 ${needs}` : first ? state(first) : '待处理';
-      priority.replaceChildren(`${headline}${unknown ? ' · ?' : ''}`, name);
-      priority.setAttribute('aria-label', `${headline}，${name.textContent}，${first?.title ?? ''}${unknown ? '部分状态未知' : ''}`);
-      priority.onclick = needs === 1 && first && !unknown ? () => void visit(first) : openToday;
-    }
     next.hidden = !task || !another;
     next.classList.toggle('is-ready', !active?.requestId);
     if (task && another) {
@@ -146,7 +131,7 @@ export function mountAttention(options: {
     summary.textContent = !runs ? '会话状态未知，请刷新' : runs.length
       ? `当前主机 · 待处理 ${waiting} · 运行中 ${runs.length - waiting}`
       : '当前主机暂无运行会话';
-    list.append(summary);
+    if (!runs || runs.length || session.role !== 'admin') list.append(summary);
     for (const run of runs ?? []) {
       const button = document.createElement('button');
       button.type = 'button';
@@ -198,7 +183,7 @@ export function mountAttention(options: {
     const origin = options.current();
     const fromSheet = center.isOpen();
     const tab = document.documentElement.dataset.pulseH5Tab;
-    const control = fromSheet ? list : origin ? next : priority;
+    const control = fromSheet || !origin ? list : next;
     control.setAttribute('aria-busy', 'true');
     const check = refresh();
     const ticket = request;
