@@ -120,7 +120,7 @@ export const Workbench: React.FC<WorkbenchProps> = ({
       window.removeEventListener('pulse-h5-tab-change', sync);
       window.removeEventListener('resize', sync);
     };
-  }, [activeWorkspaceId, dock, isWebHost]);
+  }, [activeWorkspaceId, dockState.activeTerminalWorkspaceId, dock, isWebHost]);
   // Publish the live-mounted set so the dock never previews an already-live canvas.
   useEffect(() => { dock.setMountedWorkspaces(mountedWorkspaceIds); }, [dock, mountedWorkspaceIds]);
   useEvictAndPreview({ mountedWorkspaceIds, evictWorkspace, terminalTabsByWorkspace: dockState.terminalTabsByWorkspace, openCanvasPreview: dock.openCanvasPreview });

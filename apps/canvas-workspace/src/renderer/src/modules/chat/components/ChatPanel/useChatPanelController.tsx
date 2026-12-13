@@ -9,6 +9,7 @@ import { SessionBackBar } from '../SessionBackBar';
 import { useChatComposerController } from '../ChatComposer/useChatComposerController';
 import { isExternalOnlyRoleMessage } from '../../mentions/roleMentionItems';
 import { useComposerRequest } from './hooks/useComposerRequest';
+import { useH5NodeAsk, useMentionRegistration } from './hooks/usePanelMentions';
 import { useAppShell } from '../../../../shared/appShell';
 import type { AgentRequestContext } from '../../../../types';
 import type { AgentScope } from '../../../../types';
@@ -178,10 +179,15 @@ export const useChatPanelController = ({
     conversationVisible: chatTargetActive,
     getRequestContext: () => requestContextRef.current });
 
-  useEffect(() => {
-    if (!onRegisterInsertMention || busyElsewhere || sessionLoading) return;
-    return onRegisterInsertMention(insertNodeMention);
-  }, [busyElsewhere, insertNodeMention, onRegisterInsertMention, sessionLoading]);
+  const mentionsDisabled = busyElsewhere || sessionLoading;
+  const draftReady = conversationReady && conversationSessionId === activeSessionId && !sessionError;
+  useMentionRegistration(onRegisterInsertMention, insertNodeMention, mentionsDisabled);
+  useH5NodeAsk(
+    chatTargetActive && draftReady && !mentionsDisabled ? scopeWorkspaceId : undefined,
+    nodes,
+    editableRef,
+    insertNodeMention,
+  );
   // A requested session also opens on mount, so the ref starts empty then.
   const previousSessionRefreshKeyRef = useRef<typeof sessionRefreshKey | null>(
     requestedSessionId ? null : sessionRefreshKey,
@@ -192,15 +198,8 @@ export const useChatPanelController = ({
     void (requestedSessionId ? handleLoadSession(requestedSessionId) : retrySession());
   }, [handleLoadSession, requestedSessionId, retrySession, sessionRefreshKey]);
 
-  useEffect(() => {
-    if (!onRegisterInsertDomSelectionMention || busyElsewhere || sessionLoading) return;
-    return onRegisterInsertDomSelectionMention(insertDomSelectionMention);
-  }, [busyElsewhere, insertDomSelectionMention, onRegisterInsertDomSelectionMention, sessionLoading]);
-
-  useEffect(() => {
-    if (!onRegisterInsertTabMention || busyElsewhere || sessionLoading) return;
-    return onRegisterInsertTabMention(insertTabMention);
-  }, [busyElsewhere, insertTabMention, onRegisterInsertTabMention, sessionLoading]);
+  useMentionRegistration(onRegisterInsertDomSelectionMention, insertDomSelectionMention, mentionsDisabled);
+  useMentionRegistration(onRegisterInsertTabMention, insertTabMention, mentionsDisabled);
 
   const onTurnCompleteRef = useRef(onTurnComplete);
   onTurnCompleteRef.current = onTurnComplete;
@@ -284,11 +283,11 @@ export const useChatPanelController = ({
   }), [activeSessionId, agentScope, executionMode, requestContext, scopeId, scopeLabel]);
 
   useRegisterChatTarget(chatTargetActive ? chatTarget : null, {
-    insertNode: busyElsewhere || sessionLoading ? undefined : insertNodeMention,
-    insertDomSelection: busyElsewhere || sessionLoading ? undefined : insertDomSelectionMention,
-    insertFile: busyElsewhere || sessionLoading ? undefined : insertFileMention,
-    insertTab: busyElsewhere || sessionLoading ? undefined : insertTabMention,
-    insertText: busyElsewhere || sessionLoading ? undefined : insertText,
+    insertNode: mentionsDisabled ? undefined : insertNodeMention,
+    insertDomSelection: mentionsDisabled ? undefined : insertDomSelectionMention,
+    insertFile: mentionsDisabled ? undefined : insertFileMention,
+    insertTab: mentionsDisabled ? undefined : insertTabMention,
+    insertText: mentionsDisabled ? undefined : insertText,
     submitDomReview: submitDomReviewComments,
     submitPrompt,
     focus: focusInput,

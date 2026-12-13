@@ -140,7 +140,7 @@ export function renderCardHtml(node: CanvasNode, frames: CanvasNode[]): string {
   }
 
   return `
-    <button type="button" class="pulse-h5-card" data-h5-node="${escapeHtml(node.id)}">
+    <button type="button" class="pulse-h5-card" data-h5-node="${escapeHtml(node.id)}" data-type="${escapeHtml(node.type)}">
       <div class="pulse-h5-card-head">
         <span class="pulse-h5-badge">${escapeHtml(nodeTypeLabel(node.type))}</span>
         ${parentFrame?.title ? `<span class="pulse-h5-frame-tag">${escapeHtml(parentFrame.title)}</span>` : ''}
@@ -206,7 +206,7 @@ export function renderReaderHtml(
   `;
 }
 
-export function renderReaderEditorHtml(node: CanvasNode): string {
+export function renderReaderEditorHtml(node: CanvasNode, workspaceName: string): string {
   const data = nodeData(node);
   const isUrl = node.type === 'iframe';
   const bodyVal = isUrl
@@ -226,6 +226,7 @@ export function renderReaderEditorHtml(node: CanvasNode): string {
 
   return `
     <form class="pulse-h5-edit-form" id="pulse-h5-edit-form">
+      <div class="pulse-h5-reader-meta">${escapeHtml(workspaceName)} · 编辑中</div>
       <input id="pulse-h5-edit-title" class="pulse-h5-field" type="text" value="${escapeHtml(node.title || '')}" placeholder="节点标题" />
       ${bodyField}
       <p id="pulse-h5-edit-error" class="pulse-h5-sheet-error" hidden></p>

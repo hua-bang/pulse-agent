@@ -4,7 +4,7 @@ import { clearWebHostCredentials } from './authGate';
 import { H5_ICONS, escapeHtml } from './mobileCardsRender';
 import { bindCanvasZoomMenu, renderCanvasZoomMenuHtml } from './mobile/canvasZoomMenu';
 import { mountAnimatedBackdrop } from './mobileDrawer';
-import { WEB_HOST_PRIMARY_KEY, type WebHostAuthSession } from './types';
+import { H5_ASK_NODE_EVENT, H5_COMPOSER_READY_EVENT, WEB_HOST_PRIMARY_KEY, type WebHostAuthSession } from './types';
 
 type CreateKind = 'text' | 'image' | 'iframe';
 
@@ -353,46 +353,24 @@ export function openConnectionMenuSheet(opts: {
   });
 }
 
-/** Populate the shared contentEditable ChatInput (or textarea fallback) and focus it. */
-export function prefillChatComposer(text: string): void {
-  const apply = () => {
-    const editable =
-      document.querySelector<HTMLElement>('.chat-page [contenteditable="true"][role="textbox"]') ??
-      document.querySelector<HTMLElement>('.right-dock [contenteditable="true"][role="textbox"]') ??
-      document.querySelector<HTMLElement>('.chat-page [contenteditable="true"]') ??
-      document.querySelector<HTMLElement>('.right-dock [contenteditable="true"]');
-    if (editable) {
-      if (!(editable.textContent ?? '').trim()) {
-        editable.textContent = text;
-        editable.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
-      }
-      editable.focus();
-      const sel = window.getSelection();
-      if (sel) {
-        const range = document.createRange();
-        range.selectNodeContents(editable);
-        range.collapse(false);
-        sel.removeAllRanges();
-        sel.addRange(range);
-      }
-      return true;
-    }
-    const textarea = document.querySelector<HTMLTextAreaElement>('.right-dock textarea');
-    if (textarea) {
-      if (!textarea.value.trim()) {
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
-        setter?.call(textarea, text);
-        textarea.dispatchEvent(new Event('input', { bubbles: true }));
-      }
-      textarea.focus();
-      return true;
-    }
-    return false;
+export function requestNodeMention(workspaceId: string, nodeId: string, failed: () => void) {
+  const detail = { workspaceId, nodeId, accepted: false };
+  const cancel = () => {
+    window.clearTimeout(timeout);
+    window.removeEventListener(H5_COMPOSER_READY_EVENT, deliver);
   };
-  if (apply()) return;
-  window.setTimeout(() => {
-    if (!apply()) window.setTimeout(apply, 180);
-  }, 80);
+  const deliver = () => {
+    if (window.innerWidth > 768) return cancel();
+    window.dispatchEvent(new CustomEvent(H5_ASK_NODE_EVENT, { detail }));
+    if (detail.accepted) cancel();
+  };
+  const timeout = window.setTimeout(() => {
+    cancel();
+    failed();
+  }, 4000);
+  window.addEventListener(H5_COMPOSER_READY_EVENT, deliver);
+  deliver();
+  return cancel;
 }
 
 /** Delete a node and its incident edges from a workspace. */

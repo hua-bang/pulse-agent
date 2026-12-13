@@ -14,6 +14,7 @@
  *   node apps/canvas-workspace/harness/tools/verify-h5-real.mjs
  *   node apps/canvas-workspace/harness/tools/verify-h5-real.mjs --browser both --ensure-build
  */
+import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -29,7 +30,9 @@ const DAEMON_ENTRY = path.join(REPO_ROOT, 'apps', 'vps-daemon', 'dist', 'index.c
 const WEB_DIST_DIR = path.join(REPO_ROOT, 'apps', 'canvas-workspace', 'dist', 'web');
 const VERIFY_TOKEN = 'verify-h5-admin-token-0123456789';
 const WORKSPACE_ID = 'ws-h5-verify';
-const WORKSPACE_NAME = 'Pulse Mobile Verify';
+const WORKSPACE_NAME = '移动端体验改进 · 产品设计与工程协作工作区';
+const LONG_NODE_TITLE = 'Streaming Timeline · 移动端长标题引用与输入可达性回归记录';
+const shortConversationText = 'Short H5 conversation for the session switch.';
 const FOLDER_NAME = 'Mobile Engineering';
 
 function parseArgs(argv) {
@@ -228,7 +231,7 @@ async function seedRealDaemon(endpoint, token, workDir) {
     {
       id: 'note-2',
       type: 'text',
-      title: 'Streaming Timeline',
+      title: LONG_NODE_TITLE,
       x: 380,
       y: 112,
       width: 240,
@@ -303,6 +306,7 @@ async function seedRealDaemon(endpoint, token, workDir) {
         activeId: WORKSPACE_ID,
         activeWorkspaceId: WORKSPACE_ID,
         workspaces: [
+          { id: 'ws-review', name: 'Review', createdAt: now, updatedAt: now },
           {
             id: WORKSPACE_ID,
             name: WORKSPACE_NAME,
@@ -412,7 +416,7 @@ async function seedRealDaemon(endpoint, token, workDir) {
   const shortMessage = {
     id: 'msg-short',
     role: 'user',
-    content: 'Short H5 conversation for the session switch.',
+    content: shortConversationText,
     timestamp: now - 60_000,
   };
 
@@ -442,13 +446,40 @@ async function seedRealDaemon(endpoint, token, workDir) {
             pinned: false,
             createdAt: now - 300_000,
             updatedAt: now - 60_000,
-            messageCount: 1,
+            messageCount: 2,
           },
-          replaceMessages: [shortMessage],
+          replaceMessages: [
+            shortMessage,
+            { id: 'short-reply', role: 'assistant', content: '周报发给哪个团队？', timestamp: now - 59_000 },
+          ],
         },
       ],
     },
   ]);
+
+  await rpcCall(endpoint, token, 'canvas.commit', [{
+    workspaceId: 'ws-review',
+    expectedRevision: null,
+    metadata: { version: 2, name: 'Review', updatedAt: now },
+    nodes: { put: [] },
+    placements: { put: [] },
+    edges: { put: [] },
+    allowEmpty: true,
+  }]);
+  await rpcCall(endpoint, token, 'conversationScopes.commit', [{
+    scopeId: 'ws-review',
+    expectedRevision: null,
+    currentSessionId: 'review-session',
+    conversations: [{
+      sessionId: 'review-session',
+      expectedRevision: null,
+      metadata: { title: 'Release', createdAt: now, updatedAt: now, messageCount: 2, pinned: false },
+      replaceMessages: [
+        { ...shortMessage, content: 'Review release notes' },
+        { id: 'review-reply', role: 'assistant', content: 'Release notes ready for review.', timestamp: now },
+      ],
+    }],
+  }]);
 
   // 4. Verify backend protocol parity: manifest rootFolder synced into WorkspaceDirRegistry.
   const statusRes = await fetch(
@@ -527,6 +558,545 @@ async function assertNoHorizontalOverflow(page, label, maxWidth = 392) {
   if (scrollWidth > maxWidth) {
     throw new Error(`Horizontal overflow on ${label}: scrollWidth=${scrollWidth} > ${maxWidth}`);
   }
+}
+
+async function simulateKeyboard(page, height, offsetTop = 40) {
+  await page.evaluate(({ height, offsetTop }) => {
+    const viewport = window.visualViewport;
+    if (height) {
+      Object.defineProperties(viewport, {
+        height: { value: height, configurable: true },
+        offsetTop: { value: offsetTop, configurable: true },
+      });
+    } else {
+      delete viewport.height;
+      delete viewport.offsetTop;
+    }
+    viewport.dispatchEvent(new Event('resize'));
+  }, { height, offsetTop });
+  await page.waitForTimeout(300);
+  const active = await page.evaluate(() => document.documentElement.dataset.pulseH5Keyboard === 'true');
+  if (active !== Boolean(height)) throw new Error('H5 did not follow the simulated visual viewport');
+}
+
+async function captureMobile(page, file) {
+  const clip = await page.evaluate(() => {
+    if (document.documentElement.dataset.pulseH5Keyboard !== 'true') return null;
+    const { height, width, offsetTop, offsetLeft } = window.visualViewport;
+    return { x: offsetLeft, y: offsetTop, width, height };
+  });
+  if (clip) {
+    await page.screenshot({ path: file.replace(/\.png$/, '-raw.png') });
+    const png = await page.screenshot({ path: file, clip });
+    const scale = await page.evaluate(() => devicePixelRatio);
+    if (png.readUInt32BE(16) !== clip.width * scale || png.readUInt32BE(20) !== clip.height * scale) {
+      throw new Error(`Keyboard screenshot does not match visual viewport: ${file}`);
+    }
+  } else {
+    await page.screenshot({ path: file });
+  }
+}
+
+async function checkDrawer(editor, nodeId, stage) {
+  const metrics = await editor.evaluate((input, id) => {
+    const dock = input.closest('.right-dock');
+    const handle = dock.querySelector('.pulse-h5-canvas-chat-handle');
+    const box = input.closest('.chat-input-box');
+    const chip = input.querySelector(`[data-mention-kind="node"][data-node-id="${id}"]`);
+    const label = chip.querySelector('.chat-mention-chip-label');
+    const { offsetTop, height, width } = window.visualViewport;
+    const visible = element => {
+      const rect = element.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      return rect.left >= 0 && rect.right <= width && rect.top >= offsetTop
+        && rect.bottom <= offsetTop + height && element.contains(hit);
+    };
+    const controls = [...handle.querySelectorAll('button'), ...box.querySelectorAll('.chat-input-footer button')]
+      .filter(button => button.offsetWidth);
+    const rect = chip.getBoundingClientRect();
+    const bounds = input.getBoundingClientRect();
+    return {
+      viewport: [offsetTop, offsetTop + height],
+      headerHeight: handle.offsetHeight,
+      gap: Math.round(box.getBoundingClientRect().top - handle.getBoundingClientRect().bottom),
+      editorHeight: input.clientHeight,
+      chipBounds: [rect.top, rect.bottom],
+      label: label.textContent,
+      chipVisible: visible(chip) && rect.top >= bounds.top && rect.bottom <= bounds.bottom
+        && label.scrollWidth <= label.clientWidth && label.scrollHeight <= label.clientHeight + 1,
+      controls: controls.length,
+      hit: visible(input) && controls.every(button => visible(button) && button.offsetHeight >= 44 && button.offsetWidth >= 44),
+      actions: controls.map(button => button.dataset.h5CanvasChat).filter(Boolean),
+    };
+  }, nodeId);
+  const keyboard = stage.includes('keyboard');
+  if (!metrics.hit || !metrics.chipVisible || metrics.controls < 6
+    || !metrics.actions.includes('close') || !metrics.actions.includes(keyboard ? 'keyboard' : 'toggle')
+    || (keyboard && (metrics.gap < 0 || metrics.gap > 12))
+    || (nodeId === 'note-2' && metrics.label !== LONG_NODE_TITLE)) {
+    throw new Error(`${stage}: drawer content clipped or unreachable ${JSON.stringify(metrics)}`);
+  }
+  return { stage, ...metrics };
+}
+
+async function openCanvasAsk(page, tap, capture) {
+  await tap('[data-h5-tab="canvas"]');
+  await tap('.canvas-node[data-node-id="note-1"]');
+  await page.waitForTimeout(350);
+  await capture('selected');
+  await page.locator('.canvas-node[data-node-id="note-1"] .node-header').tap({ position: { x: 10, y: 6 } });
+  await page.locator('[data-ns-action="ask"]').waitFor({ timeout: 4000 });
+  await page.waitForTimeout(320);
+  await capture('sheet');
+  await tap('[data-ns-action="ask"]');
+  await page.locator('.right-dock .chat-input:visible [data-node-id="note-1"]').waitFor({ timeout: 5000 });
+  await page.waitForTimeout(350);
+}
+
+async function closeCanvasAsk(page) {
+  await page.locator('[data-h5-canvas-chat="close"]').tap({ timeout: 4000 });
+  await page.waitForFunction(() => !document.documentElement.hasAttribute('data-pulse-h5-canvas-chat'),
+    undefined, { timeout: 4000 });
+  await page.locator('.right-dock').waitFor({ state: 'hidden', timeout: 4000 });
+  assert.equal(await page.locator('.pulse-h5-canvas-chat-handle:visible, .right-dock .chat-input:visible').count(), 0);
+  assert.equal(await page.locator('[data-h5-action="open-canvas-agent"]').isVisible(), true);
+}
+
+async function mockDrawerSend(context, appUrl, reply) {
+  const app = new URL(appUrl);
+  const daemon = new URL(app.searchParams.get('endpoint'));
+  for (const url of [app, daemon]) assert.equal(url.hostname, '127.0.0.1');
+  const requests = [];
+  const blocked = [];
+  await context.routeWebSocket('**/*', socket => socket.close());
+  await context.route('**/*', route => {
+    const request = route.request();
+    const { origin, pathname } = new URL(request.url());
+    const method = request.method();
+    if (origin === daemon.origin && pathname === '/v1/chat-room/release' && method === 'POST') {
+      return route.fulfill({ json: { ok: true }, headers: { 'Access-Control-Allow-Origin': app.origin } });
+    }
+    if (origin === daemon.origin && pathname === '/v1/agent/chat' && method === 'POST') {
+      const { workspaceId, sessionId, runId, message, requestContext } = request.postDataJSON();
+      requests.push({ workspaceId, sessionId, runId, message, scope: requestContext?.scope, nodes: requestContext?.selectedNodes });
+      const events = [['started', {}], ['text_delta', { delta: reply }], ['complete', { ok: true, response: reply, runId }]];
+      return route.fulfill({
+        contentType: 'text/event-stream',
+        headers: { 'Access-Control-Allow-Origin': app.origin },
+        body: events.map(([event, data], index) =>
+          `id: ${index + 1}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join(''),
+      });
+    }
+    if (origin === app.origin || origin === daemon.origin) {
+      if (['GET', 'HEAD', 'OPTIONS'].includes(method)) return route.continue();
+      if (origin === daemon.origin && (
+        (method === 'POST' && ['/v1/storage/rpc', '/v1/presence', '/v1/chat-room/typing'].includes(pathname))
+        || (method === 'DELETE' && pathname.startsWith('/v1/presence/'))
+      )) return route.continue();
+    }
+    blocked.push(`${method} ${pathname}`);
+    return route.abort('blockedbyclient');
+  });
+  return { requests, blocked };
+}
+
+async function verifyDrawerTaps(browser, appUrl, width, browserName, outDir) {
+  const context = await browser.newContext({
+    viewport: { width, height: width === 320 ? 640 : 844 },
+    isMobile: true, hasTouch: true, deviceScaleFactor: 2, serviceWorkers: 'block',
+  });
+  const prefix = path.join(outDir, `${browserName}-${width}-tap`);
+  const reply = `本地回显 ${width}`;
+  const { requests, blocked } = await mockDrawerSend(context, appUrl, reply);
+  const page = await context.newPage();
+  const { pageErrors, failedRequests } = attachNetworkAndErrorGuards(page);
+  page.setDefaultTimeout(6000);
+  const tap = selector => page.locator(selector).tap();
+  const capture = name => captureMobile(page, `${prefix}-${name}.png`);
+  const editor = page.locator('.right-dock .chat-input:visible');
+  const send = page.locator('.right-dock .chat-send-btn:visible');
+  const close = page.locator('[data-h5-canvas-chat="close"]');
+  const draft = '保留这段草稿';
+  const extra = `请核对${width}`;
+  const checks = [];
+  const inspect = async (locator, action) => {
+    const bounds = await locator.evaluate(element => {
+      const { offsetTop, height, width } = window.visualViewport;
+      const { left, top, right, bottom } = element.getBoundingClientRect();
+      const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+      return { offsetTop, height, width, left, top, right, bottom, hit: element.contains(hit) };
+    });
+    assert.deepEqual([bounds.width, bounds.height, bounds.offsetTop], [width, 260, 40]);
+    assert.ok(bounds.hit && bounds.left >= 0 && bounds.right <= width && bounds.top >= 40 && bounds.bottom <= 300,
+      `${action} obstructed: ${JSON.stringify(bounds)}`);
+    checks.push({ action, ...bounds });
+  };
+  try {
+    await page.goto(appUrl, { waitUntil: 'domcontentloaded' });
+    await tap('[data-h5-tab="cards"]');
+    await tap('[data-h5-node="note-1"]');
+    await tap('[data-h5-action="ask-node"]');
+    await editor.locator('[data-node-id="note-1"]').waitFor();
+    await editor.fill(draft);
+    await openCanvasAsk(page, tap, capture);
+    await editor.blur();
+    await simulateKeyboard(page, 260);
+    const focused = () => editor.evaluate(input => input === document.activeElement);
+    const beforeTap = await focused();
+    assert.equal(beforeTap, false);
+    assert.ok(!(await editor.textContent()).includes(extra));
+    await inspect(editor, 'input');
+    await editor.tap();
+    const afterTap = await focused();
+    assert.equal(afterTap, true);
+    await page.keyboard.insertText(extra);
+    const typed = await editor.textContent();
+    assert.ok(typed.includes(draft) && typed.includes(extra), `Unexpected draft: ${typed}`);
+    const layout = await checkDrawer(editor, 'note-1', 'tap-keyboard');
+    await capture('typed');
+    assert.equal(requests.length, 0);
+    await inspect(send, 'send');
+    await send.tap();
+    const thread = page.locator('.right-dock .chat-messages:visible');
+    const answer = thread.locator('.chat-message-assistant').getByText(reply, { exact: true });
+    await answer.waitFor();
+    assert.equal(requests.length, 1);
+    const [request] = requests;
+    assert.equal(request.workspaceId, WORKSPACE_ID);
+    assert.ok(request.sessionId && request.runId);
+    assert.equal(request.message.trim().replace(/\s+/gu, ' '), `${draft} @[node:note-1|H5 Gesture Guard] ${extra}`);
+    assert.equal(request.scope, 'selected_nodes');
+    assert.deepEqual(request.nodes, [{ id: 'note-1', title: 'H5 Gesture Guard', type: 'text' }]);
+    const user = thread.locator('.chat-message-user');
+    assert.equal(await user.count(), 1);
+    const rendered = await user.innerText();
+    assert.ok([draft, 'H5 Gesture Guard', extra].every(part => rendered.includes(part)), `Unexpected user row: ${rendered}`);
+    assert.equal(await answer.count(), 1);
+    assert.equal((await editor.textContent()).trim(), '');
+    assert.equal(await editor.locator('[data-mention-kind]').count(), 0);
+    await page.waitForTimeout(350);
+    await capture('after-send');
+    const measureReply = () => answer.evaluate(element => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const { left, top, right, bottom } = range.getBoundingClientRect();
+      const { offsetTop, height, width } = window.visualViewport;
+      const visible = left >= 0 && right <= width && top >= offsetTop && bottom <= offsetTop + height
+        && [left + 1, (left + right) / 2, right - 1].every(horizontal =>
+          [top + 1, bottom - 1].every(vertical => element.contains(document.elementFromPoint(horizontal, vertical))));
+      return { left, top, right, bottom, visible };
+    });
+    const initialReply = await measureReply();
+    if (!initialReply.visible) {
+      await answer.evaluate(element => element.scrollIntoView({ block: 'start', behavior: 'instant' }));
+      await page.waitForTimeout(350);
+    }
+    const visibleReply = await measureReply();
+    await capture('reply');
+    assert.ok(visibleReply.visible, `Reply obscured: ${JSON.stringify(visibleReply)}`);
+    await inspect(close, 'close');
+    await closeCanvasAsk(page);
+    await capture('closed');
+    assert.deepEqual(await page.evaluate(() => [visualViewport.height, visualViewport.offsetTop]), [260, 40]);
+    assert.deepEqual(blocked, []);
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(failedRequests, []);
+    assert.equal(requests.length, 1);
+    const result = {
+      width, checks, layout, beforeTap, afterTap, typed, requests, rendered, reply, initialReply, visibleReply,
+      cleared: true, closed: true, blocked,
+    };
+    fs.writeFileSync(`${prefix}.json`, JSON.stringify(result, null, 2));
+    return result;
+  } catch (error) {
+    await capture('failure').catch(() => {});
+    throw new Error(`${browserName}/${width} drawer taps: ${error.message} ${JSON.stringify({ checks, requests, blocked, pageErrors, failedRequests })}`);
+  } finally {
+    await context.close();
+  }
+}
+
+async function verifyNodeAsk(page, appUrl, width, outDir, browserName) {
+  let pending = true;
+  const attentionUrl = /\/v1\/agent\/runs\?attention=1/;
+  await page.route(attentionUrl, route => route.fulfill({
+    json: { ok: true, attention: pending ? [{
+      workspaceId: 'ws-review', sessionId: 'review-session', runId: 'review-run',
+      requestId: 'review-approval', kind: 'approval', title: 'Release',
+    }] : [] },
+  }));
+  const draft = '保留这段草稿';
+  const editor = page.locator('.right-dock .chat-input:visible');
+  const chip = editor.locator('[data-mention-kind="node"][data-node-id="note-1"]');
+  const tap = selector => page.locator(selector).tap({ timeout: 6000 });
+  const capture = name => captureMobile(page, path.join(outDir, `${browserName}-${width}-${name}.png`));
+  const ask = async () => {
+    await tap('[data-h5-action="ask-node"]');
+    await chip.waitFor({ timeout: 5000 });
+    await page.waitForTimeout(350);
+    if (await chip.count() !== 1 || !await editor.evaluate(element => element === document.activeElement)) {
+      throw new Error(`${width}: expected one focused workspace mention`);
+    }
+  };
+  await page.setViewportSize({ width, height: width === 320 ? 640 : 844 });
+  await page.goto(appUrl, { waitUntil: 'domcontentloaded' });
+  await tap('[data-h5-tab="cards"]');
+  await tap('[data-h5-node="note-1"]');
+  await page.locator('.pulse-h5-priority').waitFor({ timeout: 6000 });
+  await capture('reader');
+  await ask();
+  await capture('ask');
+  await editor.fill(draft);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await tap('[data-h5-tab="cards"]');
+    await ask();
+  }
+  await capture('draft');
+  await tap('.pulse-h5-priority');
+  await page.getByText('Review release notes', { exact: true }).first().waitFor({ timeout: 6000 });
+  if (await page.locator('.chat-page .chat-input [data-mention-kind="node"]').count()) {
+    throw new Error('Workspace mention leaked into another project');
+  }
+  await tap('[data-h5-chat-topbar] [data-h5-action="open-today"]');
+  await tap('[data-h5-action="close-today"]');
+  await capture('task');
+  pending = false;
+  await tap('.pulse-h5-return');
+  await page.locator('.pulse-h5-priority').waitFor({ state: 'hidden', timeout: 5000 });
+  await chip.waitFor({ timeout: 5000 });
+  await page.waitForTimeout(400);
+  await capture('return');
+  const restored = await editor.evaluate(element => {
+    const rect = element.getBoundingClientRect();
+    return {
+      left: Math.round(rect.left),
+      hit: element.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)),
+      text: element.textContent,
+    };
+  });
+  if (!restored.hit || !restored.text.startsWith(draft) || await chip.count() !== 1) {
+    throw new Error(`${width}: failed to restore workspace draft ${JSON.stringify(restored)}`);
+  }
+  await editor.fill(draft.repeat(28));
+  await simulateKeyboard(page, 260);
+  await capture('keyboard');
+  const controls = await page.locator('.right-dock .chat-input-footer button:visible').evaluateAll(buttons =>
+    buttons.map(button => {
+      const { left, top, right, bottom, width, height } = button.getBoundingClientRect();
+      const hit = button.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+      return { name: button.className, width, height, bottom, hit: hit && left >= 0 && right <= innerWidth && top >= 40 };
+    }));
+  if (!controls.some(item => item.name.includes('chat-send-btn'))
+    || controls.some(item => !item.hit || item.width < 44 || item.height < 44 || item.bottom > 300)) {
+    throw new Error(`${width}: unreachable controls ${JSON.stringify(controls)}`);
+  }
+  await simulateKeyboard(page, 0);
+  await editor.fill(draft);
+  await openCanvasAsk(page, tap, capture);
+  await capture('drawer');
+  const drawer = [await checkDrawer(editor, 'note-1', 'drawer')];
+  if (!await editor.evaluate(element => element === document.activeElement) || !(await editor.innerText()).includes(draft)) {
+    throw new Error(`${width}: canvas ask lost focus or draft`);
+  }
+  await simulateKeyboard(page, 260);
+  await capture('drawer-keyboard');
+  drawer.push(await checkDrawer(editor, 'note-1', 'drawer-keyboard'));
+  await tap('[data-h5-canvas-chat="keyboard"]');
+  if (await editor.evaluate(input => input === document.activeElement)) throw new Error('Keyboard action retained focus');
+  await simulateKeyboard(page, 0);
+  await chip.waitFor({ timeout: 4000 });
+  await closeCanvasAsk(page);
+  await tap('[data-h5-tab="chat"]');
+  await editor.fill('这是一段比较长的草稿，确保能看到最后一行。'.repeat(9));
+  await tap('[data-h5-tab="canvas"]');
+  await tap('.canvas-node[data-node-id="note-2"]');
+  await tap('.canvas-node[data-node-id="note-2"] .node-add-to-chat');
+  await editor.locator('[data-node-id="note-2"]').waitFor({ timeout: 5000 });
+  await page.waitForTimeout(350);
+  for (const [height, stage] of [[0, 'drawer-long'], [260, 'drawer-long-keyboard'], [210, 'drawer-short-keyboard']]) {
+    if (height) await simulateKeyboard(page, height);
+    await capture(stage);
+    drawer.push(await checkDrawer(editor, 'note-2', stage));
+  }
+  await editor.tap();
+  await editor.evaluate(input => { input.scrollTop = 0; });
+  await simulateKeyboard(page, 260);
+  if (await editor.evaluate(input => input.scrollTop > 1)) throw new Error('Drawer overrode manual scrolling');
+  await closeCanvasAsk(page);
+  await simulateKeyboard(page, 0);
+  await page.unroute(attentionUrl);
+  return { width, restored, controls, drawer };
+}
+
+async function verifyTaskReturn(page, appUrl, width, outDir, browserName) {
+  const review = {
+    workspaceId: 'ws-review', sessionId: 'review-session', runId: 'review', requestId: 'approval',
+    title: '发布移动端更新', kind: 'approval', question: '是否允许更新发布说明？',
+  };
+  const reply = {
+    workspaceId: '__global_chat__', sessionId: 'sess-h5-2', runId: 'weekly', requestId: 'reply',
+    title: '周报', kind: 'clarification', question: '周报发给哪个团队？',
+  };
+  const background = { workspaceId: WORKSPACE_ID, sessionId: 'build', runId: 'build', title: '检查构建产物' };
+  const attentionUrl = /\/v1\/agent\/runs\?attention=1/;
+  let attention = [background, review, reply];
+  await page.route(attentionUrl, route => route.fulfill({ json: { ok: true, attention } }));
+  const refresh = async rows => {
+    attention = rows;
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  };
+  const capture = name => captureMobile(page, path.join(outDir, `${browserName}-${width}-flow-${name}.png`));
+  const taps = [];
+  const tap = async (selector, action) => {
+    const button = page.locator(selector);
+    await button.waitFor({ timeout: 6000 });
+    const bounds = await button.boundingBox();
+    await button.tap({ timeout: 6000 });
+    taps.push({ action, centerY: Math.round(bounds.y + bounds.height / 2) });
+  };
+  await page.goto(appUrl, { waitUntil: 'domcontentloaded' });
+  const priority = '.pulse-h5-priority';
+  await page.locator(priority).filter({ hasText: 'Review' }).waitFor({ timeout: 6000 });
+  await page.locator('.chat-page .chat-input').waitFor({ timeout: 6000 });
+  await capture('home');
+  await tap('[data-h5-tab="cards"]', '卡片');
+  await tap('#pulse-h5-search', '搜索');
+  const search = page.locator('#pulse-h5-search');
+  await search.fill('Gesture');
+  await simulateKeyboard(page, 260);
+  await capture('search');
+  const result = await page.locator('[data-h5-node="note-1"]').boundingBox();
+  if (!result || result.y < 40 || result.y + result.height > 300) throw new Error('Search result clipped');
+  await search.press('Enter');
+  await simulateKeyboard(page, 0);
+  await tap('[data-h5-action="toggle-edit"]', '编辑');
+  const editor = page.locator('#pulse-h5-edit-body');
+  const draft = '会后补充发布节奏，暂不保存';
+  await editor.fill(draft);
+  await editor.blur();
+  await capture('reader');
+  await tap(priority, '待处理');
+  await page.locator('.pulse-h5-attention button').first().waitFor({ timeout: 6000 });
+  await capture('list');
+  await tap('.pulse-h5-attention button:has-text("Review")', '发布');
+  await page.getByText('Review release notes', { exact: true }).first().waitFor({ timeout: 6000 });
+  await page.waitForTimeout(300);
+  await capture('first');
+  await refresh([background, reply]);
+  await page.locator('[data-h5-next].is-ready').waitFor({ timeout: 6000 });
+  await capture('first-done');
+  await tap('[data-h5-next]', '下一项');
+  await page.locator('.chat-page').getByText(shortConversationText, { exact: true }).first().waitFor({ timeout: 6000 });
+  await capture('second');
+  await refresh([background]);
+  await page.locator('.pulse-h5-task-status').filter({ hasText: '已更新' }).waitFor({ timeout: 6000 });
+  await capture('second-done');
+  await tap('.pulse-h5-return', '继续编辑');
+  await page.waitForTimeout(320);
+  await capture('return');
+  if (await search.inputValue() !== 'Gesture' || await editor.inputValue() !== draft) {
+    throw new Error('Lost the source query or unsaved edit');
+  }
+  await editor.tap();
+  await page.keyboard.insertText('续写');
+  if (!(await editor.inputValue()).includes('续写')) throw new Error('Restored editor cannot accept input');
+  await editor.blur();
+  await refresh([background, review]);
+  await page.locator(priority).tap({ timeout: 6000 });
+  await page.getByText('Review release notes', { exact: true }).first().waitFor({ timeout: 6000 });
+  await simulateKeyboard(page, 260);
+  await capture('keyboard-return');
+  await page.locator('.pulse-h5-keyboard-back').tap({ timeout: 4000 });
+  await simulateKeyboard(page, 0);
+  if (!await page.locator('.pulse-h5-reader-overlay.is-open').isVisible() || !(await editor.inputValue()).includes('续写')) {
+    throw new Error('Wrong-task recovery lost the reader');
+  }
+  await page.unroute(attentionUrl);
+  return { width, taps, result, editRestored: true, keyboardReturn: true };
+}
+
+async function verifyWorkspaceTopbars(page, appUrl, width, outDir, browserName) {
+  await page.goto(`${appUrl}&h5_scope=workspace&h5_tab=chat&h5_ws=${WORKSPACE_ID}`, { waitUntil: 'domcontentloaded' });
+  const measurements = [];
+  let chatReference;
+  for (const tab of ['chat', 'cards', 'canvas', 'chat']) {
+    await page.locator(`[data-h5-tab="${tab}"]`).tap({ timeout: 6000 });
+    const bar = page.locator(`[data-h5-${tab}-topbar]`);
+    await bar.getByRole('button', { name: WORKSPACE_NAME }).waitFor({ timeout: 6000 });
+    const content = page.locator({
+      chat: '.right-dock .chat-input:visible',
+      cards: '#pulse-h5-search',
+      canvas: '.canvas-node[data-node-id="note-1"]',
+    }[tab]);
+    await content.waitFor({ timeout: 6000 });
+    await page.waitForTimeout(400);
+    const layout = await bar.evaluate(element => {
+      const rect = item => {
+        const { x, y, width, height } = item.getBoundingClientRect();
+        return [x, y, width, height];
+      };
+      const title = element.querySelector('.pulse-h5-context-label');
+      const style = getComputedStyle(title);
+      const pill = element.querySelector('.pulse-h5-context-pill');
+      const group = element.querySelector('.pulse-h5-pill-group');
+      const chrome = target => {
+        const css = getComputedStyle(target);
+        return [css.backgroundColor, css.borderRadius, css.border, css.boxShadow, css.padding];
+      };
+      const range = document.createRange();
+      range.selectNodeContents(title);
+      const buttons = Array.from(element.querySelectorAll('button')).filter(button => button.offsetWidth);
+      const controls = buttons.map(button => {
+        const [left, top, width, height] = rect(button);
+        const hit = button.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+        return { action: button.dataset.h5Action, left, top, width, height, hit };
+      });
+      return {
+        bar: rect(element),
+        contextPill: chrome(pill),
+        actionPill: chrome(group),
+        actionButton: chrome(buttons.at(-1)),
+        title: rect(title),
+        textTop: rect(range)[1],
+        font: [style.fontSize, style.fontWeight, style.lineHeight],
+        clipped: title.scrollWidth > title.clientWidth && style.textOverflow === 'ellipsis',
+        controls,
+      };
+    });
+    const { controls, ...appearance } = layout;
+    const { action, ...primary } = controls.at(-1);
+    const reference = JSON.stringify({ ...appearance, menu: controls[0], primary });
+    chatReference ??= reference;
+    const invalid = controls.some((item, index) => !item.hit || item.top + item.height / 2 !== 29
+      || (index && controls[index - 1].left + controls[index - 1].width > item.left));
+    if (invalid || !layout.clipped || layout.font[0] !== '15px' || layout.font[1] !== '500'
+      || controls[0].left !== 14 || controls[0].height !== 38 || primary.width !== 44 || primary.height !== 44
+      || action !== { chat: 'chat-new', cards: 'more', canvas: 'quick-create' }[tab] || reference !== chatReference) {
+      throw new Error(`[${browserName}/${width}/${tab}] Topbar differs from chat: ${JSON.stringify(layout)}`);
+    }
+    measurements.push({ tab, ...layout });
+    if (measurements.length <= 3) {
+      await page.screenshot({ path: path.join(outDir, `${browserName}-${width}-topbar-${tab}.png`), scale: 'css' });
+    }
+    await bar.locator('[data-h5-action="open-drawer"]').tap({ timeout: 4000 });
+    await page.locator('[data-drawer-close]').tap({ timeout: 4000 });
+    await page.locator('.pulse-h5-drawer').waitFor({ state: 'detached', timeout: 4000 });
+    await page.evaluate(() => {
+      document.documentElement.dataset.pulseH5Keyboard = 'true';
+      document.documentElement.style.setProperty('--h5-vv-offset-top', '20px');
+    });
+    const inset = await bar.boundingBox();
+    const target = await content.boundingBox();
+    if (inset?.y !== 30 || !target || target.y < inset.y + inset.height) {
+      throw new Error(`[${browserName}/${width}/${tab}] Topbar covers content with visual viewport offset`);
+    }
+    await content.tap({ trial: true, timeout: 4000 });
+    await page.evaluate(() => {
+      delete document.documentElement.dataset.pulseH5Keyboard;
+      document.documentElement.style.removeProperty('--h5-vv-offset-top');
+    });
+  }
+  return { width, measurements };
 }
 
 async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs) {
@@ -626,7 +1196,7 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
     });
     if (savedScrollTop !== 240) throw new Error(`[${browserName}] Long chat fixture cannot scroll to 240px.`);
     await selectSession('Short H5 Chat');
-    await chatScroller.getByText('Short H5 conversation for the session switch.').waitFor();
+    await chatScroller.getByText(shortConversationText).waitFor();
     await selectSession('H5 Verification Chat');
     const firstChatFrame = await (await page.waitForFunction(() => {
       const scroller = document.querySelector('.chat-page .chat-messages');
@@ -741,6 +1311,7 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
     const addToChatBtn = page.locator('[data-node-id="note-1"] .node-add-to-chat').first();
     await addToChatBtn.waitFor({ state: 'visible', timeout: 5_000 });
     await addToChatBtn.click();
+    await page.locator('.right-dock .chat-input [data-mention-kind="node"][data-node-id="note-1"]').waitFor({ timeout: 5000 });
     await page.waitForFunction(() => document.documentElement.dataset.pulseH5CanvasChat === 'half', { timeout: 5_000 });
     await page.waitForTimeout(300);
     const drawerRect = await page.evaluate(() => {
@@ -850,6 +1421,17 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
     await page.screenshot({ path: canvasShot });
     tabs.push({ tab: 'canvas', frameChildHitOk: true, canvasChatDrawerOk: true, screenshot: canvasShot });
 
+    const nodeAsk = [];
+    const drawerTaps = [];
+    const taskReturn = [];
+    const topbars = [];
+    for (const width of [320, 390]) {
+      drawerTaps.push(await verifyDrawerTaps(browser, appUrl, width, browserName, outDir));
+      nodeAsk.push(await verifyNodeAsk(page, appUrl, width, outDir, browserName));
+      taskReturn.push(await verifyTaskReturn(page, appUrl, width, outDir, browserName));
+      topbars.push(await verifyWorkspaceTopbars(page, appUrl, width, outDir, browserName));
+    }
+
     if (pageErrors.length > 0) {
       throw new Error(`[${browserName}/mobile] Observed ${pageErrors.length} pageerror(s): ${pageErrors.join(' | ')}`);
     }
@@ -857,13 +1439,13 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
       throw new Error(`[${browserName}/mobile] Observed failed /v1/ API requests: ${failedRequests.join(' | ')}`);
     }
 
-    return { viewport: '390x844', tabs };
+    return { viewport: '390x844', tabs, nodeAsk, drawerTaps, taskReturn, topbars };
   } finally {
     await context.close();
   }
 }
 
-async function verifyDesktopWebRegression(browser, browserName, appUrl, timeoutMs) {
+async function verifyDesktopWebRegression(browser, browserName, appUrl, timeoutMs, outDir) {
   const context = await browser.newContext({
     viewport: { width: 1280, height: 800 },
     isMobile: false,
@@ -903,7 +1485,9 @@ async function verifyDesktopWebRegression(browser, browserName, appUrl, timeoutM
     if (failedRequests.length > 0) {
       throw new Error(`[${browserName}/pc-web] Observed failed /v1/ API requests: ${failedRequests.join(' | ')}`);
     }
-    return { viewport: '1280x800', desktopLeakFree: true };
+    const screenshot = path.join(outDir, `${browserName}-desktop.png`);
+    await page.screenshot({ path: screenshot });
+    return { viewport: '1280x800', desktopLeakFree: true, screenshot };
   } finally {
     await context.close();
   }
@@ -1006,7 +1590,7 @@ async function main() {
       const browser = await launcher.launch(launchOptions);
       openBrowsers.push(browser);
       const mobile = await verifyMobileFlow(browser, browserName, appUrl, opts.outDir, opts.timeoutMs);
-      const desktop = await verifyDesktopWebRegression(browser, browserName, appUrl, opts.timeoutMs);
+      const desktop = await verifyDesktopWebRegression(browser, browserName, appUrl, opts.timeoutMs, opts.outDir);
       await browser.close();
       results.push({ browser: browserName, mobile, desktop });
     }

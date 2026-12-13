@@ -1,4 +1,4 @@
-import type { EntityRecord, JsonObject, PulseStorage } from '@pulse-coder/storage';
+import type { ConversationScopeSnapshot, EntityRecord, JsonObject, PulseStorage } from '@pulse-coder/storage';
 import { openRemoteStorage } from '@pulse-coder/storage/remote';
 import type {
   AgentChatMessage,
@@ -86,8 +86,13 @@ export function createWebSessionClient(
     return pending;
   };
 
-  const commitScopePointer = async (storage: PulseStorage, scopeId: string, nextSessionId: string | null) => {
-    const scope = await storage.conversationScopes.read(scopeId).catch(() => null);
+  const commitScopePointer = async (
+    storage: PulseStorage,
+    scopeId: string,
+    nextSessionId: string | null,
+    snapshot?: ConversationScopeSnapshot | null,
+  ) => {
+    const scope = snapshot === undefined ? await storage.conversationScopes.read(scopeId) : snapshot;
     if (scope?.currentSessionId === nextSessionId) return;
     await storage.conversationScopes
       .commit({
@@ -259,10 +264,11 @@ export function createWebSessionClient(
           return { ok: true, messages: [], activeSessionId: sessionId };
         }
         const storage = await getStorageForScope(scopeId);
-        const [conv] = await Promise.all([
+        const [conv, scope] = await Promise.all([
           storage.conversations.read(scopeId, sessionId),
-          commitScopePointer(storage, scopeId, sessionId),
+          storage.conversationScopes.read(scopeId),
         ]);
+        if (conv && session.role !== 'viewer') await commitScopePointer(storage, scopeId, sessionId, scope);
         return {
           ok: true,
           messages: conv ? extractConversationMessages(conv as unknown as { messages?: unknown[] }) : [],

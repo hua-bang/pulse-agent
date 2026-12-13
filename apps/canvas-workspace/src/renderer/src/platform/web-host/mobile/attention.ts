@@ -11,6 +11,20 @@ type Run = DutyChatTarget & {
   question?: string;
 };
 
+function renderTaskTrigger(button: HTMLButtonElement, project: string, title: string, summary: string, waiting: boolean) {
+  const name = document.createElement('strong');
+  name.textContent = project;
+  const subject = document.createElement('span');
+  subject.textContent = title || '会话';
+  const status = document.createElement('span');
+  status.className = 'pulse-h5-task-status';
+  status.classList.toggle('has-request', waiting);
+  status.textContent = `${summary} ▾`;
+  button.classList.remove('has-request');
+  button.replaceChildren(name, subject, status);
+  button.setAttribute('aria-label', `${project}，${subject.textContent}，${summary}，查看任务动态`);
+}
+
 async function loadAttention(session: WebHostAuthSession, ids: string[], signal: AbortSignal) {
   const scopes = new Set([globalStore, ...(session.workspaceId ? [session.workspaceId] : ids)]);
   const pending = [...scopes];
@@ -38,6 +52,7 @@ export function mountAttention(options: {
   session: WebHostAuthSession;
   workspaces: () => { id: string; name: string }[] | null;
   retryManifest: () => Promise<void>;
+  current: () => DutyChatTarget | undefined;
   open: (target: DutyChatTarget & { sessionId: string }) => void;
   toast: (message: string) => void;
 }) {
@@ -54,6 +69,16 @@ export function mountAttention(options: {
   }
   const overlay = host.querySelector<HTMLElement>('[data-h5-view="duty"]');
   const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>('[data-h5-action="open-today"]'));
+  const nav = host.querySelector<HTMLElement>('.pulse-h5-tabbar')!;
+  const priority = document.createElement('button');
+  priority.type = 'button';
+  priority.className = 'pulse-h5-priority';
+  priority.hidden = true;
+  const next = document.createElement('button');
+  next.type = 'button';
+  next.dataset.h5Next = '';
+  next.hidden = true;
+  if (overlay) nav.append(priority, next);
   const list = document.createElement('section');
   list.className = 'pulse-h5-attention';
   let runs: Run[] | null = null;
@@ -62,33 +87,76 @@ export function mountAttention(options: {
   let timer: number | undefined;
   let disposed = false;
 
-  function render() {
+  const project = (run: DutyChatTarget) => run.workspaceId === globalStore ? 'Pulse Agent'
+    : workspaces()?.find(entry => entry.id === run.workspaceId)?.name ?? '工作区';
+  const state = (run: Run) => run.requestId ? run.kind === 'approval' ? '待确认' : '待回复' : '运行中';
+
+  function syncActions() {
+    const task = options.current();
+    const matches = (run: Run) => run.workspaceId === task?.workspaceId && run.sessionId === task.sessionId;
     const actionable = runs?.filter((row) => row.requestId) ?? [];
-    const needs = actionable.length + (inbox?.filter((item) => item.bucket === 'needs-you').length ?? 0);
+    const pendingInbox = inbox?.filter(item => item.bucket === 'needs-you') ?? [];
+    const needs = actionable.length + pendingInbox.length;
     const unknown = !runs || !inbox;
     const count = needs || runs?.length || 0;
     const label = needs ? '待处理' : runs?.length ? '运行中' : '今日';
+    const first = actionable[0];
+    const index = actionable.findIndex(matches);
+    const another = actionable[index + 1] ?? (index > 0 ? first : undefined);
+    const active = runs?.find(matches);
+    priority.hidden = !needs || Boolean(task);
+    priority.classList.toggle('has-request', !priority.hidden);
+    host.classList.toggle('has-priority', !priority.hidden);
+    if (!priority.hidden) {
+      const name = document.createElement('span');
+      name.textContent = first ? project(first) : pendingInbox[0]?.title;
+      const headline = needs > 1 ? `待处理 ${needs}` : first ? state(first) : '待处理';
+      priority.replaceChildren(`${headline}${unknown ? ' · ?' : ''}`, name);
+      priority.setAttribute('aria-label', `${headline}，${name.textContent}，${first?.title ?? ''}${unknown ? '部分状态未知' : ''}`);
+      priority.onclick = needs === 1 && first && !unknown ? () => void visit(first) : openToday;
+    }
+    next.hidden = !task || !another;
+    next.classList.toggle('is-ready', !active?.requestId);
+    if (task && another) {
+      const name = document.createElement('span');
+      name.textContent = `${project(another)} · ${another.title}`;
+      next.replaceChildren(`下一项 · ${state(another)} ›`, name);
+      next.setAttribute('aria-label', `下一项，${state(another)}，${project(another)}，${another.title}`);
+      next.onclick = () => void visit(another);
+    }
     for (const button of buttons) {
+      if (task && button.closest('[data-h5-chat-topbar]')) {
+        const summary = active ? state(active) : !runs ? '状态未知' : 'runId' in task ? '已更新' : '任务动态';
+        renderTaskTrigger(button, project(task), task.title, summary, Boolean(active?.requestId));
+        continue;
+      }
       const text = `${label}${count ? ` ${count}` : ''}${unknown ? ' · ?' : ''}`;
       button.textContent = text;
       button.classList.toggle('has-request', needs > 0);
       button.setAttribute('aria-label', `${text}，${unknown ? '部分状态未知，' : ''}查看任务动态`);
     }
+    return actionable.length;
+  }
+
+  function render() {
+    const waiting = syncActions();
     list.replaceChildren();
     const summary = document.createElement('div');
     summary.className = 'pulse-h5-duty-section-title';
     summary.textContent = !runs ? '会话状态未知，请刷新' : runs.length
-      ? `当前主机 · 待回复 ${actionable.length} · 运行中 ${runs.length - actionable.length}`
+      ? `当前主机 · 待处理 ${waiting} · 运行中 ${runs.length - waiting}`
       : '当前主机暂无运行会话';
     list.append(summary);
     for (const run of runs ?? []) {
       const button = document.createElement('button');
       button.type = 'button';
-      const scope = run.workspaceId === globalStore ? 'Pulse Agent'
-        : workspaces()?.find((entry) => entry.id === run.workspaceId)?.name;
-      const state = run.requestId ? run.kind === 'approval' ? '待确认' : '待回复' : '运行中';
       const context = document.createElement('strong');
-      context.textContent = `${state} · ${scope} / ${run.title || '会话'}`;
+      context.textContent = `${state(run)} · ${project(run)} / ${run.title || '会话'}`;
+      const task = options.current();
+      if (task?.workspaceId === run.workspaceId && task.sessionId === run.sessionId) {
+        button.setAttribute('aria-current', 'true');
+        context.prepend('当前 · ');
+      }
       button.classList.toggle('has-request', Boolean(run.requestId));
       button.append(context, run.question ?? '');
       button.onclick = () => void visit(run);
@@ -127,13 +195,17 @@ export function mountAttention(options: {
   }
 
   async function visit(target: Run) {
+    const origin = options.current();
     const fromSheet = center.isOpen();
     const tab = document.documentElement.dataset.pulseH5Tab;
+    const control = fromSheet ? list : origin ? next : priority;
+    control.setAttribute('aria-busy', 'true');
     const check = refresh();
     const ticket = request;
     await check;
-    if (disposed || ticket !== request || document.hidden || window.innerWidth > 768) return;
-    if (fromSheet !== center.isOpen() || tab !== document.documentElement.dataset.pulseH5Tab) return;
+    control.removeAttribute('aria-busy');
+    if (disposed || !ticket || ticket !== request || document.hidden || window.innerWidth > 768) return;
+    if (origin !== options.current() || fromSheet !== center.isOpen() || tab !== document.documentElement.dataset.pulseH5Tab) return;
     const current = runs?.find((row) => row.workspaceId === target.workspaceId && row.sessionId === target.sessionId
       && row.runId === target.runId && row.requestId === target.requestId);
     if (!current) {
@@ -145,16 +217,15 @@ export function mountAttention(options: {
     open(current);
   }
 
-  for (const button of buttons) {
-    button.onclick = () => {
-      if (runs?.length === 1 && inbox && !inbox.some((item) => item.bucket === 'needs-you')) {
-        void visit(runs[0]);
-      } else {
-        center.setVisible(true);
-        void refresh();
-      }
-    };
+  function openToday() {
+    if (!options.current() && runs?.length === 1 && inbox && !inbox.some((item) => item.bucket === 'needs-you')) {
+      void visit(runs[0]);
+    } else {
+      center.setVisible(true);
+      void refresh();
+    }
   }
+  for (const button of buttons) button.onclick = openToday;
   const resume = () => {
     if (!document.hidden && window.innerWidth <= 768) void center.refresh();
     if (!document.hidden && !workspaces()) void options.retryManifest();
@@ -171,6 +242,7 @@ export function mountAttention(options: {
   return {
     ...center,
     refresh,
+    syncActions,
     destroy() {
       disposed = true;
       window.clearTimeout(timer);

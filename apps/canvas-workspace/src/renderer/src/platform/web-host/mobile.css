@@ -282,8 +282,8 @@ html[data-pulse-web='true'] .canvas-container {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 4px;
-    padding: 8px 14px 6px;
+    gap: 2px;
+    padding: 6px 12px 2px;
     border-bottom: 1px solid var(--border);
     background: var(--bg);
     flex-shrink: 0;
@@ -294,6 +294,10 @@ html[data-pulse-web='true'] .canvas-container {
     height: 4px;
     border-radius: var(--radius-pill);
     background: var(--border);
+  }
+
+  html[data-pulse-web='true'][data-pulse-h5-tab='canvas'][data-pulse-h5-canvas-chat][data-pulse-h5-keyboard='true'] .pulse-h5-canvas-chat-handle {
+    padding-block: 2px;
   }
 
   .pulse-h5-canvas-chat-handle__row {
@@ -317,15 +321,18 @@ html[data-pulse-web='true'] .canvas-container {
   }
 
   .pulse-h5-canvas-chat-handle__btn {
-    height: 26px;
-    padding: 0 10px;
+    padding: 0 6px;
     border-radius: var(--radius-pill);
-    border: 1px solid var(--border);
-    background: var(--surface-alt);
+    border: 0;
+    background: transparent;
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 500;
     cursor: pointer;
+  }
+
+  .pulse-h5-canvas-chat-handle__btn:active {
+    background: var(--surface-alt);
   }
 
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'][data-pulse-h5-canvas-chat='half'] .right-dock {
@@ -543,10 +550,10 @@ html[data-pulse-web='true'] .canvas-container {
   }
 
   html[data-pulse-web='true'][data-pulse-node-fullscreen='true'] .pulse-h5-topbar,
-  html[data-pulse-web='true'][data-pulse-node-fullscreen='true'] .pulse-h5-topbar--floating,
+  html[data-pulse-web='true'][data-pulse-node-fullscreen='true'] [data-h5-canvas-topbar],
   html[data-pulse-web='true'][data-pulse-node-fullscreen='true'] .pulse-h5-canvas-agent-trigger,
   html[data-pulse-web='true'][data-pulse-mobile-terminal='true'] .pulse-h5-topbar,
-  html[data-pulse-web='true'][data-pulse-mobile-terminal='true'] .pulse-h5-topbar--floating,
+  html[data-pulse-web='true'][data-pulse-mobile-terminal='true'] [data-h5-canvas-topbar],
   html[data-pulse-web='true'][data-pulse-mobile-terminal='true'] .pulse-h5-canvas-agent-trigger {
     opacity: 0 !important;
     pointer-events: none !important;
@@ -1429,7 +1436,6 @@ html[data-pulse-web='true'] .canvas-container {
     word-break: break-all;
   }
 
-  /* Unified floating topbar on Canvas tab */
   .pulse-h5-float-topbar {
     position: fixed;
     top: calc(var(--h5-vv-offset-top, 0px) + 10px + env(safe-area-inset-top));
@@ -1447,7 +1453,6 @@ html[data-pulse-web='true'] .canvas-container {
     display: none !important;
   }
 
-  .pulse-h5-circle-btn,
   .pulse-h5-context-pill,
   .pulse-h5-pill-group {
     pointer-events: auto;
@@ -1466,15 +1471,9 @@ html[data-pulse-web='true'] .canvas-container {
     transition: transform 120ms ease, opacity 120ms ease;
   }
 
-  .pulse-h5-circle-btn:active,
   .pulse-h5-context-pill:active {
     transform: scale(0.95);
     opacity: 0.9;
-  }
-
-  .pulse-h5-circle-btn {
-    width: 38px;
-    flex-shrink: 0;
   }
 
   .pulse-h5-pill-group {
@@ -1503,14 +1502,19 @@ html[data-pulse-web='true'] .canvas-container {
     transform: scale(0.92);
   }
 
-  .pulse-h5-topbar--floating {
-    padding: calc(10px + env(safe-area-inset-top)) 14px 8px;
+  [data-h5-view='cards'] {
+    padding-top: calc(58px + env(safe-area-inset-top));
+  }
+
+  :is([data-h5-cards-topbar], [data-h5-canvas-topbar]) .pulse-h5-pill-group:not(:has([data-h5-action='quick-create'])) {
+    margin-left: 46px;
   }
 
   .pulse-h5-context-pill {
     padding: 0 14px;
     gap: 7px;
-    font-size: 13px;
+    min-width: 0;
+    font-size: 15px;
     font-weight: 500;
     max-width: 210px;
     overflow: hidden;
@@ -1518,18 +1522,12 @@ html[data-pulse-web='true'] .canvas-container {
     white-space: nowrap;
   }
 
-  [data-h5-chat-topbar] .pulse-h5-context-pill {
-    min-width: 0;
-    font-size: 15px;
-    font-weight: 500;
-  }
-
-  [data-h5-chat-scope-label] {
+  .pulse-h5-context-label {
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
-  [data-h5-chat-topbar] .pulse-h5-context-pill svg {
+  .pulse-h5-context-pill svg {
     flex-shrink: 0;
   }
 

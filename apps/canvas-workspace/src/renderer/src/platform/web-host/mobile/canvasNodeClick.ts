@@ -8,7 +8,7 @@ export interface CanvasNodeClickOptions {
   findNode: (nodeId: string) => CanvasNode | undefined;
   canEdit: boolean;
   onOpenReader: (node: CanvasNode) => void;
-  onAskAgent: (node: CanvasNode) => void;
+  onAskAgent?: (nodeId: string) => void;
   onDelete: (node: CanvasNode) => void;
 }
 
@@ -23,17 +23,27 @@ export function bindCanvasNodeClick(options: CanvasNodeClickOptions): () => void
     const nodeId = target
       .closest('.node-header')
       ?.closest<HTMLElement>('.canvas-node[data-node-id]')?.dataset.nodeId;
-    if (!nodeId || !options.getActiveWorkspaceId()) return;
+    const workspaceId = options.getActiveWorkspaceId();
+    if (!nodeId || !workspaceId) return;
     const node = options.findNode(nodeId);
     if (!node) return;
+    const current = () => options.isCanvasTab() && workspaceId === options.getActiveWorkspaceId()
+      && window.innerWidth <= 768 && options.findNode(nodeId);
     openCanvasNodeSheet({
       node,
       canEdit: options.canEdit,
-      onOpenReader: () => options.onOpenReader(node),
-      onAskAgent: () => options.onAskAgent(node),
-      onDelete: () => options.onDelete(node),
+      onOpenReader: () => {
+        const latest = current();
+        if (latest) options.onOpenReader(latest);
+      },
+      onAskAgent: options.onAskAgent && (() => {
+        if (current()) options.onAskAgent?.(node.id);
+      }),
+      onDelete: () => {
+        if (current()) options.onDelete(node);
+      },
     });
   };
-  document.addEventListener('click', onCanvasNodeClick);
-  return () => document.removeEventListener('click', onCanvasNodeClick);
+  document.addEventListener('click', onCanvasNodeClick, true);
+  return () => document.removeEventListener('click', onCanvasNodeClick, true);
 }
