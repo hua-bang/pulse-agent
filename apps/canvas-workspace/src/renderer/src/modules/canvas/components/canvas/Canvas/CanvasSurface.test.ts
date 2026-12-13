@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MOBILE_CONTENT_SCALE,
+  MOBILE_OUTLINE_SCALE,
   getCanvasTransformClassName,
   getCanvasTransformTransition,
   getPaddedCanvasViewport,
+  resolveMobileNodeLod,
   resolveSurfaceTransform,
   shouldRenderMobileLiteNode,
 } from './CanvasSurface';
@@ -190,5 +193,42 @@ describe('mobile H5 overview and viewport culling', () => {
         },
       ),
     ).toBe(true);
+  });
+
+  it('resolves semantic mobile LOD tiers (<20% outline, 20-50% summary, >=50% full) with culling and iframe cap', () => {
+    const inViewBounds = getPaddedCanvasViewport({ x: 0, y: 0, scale: 0.4 }, { width: 390, height: 844 });
+    const common = {
+      mobileWeb: true,
+      renderMode: 'full' as const,
+      isFullscreen: false,
+      isSelected: false,
+      isDragging: false,
+      isResizing: false,
+      mobileViewportBounds: inViewBounds,
+    };
+
+    // < 20% -> outline
+    expect(resolveMobileNodeLod(baseNode, { ...common, settledScale: MOBILE_OUTLINE_SCALE - 0.02 })).toBe('outline');
+    // 20%-50% in viewport -> summary
+    expect(resolveMobileNodeLod(baseNode, { ...common, settledScale: 0.35 })).toBe('summary');
+    // 20%-50% offscreen -> outline (viewport culling preserved)
+    expect(resolveMobileNodeLod({ ...baseNode, x: 5000, y: 5000 }, { ...common, settledScale: 0.35 })).toBe('outline');
+    // >= 50% in viewport -> full content
+    expect(resolveMobileNodeLod(baseNode, { ...common, settledScale: MOBILE_CONTENT_SCALE })).toBe('full');
+    // >= 50% exceeding live iframe cap -> summary
+    expect(
+      resolveMobileNodeLod(
+        { ...baseNode, type: 'iframe' },
+        { ...common, settledScale: 0.8, exceedsIframeCap: true },
+      ),
+    ).toBe('summary');
+    // Selected node always stays full even at < 20%
+    expect(
+      resolveMobileNodeLod(baseNode, { ...common, settledScale: 0.15, isSelected: true }),
+    ).toBe('full');
+    // Desktop/tablet (mobileWeb: false) always stays full
+    expect(
+      resolveMobileNodeLod(baseNode, { ...common, mobileWeb: false, settledScale: 0.15 }),
+    ).toBe('full');
   });
 });

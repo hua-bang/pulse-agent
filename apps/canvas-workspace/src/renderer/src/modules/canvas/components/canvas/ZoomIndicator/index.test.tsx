@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../../../../../i18n';
+import { notifyLiveCanvasScale } from '../../../../../shared/canvasMotion';
 import { ZoomIndicator } from '.';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -20,6 +21,8 @@ describe('ZoomIndicator', () => {
   afterEach(() => {
     act(() => root.unmount());
     host.remove();
+    delete document.documentElement.dataset.pulseWeb;
+    vi.useRealTimers();
   });
 
   const button = (label: string) => {
@@ -90,5 +93,61 @@ describe('ZoomIndicator', () => {
     act(() => button('150%').click());
     expect(onReset).toHaveBeenCalledOnce();
     expect(document.querySelector('.zoom-indicator-menu')).toBeNull();
+  });
+
+  it('hides persistent zoom group on mobile H5, flashes % HUD during zoom, and hides after ~1s', () => {
+    vi.useFakeTimers();
+    document.documentElement.dataset.pulseWeb = 'true';
+    const prevWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+
+    try {
+      act(() => root.render(
+        <I18nProvider>
+          <ZoomIndicator scale={1} onReset={vi.fn()} onFitAll={vi.fn()} onZoomBy={vi.fn()} onZoomTo={vi.fn()} />
+        </I18nProvider>,
+      ));
+
+      expect(document.querySelector('.zoom-indicator-group')).toBeNull();
+      const hud = document.querySelector<HTMLElement>('.zoom-indicator-mobile-hud')!;
+      expect(hud).toBeTruthy();
+      expect(hud.dataset.visible).toBe('false');
+
+      act(() => {
+        notifyLiveCanvasScale(0.65, true);
+      });
+      expect(hud.dataset.visible).toBe('true');
+      expect(hud.textContent).toBe('65%');
+
+      act(() => {
+        vi.advanceTimersByTime(999);
+      });
+      expect(hud.dataset.visible).toBe('true');
+
+      act(() => {
+        vi.advanceTimersByTime(10);
+      });
+      expect(hud.dataset.visible).toBe('false');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: prevWidth });
+    }
+  });
+
+  it('preserves the persistent zoom group on tablet/desktop viewports (> 768px)', () => {
+    document.documentElement.dataset.pulseWeb = 'true';
+    const prevWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 900 });
+
+    try {
+      act(() => root.render(
+        <I18nProvider>
+          <ZoomIndicator scale={1} onReset={vi.fn()} onFitAll={vi.fn()} onZoomBy={vi.fn()} onZoomTo={vi.fn()} />
+        </I18nProvider>,
+      ));
+      expect(document.querySelector('.zoom-indicator-group')).toBeTruthy();
+      expect(document.querySelector('.zoom-indicator-mobile-hud')).toBeNull();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: prevWidth });
+    }
   });
 });

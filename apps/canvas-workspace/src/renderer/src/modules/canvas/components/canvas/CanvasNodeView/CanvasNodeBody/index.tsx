@@ -9,6 +9,7 @@ import { DynamicAppNodeBody } from '../../../node-bodies/DynamicAppNodeBody';
 import { PluginNodeBody } from '../../../node-bodies/PluginNodeBody';
 import { CanvasErrorBoundary, NodeBodyErrorFallback } from '../../CanvasErrorBoundary';
 import { isMobileWebViewport } from '../../../../../../shared/canvasMotion';
+import { MobilePtyPreview } from './MobilePtyPreview';
 import './index.css';
 
 const AgentNodeBody = lazy(() => import('../../../../../coding-agent/surface')
@@ -46,16 +47,6 @@ interface Props {
   renderFullFileBody: boolean;
   readOnly: boolean;
 }
-
-const MobilePtyPlaceholder = ({ node }: { node: CanvasNode }) => (
-  <div className="canvas-node-mobile-placeholder">
-    <div className="canvas-node-mobile-placeholder__badge">
-      {node.type === 'terminal' ? 'TERMINAL' : 'AGENT'}
-    </div>
-    <div className="canvas-node-mobile-placeholder__title">{node.title || node.type}</div>
-    <div className="canvas-node-mobile-placeholder__hint">点击卡片展开交互</div>
-  </div>
-);
 
 export const CanvasNodeBody = ({
   node,
@@ -95,7 +86,7 @@ export const CanvasNodeBody = ({
           />
         ) : node.type === 'terminal' ? (
           mobileWeb && !isSelected ? (
-            <MobilePtyPlaceholder node={node} />
+            <MobilePtyPreview node={node} workspaceId={workspaceId} maxLines={6} />
           ) : (
             <TerminalNodeBody
               node={node}
@@ -157,7 +148,7 @@ export const CanvasNodeBody = ({
             readOnly={readOnly}
           />
         ) : mobileWeb && !isSelected ? (
-          <MobilePtyPlaceholder node={node} />
+          <MobilePtyPreview node={node} workspaceId={workspaceId} maxLines={6} />
         ) : (
           <AgentNodeBody
             node={node}
