@@ -374,3 +374,8 @@
 .chat-page-body .chat-send-btn--stop:hover {
   background: #4b5563;
 }
+
+.v2-feedback:empty {display:none}
+.v2-feedback>div {display:flex;align-items:center;gap:8px;padding:4px 10px;min-height:38px;border-radius:12px;background:#538af513;color:inherit;font-size:13px;margin:4px 0}
+.v2-feedback span {flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.v2-feedback button {background:transparent;border:none;color:#4285ed;font:inherit;min-height:38px;padding:0 3px}

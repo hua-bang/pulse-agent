@@ -103,7 +103,8 @@ const routeTransferredFiles = (
       images.push(file);
       continue;
     }
-    const filePath = window.canvasWorkspace?.file?.getPathForFile?.(file) ?? '';
+    const candidate = window.canvasWorkspace?.file?.getPathForFile?.(file);
+    const filePath = typeof candidate === 'string' ? candidate : '';
     if (!isDirectory && hasStageApi && onInsertFile) {
       stageAndInsertFile(file, filePath, scopeId, onInsertFile, onStageError);
       routed = true;

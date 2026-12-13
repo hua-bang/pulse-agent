@@ -21,6 +21,7 @@ import { mountAttention } from './mobile/attention';
 import { createTaskReturn, type PageSession } from './mobile/taskReturn';
 import { resolveInitialH5NavState } from './mobile/h5UrlState';
 import { bindMobileCardSearch, bindMobileReaderBodyActions } from './mobile/readerActions';
+import { createReaderDrafts } from './mobile/readerDrafts';
 import {
   bindChatTopbarActions,
   bindMobileChatUx,
@@ -146,6 +147,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
   }
 
   const artifactCache = createMobileArtifactCache(api);
+  const drafts = createReaderDrafts(session);
 
   function renderReader(): void {
     if (!selectedNodeId) {
@@ -169,6 +171,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
     readerBodyEl.innerHTML = editingReader
       ? renderReaderEditorHtml(node, workspaceName())
       : renderReaderHtml(node, workspaceName(), terminalOutput, mindmapZoom, artifactState);
+    if (editingReader) drafts.bind(readerBodyEl, activeWorkspaceId, node.id);
     setReaderOpen(activeTab === 'cards');
   }
 
@@ -258,6 +261,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
   }
 
   let manifestSeq = 0;
+  let initialSelection = true;
   async function refreshWorkspaces(): Promise<void> {
     const ticket = ++manifestSeq;
     const manifest = await loadMobileWorkspaces((id) => api.store.load(id)).catch(() => null);
@@ -268,11 +272,26 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
     workspaceFolders = folders;
     workspaces = list;
     void dutyCenter.refresh();
-    const fallback = activeId || list[0]?.id || '';
+    const fallback = list.find((item) => item.id === activeId)?.id || list[0]?.id || '';
+    if (initialSelection && !navigation.busy()) {
+      initialSelection = false;
+      const requested = activeWorkspaceId;
+      activeWorkspaceId = fallback;
+      syncModeDataset();
+      if (requested && requested !== fallback && list.some((item) => item.id === requested)
+        && !api.requiresSignIn?.(requested)) {
+        renderWorkspaceOptions();
+        void refreshCanvas();
+        return navigation.select(requested, true);
+      }
+    }
     if (activeWorkspaceId && canvasData && fallback && !list.some((item) => item.id === activeWorkspaceId)) {
       return navigation.select(fallback);
     }
-    if (!list.some((item) => item.id === activeWorkspaceId)) activeWorkspaceId = fallback;
+    if (!list.some((item) => item.id === activeWorkspaceId)) {
+      activeWorkspaceId = fallback;
+      syncModeDataset();
+    }
     renderWorkspaceOptions();
     await refreshCanvas();
   }
@@ -286,7 +305,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
 
   function setReader(node: CanvasNode | null): void {
     selectedNodeId = node?.id ?? null;
-    editingReader = false;
+    editingReader = Boolean(canEdit && node && drafts.read(activeWorkspaceId, node.id));
     terminalOutput = '';
     mindmapZoom = 1;
     renderReader();
@@ -312,14 +331,11 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
 
   const closeReader = () => setReader(null);
   host.querySelector<HTMLButtonElement>('[data-h5-action="back"]')?.addEventListener('click', closeReader);
-  bindReaderEdgeSwipe(readerOverlay, () => Boolean(selectedNodeId), closeReader);
-
-  editToggleBtn?.addEventListener('click', () => {
-    editingReader = !editingReader;
-    renderReader();
-  });
+  bindReaderEdgeSwipe(readerOverlay, () => activeTab === 'cards' && Boolean(selectedNodeId), closeReader);
 
   bindMobileReaderBodyActions({
+    drafts,
+    editToggleBtn,
     readerBodyEl,
     forWrite: () => navigation.forWrite(),
     getSelectedNodeId: () => navigation.busy() ? null : selectedNodeId,
@@ -354,13 +370,13 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
   }
   host.querySelector('[data-h5-action="ask-node"]')?.addEventListener('click', () => askNode(selectedNodeId));
 
-  const navigation = createWorkspaceSwitch(api, host, workspaceName, () => activeWorkspaceId, (id, data) => {
+  const navigation = createWorkspaceSwitch(api, host, workspaceName, () => activeWorkspaceId, (id, data, restoring) => {
     manifestSeq++;
     canvasLoadSeq++;
     canvasData = data;
     peerCount = 1;
     activeWorkspaceId = id;
-    chatScope = 'workspace';
+    if (!restoring) chatScope = 'workspace';
     selectedNodeId = null;
     editingReader = false;
     activeFilter = { kind: 'all' };

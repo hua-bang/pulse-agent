@@ -174,7 +174,7 @@ describe('mobile Today & Watching sheet (dutyCenter)', () => {
 
     handle.setVisible(true);
     await handle.refresh();
-    expect(overlayEl.textContent).toContain('今天一切安静，Pulse 正在帮你盯着 1 件事');
+    expect(overlayEl.textContent).toContain('正在跟进 1 项');
     handle.destroy();
   });
 });

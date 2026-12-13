@@ -91,6 +91,28 @@ describe('mountMobileWebShell', () => {
     document.body.innerHTML = '';
   });
 
+  it.each(['ws-2', 'missing'])('reconciles URL workspace %s with the active project', async (id) => {
+    vi.stubGlobal('innerWidth', 390);
+    const original = location.href;
+    document.documentElement.dataset.pulseWeb = 'true';
+    const api = createMockApi();
+    try {
+      history.replaceState(null, '', `/?h5_ws=${id}&h5_tab=cards&h5_scope=global`);
+      unmount = mountMobileWebShell(api, session);
+      if (id === 'ws-2') {
+        await vi.waitFor(() => expect(api.store.save).toHaveBeenCalledWith('__workspaces__', { activeId: id }));
+      } else {
+        await vi.waitFor(() => expect(api.store.load).toHaveBeenCalledWith('ws-1'));
+        expect(api.store.save).not.toHaveBeenCalled();
+      }
+      expect(new URL(location.href).searchParams.get('h5_ws')).toBe(id === 'missing' ? 'ws-1' : id);
+      expect(document.documentElement.dataset.pulseH5Global).toBe('true');
+    } finally {
+      delete document.documentElement.dataset.pulseWeb;
+      history.replaceState(null, '', original);
+    }
+  });
+
   it.each([
     ['admin', ' pty-42 ', true],
     ['collaborator', 'pty-42', true],
@@ -237,7 +259,7 @@ describe('mountMobileWebShell', () => {
     const draft = reader.querySelector<HTMLTextAreaElement>('textarea')!;
     draft.value = 'unfinished';
     reader.scrollTop = 42;
-    click('.pulse-h5-priority');
+    click('[data-h5-view="reader"] .pulse-h5-today-trigger');
     await vi.waitFor(() => expect(open).toHaveBeenCalledWith(expect.objectContaining({
       detail: { workspaceId: 'ws-2', sessionId: 'session-b' },
     })));
@@ -265,8 +287,9 @@ describe('mountMobileWebShell', () => {
     try {
       unmount = mountMobileWebShell(createMockApi(), session);
       click('[data-h5-tab="cards"]');
-      await vi.waitFor(() => expect(document.querySelector('.pulse-h5-priority')?.textContent).toContain('待处理 3'));
-      click('.pulse-h5-priority');
+      await vi.waitFor(() => expect(document.querySelector('[data-h5-cards-topbar] .pulse-h5-today-trigger')?.textContent).toContain('待处理 3'));
+      expect(document.querySelector('.pulse-h5-tabbar .has-request')).toBeNull();
+      click('[data-h5-cards-topbar] .pulse-h5-today-trigger');
       click('.pulse-h5-attention button');
       await vi.waitFor(() => expect(opened).toEqual(['one']));
       click('[data-h5-next]');
@@ -365,7 +388,7 @@ describe('mountMobileWebShell', () => {
     click('[data-h5-tab="canvas"]');
     await vi.waitFor(() => expect(document.querySelector('.has-request')).toBeTruthy());
     document.documentElement.dataset.pulseH5CanvasChat = mode;
-    click('.pulse-h5-priority');
+    click('[data-h5-canvas-topbar] .pulse-h5-today-trigger');
     await vi.waitFor(() => expect(document.documentElement.dataset.pulseH5Tab).toBe('chat'));
     const opened = vi.fn();
     window.addEventListener(H5_EXIT_GLOBAL_CHAT_EVENT, opened);

@@ -853,7 +853,9 @@ async function verifyNodeAsk(page, appUrl, width, outDir, browserName) {
   await page.goto(appUrl, { waitUntil: 'domcontentloaded' });
   await tap('[data-h5-tab="cards"]');
   await tap('[data-h5-node="note-1"]');
-  await page.locator('.pulse-h5-priority').waitFor({ timeout: 6000 });
+  const readerToday = '[data-h5-view="reader"] [data-h5-action="open-today"]';
+  const chatToday = '[data-h5-chat-topbar] [data-h5-action="open-today"]';
+  await page.locator(readerToday).filter({ hasText: '待处理 1' }).waitFor({ timeout: 6000 });
   await capture('reader');
   await ask();
   await capture('ask');
@@ -863,7 +865,7 @@ async function verifyNodeAsk(page, appUrl, width, outDir, browserName) {
     await ask();
   }
   await capture('draft');
-  await tap('.pulse-h5-priority');
+  await tap(chatToday);
   await page.getByText('Review release notes', { exact: true }).first().waitFor({ timeout: 6000 });
   if (await page.locator('.chat-page .chat-input [data-mention-kind="node"]').count()) {
     throw new Error('Workspace mention leaked into another project');
@@ -873,7 +875,7 @@ async function verifyNodeAsk(page, appUrl, width, outDir, browserName) {
   await capture('task');
   pending = false;
   await tap('.pulse-h5-return');
-  await page.locator('.pulse-h5-priority').waitFor({ state: 'hidden', timeout: 5000 });
+  await page.locator(chatToday).filter({ hasText: '待处理' }).waitFor({ state: 'hidden', timeout: 5000 });
   await chip.waitFor({ timeout: 5000 });
   await page.waitForTimeout(400);
   await capture('return');
@@ -971,8 +973,8 @@ async function verifyTaskReturn(page, appUrl, width, outDir, browserName) {
     taps.push({ action, centerY: Math.round(bounds.y + bounds.height / 2) });
   };
   await page.goto(appUrl, { waitUntil: 'domcontentloaded' });
-  const priority = '.pulse-h5-priority';
-  await page.locator(priority).filter({ hasText: 'Review' }).waitFor({ timeout: 6000 });
+  const priority = '[data-h5-view="reader"] [data-h5-action="open-today"]';
+  await page.locator('[data-h5-chat-topbar] [data-h5-action="open-today"]').filter({ hasText: '待处理 2' }).waitFor({ timeout: 6000 });
   await page.locator('.chat-page .chat-input').waitFor({ timeout: 6000 });
   await capture('home');
   await tap('[data-h5-tab="cards"]', '卡片');
@@ -1018,7 +1020,8 @@ async function verifyTaskReturn(page, appUrl, width, outDir, browserName) {
   if (!(await editor.inputValue()).includes('续写')) throw new Error('Restored editor cannot accept input');
   await editor.blur();
   await refresh([background, review]);
-  await page.locator(priority).tap({ timeout: 6000 });
+  await page.locator(priority).filter({ hasText: '待处理 1' }).tap({ timeout: 6000 });
+  await tap('.pulse-h5-attention button:has-text("Review")', '再次打开审批');
   await page.getByText('Review release notes', { exact: true }).first().waitFor({ timeout: 6000 });
   await simulateKeyboard(page, 260);
   await capture('keyboard-return');

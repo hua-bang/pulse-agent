@@ -35,7 +35,7 @@ export function renderMobileTodaySheetHtml(): string {
         <div class="pulse-h5-today-sheet-head">
           <div class="pulse-h5-today-tabs" data-h5-today-tabs>
             <button type="button" class="pulse-h5-duty-seg-btn is-active" data-duty-sub="inbox">今日</button>
-            <button type="button" class="pulse-h5-duty-seg-btn" data-duty-sub="tasks">我在帮你盯着</button>
+            <button type="button" class="pulse-h5-duty-seg-btn" data-duty-sub="tasks">跟进</button>
           </div>
           <div class="pulse-h5-today-head-actions">
             <button type="button" class="pulse-h5-duty-link" data-h5-action="duty-refresh" aria-label="刷新">刷新</button>
@@ -58,7 +58,8 @@ function escapeHtml(text: string): string {
 
 function formatShortTime(ts: number): string {
   const d = new Date(ts);
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const date = d.toDateString() === new Date().toDateString() ? '' : `${d.getMonth() + 1}/${d.getDate()} `;
+  return `${date}${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
 async function fetchDaemonJson<T>(
@@ -67,14 +68,15 @@ async function fetchDaemonJson<T>(
   init?: RequestInit,
 ): Promise<{ ok: boolean; body: T }> {
   const res = await fetch(`${session.endpoint}${path}`, {
+    signal: AbortSignal.timeout(30_000),
     ...init,
     headers: {
       Authorization: `Bearer ${session.token}`,
       ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
     },
   });
-  const body = (await res.json().catch(() => ({}))) as T;
-  return { ok: res.ok, body };
+  const body = await res.json();
+  return { ok: res.ok && body?.ok === true, body };
 }
 
 export function createMobileDutyCenter(options: {
@@ -98,6 +100,8 @@ export function createMobileDutyCenter(options: {
   const refreshBtn = overlayEl.querySelector<HTMLButtonElement>('[data-h5-action="duty-refresh"]');
   const closeBtn = overlayEl.querySelector<HTMLButtonElement>('[data-h5-action="close-today"]');
 
+  let showPaused = false;
+  let historyLimit = 5;
   let activeSub: 'inbox' | 'tasks' = 'inbox';
   let visible = false;
   let destroyed = false;
@@ -107,6 +111,8 @@ export function createMobileDutyCenter(options: {
   let loading = false;
   let refreshId = 0;
   let inboxUnknown = false;
+  let tasksUnknown = false;
+  const pending = new Set<string>();
   if (!admin) tabsEl?.querySelector('[data-duty-sub="tasks"]')?.remove();
   const expandedIds = new Set<string>();
   const techIds = new Set<string>();
@@ -117,8 +123,9 @@ export function createMobileDutyCenter(options: {
     overlayEl.classList.toggle('is-open', next);
     if (next) {
       activeSub = 'inbox';
-      render();
+      if (bodyEl) bodyEl.scrollTop = 0;
       void refresh();
+      render();
     }
   };
 
@@ -141,7 +148,7 @@ export function createMobileDutyCenter(options: {
       inboxTab.classList.toggle('is-active', activeSub === 'inbox');
     }
     if (tasksTab) {
-      tasksTab.textContent = activeWatches > 0 ? `我在帮你盯着 (${activeWatches})` : '我在帮你盯着';
+      tasksTab.textContent = !tasksUnknown && activeWatches > 0 ? `跟进 (${activeWatches})` : '跟进';
       tasksTab.classList.toggle('is-active', activeSub === 'tasks');
     }
   };
@@ -150,7 +157,7 @@ export function createMobileDutyCenter(options: {
     syncHeaderTabs();
     if (!bodyEl) return;
     const needs = items.filter((i) => i.bucket === 'needs-you');
-    const handled = items.filter((i) => i.bucket === 'handled');
+    const handled = items.filter((i) => i.bucket === 'handled').sort((a, b) => b.createdAt - a.createdAt);
     const totalTasks = triggers.length + scheduledTasks.length;
     const activeWatches =
       triggers.filter((t) => t.enabled).length + scheduledTasks.filter((s) => s.enabled).length;
@@ -189,38 +196,35 @@ export function createMobileDutyCenter(options: {
           : `<div class="pulse-h5-duty-empty">${
               inboxUnknown ? '今日动态暂时无法同步，请刷新' : loading
                 ? '加载中...'
-                : activeWatches > 0
-                  ? `今天一切安静，Pulse 正在帮你盯着 ${activeWatches} 件事`
-                  : '今天暂时没有需要拍板的事'
+                : !tasksUnknown && activeWatches > 0
+                  ? `暂无待处理 · <button type="button" data-duty-watches>正在跟进 ${activeWatches} 项 ›</button>`
+                  : '暂无待处理事项'
             }</div>`
       }
       ${handled.length > 0 ? `<div class="pulse-h5-duty-section-title">近期已处理 (${handled.length})</div>` : ''}
       ${handled
-        .slice(0, 12)
+        .slice(0, historyLimit)
         .map(
           (item) => `
-          <article class="pulse-h5-duty-card is-handled">
-            <div class="pulse-h5-duty-card-head">
-              <div class="pulse-h5-duty-title">${escapeHtml(item.title)}</div>
-              <span class="pulse-h5-duty-meta">${formatShortTime(item.createdAt)}</span>
-            </div>
-            <div class="pulse-h5-duty-actions">
-              <span class="pulse-h5-duty-ok">${escapeHtml(item.resolvedNote || '已处理')}</span>
-              <button type="button" class="pulse-h5-duty-link" data-duty-chat="${escapeHtml(item.id)}">查看记录</button>
-            </div>
-          </article>`,
+          <button type="button" class="duty-record" data-duty-chat="${escapeHtml(item.id)}">
+            <span class="pulse-h5-duty-title">${escapeHtml(item.title)}</span>
+            <span class="pulse-h5-duty-meta">${formatShortTime(item.createdAt)}</span>
+            <span class="duty-result">${escapeHtml(item.resolvedNote || '已处理')}</span>
+            <span class="duty-view">查看记录 ›</span>
+          </button>`,
         )
         .join('')}
+      ${handled.length > historyLimit ? `<button type="button" class="duty-more" data-duty-more>查看更多记录（剩余 ${handled.length - historyLimit} 条）</button>` : ''}
     `;
 
-    const triggersHtml = triggers
+    const triggersHtml = (enabled: boolean) => triggers.filter(t => t.enabled === enabled)
       .map((t) => {
         const isOpen = expandedIds.has(t.id);
         const showTech = techIds.has(t.id);
         return `
         <div class="pulse-h5-duty-card ${t.enabled ? '' : 'is-disabled'}">
           <div class="pulse-h5-duty-card-head">
-            <button type="button" class="pulse-h5-duty-expand-btn" data-duty-expand="${escapeHtml(t.id)}">
+            <button type="button" class="pulse-h5-duty-expand-btn" aria-expanded="${isOpen}" data-duty-expand="${escapeHtml(t.id)}">
               <span class="pulse-h5-duty-dot ${t.enabled ? 'is-on' : ''}"></span>
               <span class="pulse-h5-duty-row-title">${escapeHtml(t.title)}</span>
             </button>
@@ -243,10 +247,10 @@ export function createMobileDutyCenter(options: {
                 </div>`
               : ''
           }
-          <div class="pulse-h5-duty-actions">
+          <div class="pulse-h5-duty-actions" ${isOpen ? '' : 'hidden'}>
             <div class="pulse-h5-duty-btn-row">
               <button type="button" class="pulse-h5-duty-link" data-duty-expand="${escapeHtml(t.id)}">${isOpen ? '收起说明' : '执行说明'}</button>
-              <button type="button" class="pulse-h5-duty-link" data-duty-run-trigger="${escapeHtml(t.id)}">立刻看一眼</button>
+              <button type="button" class="pulse-h5-duty-link" data-duty-run-trigger="${escapeHtml(t.id)}">立即检查</button>
             </div>
             <button type="button" class="pulse-h5-duty-link" data-duty-chat-trigger="${escapeHtml(t.id)}">继续聊 →</button>
           </div>
@@ -254,13 +258,13 @@ export function createMobileDutyCenter(options: {
       })
       .join('');
 
-    const scheduledHtml = scheduledTasks
+    const scheduledHtml = (enabled: boolean) => scheduledTasks.filter(s => s.enabled === enabled)
       .map((s) => {
         const isOpen = expandedIds.has(`sched:${s.id}`);
         return `
         <div class="pulse-h5-duty-card ${s.enabled ? '' : 'is-disabled'}">
           <div class="pulse-h5-duty-card-head">
-            <button type="button" class="pulse-h5-duty-expand-btn" data-duty-expand="sched:${escapeHtml(s.id)}">
+            <button type="button" class="pulse-h5-duty-expand-btn" aria-expanded="${isOpen}" data-duty-expand="sched:${escapeHtml(s.id)}">
               <span class="pulse-h5-duty-dot ${s.enabled ? 'is-on' : ''}"></span>
               <span class="pulse-h5-duty-row-title">${escapeHtml(s.title)}</span>
             </button>
@@ -275,10 +279,10 @@ export function createMobileDutyCenter(options: {
                 </div>`
               : ''
           }
-          <div class="pulse-h5-duty-actions">
+          <div class="pulse-h5-duty-actions" ${isOpen ? '' : 'hidden'}>
             <div class="pulse-h5-duty-btn-row">
               <button type="button" class="pulse-h5-duty-link" data-duty-expand="sched:${escapeHtml(s.id)}">${isOpen ? '收起说明' : '执行说明'}</button>
-              <button type="button" class="pulse-h5-duty-link" data-duty-run-sched="${escapeHtml(s.id)}">现在跑一次</button>
+              <button type="button" class="pulse-h5-duty-link" data-duty-run-sched="${escapeHtml(s.id)}">运行一次</button>
             </div>
             <button type="button" class="pulse-h5-duty-link" data-duty-chat-sched="${escapeHtml(s.id)}">继续聊 →</button>
           </div>
@@ -286,12 +290,18 @@ export function createMobileDutyCenter(options: {
       })
       .join('');
 
-    const tasksHtml =
-      totalTasks > 0
-        ? `<div class="pulse-h5-duty-hint">不用填表单，在对话里直接说“帮我盯着……”就会自动记到这里。</div>${triggersHtml}${scheduledHtml}`
+    const paused = totalTasks - activeWatches;
+    const tasksHtml = totalTasks > 0
+        ? `<div class="pulse-h5-duty-section-title">正在跟进${tasksUnknown ? '' : ` · ${activeWatches}`}</div>
+           ${triggersHtml(true)}${scheduledHtml(true)}
+           ${paused ? `<button type="button" class="duty-more" data-duty-paused aria-expanded="${showPaused}">已暂停 · ${paused}<span>${showPaused ? '收起 ↑' : '展开 ↓'}</span></button>
+           ${showPaused ? triggersHtml(false) + scheduledHtml(false) : ''}` : ''}`
+        : tasksUnknown ? '' : loading ? '<div class="pulse-h5-duty-empty">正在加载跟进…</div>'
         : '<div class="pulse-h5-duty-empty">暂无正在跟进的事。在对话里直接说“帮我盯着……”即可创建。</div>';
 
-    bodyEl.innerHTML = `<div class="pulse-h5-duty-list">${activeSub === 'inbox' ? inboxHtml : tasksHtml}</div>`;
+    const warning = tasksUnknown ? '<div class="pulse-h5-duty-hint" role="status">部分跟进未能同步，请刷新重试</div>' : '';
+    bodyEl.innerHTML = `<div class="pulse-h5-duty-list">${activeSub === 'inbox' ? inboxHtml : warning + tasksHtml}</div>`;
+    syncPending();
     if (!admin) bodyEl.replaceChildren();
     if (activeSub === 'inbox') options.onRenderInbox?.(bodyEl);
   };
@@ -312,12 +322,10 @@ export function createMobileDutyCenter(options: {
       inboxUnknown = !inboxRes?.ok || !Array.isArray(inboxRes.body.items);
       items = inboxUnknown ? [] : inboxRes?.body.items ?? [];
       options.onInbox?.(inboxUnknown ? null : items);
-      if (trigRes?.ok) {
-        triggers = Array.isArray(trigRes.body.triggers) ? trigRes.body.triggers : [];
-      }
-      if (schedRes?.ok) {
-        scheduledTasks = Array.isArray(schedRes.body.tasks) ? schedRes.body.tasks : [];
-      }
+      tasksUnknown = !trigRes?.ok || !Array.isArray(trigRes.body.triggers)
+        || !schedRes?.ok || !Array.isArray(schedRes.body.tasks);
+      triggers = trigRes?.ok && Array.isArray(trigRes.body.triggers) ? trigRes.body.triggers : [];
+      scheduledTasks = schedRes?.ok && Array.isArray(schedRes.body.tasks) ? schedRes.body.tasks : [];
       updateBadge();
       syncHeaderTabs();
     } finally {
@@ -336,6 +344,7 @@ export function createMobileDutyCenter(options: {
   tabsEl?.addEventListener('click', (event) => {
     const subBtn = (event.target as Element | null)?.closest<HTMLButtonElement>('[data-duty-sub]');
     if (!subBtn?.dataset.dutySub) return;
+    if (bodyEl) bodyEl.scrollTop = 0;
     activeSub = subBtn.dataset.dutySub === 'tasks' ? 'tasks' : 'inbox';
     render();
   });
@@ -349,18 +358,56 @@ export function createMobileDutyCenter(options: {
     void refresh();
   });
 
-  const toggleEnabled = (path: string, nextEnabled: boolean, resumeMsg: string): void => {
-    void fetchDaemonJson(session, path, {
-      method: 'PATCH',
-      body: JSON.stringify({ enabled: nextEnabled }),
-    }).then((res) => {
-      onToast(res.ok ? (nextEnabled ? resumeMsg : '已暂停') : '更新失败');
-      void refresh();
+  function actionKey(button: HTMLButtonElement): string {
+    const d = button.dataset;
+    if (d.dutyResolve) return `inbox:${d.dutyResolve}`;
+    if (d.dutyToggleSched || d.dutyRunSched) return `sched:${d.dutyToggleSched || d.dutyRunSched}`;
+    if (d.dutyToggleTrigger || d.dutyRunTrigger) return `trigger:${d.dutyToggleTrigger || d.dutyRunTrigger}`;
+    return '';
+  }
+
+  function syncPending(): void {
+    bodyEl?.querySelectorAll('button').forEach((button) => {
+      const key = actionKey(button);
+      if (key) {
+        button.disabled = pending.has(key);
+        button.setAttribute('aria-busy', String(button.disabled));
+      }
     });
-  };
+  }
+
+  async function perform(button: HTMLButtonElement, path: string, init: RequestInit,
+    success: (body: { triggered?: boolean; actionOutcome?: string }) => string): Promise<void> {
+    const key = actionKey(button);
+    if (destroyed || !key || pending.has(key)) return;
+    pending.add(key);
+    syncPending();
+    try {
+      const result = await fetchDaemonJson<Parameters<typeof success>[0]>(session, path, init);
+      if (!destroyed) onToast(result.ok ? success(result.body) : '操作失败，请刷新后重试');
+    } catch {
+      if (!destroyed) onToast('未能确认操作结果，请刷新查看');
+    } finally {
+      await refresh();
+      pending.delete(key);
+      if (!destroyed) syncPending();
+    }
+  }
 
   bodyEl?.addEventListener('click', (event) => {
     const target = event.target as Element | null;
+    if (target?.closest('[data-duty-watches]')) {
+      tabsEl?.querySelector<HTMLButtonElement>('[data-duty-sub="tasks"]')?.click();
+      return;
+    }
+    if (target?.closest('[data-duty-paused]')) {
+      showPaused = !showPaused;
+      return render();
+    }
+    if (target?.closest('[data-duty-more]')) {
+      historyLimit += 10;
+      return render();
+    }
     const expandBtn = target?.closest<HTMLButtonElement>('[data-duty-expand]');
     if (expandBtn?.dataset.dutyExpand) {
       const key = expandBtn.dataset.dutyExpand;
@@ -399,56 +446,27 @@ export function createMobileDutyCenter(options: {
     if (resolveBtn?.dataset.dutyResolve) {
       const id = resolveBtn.dataset.dutyResolve;
       const actionId = resolveBtn.dataset.dutyAction;
-      resolveBtn.disabled = true;
-      void fetchDaemonJson<{ ok?: boolean; actionOutcome?: string }>(
-        session,
-        `/v1/inbox/${encodeURIComponent(id)}/resolve`,
-        { method: 'POST', body: JSON.stringify(actionId ? { actionId } : { note: '已确认' }) },
-      ).then((res) => {
-        onToast(res.ok ? res.body.actionOutcome || '已处理' : '处理失败');
-        void refresh();
+      void perform(resolveBtn, `/v1/inbox/${encodeURIComponent(id)}/resolve`, {
+        method: 'POST', body: JSON.stringify(actionId ? { actionId } : { note: '已确认' }),
+      }, (body) => body.actionOutcome || '已处理');
+      return;
+    }
+    const button = target?.closest<HTMLButtonElement>('button');
+    if (!button) return;
+    const d = button.dataset;
+    const scheduled = d.dutyRunSched || d.dutyToggleSched;
+    const id = scheduled || d.dutyRunTrigger || d.dutyToggleTrigger;
+    if (!id) return;
+    const path = `/v1/${scheduled ? 'scheduled/tasks' : 'triggers'}/${encodeURIComponent(id)}`;
+    if (d.dutyRunSched || d.dutyRunTrigger) {
+      void perform(button, `${path}/run`, { method: 'POST' }, (body) => {
+        if (scheduled) return '任务执行成功';
+        return body.triggered ? '发现变化，已开始处理' : '检查完成，未触发跟进';
       });
-      return;
-    }
-    const runTrigBtn = target?.closest<HTMLButtonElement>('[data-duty-run-trigger]');
-    if (runTrigBtn?.dataset.dutyRunTrigger) {
-      onToast('正在查看状态...');
-      void fetchDaemonJson<{ triggered?: boolean }>(
-        session,
-        `/v1/triggers/${encodeURIComponent(runTrigBtn.dataset.dutyRunTrigger)}/run`,
-        { method: 'POST' },
-      ).then((res) => {
-        onToast(res.ok ? (res.body.triggered ? '发现变化，已开始处理' : '一切正常，暂无需打扰') : '检查失败');
-        void refresh();
-      });
-      return;
-    }
-    const toggleTrigBtn = target?.closest<HTMLButtonElement>('[data-duty-toggle-trigger]');
-    if (toggleTrigBtn?.dataset.dutyToggleTrigger) {
-      toggleEnabled(
-        `/v1/triggers/${encodeURIComponent(toggleTrigBtn.dataset.dutyToggleTrigger)}`,
-        toggleTrigBtn.dataset.enabled !== '1',
-        '已恢复跟进',
-      );
-      return;
-    }
-    const runSchedBtn = target?.closest<HTMLButtonElement>('[data-duty-run-sched]');
-    if (runSchedBtn?.dataset.dutyRunSched) {
-      onToast('已开始运行');
-      void fetchDaemonJson(
-        session,
-        `/v1/scheduled/tasks/${encodeURIComponent(runSchedBtn.dataset.dutyRunSched)}/run`,
-        { method: 'POST' },
-      ).then(() => void refresh());
-      return;
-    }
-    const toggleSchedBtn = target?.closest<HTMLButtonElement>('[data-duty-toggle-sched]');
-    if (toggleSchedBtn?.dataset.dutyToggleSched) {
-      toggleEnabled(
-        `/v1/scheduled/tasks/${encodeURIComponent(toggleSchedBtn.dataset.dutyToggleSched)}`,
-        toggleSchedBtn.dataset.enabled !== '1',
-        '已恢复定时任务',
-      );
+    } else {
+      const enabled = d.enabled !== '1';
+      void perform(button, path, { method: 'PATCH', body: JSON.stringify({ enabled }) },
+        () => !enabled ? '已暂停' : scheduled ? '已恢复定时任务' : '已恢复跟进');
     }
   });
 

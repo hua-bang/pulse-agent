@@ -65,14 +65,20 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
       });
     };
     const onJoin = () => latest.current.openJoinShared?.();
-    const onOpenGlobalChat = () => openGlobal();
+    let pageSession: { workspaceId: string; sessionId: string } | undefined;
+    const onOpenGlobalChat = () => {
+      pageSession = undefined;
+      openGlobal();
+    };
     const onOpenSession = (event: Event) => {
       const detail = (event as CustomEvent<{ workspaceId?: string; sessionId?: string }>).detail;
       if (detail?.workspaceId && detail?.sessionId) {
+        pageSession = { workspaceId: detail.workspaceId, sessionId: detail.sessionId };
         latest.current.openSession?.(detail.workspaceId, detail.sessionId);
       }
     };
     const onExitGlobalChat = (event: Event) => {
+      pageSession = undefined;
       const keepDockOpen = Boolean((event as CustomEvent<{ keepDockOpen?: boolean }>).detail?.keepDockOpen);
       if (keepDockOpen) {
         latest.current.openDockChat?.();
@@ -89,7 +95,9 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
     };
     const syncMobileChatSurface = () => {
       if (document.documentElement.dataset.pulseH5Tab !== 'chat') return;
-      if (document.documentElement.dataset.pulseH5Global === 'true') {
+      if (pageSession && document.documentElement.dataset.pulseH5Global === 'true') {
+        latest.current.openSession?.(pageSession.workspaceId, pageSession.sessionId);
+      } else if (document.documentElement.dataset.pulseH5Global === 'true') {
         openGlobal();
       } else {
         latest.current.exitGlobalChat?.();

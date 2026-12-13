@@ -14,7 +14,7 @@ export function createWorkspaceSwitch(
   host: HTMLElement,
   name: (id: string) => string,
   current: () => string,
-  commit: (id: string, data: CanvasSaveData | null) => void,
+  commit: (id: string, data: CanvasSaveData | null, restoring?: boolean) => void,
 ) {
   const panel = document.createElement('dialog');
   panel.className = 'pulse-h5-switch';
@@ -37,7 +37,7 @@ export function createWorkspaceSwitch(
     return detail.confirmed;
   }
 
-  async function publish(ticket: number, id: string, data: CanvasSaveData | null) {
+  async function publish(ticket: number, id: string, data: CanvasSaveData | null, restoring: boolean) {
     if (ticket !== sequence || api.requiresSignIn?.(id)) throw new Error('目标已变化');
     const previous = current();
     publishing = true;
@@ -52,7 +52,8 @@ export function createWorkspaceSwitch(
         }
         throw new Error('工作区未激活');
       }
-      commit(id, data);
+      if (restoring) commit(id, data, true);
+      else commit(id, data);
       close();
     } finally {
       publishing = false;
@@ -107,9 +108,10 @@ export function createWorkspaceSwitch(
     panel.close();
   }
 
-  async function select(id: string) {
+  async function select(id: string, restoring = false) {
     const ticket = ++sequence;
     pending = id;
+    retry.onclick = () => void select(id, restoring);
     title.textContent = `正在加载${name(id)}`;
     message.textContent = '';
     retry.hidden = true;
@@ -128,7 +130,7 @@ export function createWorkspaceSwitch(
       const loaded = await api.store.load(id);
       if (ticket !== sequence) return;
       if (!loaded.ok) throw new Error(loaded.error);
-      const next = publication.then(() => publish(ticket, id, loaded.data ?? null));
+      const next = publication.then(() => publish(ticket, id, loaded.data ?? null, restoring));
       publication = next.catch(() => {});
       await next;
     } catch {
@@ -142,6 +144,5 @@ export function createWorkspaceSwitch(
 
   back.onclick = close;
   panel.oncancel = close;
-  retry.onclick = () => void select(pending);
   return { select, close, forWrite, busy: () => Boolean(pending) };
 }

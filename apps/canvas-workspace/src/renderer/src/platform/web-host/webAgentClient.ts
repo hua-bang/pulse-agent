@@ -329,16 +329,15 @@ export function createWebAgentRuntime(
       const active = following.get(sessionId);
       try {
         // Keep following: the stopped reply arrives as the run's complete event.
-        await abortVpsRun(session.endpoint, session.token, {
+        const stopped = await abortVpsRun(session.endpoint, session.token, {
           workspaceId,
           sessionId,
           ...(active ? { runId: active.runId } : {}),
         });
+        return { ok: stopped };
       } catch {
-        // The VPS is unreachable; stop waiting for it.
-        active?.detach.abort();
+        return { ok: false };
       }
-      return { ok: true };
     },
     conversationStopRelay: async () => ({ ok: true }),
     conversationClarifyAnswer: async (scope, sessionId, requestId, answer) => {
