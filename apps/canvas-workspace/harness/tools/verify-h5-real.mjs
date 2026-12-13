@@ -866,7 +866,6 @@ async function verifyNodeAsk(page, appUrl, width, outDir, browserName) {
   }
   await capture('draft');
   await tap(chatToday);
-  await tap('.pulse-h5-attention button:has-text("Release")');
   await page.getByText('Review release notes', { exact: true }).first().waitFor({ timeout: 6000 });
   if (await page.locator('.chat-page .chat-input [data-mention-kind="node"]').count()) {
     throw new Error('Workspace mention leaked into another project');
