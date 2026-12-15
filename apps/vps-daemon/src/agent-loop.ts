@@ -505,6 +505,9 @@ export function createVpsAgentController(options: {
       `Workspace ID: ${logicalWorkspaceId}`,
       `Working directory: ${runDir}`,
       ...(replyImageTool ? ['When replying with an image file or a screenshot saved on this host, call reply_with_image to display it inline.'] : []),
+      ...(capabilityRelay?.hasConnectedClient(logicalWorkspaceId)
+        ? ['A Pulse Canvas Desktop app is connected on this host: use deferred built-in browser tools (`dock_open_tab`, `dock_list_tabs`, `dock_activate_tab`, `browser_read_page`, `page_click`, `page_fill`, `page_press`, `page_scroll`, `page_wait_for`) to open and interact with webpages in its embedded RightDock browser.']
+        : []),
       ...(memorySection ? [memorySection] : []),
       skillsSection,
       isGlobalScope

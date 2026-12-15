@@ -48,9 +48,12 @@ const CAPABILITY_DESCRIPTIONS: Record<string, string> = {
   host_renderer_eval: 'Inspect or evaluate the Desktop Electron renderer host.',
 };
 
+const PAGE_MODIFIER_ENUM = z.enum(['shift', 'ctrl', 'control', 'meta', 'cmd', 'command', 'alt']);
+
 const CAPABILITY_SCHEMAS: Record<string, z.ZodTypeAny> = {
   browser_read_page: z.object({
-    nodeId: z.string().optional().describe('Optional target iframe/tab node ID.'),
+    nodeId: z.string().optional().describe('Iframe canvas node id or right-dock link-tab id (from dock_list_tabs).'),
+    strategy: z.enum(['auto', 'dom', 'a11y', 'screenshot']).optional(),
     workspaceId: z.string().optional().describe('Optional workspace ID.'),
     maxChars: z.number().int().positive().optional(),
   }),
@@ -74,8 +77,8 @@ const CAPABILITY_SCHEMAS: Record<string, z.ZodTypeAny> = {
     workspaceId: z.string().optional(),
   }),
   dock_open_tab: z.object({
-    url: z.string().min(1),
-    title: z.string().optional(),
+    url: z.string().min(1).describe('The http(s) URL to open in the Desktop RightDock browser.'),
+    tabId: z.string().optional().describe('Optional existing link tab ID to navigate in place.'),
     workspaceId: z.string().optional(),
   }),
   browser_search_history: z.object({
@@ -84,6 +87,55 @@ const CAPABILITY_SCHEMAS: Record<string, z.ZodTypeAny> = {
   }),
   screen_capture: z.object({
     target: z.enum(['canvas', 'window', 'screen']).optional(),
+  }),
+  page_click: z.object({
+    nodeId: z.string().min(1).describe('Iframe node id or dock link-tab id from dock_list_tabs.'),
+    selector: z.string().min(1).describe('CSS selector for the element to click.'),
+    button: z.enum(['left', 'middle', 'right']).optional(),
+    clickCount: z.number().int().positive().optional(),
+    modifiers: z.array(PAGE_MODIFIER_ENUM).optional(),
+    timeoutMs: z.number().int().positive().optional(),
+    workspaceId: z.string().optional(),
+  }),
+  page_fill: z.object({
+    nodeId: z.string().min(1).describe('Iframe node id or dock link-tab id from dock_list_tabs.'),
+    selector: z.string().min(1).describe('CSS selector for the editable input element.'),
+    value: z.string().describe('Text to fill into the element.'),
+    clearFirst: z.boolean().optional(),
+    timeoutMs: z.number().int().positive().optional(),
+    workspaceId: z.string().optional(),
+  }),
+  page_press: z.object({
+    nodeId: z.string().min(1).describe('Iframe node id or dock link-tab id from dock_list_tabs.'),
+    key: z.string().min(1).describe('Key name (e.g. "Enter", "ArrowDown") or single character.'),
+    selector: z.string().optional().describe('Optional CSS selector to focus before pressing.'),
+    modifiers: z.array(PAGE_MODIFIER_ENUM).optional(),
+    timeoutMs: z.number().int().positive().optional(),
+    workspaceId: z.string().optional(),
+  }),
+  page_scroll: z.object({
+    nodeId: z.string().min(1).describe('Iframe node id or dock link-tab id from dock_list_tabs.'),
+    top: z.boolean().optional(),
+    bottom: z.boolean().optional(),
+    selector: z.string().optional(),
+    by: z.object({ x: z.number().optional(), y: z.number().optional() }).optional(),
+    block: z.enum(['start', 'center', 'end', 'nearest']).optional(),
+    timeoutMs: z.number().int().positive().optional(),
+    workspaceId: z.string().optional(),
+  }),
+  page_wait_for: z.object({
+    nodeId: z.string().min(1).describe('Iframe node id or dock link-tab id from dock_list_tabs.'),
+    selector: z.string().optional().describe('CSS selector to wait for.'),
+    predicate: z.string().optional().describe('JS function body returning truthy when ready.'),
+    timeoutMs: z.number().int().positive().optional(),
+    intervalMs: z.number().int().positive().optional(),
+    workspaceId: z.string().optional(),
+  }),
+  page_eval: z.object({
+    nodeId: z.string().min(1).describe('Iframe node id or dock link-tab id from dock_list_tabs.'),
+    code: z.string().min(1).describe('JS function body to execute inside the page.'),
+    timeoutMs: z.number().int().positive().optional(),
+    workspaceId: z.string().optional(),
   }),
 };
 

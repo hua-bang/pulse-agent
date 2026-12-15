@@ -225,4 +225,36 @@ describe('Page capabilities', () => {
     expect(defaults.ensureOperable).not.toHaveBeenCalled();
     defaults.getWebContentsForNode.mockReset().mockReturnValue(null);
   });
+
+  it('exposes structured press, scroll, and wait_for capabilities and delegates validated actions', async () => {
+    const pressPage = vi.fn().mockResolvedValue({ action: 'page_press', key: 'Enter' });
+    const scrollPage = vi.fn().mockResolvedValue({ action: 'page_scroll', atBottom: true });
+    const waitForPage = vi.fn().mockResolvedValue({ action: 'page_wait_for', matched: true });
+    const runtime = new CapabilityRuntime(createPageCapabilities({
+      readPage: vi.fn(),
+      clickPage: vi.fn(),
+      fillPage: vi.fn(),
+      evalPage: vi.fn(),
+      pressPage,
+      scrollPage,
+      waitForPage,
+    }));
+    const context = { workspaceId: 'ws-1', actor: { kind: 'pulse-cli' as const } };
+
+    await expect(runtime.call('browser.page.press', { nodeId: 'link:1', key: 'Enter' }, context))
+      .resolves.toMatchObject({ ok: true, value: { action: 'page_press', key: 'Enter' } });
+    await expect(runtime.call('browser.page.scroll', { nodeId: 'link:1', bottom: true }, context))
+      .resolves.toMatchObject({ ok: true, value: { action: 'page_scroll', atBottom: true } });
+    await expect(runtime.call('browser.page.wait_for', { nodeId: 'link:1', selector: '#done' }, context))
+      .resolves.toMatchObject({ ok: true, value: { action: 'page_wait_for', matched: true } });
+
+    expect(pressPage).toHaveBeenCalledWith('ws-1', { nodeId: 'link:1', key: 'Enter' });
+    expect(scrollPage).toHaveBeenCalledWith('ws-1', { nodeId: 'link:1', bottom: true });
+    expect(waitForPage).toHaveBeenCalledWith('ws-1', { nodeId: 'link:1', selector: '#done' });
+    expect(runtime.list({ kind: 'pulse-cli' })).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'browser.page.press', risk: 'operate' }),
+      expect.objectContaining({ name: 'browser.page.scroll', risk: 'operate' }),
+      expect.objectContaining({ name: 'browser.page.wait_for', risk: 'operate' }),
+    ]));
+  });
 });

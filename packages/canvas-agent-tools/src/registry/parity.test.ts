@@ -127,4 +127,30 @@ describe('shared agent tool catalog parity (derived from requires + provides, ze
     expect(allowed.ok).toBe(true);
     expect(calls).toEqual([{ name: 'browser.page.read', workspaceId: 'ws-a' }]);
   });
+
+  it('unlocks desktop.webview_control tools when browser page control capabilities are relayed', () => {
+    const effective = resolveEffectiveProvides(CLOUD_HOST_BASE_PROVIDES, [
+      'browser.tabs.open',
+      'browser.page.click',
+      'browser.page.press',
+      'browser.page.scroll',
+      'browser.page.wait_for',
+    ]);
+    const availability = deriveHostToolAvailability(effective);
+    expect(availability.available).toContain('dock_open_tab');
+    expect(availability.available).toContain('page_click');
+    expect(availability.available).toContain('page_press');
+    expect(availability.available).toContain('page_scroll');
+    expect(availability.available).toContain('page_wait_for');
+
+    const tools = createDesktopCapabilityTools({ workspaceId: 'ws-1' });
+    expect(Object.keys(tools)).toEqual(expect.arrayContaining([
+      'dock_open_tab',
+      'page_click',
+      'page_fill',
+      'page_press',
+      'page_scroll',
+      'page_wait_for',
+    ]));
+  });
 });

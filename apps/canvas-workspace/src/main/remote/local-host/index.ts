@@ -12,6 +12,10 @@ import {
 } from '../config';
 import { resolveBundledVpsDaemonPath } from '../ssh-bootstrap';
 import {
+  REMOTE_BROWSER_CONTROL_CAPABILITIES,
+  startRemoteCapabilityRelay,
+} from '../relay/capability-relay';
+import {
   LOCAL_HOST_CONFIG_PATH,
   acquirePreventSleep,
   detectLanIpv4,
@@ -38,7 +42,37 @@ interface ManagedLocalHost {
 }
 
 let managed: ManagedLocalHost | null = null;
+let localHostRelay: { port: number; token: string; stop: () => void } | null = null;
 let quitHookRegistered = false;
+
+function stopLocalHostCapabilityRelay(): void {
+  const current = localHostRelay;
+  localHostRelay = null;
+  if (!current) return;
+  try {
+    current.stop();
+  } catch {
+    // Ignore teardown errors.
+  }
+}
+
+function ensureLocalHostCapabilityRelay(port: number, token: string): void {
+  if (localHostRelay && localHostRelay.port === port && localHostRelay.token === token) {
+    return;
+  }
+  stopLocalHostCapabilityRelay();
+  const stop = startRemoteCapabilityRelay(
+    {
+      workspaceId: '*',
+      remoteWorkspaceId: '*',
+      endpoint: `http://127.0.0.1:${port}`,
+      token,
+      allowCapabilityRelay: true,
+    },
+    { extraAllowedCapabilities: REMOTE_BROWSER_CONTROL_CAPABILITIES },
+  );
+  localHostRelay = { port, token, stop };
+}
 
 function resolveLocalWebDir(): string | undefined {
   const candidates: string[] = [];
@@ -105,6 +139,7 @@ async function registerQuitCleanup(): Promise<void> {
 }
 
 function stopLocalHostDaemonSync(): void {
+  stopLocalHostCapabilityRelay();
   releasePreventSleepSync();
   const current = managed;
   managed = null;
@@ -213,6 +248,7 @@ async function finalizeRunningLocalHost(params: {
 }): Promise<LocalHostStatusResult> {
   const updated = updateLocalHostConfig({ autoStart: true, port: params.port });
   const preventSleepActive = await acquirePreventSleep();
+  ensureLocalHostCapabilityRelay(params.port, params.token);
   return {
     ok: true,
     running: true,
@@ -348,6 +384,7 @@ export async function startLocalHostDaemon(options?: {
   child.once('exit', (code, signal) => {
     if (managed?.child === child) {
       managed = null;
+      stopLocalHostCapabilityRelay();
       releasePreventSleepSync();
     }
     if (code !== 0) {
@@ -358,6 +395,7 @@ export async function startLocalHostDaemon(options?: {
   child.once('error', (err) => {
     if (managed?.child === child) {
       managed = null;
+      stopLocalHostCapabilityRelay();
       releasePreventSleepSync();
     }
     exitedError = err.message;

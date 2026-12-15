@@ -322,6 +322,7 @@ function ensureRemoteCapabilityRelay(target: ResolvedRemoteTarget): void {
     }
     return;
   }
+  if (isLocalHostDaemonRunning() && isOwnLocalHostWorkspaceConfig(getRemoteWorkspaceConfig(target.workspaceId))) return;
   if (relaySubscriptions.has(subKey)) return;
   relaySubscriptions.set(subKey, startRemoteCapabilityRelay(target));
 }
