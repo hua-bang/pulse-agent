@@ -44,13 +44,13 @@ const locks = new WeakMap<object, Promise<unknown>>();
 /**
  * Run `fn` with exclusive CDP access to `host`. The mutex guarantees:
  *   - No two `withCdp` calls run their bodies concurrently on the same host.
- *   - The debugger is detached when our body finishes, even if it threw.
+ *   - Native captures wait for full-page emulation to restore the viewport.
  *   - The next queued caller proceeds after we resolve the chain entry,
  *     regardless of whether our body resolved or rejected.
  */
-export async function withCdp<T>(
+export async function withWebContentsLock<T>(
   host: CdpHost,
-  fn: (send: CdpSender) => Promise<T>,
+  fn: () => Promise<T>,
 ): Promise<T> {
   // IMPORTANT: read prev + set new BEFORE any await, otherwise two
   // simultaneous callers can both read the same `prev` and run in parallel.
@@ -69,6 +69,18 @@ export async function withCdp<T>(
     // advances; our body still runs.
   }
 
+  try {
+    return await fn();
+  } finally {
+    releaseChain();
+  }
+}
+
+export function withCdp<T>(host: CdpHost, fn: (send: CdpSender) => Promise<T>): Promise<T> {
+  return withWebContentsLock(host, () => runAttached(host, fn));
+}
+
+async function runAttached<T>(host: CdpHost, fn: (send: CdpSender) => Promise<T>): Promise<T> {
   let attachedByUs = false;
   try {
     if (!host.debugger.isAttached()) {
@@ -88,6 +100,5 @@ export async function withCdp<T>(
         // the real error.
       }
     }
-    releaseChain();
   }
 }

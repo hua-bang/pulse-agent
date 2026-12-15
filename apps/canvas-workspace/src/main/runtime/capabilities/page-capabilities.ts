@@ -33,6 +33,9 @@ const pageReadInputSchema = z.object({
   nodeId: z.string().min(1).describe(READ_TARGET_DESCRIPTION),
   strategy: z.enum(['auto', 'dom', 'a11y', 'screenshot']).optional(),
   maxChars: z.number().int().positive().optional(),
+  fullPage: z.boolean().optional().describe(
+    'Screenshots default to the viewport. Set true for up to 8000 px of the page. This can move fixed dialogs.',
+  ),
   sparseThreshold: z.number().int().nonnegative().optional(),
 });
 
@@ -319,7 +322,7 @@ async function readLivePage(workspaceId: string, input: PageReadInput): Promise<
     }
   }
 
-  const screenshot = await captureScreenshot(wc);
+  const screenshot = await captureScreenshot(wc, input.fullPage === true);
   if (!screenshot.ok) throw pageReadError('screenshot', screenshot.error);
   return {
     strategy: 'screenshot',

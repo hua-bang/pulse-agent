@@ -213,6 +213,9 @@ export function createTabTools(workspaceId: string): Record<string, CanvasTool> 
           .enum(['auto', 'dom', 'a11y', 'screenshot'])
           .optional()
           .describe('For kind="link": reading strategy. Defaults to "auto".'),
+        fullPage: z.boolean().optional().describe(
+          'Screenshots default to the viewport. Set true for up to 8000 px of the page. This can move fixed dialogs.',
+        ),
         maxChars: z
           .number()
           .int()
@@ -314,7 +317,7 @@ export function createTabTools(workspaceId: string): Record<string, CanvasTool> 
           }
         }
 
-        const r = await captureScreenshot(wc);
+        const r = await captureScreenshot(wc, input.fullPage === true);
         return JSON.stringify(r.ok
           ? { ok: true, kind, strategy: 'screenshot', imagePath: r.imagePath,
               hint: 'Call image_analyze({ imagePaths: [imagePath] }) to get a vision description.' }

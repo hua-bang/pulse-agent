@@ -102,6 +102,23 @@ describe('shared agent tool catalog parity (derived from requires + provides, ze
     expect(calls).toEqual([{ name: 'browser.page.read', workspaceId: 'ws-1' }]);
   });
 
+  it.each([true, false])('relays fullPage=%s through the browser tool schema', async (fullPage) => {
+    const input = { nodeId: 'link:fixture', strategy: 'screenshot', fullPage };
+    const tool = createDesktopCapabilityTools({
+      workspaceId: 'ws-1',
+      capabilityPort: {
+        call: async (name, payload) => {
+          expect(name).toBe('browser.page.read');
+          expect(payload).toEqual(input);
+          return { ok: true, value: { imagePath: '/tmp/example.png' } };
+        },
+      },
+    }).browser_read_page;
+    await expect(tool.execute(tool.inputSchema.parse(input))).resolves.toMatchObject({
+      ok: true, imagePath: '/tmp/example.png',
+    });
+  });
+
   it('rejects cross-workspace relay overrides when allowedWorkspaceId is set', async () => {
     const calls: Array<{ name: string; workspaceId: string }> = [];
     const scopedTools = createDesktopCapabilityTools({

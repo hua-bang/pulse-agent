@@ -10,11 +10,11 @@
  *                   the fully-rendered text the user is looking at right now.
  *   2. a11y       — CDP Accessibility.getFullAXTree.  Richer semantic structure
  *                   (roles, names, descriptions).  Falls back if CDP attach fails.
- *   3. screenshot — capturePage() → base64 PNG data URL, ready for vision models.
- *                   Captures the exact viewport the user sees.
+ *   3. screenshot — save the current viewport as a PNG file by default.
+ *                   Explicit fullPage capture can temporarily resize the guest.
  *
  * All strategies operate on the *live* webContents — no extra network request,
- * no re-render, current auth/session state preserved.
+ * current auth/session state preserved.
  */
 
 import { ipcMain } from 'electron';
@@ -23,7 +23,8 @@ import { promises as fs } from 'fs';
 import { randomUUID } from 'crypto';
 import { getWebContentsForNode } from './registry';
 import { createDomElementSnapshotScript, type DomElementSnapshotResult } from './dom-snapshot-script';
-import { withCdp, type CdpSender } from './cdp-session';
+import { capturePageWithTimeout } from './snapshot';
+import { withCdp, withWebContentsLock, type CdpSender } from './cdp-session';
 import { webviewRegistryKeyFor } from '../../shared/webview-registration';
 import type {
   WebReadInput,
@@ -189,14 +190,42 @@ export async function readA11y(
   }
 }
 
+async function captureCdpPng(send: CdpSender): Promise<Buffer> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const result = await Promise.race([
+      send<{ data: string }>('Page.captureScreenshot', {
+        format: 'png',
+        fromSurface: true,
+        captureBeyondViewport: false,
+      }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Screenshot timed out')), EXTRACT_TIMEOUT_MS);
+      }),
+    ]);
+    return Buffer.from(result.data, 'base64');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function captureScreenshot(
   wc: AnyWebContents,
+  fullPage = false,
 ): Promise<{ ok: boolean; imagePath: string; error?: string }> {
   const MAX_HEIGHT_PX = 8_000;
   const DEFAULT_WIDTH_PX = 1_280;
 
   try {
-    const result = await withCdp(wc, async (send: CdpSender) => {
+    // Resizing reflows fixed dialogs and can hide login codes. Keep the native
+    // frame at its original resolution, including on high-DPI displays.
+    const viewport = fullPage ? undefined : await withWebContentsLock(wc, async () => {
+      const image = await capturePageWithTimeout(wc);
+      return image && !image.isEmpty() ? image.toPNG() : undefined;
+    });
+    const png = viewport?.length ? viewport : await withCdp(wc, async (send: CdpSender) => {
+      if (!fullPage) return captureCdpPng(send);
+
       // Read both the full content size and the current visual viewport
       // size so we can restore the exact original dimensions after.
       const metrics = await send<{
@@ -223,10 +252,7 @@ export async function captureScreenshot(
           viewportOverrideSet = true;
         }
 
-        return await send<{ data: string }>('Page.captureScreenshot', {
-          format: 'png',
-          fromSurface: true,
-        });
+        return await captureCdpPng(send);
       } finally {
         // Always restore viewport — even on screenshot failure — so the
         // webview doesn't stay stretched.
@@ -247,7 +273,8 @@ export async function captureScreenshot(
     });
 
     const imagePath = `${tmpdir()}/pulse-screenshot-${randomUUID()}.png`;
-    await fs.writeFile(imagePath, Buffer.from(result.data, 'base64'));
+    if (!png.length) throw new Error('Empty screenshot');
+    await fs.writeFile(imagePath, png);
     return { ok: true, imagePath };
   } catch (err) {
     return { ok: false, imagePath: '', error: err instanceof Error ? err.message : String(err) };
@@ -309,7 +336,7 @@ export function setupWebpageReaderIpc(): void {
       }
 
       // ── Screenshot ───────────────────────────────────────────────────────
-      const result = await captureScreenshot(wc);
+      const result = await captureScreenshot(wc, payload.fullPage === true);
       return result.ok
         ? { ok: true, nodeId, strategy: 'screenshot', imagePath: result.imagePath }
         : { ok: false, nodeId, strategy: 'screenshot', error: result.error! };

@@ -11,6 +11,8 @@ export interface WebReadInput {
    * before trying the next strategy. Defaults to 200.
    */
   sparseThreshold?: number;
+  /** Capture up to 8000 px of the document instead of the current viewport. */
+  fullPage?: boolean;
 }
 
 export type WebReadResult =
