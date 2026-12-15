@@ -30,6 +30,9 @@ const allowedRisks: Record<CapabilityActorKind, ReadonlySet<CapabilityRisk>> = {
 const pageOperationCapabilities = new Set([
   'browser.page.click',
   'browser.page.fill',
+  'browser.page.press',
+  'browser.page.scroll',
+  'browser.page.wait_for',
   'browser.page.eval',
 ]);
 const externalUnsafeCapabilities = new Set(['browser.page.eval', 'host.renderer.eval']);

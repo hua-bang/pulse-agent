@@ -126,9 +126,9 @@ export const SHARED_TOOL_CATALOG: readonly ToolCatalogEntry[] = [
   { name: 'page_click', category: 'desktop-webview', requires: ['desktop.webview_control'], capabilityName: 'browser.page.click', defer_loading: true, mutating: true },
   { name: 'page_click_at', category: 'desktop-webview', requires: ['desktop.webview_control'], defer_loading: true, mutating: true },
   { name: 'page_fill', category: 'desktop-webview', requires: ['desktop.webview_control'], capabilityName: 'browser.page.fill', defer_loading: true, mutating: true },
-  { name: 'page_press', category: 'desktop-webview', requires: ['desktop.webview_control'], defer_loading: true, mutating: true },
-  { name: 'page_scroll', category: 'desktop-webview', requires: ['desktop.webview_control'], defer_loading: true, mutating: true },
-  { name: 'page_wait_for', category: 'desktop-webview', requires: ['desktop.webview_control'], defer_loading: true },
+  { name: 'page_press', category: 'desktop-webview', requires: ['desktop.webview_control'], capabilityName: 'browser.page.press', defer_loading: true, mutating: true },
+  { name: 'page_scroll', category: 'desktop-webview', requires: ['desktop.webview_control'], capabilityName: 'browser.page.scroll', defer_loading: true, mutating: true },
+  { name: 'page_wait_for', category: 'desktop-webview', requires: ['desktop.webview_control'], capabilityName: 'browser.page.wait_for', defer_loading: true },
   { name: 'page_run', category: 'desktop-webview', requires: ['desktop.webview_control'], defer_loading: true, mutating: true },
   { name: 'host_renderer_eval', category: 'desktop-webview', requires: ['desktop.host_eval'], capabilityName: 'host.renderer.eval', defer_loading: true, mutating: true },
 ];

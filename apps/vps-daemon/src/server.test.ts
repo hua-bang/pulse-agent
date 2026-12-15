@@ -506,6 +506,74 @@ describe('vps-daemon end-to-end', () => {
     await pumpPromise;
   });
 
+  it('routes capability calls to wildcard "*" desktop relay subscribers for any workspace', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'pulse-vps-relay-wild-'));
+    const token = 'relay-wild-token';
+    const { spawner } = createFakePtySpawner();
+    const daemon = await startVpsDaemon({
+      host: '127.0.0.1',
+      port: 0,
+      token,
+      dataDir: root,
+      workDir: root,
+      pollIntervalMs: 50,
+      ptySpawner: spawner,
+    });
+    cleanups.push(async () => {
+      await daemon.close();
+      await rm(root, { recursive: true, force: true });
+    });
+
+    const adminHeaders = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    const ac = new AbortController();
+    const sseRes = await fetch(`${daemon.url}/v1/runtime/relay/events?workspaceId=*`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: ac.signal,
+    });
+    expect(sseRes.status).toBe(200);
+    const reader = sseRes.body!.getReader();
+    const decoder = new TextDecoder();
+    const pumpPromise = (async () => {
+      let buf = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let idx = buf.indexOf('\n\n');
+        while (idx !== -1) {
+          const frame = buf.slice(0, idx);
+          buf = buf.slice(idx + 2);
+          const dataLine = frame.split('\n').find((l) => l.startsWith('data:'))?.slice(5).trim();
+          if (frame.includes('event: capability_call') && dataLine) {
+            const payload = JSON.parse(dataLine) as { id: string; workspaceId: string; name: string };
+            await fetch(`${daemon.url}/v1/runtime/relay/respond`, {
+              method: 'POST',
+              headers: adminHeaders,
+              body: JSON.stringify({ id: payload.id, ok: true, value: { workspaceId: payload.workspaceId, name: payload.name } }),
+            });
+          }
+          idx = buf.indexOf('\n\n');
+        }
+      }
+    })().catch(() => undefined);
+
+    await new Promise((r) => setTimeout(r, 40));
+
+    const callRes = await fetch(`${daemon.url}/v1/runtime/capabilities/call`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ workspaceId: '__global_chat__', name: 'browser.tabs.open', input: { url: 'https://example.com' } }),
+    });
+    expect(callRes.status).toBe(200);
+    expect(await callRes.json()).toEqual({
+      ok: true,
+      value: { workspaceId: '__global_chat__', name: 'browser.tabs.open' },
+    });
+
+    ac.abort();
+    await pumpPromise;
+  });
+
   it('exposes bundleHash on /health & /v1/meta and confines /v1/workspace-doc for share tokens', async () => {
     const root = await mkdtemp(join(tmpdir(), 'pulse-vps-hardening-'));
     const token = 'hardening-secret-token';

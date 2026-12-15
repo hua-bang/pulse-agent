@@ -2,11 +2,12 @@ import { z } from 'zod';
 
 import type { AgentContextTabRef } from '../../../shared/agent-chat';
 import { activateDockTab, findDockLinkTab, openDockTab } from '../../dock/tab-actions';
-import { getDockTabs } from '../../dock/tab-store';
+import { getActiveDockWorkspaceId, getDockTabs } from '../../dock/tab-store';
 import { CapabilityError, type AnyCapabilityDefinition } from './types';
 
 export interface TabCapabilityDependencies {
   getDockTabs: (workspaceId: string) => AgentContextTabRef[];
+  getActiveDockWorkspaceId?: () => string;
   activateDockTab: (workspaceId: string, tabId: string) => Promise<boolean>;
   findDockLinkTab: (workspaceId: string, tabId: string) => AgentContextTabRef | undefined;
   openDockTab: (url: string, tabId?: string) => boolean;
@@ -15,6 +16,7 @@ export interface TabCapabilityDependencies {
 
 const defaultDependencies: TabCapabilityDependencies = {
   getDockTabs,
+  getActiveDockWorkspaceId,
   activateDockTab,
   findDockLinkTab,
   openDockTab,
@@ -98,17 +100,22 @@ export function createTabCapabilities(
           );
         }
 
+        const activeDockWorkspaceId = dependencies.getActiveDockWorkspaceId?.().trim() || '';
+        const dockWorkspaceMismatch =
+          Boolean(activeDockWorkspaceId) && activeDockWorkspaceId !== context.workspaceId;
         return {
           url,
           ...(tabId ? { tabId } : {}),
+          ...(dockWorkspaceMismatch ? { dockWorkspaceId: activeDockWorkspaceId } : {}),
           ...(tabId && !knownTab
             ? {
                 note:
                   'tabId was not in this workspace\'s tab list; the dock navigates it if it exists, otherwise it opens the URL as a new tab.',
               }
             : {}),
-          hint:
-            'Call dock_list_tabs to get the tab id and confirm it is open, then dock_read_tab to read the page.',
+          hint: dockWorkspaceMismatch
+            ? `Opened in the active Desktop dock workspace "${activeDockWorkspaceId}". Pass workspaceId: "${activeDockWorkspaceId}" to dock_list_tabs, browser_read_page, and page_* tools to inspect or control this tab.`
+            : 'Call dock_list_tabs to get the tab id and confirm it is open, then browser_read_page / page_* to read or interact with the page.',
         };
       },
     },

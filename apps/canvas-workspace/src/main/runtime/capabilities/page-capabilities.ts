@@ -8,8 +8,14 @@ import { readA11y, readDOM, captureScreenshot } from '../../webview/reader';
 import {
   cdpClickSelector,
   cdpFillSelector,
+  cdpPressKey,
 } from '../../../plugins/main/webview-page-control/cdp-actions';
-import { evalInPage } from '../../../plugins/main/webview-page-control/js-primitives';
+import {
+  evalInPage,
+  scrollPage,
+  waitForCondition,
+} from '../../../plugins/main/webview-page-control/js-primitives';
+import { evaluateActionPolicy } from '../../../plugins/main/webview-page-control/policy';
 import {
   auditPageAction,
   resolvePageControlTarget,
@@ -21,6 +27,7 @@ export { PAGE_READINESS_HINT } from '../../../shared/page-readiness';
 
 const READ_TARGET_DESCRIPTION =
   'Iframe canvas node id, right-dock link-tab id, or plugin page id (plugin:<pluginId>/<viewId>).';
+const MODIFIER_ENUM = z.enum(['shift', 'ctrl', 'control', 'meta', 'cmd', 'command', 'alt']);
 
 const pageReadInputSchema = z.object({
   nodeId: z.string().min(1).describe(READ_TARGET_DESCRIPTION),
@@ -39,15 +46,7 @@ const pageClickInputSchema = z.object({
   selector: z.string().min(1).describe('CSS selector for the target element.'),
   button: z.enum(['left', 'middle', 'right']).optional(),
   clickCount: z.number().int().positive().optional(),
-  modifiers: z.array(z.enum([
-    'shift',
-    'ctrl',
-    'control',
-    'meta',
-    'cmd',
-    'command',
-    'alt',
-  ])).optional(),
+  modifiers: z.array(MODIFIER_ENUM).optional(),
   timeoutMs: z.number().int().positive().optional(),
 });
 
@@ -57,6 +56,37 @@ const pageFillInputSchema = z.object({
   value: z.string().describe('Replacement text.'),
   clearFirst: z.boolean().optional(),
   timeoutMs: z.number().int().positive().optional(),
+});
+
+const pagePressInputSchema = z.object({
+  nodeId: z.string().min(1).describe('Iframe canvas node id or right-dock link-tab id.'),
+  key: z.string().min(1).describe('Key name (e.g. "Enter", "ArrowDown") or single character.'),
+  selector: z.string().optional(),
+  modifiers: z.array(MODIFIER_ENUM).optional(),
+  timeoutMs: z.number().int().positive().optional(),
+});
+
+const pageScrollInputSchema = z.object({
+  nodeId: z.string().min(1).describe('Iframe canvas node id or right-dock link-tab id.'),
+  top: z.boolean().optional(),
+  bottom: z.boolean().optional(),
+  selector: z.string().optional(),
+  by: z.object({ x: z.number().optional(), y: z.number().optional() }).optional(),
+  block: z.enum(['start', 'center', 'end', 'nearest']).optional(),
+  timeoutMs: z.number().int().positive().optional(),
+}).refine(
+  (v) => Boolean(v.top || v.bottom || v.selector || (v.by && (typeof v.by.x === 'number' || typeof v.by.y === 'number'))),
+  { message: 'Provide one of: top, bottom, selector, or by{x,y}.' },
+);
+
+const pageWaitForInputSchema = z.object({
+  nodeId: z.string().min(1).describe('Iframe canvas node id or right-dock link-tab id.'),
+  selector: z.string().optional(),
+  predicate: z.string().optional(),
+  timeoutMs: z.number().int().positive().optional(),
+  intervalMs: z.number().int().positive().optional(),
+}).refine((v) => Boolean(v.selector || v.predicate), {
+  message: 'Provide either selector or predicate.',
 });
 
 export const pageEvalInputSchema = z.object({
@@ -81,6 +111,9 @@ export type PageReadInput = z.infer<typeof pageReadInputSchema>;
 export type PageSelectionInput = z.infer<typeof pageSelectionInputSchema>;
 export type PageClickInput = z.infer<typeof pageClickInputSchema>;
 export type PageFillInput = z.infer<typeof pageFillInputSchema>;
+export type PagePressInput = z.infer<typeof pagePressInputSchema>;
+export type PageScrollInput = z.infer<typeof pageScrollInputSchema>;
+export type PageWaitForInput = z.infer<typeof pageWaitForInputSchema>;
 export type PageEvalInput = z.infer<typeof pageEvalInputSchema>;
 
 export interface PageCapabilityDependencies {
@@ -89,6 +122,9 @@ export interface PageCapabilityDependencies {
   fillPage: (workspaceId: string, input: PageFillInput) => Promise<unknown>;
   evalPage: (workspaceId: string, input: PageEvalInput) => Promise<unknown>;
   readSelection?: (workspaceId: string, input: PageSelectionInput) => Promise<unknown>;
+  pressPage?: (workspaceId: string, input: PagePressInput) => Promise<unknown>;
+  scrollPage?: (workspaceId: string, input: PageScrollInput) => Promise<unknown>;
+  waitForPage?: (workspaceId: string, input: PageWaitForInput) => Promise<unknown>;
 }
 
 const defaultDependencies: PageCapabilityDependencies = {
@@ -97,6 +133,9 @@ const defaultDependencies: PageCapabilityDependencies = {
   fillPage: fillLivePage,
   evalPage: evalLivePage,
   readSelection: readLiveSelection,
+  pressPage: pressLivePage,
+  scrollPage: scrollLivePage,
+  waitForPage: waitForLivePage,
 };
 
 export interface PageCapabilityOptions {
@@ -141,6 +180,33 @@ export function createPageCapabilities(
       risk: 'operate',
       inputSchema: pageFillInputSchema,
       execute: (input, context) => dependencies.fillPage(context.workspaceId, input),
+    },
+    {
+      name: 'browser.page.press',
+      description: 'Send a key press to an open iframe node or dock link tab.',
+      risk: 'operate',
+      inputSchema: pagePressInputSchema,
+      execute: (input, context) => (
+        dependencies.pressPage ?? pressLivePage
+      )(context.workspaceId, input),
+    },
+    {
+      name: 'browser.page.scroll',
+      description: 'Scroll an open iframe node or dock link tab.',
+      risk: 'operate',
+      inputSchema: pageScrollInputSchema,
+      execute: (input, context) => (
+        dependencies.scrollPage ?? scrollLivePage
+      )(context.workspaceId, input),
+    },
+    {
+      name: 'browser.page.wait_for',
+      description: 'Wait for a CSS selector or JS predicate in an open iframe node or dock link tab.',
+      risk: 'operate',
+      inputSchema: pageWaitForInputSchema,
+      execute: (input, context) => (
+        dependencies.waitForPage ?? waitForLivePage
+      )(context.workspaceId, input),
     },
     {
       name: 'browser.page.eval',
@@ -284,69 +350,119 @@ async function readLiveSelection(workspaceId: string, input: PageSelectionInput)
   };
 }
 
-async function clickLivePage(workspaceId: string, input: PageClickInput): Promise<unknown> {
-  const resolved = await resolvePageControlTarget(workspaceId, input.nodeId);
-  if (!resolved.ok) throw pageActionError('page_click', resolved.error);
-  const result = await cdpClickSelector(resolved.target.wc, input.selector, {
-    button: input.button,
-    clickCount: input.clickCount,
-    modifiers: input.modifiers,
-    timeoutMs: input.timeoutMs,
-  });
-  auditPageAction('page_click', input.nodeId, resolved.target.url, {
+async function runAuditedPageAction(
+  action: string,
+  workspaceId: string,
+  nodeId: string,
+  run: (wc: LiveWebContents) => Promise<{ ok: boolean; data?: Record<string, unknown>; error?: string; timedOut?: boolean }>,
+  fallbackError: string,
+): Promise<unknown> {
+  const resolved = await resolvePageControlTarget(workspaceId, nodeId);
+  if (!resolved.ok) throw pageActionError(action, resolved.error);
+  const result = await run(resolved.target.wc);
+  auditPageAction(action, nodeId, resolved.target.url, {
     ok: result.ok,
     ...(result.error ? { error: result.error } : {}),
   });
   if (!result.ok) {
-    throw pageActionError('page_click', result.error ?? 'page click failed', {
+    throw pageActionError(action, result.error ?? fallbackError, {
       url: resolved.target.url,
       timedOut: result.timedOut,
     });
   }
-  return { action: 'page_click', url: resolved.target.url, ...result.data };
+  return { action, url: resolved.target.url, ...result.data };
+}
+
+async function clickLivePage(workspaceId: string, input: PageClickInput): Promise<unknown> {
+  return runAuditedPageAction(
+    'page_click',
+    workspaceId,
+    input.nodeId,
+    (wc) => cdpClickSelector(wc, input.selector, {
+      button: input.button,
+      clickCount: input.clickCount,
+      modifiers: input.modifiers,
+      timeoutMs: input.timeoutMs,
+    }),
+    'page click failed',
+  );
 }
 
 async function fillLivePage(workspaceId: string, input: PageFillInput): Promise<unknown> {
-  const resolved = await resolvePageControlTarget(workspaceId, input.nodeId);
-  if (!resolved.ok) throw pageActionError('page_fill', resolved.error);
-  const result = await cdpFillSelector(
-    resolved.target.wc,
-    input.selector,
-    input.value,
-    { clearFirst: input.clearFirst, timeoutMs: input.timeoutMs },
+  return runAuditedPageAction(
+    'page_fill',
+    workspaceId,
+    input.nodeId,
+    (wc) => cdpFillSelector(wc, input.selector, input.value, {
+      clearFirst: input.clearFirst,
+      timeoutMs: input.timeoutMs,
+    }),
+    'page fill failed',
   );
-  auditPageAction('page_fill', input.nodeId, resolved.target.url, {
-    ok: result.ok,
-    ...(result.error ? { error: result.error } : {}),
-  });
-  if (!result.ok) {
-    throw pageActionError('page_fill', result.error ?? 'page fill failed', {
-      url: resolved.target.url,
-      timedOut: result.timedOut,
-    });
-  }
-  return { action: 'page_fill', url: resolved.target.url, ...result.data };
+}
+
+async function pressLivePage(workspaceId: string, input: PagePressInput): Promise<unknown> {
+  return runAuditedPageAction(
+    'page_press',
+    workspaceId,
+    input.nodeId,
+    (wc) => cdpPressKey(wc, input.key, {
+      selector: input.selector,
+      modifiers: input.modifiers,
+      timeoutMs: input.timeoutMs,
+    }),
+    'page press failed',
+  );
+}
+
+async function scrollLivePage(workspaceId: string, input: PageScrollInput): Promise<unknown> {
+  return runAuditedPageAction(
+    'page_scroll',
+    workspaceId,
+    input.nodeId,
+    (wc) => scrollPage(wc, {
+      top: input.top,
+      bottom: input.bottom,
+      selector: input.selector,
+      by: input.by,
+      block: input.block,
+    }, input.timeoutMs),
+    'page scroll failed',
+  );
+}
+
+async function waitForLivePage(workspaceId: string, input: PageWaitForInput): Promise<unknown> {
+  return runAuditedPageAction(
+    'page_wait_for',
+    workspaceId,
+    input.nodeId,
+    (wc) => waitForCondition(wc, {
+      selector: input.selector,
+      predicate: input.predicate,
+      timeoutMs: input.timeoutMs,
+      intervalMs: input.intervalMs,
+      abortCheck: () => {
+        try {
+          const liveUrl = wc.getURL();
+          const decision = evaluateActionPolicy(liveUrl);
+          return decision.allow ? null : `policy blocked action on ${liveUrl}: ${decision.reason}`;
+        } catch (err) {
+          return `failed to re-validate URL policy: ${err instanceof Error ? err.message : String(err)}`;
+        }
+      },
+    }),
+    'page wait failed',
+  );
 }
 
 async function evalLivePage(workspaceId: string, input: PageEvalInput): Promise<unknown> {
-  const resolved = await resolvePageControlTarget(workspaceId, input.nodeId);
-  if (!resolved.ok) throw pageActionError('page_eval', resolved.error);
-  const result = await evalInPage(resolved.target.wc, input.code, input.timeoutMs);
-  auditPageAction('page_eval', input.nodeId, resolved.target.url, {
-    ok: result.ok,
-    ...(result.error ? { error: result.error } : {}),
-  });
-  if (!result.ok) {
-    throw pageActionError('page_eval', result.error ?? 'page script failed', {
-      url: resolved.target.url,
-      timedOut: result.timedOut,
-    });
-  }
-  return {
-    action: 'page_eval',
-    url: resolved.target.url,
-    ...result.data,
-  };
+  return runAuditedPageAction(
+    'page_eval',
+    workspaceId,
+    input.nodeId,
+    (wc) => evalInPage(wc, input.code, input.timeoutMs),
+    'page script failed',
+  );
 }
 
 function pageReadError(strategy: string, error?: string): CapabilityError {

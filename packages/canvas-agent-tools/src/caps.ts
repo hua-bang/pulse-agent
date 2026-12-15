@@ -33,14 +33,25 @@ export const RELAYABLE_DESKTOP_CAPABILITIES: ReadonlySet<HostCapability> = new S
   'desktop.webview_control',
 ]);
 
+const WEBVIEW_CONTROL_RELAY_NAMES = new Set([
+  'browser.page.click',
+  'browser.page.fill',
+  'browser.page.press',
+  'browser.page.scroll',
+  'browser.page.wait_for',
+  'browser.page.eval',
+]);
+
 export function capabilityForRelayName(capabilityName: string): HostCapability | null {
   if (capabilityName.startsWith('browser.tabs.') || capabilityName.startsWith('browser.history.') || capabilityName.startsWith('browser.plugin-pages.')) {
     return 'desktop.dock';
   }
+  if (WEBVIEW_CONTROL_RELAY_NAMES.has(capabilityName) || capabilityName.startsWith('page.')) {
+    return 'desktop.webview_control';
+  }
   if (capabilityName.startsWith('browser.page.')) return 'desktop.browser';
   if (capabilityName.startsWith('screen.')) return 'desktop.screen';
   if (capabilityName.startsWith('plugins.') || capabilityName.startsWith('canvas.plugin-nodes.')) return 'desktop.plugin';
-  if (capabilityName.startsWith('page.')) return 'desktop.webview_control';
   if (capabilityName.startsWith('host.renderer.')) return 'desktop.host_eval';
   return null;
 }

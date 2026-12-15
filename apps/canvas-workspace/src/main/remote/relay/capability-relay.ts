@@ -18,6 +18,21 @@ export const ALLOWED_REMOTE_RELAY_CAPABILITIES = new Set<string>([
   'canvas.nodes.search',
 ]);
 
+/**
+ * Interactive built-in browser capabilities that may be opted into over
+ * CapabilityRelay (enabled automatically for loopback local-host on the same
+ * Mac). Excludes unsafe eval (`browser.page.eval`, `host.renderer.eval`).
+ */
+export const REMOTE_BROWSER_CONTROL_CAPABILITIES = [
+  'browser.tabs.open',
+  'browser.tabs.activate',
+  'browser.page.click',
+  'browser.page.fill',
+  'browser.page.press',
+  'browser.page.scroll',
+  'browser.page.wait_for',
+] as const;
+
 const NEVER_RELAYABLE_CAPABILITIES = new Set<string>([
   'host.renderer.eval',
   'plugins.install',
@@ -132,7 +147,8 @@ async function handleRelayEvent(
       return;
     }
 
-    if (requestedWorkspaceId !== target.remoteWorkspaceId) {
+    const isWildcardTarget = target.remoteWorkspaceId === '*';
+    if (!isWildcardTarget && requestedWorkspaceId !== target.remoteWorkspaceId) {
       await postRelayResponse(target, {
         id,
         ok: false,
@@ -143,9 +159,26 @@ async function handleRelayEvent(
       });
       return;
     }
+    if (isWildcardTarget && !requestedWorkspaceId) {
+      await postRelayResponse(target, {
+        id,
+        ok: false,
+        error: {
+          code: 'capability_forbidden',
+          message: 'Remote relay call requires a non-empty workspaceId.',
+        },
+      });
+      return;
+    }
+
+    let effectiveWorkspaceId = isWildcardTarget ? requestedWorkspaceId : target.workspaceId;
+    if (effectiveWorkspaceId === '__global_chat__' && name.startsWith('browser.')) {
+      const activeDockWorkspaceId = executor.getActiveDockWorkspaceId?.().trim();
+      if (activeDockWorkspaceId) effectiveWorkspaceId = activeDockWorkspaceId;
+    }
 
     try {
-      const result = await executor.call(name, payload.input ?? {}, target.workspaceId);
+      const result = await executor.call(name, payload.input ?? {}, effectiveWorkspaceId);
       if (result.ok) {
         await postRelayResponse(target, { id, ok: true, value: result.value });
       } else {

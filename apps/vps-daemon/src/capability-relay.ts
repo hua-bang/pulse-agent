@@ -85,21 +85,29 @@ export class CapabilityRelay {
     }
   }
 
-  private pickClient(workspaceId?: string): ServerResponse | null {
-    if (workspaceId) {
-      const set = this.clientsByWorkspace.get(workspaceId);
-      if (!set || set.size === 0) return null;
-      for (const client of set) {
-        if (!client.writableEnded && !client.destroyed) return client;
-      }
-      return null;
-    }
-    for (const set of this.clientsByWorkspace.values()) {
-      for (const client of set) {
-        if (!client.writableEnded && !client.destroyed) return client;
-      }
+  private pickFromSet(set: Set<ServerResponse> | undefined): ServerResponse | null {
+    if (!set || set.size === 0) return null;
+    for (const client of set) {
+      if (!client.writableEnded && !client.destroyed) return client;
     }
     return null;
+  }
+
+  private pickClient(workspaceId?: string): ServerResponse | null {
+    if (workspaceId) {
+      const exact = this.pickFromSet(this.clientsByWorkspace.get(workspaceId));
+      if (exact) return exact;
+      return this.pickFromSet(this.clientsByWorkspace.get('*'));
+    }
+    for (const set of this.clientsByWorkspace.values()) {
+      const candidate = this.pickFromSet(set);
+      if (candidate) return candidate;
+    }
+    return null;
+  }
+
+  hasConnectedClient(workspaceId?: string): boolean {
+    return this.pickClient(workspaceId) !== null;
   }
 
   private dispatch(

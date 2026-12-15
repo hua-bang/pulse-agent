@@ -12,6 +12,7 @@ export type RemoteCapabilityCallResult =
 export interface RemoteCapabilityExecutor {
   list(): RemoteCapabilityDescriptor[];
   call(name: string, input: unknown, workspaceId: string): Promise<RemoteCapabilityCallResult>;
+  getActiveDockWorkspaceId?(): string;
 }
 
 let executor: RemoteCapabilityExecutor | null = null;
