@@ -318,7 +318,7 @@ export function createWebAgentRuntime(
         if (!active) return { ok: true, running: false };
         const messages = await loadMessages(workspaceId, sessionId);
         const { snapshot, after } = conversationSnapshotFromVpsRun(conversationKey(scope, sessionId), messages, active);
-        void follow(sessionId, { kind: 'follow', runId: active.runId, after });
+        void follow(sessionId, { kind: 'follow', runId: active.runId, after, initial: active });
         return { ok: true, running: true, snapshot };
       } catch {
         return { ok: true, running: false };

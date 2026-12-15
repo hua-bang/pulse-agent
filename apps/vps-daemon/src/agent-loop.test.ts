@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createCanvasCompatibilityStore } from '@pulse-coder/storage/canvas';
+import { extractStoredMessages } from './agent-conversation-store.js';
 import { startVpsDaemon, type RunningVpsDaemon } from './server.js';
 
 describe('vps-daemon lightweight agent loop', () => {
@@ -97,7 +98,10 @@ describe('vps-daemon lightweight agent loop', () => {
           },
         ];
         res.write(
-          `data: ${JSON.stringify({ ...baseChunk, choices: [{ index: 0, delta: { role: 'assistant', tool_calls: calls }, finish_reason: null }] })}\n\n`,
+          `data: ${JSON.stringify({ ...baseChunk, choices: [{ index: 0, delta: { role: 'assistant', content: 'Checking.' }, finish_reason: null }] })}\n\n`,
+        );
+        res.write(
+          `data: ${JSON.stringify({ ...baseChunk, choices: [{ index: 0, delta: { tool_calls: calls }, finish_reason: null }] })}\n\n`,
         );
         res.write(
           `data: ${JSON.stringify({ ...baseChunk, choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] })}\n\n`,
@@ -210,6 +214,15 @@ describe('vps-daemon lightweight agent loop', () => {
     const conv = await daemon.storage.conversations.read('ws-agent', 'sess-1');
     expect(conv?.messages).toHaveLength(2);
     expect(JSON.stringify(conv?.messages)).toContain(previewUri);
+    const reply = extractStoredMessages(conv)[1];
+    expect(reply.contentBlocks).toEqual([
+      { type: 'text', text: 'Checking.' },
+      ...['call_skill', 'call_canvas', 'call_bash', 'call_image'].map((toolCallId, index) => ({
+        type: 'tool', toolId: index + 1, toolCallId,
+      })),
+      { type: 'text', text: 'All done! Created the Summary node.' },
+    ]);
+    expect(reply.content).toBe('Checking.All done! Created the Summary node.');
     expect(conv?.messages?.map((m) => (m as unknown as { data?: { role?: string }; role?: string }).data?.role ?? (m as unknown as { role?: string }).role)).toEqual(['user', 'assistant']);
     expect(conv?.metadata?.session).toMatchObject({
       sessionId: 'sess-1',

@@ -76,7 +76,7 @@ export interface FollowVpsRunOptions {
   endpoint: string;
   token: string;
   /** Start a new run, or follow an existing one from `after`. */
-  start: { kind: 'start'; body: VpsRunStartBody } | { kind: 'follow'; runId: string; after?: number };
+  start: { kind: 'start'; body: VpsRunStartBody } | { kind: 'follow'; runId: string; after?: number; initial?: VpsActiveRun };
   handlers?: VpsRunHandlers;
   /** Stops following (the run keeps going on the daemon). */
   signal?: AbortSignal;
@@ -187,14 +187,30 @@ export function applyVpsRunEvent(
     state.complete = completeOf(payload, runId, state.text);
   } else if (event === 'snapshot') {
     const text = typeof payload.text === 'string' ? payload.text : '';
-    // Text only grows, so the missing part is the suffix past what we have.
-    if (text.length > state.text.length && text.startsWith(state.text)) {
-      const delta = text.slice(state.text.length);
-      state.text = text;
-      handlers.onText?.(delta);
-    }
     const tools = Array.isArray(payload.tools) ? payload.tools as Array<Record<string, unknown>> : [];
+    // Replay missing text around the calls that separated it, even after the event buffer rolls over.
+    if (Array.isArray(payload.contentBlocks) && text.startsWith(state.text)) {
+      let offset = 0;
+      for (const block of payload.contentBlocks) {
+        if (block?.type === 'text' && typeof block.text === 'string') {
+          offset += block.text.length;
+          const delta = text.slice(state.text.length, offset);
+          if (delta) applyVpsRunEvent(state, runId, 'text_delta', { delta }, handlers);
+        } else if (block?.type === 'tool') {
+          const tool = tools[block.toolId - 1];
+          if (tool?.inputStreaming) {
+            applyVpsRunEvent(state, runId, 'tool_input_start', { id: tool.toolCallId, toolName: tool.name }, handlers);
+          } else if (tool) {
+            applyVpsRunEvent(state, runId, 'tool_call', tool, handlers);
+          }
+        }
+      }
+    }
+    if (text.length > state.text.length && text.startsWith(state.text)) {
+      applyVpsRunEvent(state, runId, 'text_delta', { delta: text.slice(state.text.length) }, handlers);
+    }
     for (const tool of tools) {
+      if (tool.inputStreaming) continue;
       applyVpsRunEvent(state, runId, 'tool_call', tool, handlers);
       if (tool.status === 'succeeded' || tool.status === 'failed') {
         applyVpsRunEvent(state, runId, 'tool_result', tool, handlers);
@@ -217,10 +233,11 @@ export async function followVpsRun(options: FollowVpsRunOptions): Promise<VpsRun
   const reconnectWindowMs = options.reconnectWindowMs ?? DEFAULT_RECONNECT_WINDOW_MS;
   let { endpoint, token } = options;
   const runId = options.start.kind === 'start' ? options.start.body.runId : options.start.runId;
+  const initial = options.start.kind === 'follow' ? options.start.initial : undefined;
   const state: StreamState = {
     lastSeq: options.start.kind === 'follow' ? options.start.after ?? 0 : 0,
-    text: '',
-    tools: new Map(),
+    text: initial?.text ?? '',
+    tools: new Map(initial?.tools.filter(tool => !tool.inputStreaming).map(tool => [tool.toolCallId, tool.status])),
     complete: null,
   };
   // Until the daemon confirms the run, a retry re-sends the start; the daemon
@@ -363,7 +380,16 @@ export interface VpsActiveRun {
   clientId: string;
   status: 'queued' | 'running' | 'done';
   text: string;
-  tools: Array<{ toolCallId: string; name: string; args?: Record<string, unknown>; status: 'running' | 'succeeded' | 'failed'; result?: string; error?: string }>;
+  contentBlocks?: AgentChatMessage['contentBlocks'];
+  tools: Array<{
+    toolCallId: string;
+    name: string;
+    args?: Record<string, unknown>;
+    inputStreaming?: boolean;
+    status: 'running' | 'succeeded' | 'failed';
+    result?: string;
+    error?: string;
+  }>;
   pendingClarification?: AgentClarificationRequest | null;
 }
 
@@ -446,6 +472,7 @@ export function conversationSnapshotFromVpsRun(
     args: tool.args ?? {},
     toolCallId: tool.toolCallId,
     status: tool.status,
+    ...(tool.inputStreaming ? { inputStreaming: true } : {}),
     ...(tool.result !== undefined ? { result: tool.result } : {}),
     ...(tool.error !== undefined ? { error: tool.error } : {}),
   }));
@@ -456,7 +483,12 @@ export function conversationSnapshotFromVpsRun(
       status: 'running',
       messages: withPrompt,
       streamingTools,
-      draft: { role: 'assistant', content: run.text, timestamp: Date.now() },
+      draft: {
+        role: 'assistant',
+        content: run.text,
+        ...(run.contentBlocks ? { contentBlocks: run.contentBlocks } : {}),
+        timestamp: Date.now(),
+      },
       clarification: run.pendingClarification ?? null,
       error: null,
       runId: run.runId,

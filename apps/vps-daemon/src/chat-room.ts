@@ -87,7 +87,7 @@ const TYPING_TTL_MS = 3_500;
 const MAX_QUEUE_PER_CONVERSATION = 50;
 const MAX_MESSAGE_CHARS = 16_000;
 const MAX_STREAM_PREVIEW_CHARS = 8_000;
-const MAX_TOOL_PREVIEWS = 40;
+export const MAX_TOOL_PREVIEWS = 40;
 const MAX_TOOL_ARG_CHARS = 180;
 
 export function sanitizeToolPreviews(raw: unknown): ChatRoomToolPreview[] | undefined {
@@ -136,7 +136,7 @@ export function sanitizeToolPreviews(raw: unknown): ChatRoomToolPreview[] | unde
   return out.length > 0 ? out : undefined;
 }
 
-const MAX_CONTENT_BLOCKS = 60;
+export const MAX_CONTENT_BLOCKS = 60;
 const MAX_BLOCK_TEXT_CHARS = 4_000;
 
 export function sanitizeContentBlocks(raw: unknown): ChatRoomContentBlock[] | undefined {
