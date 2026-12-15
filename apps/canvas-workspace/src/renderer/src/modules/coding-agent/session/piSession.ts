@@ -12,6 +12,8 @@
  * harness/knowledge/coding-agent-registry.md (§Binding a node to one conversation).
  */
 
+import { randomUuid } from '../../../utils/randomUuid';
+
 const PI_AGENT_TYPE = 'pi';
 
 /**
@@ -42,7 +44,7 @@ export const resolvePiSessionBinding = (
   savedKey: string | undefined,
 ): PiSessionBinding => {
   if (agentType !== PI_AGENT_TYPE) return { canResume: false, flags: () => '' };
-  const key = savedKey || crypto.randomUUID();
+  const key = savedKey || randomUuid();
   return {
     key,
     // A node whose first launch predates this binding has no saved key: its

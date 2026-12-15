@@ -2,6 +2,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import { getAgentCommand } from '../../../config/agentRegistry';
 import { TERMINAL_OPTIONS, TerminalThemeAddon } from '../../../config/terminalTheme';
+import { randomUuid } from '../../../utils/randomUuid';
 import type { AgentNodeData, AgySessionsApi, CanvasWorkspaceApi, CodexSessionsApi } from '../../../types';
 import {
   SCROLLBACK_SAVE_INTERVAL,
@@ -156,7 +157,7 @@ export const mountOwnerTerminal = ({
     ? state.get().cliSessionId
     : undefined;
   const cliSessionId = request.agentType === 'claude-code'
-    ? existingCliSessionId || crypto.randomUUID()
+    ? existingCliSessionId || randomUuid()
     : existingCliSessionId;
   const canResumeCliSession = !!existingCliSessionId;
   if (!request.attachOnly && request.agentType === 'claude-code' && cliSessionId && state.get().cliSessionId !== cliSessionId) {

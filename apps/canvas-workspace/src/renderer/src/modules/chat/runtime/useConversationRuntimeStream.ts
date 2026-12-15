@@ -25,6 +25,7 @@ import { clearConversationCompletion, useConversationVisibility } from './conver
 import { useConversationRecovery } from './useConversationRecovery';
 import { attachConversationTurn, observeConversationTurn, type TurnObserverHooks } from './conversationTurnObserver';
 import { onConversationAttachRequest } from './conversationAttachRequest';
+import { randomUuid } from '../../../utils/randomUuid';
 
 export interface UseConversationRuntimeStreamOptions {
   agentScope: AgentScope;
@@ -232,7 +233,7 @@ export function useConversationRuntimeStream({
     if (!keyed) return false;
     if (readConversationSnapshot(key).status === 'running') return false;
 
-    const runId = crypto.randomUUID();
+    const runId = randomUuid();
     const userMessage: AgentChatMessage = {
       role: 'user',
       content: trimmed,

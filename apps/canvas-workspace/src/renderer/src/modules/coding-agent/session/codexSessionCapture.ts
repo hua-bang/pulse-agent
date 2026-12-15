@@ -1,9 +1,10 @@
 import type { CodexSessionsApi } from '../../../../../shared/api/codex-sessions';
+import { randomUuid } from '../../../utils/randomUuid';
 
 const CODEX_BINDING_MARKER_PREFIX = 'pulse-canvas-codex-binding';
 
 export const makeCodexBindingMarker = (nodeId: string): string =>
-  `${CODEX_BINDING_MARKER_PREFIX}:${nodeId}:${crypto.randomUUID()}`;
+  `${CODEX_BINDING_MARKER_PREFIX}:${nodeId}:${randomUuid()}`;
 
 export const codexBindingComment = (marker: string): string => [
   '<!--',

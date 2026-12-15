@@ -1,4 +1,5 @@
 import type { RemoteVpsShareRole } from '../../../../shared/api/remote-vps';
+import { randomUuid } from '../../utils/randomUuid';
 
 export interface WebHostAuthSession {
   /** Normalized base URL without trailing slash (e.g. `https://vps.ts.net` or `http://127.0.0.1:4770`). */
@@ -66,10 +67,7 @@ export function getOrCreateWebClientId(): string {
   try {
     const existing = window.localStorage.getItem(WEB_HOST_CLIENT_ID_KEY)?.trim();
     if (existing) return existing;
-    const created =
-      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? `web-${crypto.randomUUID().slice(0, 12)}`
-        : `web-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const created = `web-${randomUuid().slice(0, 12)}`;
     window.localStorage.setItem(WEB_HOST_CLIENT_ID_KEY, created);
     return created;
   } catch {
