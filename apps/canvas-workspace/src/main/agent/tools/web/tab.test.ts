@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../../dock/tab-store', () => ({
   getDockTabs: () => mocks.tabs,
+  getActiveDockWorkspaceId: () => '',
 }));
 vi.mock('../../../dock/tab-actions', () => ({
   activateDockTab: mocks.activateDockTab,
