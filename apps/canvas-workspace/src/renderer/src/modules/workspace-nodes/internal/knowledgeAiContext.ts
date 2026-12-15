@@ -5,6 +5,7 @@ import type {
   AgentContextTagRef,
 } from '../../../types';
 import type { KnowledgeChatExplicitContext } from '../../../shared/knowledgeChat';
+import { randomUuid } from '../../../utils/randomUuid';
 
 export interface NodesAiContext {
   nodes: AgentContextNodeRef[];
@@ -27,7 +28,7 @@ export const useKnowledgeAiContext = ({ openChat, summarizePrompt }: Options) =>
 
   const askAi = useCallback((context: NodesAiContext, action: 'chat' | 'summarize') => {
     if (!hasContext(context)) return;
-    const id = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const id = randomUuid();
     setExplicitContext({
       nodes: context.nodes,
       ...(context.tags?.length ? { tags: context.tags } : {}),

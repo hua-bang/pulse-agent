@@ -1,4 +1,5 @@
 import type { AgySessionBaseline, AgySessionsApi } from '../../../../../shared/api/agy-sessions';
+import { randomUuid } from '../../../utils/randomUuid';
 
 const CAPTURE_FAST_POLL_MS = 1_000;
 const CAPTURE_FAST_ATTEMPTS = 30;
@@ -27,7 +28,7 @@ interface AgySessionCaptureOptions {
 }
 
 export const makeAgyCaptureToken = (): string =>
-  `agy_${crypto.randomUUID().replace(/-/g, '')}`;
+  `agy_${randomUuid().replace(/-/g, '')}`;
 
 export const prepareAgySessionCapture = async (
   api: AgySessionsApi | undefined,

@@ -3,6 +3,7 @@ import type { FitAddon } from '@xterm/addon-fit';
 import type { Terminal } from '@xterm/xterm';
 import type { AgentNodeData, CanvasNode } from '../../../../types';
 import { handleTerminalShortcut } from '../../../../shortcuts/terminalShortcuts';
+import { randomUuid } from '../../../../utils/randomUuid';
 import {
   buildCodingAgentLaunchData,
   buildCodingAgentRestartData,
@@ -367,7 +368,7 @@ export const useAgentNodeController = ({
     const oldSessionId = dataRef.current.sessionId;
     if (api && oldSessionId) api.kill(oldSessionId);
     const freshSessionId = mintCodingAgentSessionId(nodeIdRef.current);
-    const freshCliSessionId = selectedAgent === 'claude-code' ? crypto.randomUUID() : undefined;
+    const freshCliSessionId = selectedAgent === 'claude-code' ? randomUuid() : undefined;
     const nextData = buildCodingAgentLaunchData(dataRef.current, {
       agentType: selectedAgent,
       cwd: effectiveCwd,

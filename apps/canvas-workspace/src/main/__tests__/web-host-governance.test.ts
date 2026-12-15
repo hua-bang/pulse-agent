@@ -86,4 +86,39 @@ describe('web-host H5 override ratchet governance', () => {
       `platform/web-host desktop-DOM queries grew (${desktopDomQueryCount} > ${RATCHET_BASELINE.webHostDesktopDomQueries}). Pass explicit layout props instead of querying desktop chrome from outside React.`,
     ).toBeLessThanOrEqual(RATCHET_BASELINE.webHostDesktopDomQueries);
   });
+
+  it('forbids direct crypto.randomUUID calls in renderer production code outside randomUuid.ts', () => {
+    const rendererRoot = join('src', 'renderer', 'src');
+    const allowFile = join(rendererRoot, 'utils', 'randomUuid.ts');
+    const collectRendererFiles = (dir: string): string[] => {
+      const results: string[] = [];
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (entry.name === '__tests__') continue;
+          results.push(...collectRendererFiles(full));
+        } else if (
+          (entry.name.endsWith('.ts') || entry.name.endsWith('.tsx')) &&
+          !entry.name.endsWith('.d.ts') &&
+          !entry.name.endsWith('.test.ts') &&
+          !entry.name.endsWith('.test.tsx') &&
+          !entry.name.endsWith('.spec.ts')
+        ) {
+          results.push(full);
+        }
+      }
+      return results;
+    };
+
+    const offenders = collectRendererFiles(rendererRoot).filter((file) => {
+      if (file === allowFile) return false;
+      const source = readFileSync(file, 'utf8');
+      return /\brandomUUID\s*\(/.test(source);
+    });
+
+    expect(
+      offenders,
+      `Direct crypto.randomUUID() breaks plain-HTTP LAN/VPS Web clients (non-secure context). Use randomUuid() from src/renderer/src/utils/randomUuid.ts instead: ${offenders.join(', ')}`,
+    ).toEqual([]);
+  });
 });

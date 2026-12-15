@@ -518,4 +518,43 @@ describe('useConversationRuntimeStream (keyed mode)', () => {
     });
     expect(latest?.relay?.stopping).toBe(false);
   });
+
+  it('sends messages on non-secure HTTP origins where crypto.randomUUID is unavailable', async () => {
+    const conversationChat = vi.fn(async (..._args: unknown[]) => ({ ok: true, sessionId: keyA.sessionId }));
+    (window as unknown as { canvasWorkspace: unknown }).canvasWorkspace = {
+      agent: {
+        onTextDelta: () => () => {},
+        onToolCall: () => () => {},
+        onToolResult: () => () => {},
+        onToolInputStart: () => () => {},
+        onToolInputDelta: () => () => {},
+        onToolInputEnd: () => () => {},
+        onCompaction: () => () => {},
+        onClarifyRequest: () => () => {},
+        onChatComplete: () => () => {},
+        onRoleTurnStart: () => () => {},
+        onRoleTurnEnd: () => () => {},
+        conversationChat,
+      },
+    };
+    vi.stubGlobal('crypto', {
+      getRandomValues: (bytes: Uint8Array) => {
+        for (let i = 0; i < bytes.length; i += 1) bytes[i] = i + 1;
+        return bytes;
+      },
+    });
+    try {
+      mount(keyA);
+      let sent = false;
+      await act(async () => {
+        sent = await latest!.sendMessage('你好');
+      });
+      expect(sent).toBe(true);
+      expect(conversationChat).toHaveBeenCalledOnce();
+      const traceArg = conversationChat.mock.calls[0]?.[7] as { runId?: string } | undefined;
+      expect(traceArg?.runId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

@@ -17,6 +17,7 @@ import { readSavedWebWorkspaces } from './authGate';
 import { openWebModelSettingsModal, readStoredWebLlmConfig } from './modelSettings';
 import { scopeIdFromRef } from './remotePaths';
 import type { WebHostAuthSession } from './types';
+import { randomUuid } from '../../utils/randomUuid';
 
 type AgentApi = CanvasWorkspaceApi['agent'];
 type TextDeltaCb = Parameters<AgentApi['onTextDelta']>[1];
@@ -239,7 +240,7 @@ export function createWebAgentRuntime(
         return { ok: false, error: 'No active workspace selected.' };
       }
       const llm = readStoredWebLlmConfig();
-      const runId = trace?.runId || crypto.randomUUID();
+      const runId = trace?.runId || randomUuid();
       const sanitizedContext = sanitizeRequestContext(requestContext);
       const mentioned = Array.isArray(mentionedWorkspaceIds) && mentionedWorkspaceIds.length > 0
         ? mentionedWorkspaceIds
