@@ -22,4 +22,5 @@ export interface RightDockProps {
   workspaces: WorkspaceEntry[];
   onOpenNodePage: (workspaceId: string, nodeId: string) => void;
   onActivateWorkspace?: (workspaceId: string) => boolean | void;
+  onOpenFullCanvas?: (workspaceId: string) => void;
 }

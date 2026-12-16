@@ -11,9 +11,12 @@ interface Props {
   /** Workspaces already live in the main Workbench. Background-mounted ones
    *  ARE selectable — selecting tears the live instance down and previews. */
   mountedWorkspaceIds: ReadonlySet<string>;
-  /** Workspaces with ≥1 running terminal — not selectable (teardown would
-   *  kill their PTYs). */
+  /** Workspaces with ≥1 running terminal — not selectable on canvas routes
+   *  where eviction would kill their PTYs. */
   terminalWorkspaceIds: ReadonlySet<string>;
+  /** True on routes (such as /chat) where the main canvas is hidden and live
+   *  Workbench canvases are borrowed via Portal instead of evicted. */
+  allowMountedCanvasTabs?: boolean;
   onSelect: (workspace: WorkspaceEntry) => void;
   onClose: () => void;
 }
@@ -33,10 +36,17 @@ export function filterWorkspaces(
 
 /**
  * Searchable workspace switcher for the dock's "+" menu. Selecting a workspace
- * opens its canvas (via the app's workspace switch), so the picker is a quick,
- * keyboard-driven alternative to the sidebar list.
+ * opens its canvas in the dock (or borrows the live canvas via Portal on /chat).
  */
-export const WorkspaceDockPicker = ({ workspaces, activeWorkspaceId, mountedWorkspaceIds, terminalWorkspaceIds, onSelect, onClose }: Props) => {
+export const WorkspaceDockPicker = ({
+  workspaces,
+  activeWorkspaceId,
+  mountedWorkspaceIds,
+  terminalWorkspaceIds,
+  allowMountedCanvasTabs = false,
+  onSelect,
+  onClose,
+}: Props) => {
   const { t } = useI18n();
   const [query, setQuery] = useState('');
   const listRef = useRef<HTMLDivElement>(null);
@@ -48,11 +58,13 @@ export const WorkspaceDockPicker = ({ workspaces, activeWorkspaceId, mountedWork
     listRef.current?.querySelector(`[data-ws-index="${index}"]`)?.scrollIntoView({ block: 'nearest' });
   }, [index]);
 
-  // Active workspace: it's the canvas you're on. Terminal workspaces: tearing
-  // the live instance down would kill their running PTYs. Everything else is
-  // selectable — background-mounted ones get replaced by the preview.
+  // On /chat, live canvases are borrowed via Portal (never evicted or duplicated),
+  // so every workspace is selectable. On canvas routes, active and terminal
+  // workspaces remain blocked to protect the visible main canvas and live PTYs.
   const isBlocked = (workspace: WorkspaceEntry) =>
-    workspace.id === activeWorkspaceId || terminalWorkspaceIds.has(workspace.id);
+    !allowMountedCanvasTabs && (
+      workspace.id === activeWorkspaceId || terminalWorkspaceIds.has(workspace.id)
+    );
 
   const choose = (workspace: WorkspaceEntry) => {
     if (isBlocked(workspace)) return;
@@ -85,10 +97,12 @@ export const WorkspaceDockPicker = ({ workspaces, activeWorkspaceId, mountedWork
           <div className="node-dock-picker__empty">{t('rightDock.noWorkspacesFound')}</div>
         ) : results.map((workspace, wsIndex) => {
           const blocked = isBlocked(workspace);
-          const label = workspace.id === activeWorkspaceId
-            ? t('rightDock.canvasOpenInMain')
-            : terminalWorkspaceIds.has(workspace.id) ? t('rightDock.canvasHasTerminal')
-              : mountedWorkspaceIds.has(workspace.id) ? t('rightDock.canvasInUse') : null;
+          const label = allowMountedCanvasTabs
+            ? null
+            : workspace.id === activeWorkspaceId
+              ? t('rightDock.canvasOpenInMain')
+              : terminalWorkspaceIds.has(workspace.id) ? t('rightDock.canvasHasTerminal')
+                : mountedWorkspaceIds.has(workspace.id) ? t('rightDock.canvasInUse') : null;
           return (
             <Button
               key={workspace.id}

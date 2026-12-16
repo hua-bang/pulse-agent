@@ -25,6 +25,7 @@ interface Props {
   newTabTitle: string;
   mountedWorkspaceIds: ReadonlySet<string>;
   terminalWorkspaceIds: ReadonlySet<string>;
+  allowMountedCanvasTabs?: boolean;
 }
 
 /** Grace period for the pointer to cross the gap between the + trigger and
@@ -32,7 +33,7 @@ interface Props {
  *  hover-opened menu closes. */
 const HOVER_CLOSE_DELAY_MS = 240;
 
-export const DockCreationControls = ({ store, workspaces, activeWorkspaceId, showTerminal, newTabTitle, mountedWorkspaceIds, terminalWorkspaceIds }: Props) => {
+export const DockCreationControls = ({ store, workspaces, activeWorkspaceId, showTerminal, newTabTitle, mountedWorkspaceIds, terminalWorkspaceIds, allowMountedCanvasTabs = false }: Props) => {
   const { t } = useI18n();
   const [folderError, setFolderError] = useState('');
   const openFolder = async () => {
@@ -168,6 +169,7 @@ export const DockCreationControls = ({ store, workspaces, activeWorkspaceId, sho
             activeWorkspaceId={activeWorkspaceId}
             mountedWorkspaceIds={mountedWorkspaceIds}
             terminalWorkspaceIds={terminalWorkspaceIds}
+            allowMountedCanvasTabs={allowMountedCanvasTabs}
             onClose={() => setWorkspacePickerOpen(false)}
             onSelect={(workspace) => {
               // Refused = background-mounted: ask the Workbench to tear the

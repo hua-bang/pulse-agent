@@ -23,6 +23,7 @@ import type { DockComparisonPair } from './state/dock-types';
 import type { ChatDeliveryReceipt } from '../../../chat';
 import { focusActiveDockTarget } from './links/dock-browser-commands';
 import { buildDockTabRefs } from '../../../../shared/dock/tabRefs';
+import type { DockCanvasHost } from '../../../../shared/dockPort';
 import { TabChatAction } from './tabs/TabChatAction';
 
 const skillWorkspaceName = (
@@ -39,6 +40,7 @@ const ArtifactTabView = lazy(() => import('../../../artifacts/tab').then((m) => 
 const LinkTabView = lazy(() => import('../LinkDrawer').then((m) => ({ default: m.LinkTabView })));
 const NodeDetailDockTab = lazy(() => import('./content/NodeDetailDockTab').then((m) => ({ default: m.NodeDetailDockTab })));
 const CanvasPreview = lazy(() => import('./content/CanvasPreview').then((m) => ({ default: m.CanvasPreview })));
+const CanvasDockHost = lazy(() => import('./content/CanvasDockHost').then((m) => ({ default: m.CanvasDockHost })));
 const SkillDetailDockTab = lazy(() => import('./content/SkillDetailDockTab').then((m) => ({ default: m.SkillDetailDockTab })));
 
 interface Props {
@@ -62,10 +64,12 @@ interface Props {
   setChatHost: (element: HTMLDivElement | null) => void;
   setTerminalHost: (element: HTMLDivElement | null) => void;
   setMcpAppHost?: (instanceId: string, element: HTMLDivElement | null) => void;
+  setCanvasHost?: (workspaceId: string, host: DockCanvasHost | null) => void;
   terminalHostMounted: boolean;
   activeWorkspaceId: string;
   workspaces: WorkspaceEntry[];
   onOpenNodePage: (workspaceId: string, nodeId: string) => void;
+  onOpenFullCanvas?: (workspaceId: string) => void;
   pinUrlReference: (url: string, title?: string) => void;
   onAddDomSelectionToChat: (workspaceId: string, selection: AgentContextDomSelectionRef) => Promise<ChatDeliveryReceipt>;
   onSubmitDomReviewComments?: (
@@ -141,10 +145,12 @@ export const DockPanes = ({
   setChatHost,
   setTerminalHost,
   setMcpAppHost = () => undefined,
+  setCanvasHost,
   terminalHostMounted,
   activeWorkspaceId,
   workspaces,
   onOpenNodePage,
+  onOpenFullCanvas,
   pinUrlReference,
   onAddDomSelectionToChat,
   onSubmitDomReviewComments = async () => false,
@@ -308,22 +314,39 @@ export const DockPanes = ({
               />
             </Suspense>
           ) : tab.kind === 'canvas' ? (
-            <Suspense fallback={null}>
-              <CanvasPreview
-                workspaceId={tab.workspaceId}
-                canvasName={tab.title}
-                rootFolder={workspaces.find((workspace) => workspace.id === tab.workspaceId)?.rootFolder}
-                tabRef={tabRefsById.get(tab.id)}
-                targetWorkspaceId={activeWorkspaceId}
-                onAddTabToChat={onAddTabToChat}
-                editingAllowed={canvasTabEditingAllowed}
-                active={visible}
-                onNodesChange={onCanvasNodesChange}
-                onSelectionChange={onCanvasSelectionChange}
-                onAddDomSelectionToChat={(selection) => onAddDomSelectionToChat(tab.workspaceId, selection)}
-                onSubmitDomReviewComments={onSubmitDomReviewComments}
-              />
-            </Suspense>
+            canvasTabEditingAllowed && setCanvasHost && state.mountedWorkspaceIds.has(tab.workspaceId) ? (
+              <Suspense fallback={null}>
+                <CanvasDockHost
+                  workspaceId={tab.workspaceId}
+                  canvasName={tab.title}
+                  active={visible}
+                  tabRef={tabRefsById.get(tab.id)}
+                  targetWorkspaceId={activeWorkspaceId}
+                  onAddTabToChat={onAddTabToChat}
+                  onOpenFullCanvas={onOpenFullCanvas ? () => onOpenFullCanvas(tab.workspaceId) : undefined}
+                  setHost={setCanvasHost}
+                />
+              </Suspense>
+            ) : (
+              <Suspense fallback={null}>
+                <CanvasPreview
+                  workspaceId={tab.workspaceId}
+                  canvasName={tab.title}
+                  rootFolder={workspaces.find((workspace) => workspace.id === tab.workspaceId)?.rootFolder}
+                  tabRef={tabRefsById.get(tab.id)}
+                  targetWorkspaceId={activeWorkspaceId}
+                  onAddTabToChat={onAddTabToChat}
+                  onOpenFullCanvas={onOpenFullCanvas ? () => onOpenFullCanvas(tab.workspaceId) : undefined}
+                  editingAllowed={canvasTabEditingAllowed}
+                  defaultEditing={canvasTabEditingAllowed}
+                  active={visible}
+                  onNodesChange={onCanvasNodesChange}
+                  onSelectionChange={onCanvasSelectionChange}
+                  onAddDomSelectionToChat={(selection) => onAddDomSelectionToChat(tab.workspaceId, selection)}
+                  onSubmitDomReviewComments={onSubmitDomReviewComments}
+                />
+              </Suspense>
+            )
           ) : tab.kind === 'skill' ? (
             <Suspense fallback={null}>
               <SkillDetailDockTab

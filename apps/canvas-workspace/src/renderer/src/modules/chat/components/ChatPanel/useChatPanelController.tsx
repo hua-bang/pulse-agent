@@ -437,6 +437,7 @@ export const useChatPanelController = ({
           onToggleSessionPinned={toggleSessionPinned}
           onOpenOriginalSession={onOpenSessionInScope ? handleOpenOriginalSession : undefined}
           onCopyOtherSession={scopeWorkspaceId ? handleCopyOtherSession : undefined}
+          onOpenFullChat={onOpenSessionInScope && activeSessionId ? () => onOpenSessionInScope(agentScope, activeSessionId, scopeLabel) : undefined}
           onClose={onClose}
           anchors={<ChatAnchors anchors={anchors} onJump={handleJumpAnchor} />}
         />,

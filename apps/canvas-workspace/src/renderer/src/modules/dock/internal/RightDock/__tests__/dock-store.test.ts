@@ -102,6 +102,31 @@ describe('DockStore', () => {
     expect(dock.getSnapshot().tabs.map((tab) => tab.id)).toEqual([canvasPreviewTabId('ws2')]);
   });
 
+  it('allows mounted workspaces as canvas tabs on /chat and closes them when leaving /chat', () => {
+    const dock = new DockStore();
+    dock.setMountedWorkspaces(['ws1']);
+    dock.setAllowMountedCanvasTabs(true);
+
+    expect(dock.canPreviewCanvas('ws1')).toBe(true);
+    expect(dock.openCanvasPreview('ws1', 'Research')).toBe(true);
+    expect(dock.openCanvasPreview('ws2', 'Product')).toBe(true);
+    expect(dock.getSnapshot().tabs.map((tab) => tab.id)).toEqual([
+      canvasPreviewTabId('ws1'),
+      canvasPreviewTabId('ws2'),
+    ]);
+
+    // Mounting another workspace while on /chat does not evict open canvas tabs.
+    dock.setMountedWorkspaces(['ws1', 'ws3']);
+    expect(dock.getSnapshot().tabs.map((tab) => tab.id)).toEqual([
+      canvasPreviewTabId('ws1'),
+      canvasPreviewTabId('ws2'),
+    ]);
+
+    // Returning to /canvas closes only tabs whose workspace is mounted in main.
+    dock.setAllowMountedCanvasTabs(false);
+    expect(dock.getSnapshot().tabs.map((tab) => tab.id)).toEqual([canvasPreviewTabId('ws2')]);
+  });
+
   it('opening an artifact expands the dock and activates its new tab', () => {
     const dock = new DockStore();
     dock.openArtifact('ws1', 'a1');

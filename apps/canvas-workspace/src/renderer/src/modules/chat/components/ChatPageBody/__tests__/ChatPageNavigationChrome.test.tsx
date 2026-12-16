@@ -81,4 +81,35 @@ describe('ChatPage navigation chrome', () => {
 
     act(() => root.unmount());
   });
+
+  it('exposes active/pressed state and click handler on the workspace canvas button', () => {
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    const onOpenCanvas = vi.fn();
+    act(() => root.render(
+      <I18nProvider>
+        <ChatPageTopbar
+          workspaceLabel="Workspace A"
+          canvasTabActive
+          onOpenCanvas={onOpenCanvas}
+          railCollapsed
+          onToggleRail={vi.fn()}
+          anchors={[]}
+          onJumpAnchor={vi.fn()}
+          onNewSession={vi.fn()}
+          newSessionDisabled={false}
+          dockTabsVisible
+          onToggleDockTabs={vi.fn()}
+        />
+      </I18nProvider>,
+    ));
+
+    const wsBtn = host.querySelector<HTMLButtonElement>('.chat-page-topbar-workspace');
+    expect(wsBtn?.getAttribute('data-active')).toBe('true');
+    expect(wsBtn?.getAttribute('aria-pressed')).toBe('true');
+    act(() => wsBtn?.click());
+    expect(onOpenCanvas).toHaveBeenCalledTimes(1);
+
+    act(() => root.unmount());
+  });
 });

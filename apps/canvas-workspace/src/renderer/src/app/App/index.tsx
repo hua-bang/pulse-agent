@@ -473,6 +473,7 @@ const AppContent = () => {
         pageMinAppWidth={sidebarWidth + 440}
         onOpenNodePage={openNodePage}
         onActivateWorkspace={activateDockWorkspace}
+        onOpenFullCanvas={workspaceActions.select}
       />
       <Suspense fallback={null}>
         <ConversationCompletionToastBridgeLazy onOpenSessionInScope={openSessionInOwningScope} />

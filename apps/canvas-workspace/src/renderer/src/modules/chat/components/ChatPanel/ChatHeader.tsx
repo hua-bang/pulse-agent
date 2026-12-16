@@ -48,6 +48,7 @@ interface ChatHeaderProps {
   onToggleSessionPinned?: (sessionId: string, pinned: boolean) => Promise<unknown>;
   onOpenOriginalSession?: (session: OtherWorkspaceSession) => void;
   onCopyOtherSession?: (session: OtherWorkspaceSession) => Promise<void>;
+  onOpenFullChat?: () => void;
   onOpenSettings: () => void;
   settingsLabel: string;
   onOpenPromptSettings: () => void;
@@ -79,6 +80,7 @@ export const ChatHeader = ({
   onToggleSessionPinned,
   onOpenOriginalSession,
   onCopyOtherSession,
+  onOpenFullChat,
   onClose,
   anchors,
 }: ChatHeaderProps) => {
@@ -323,6 +325,18 @@ export const ChatHeader = ({
       </div>
       <div className="chat-panel-actions">
         {anchors}
+        {onOpenFullChat && (
+          <button
+            type="button"
+            className="chat-panel-action-btn"
+            onClick={onOpenFullChat}
+            disabled={switchDisabled}
+            title={t('chat.openInFullChat')}
+            aria-label={t('chat.openInFullChat')}
+          >
+            <ExternalLinkIcon size={14} />
+          </button>
+        )}
         <button
           className="chat-panel-action-btn"
           onClick={() => void onNewSession()}

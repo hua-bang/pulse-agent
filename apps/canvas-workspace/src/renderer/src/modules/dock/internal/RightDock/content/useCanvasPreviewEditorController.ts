@@ -22,6 +22,7 @@ export const EMPTY_CANVAS_PREVIEW_SNAPSHOT: CanvasPreviewSnapshot = {
 interface Options {
   active: boolean;
   editingAllowed: boolean;
+  defaultEditing?: boolean;
   workspaceId: string;
   onNodesChange?: (canvasId: string, nodes: CanvasNode[]) => void;
   onSubmitDomReviewComments?: (
@@ -34,6 +35,7 @@ interface Options {
 export const useCanvasPreviewEditorController = ({
   active,
   editingAllowed,
+  defaultEditing = false,
   workspaceId,
   onNodesChange,
   onSubmitDomReviewComments,
@@ -42,7 +44,9 @@ export const useCanvasPreviewEditorController = ({
   const [snapshot, setSnapshot] = useState<CanvasPreviewSnapshot>(EMPTY_CANVAS_PREVIEW_SNAPSHOT);
   // Store the workspace that requested editing instead of a bare boolean so
   // a retained Tab changing resources drops editability synchronously.
-  const [editingWorkspaceId, setEditingWorkspaceId] = useState<string | null>(null);
+  const [editingWorkspaceId, setEditingWorkspaceId] = useState<string | null>(
+    () => (editingAllowed && defaultEditing ? workspaceId : null),
+  );
   const editing = editingAllowed && editingWorkspaceId === workspaceId;
   // Visibility keeps embedded node lifecycles live; keyboard ownership is
   // narrower and follows the user's latest interaction across Chat + Canvas.
@@ -51,6 +55,14 @@ export const useCanvasPreviewEditorController = ({
   const keyboardActive = active && editing && keyboardOwnerWorkspaceId === workspaceId;
   const [canvasClipboard, setCanvasClipboard] = useState<CanvasClipboard | null>(null);
   const clipboard = canvasClipboard?.sourceWorkspaceId === workspaceId ? canvasClipboard : null;
+  const prevWorkspaceRef = useRef(workspaceId);
+
+  useEffect(() => {
+    if (prevWorkspaceRef.current !== workspaceId) {
+      prevWorkspaceRef.current = workspaceId;
+      if (editingAllowed && defaultEditing) setEditingWorkspaceId(workspaceId);
+    }
+  }, [defaultEditing, editingAllowed, workspaceId]);
 
   useEffect(() => {
     if (!editingAllowed) setEditingWorkspaceId(null);

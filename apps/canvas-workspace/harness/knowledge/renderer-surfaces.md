@@ -287,10 +287,16 @@ The workbench has exactly two side regions plus a modal tier:
   which portals its per-workspace `ChatPanel` instances into the dock's
   chat pane (`useRightDockChatHost`) — the portal escapes the keep-alive
   router's `display:none` wrapper, so chat state survives route switches.
-  Canvas tabs default to read-only in every host. The dedicated `/chat` route
-  alone may expose an explicit edit mode backed by the canonical `Canvas`;
-  ordinary workspace docks remain read-only and direct editing to the main
-  canvas. Route-derived permission is transient and never part of DockStore.
+  Canvas tabs default to read-only on ordinary workspace docks and direct
+  editing to the main canvas. On the dedicated `/chat` route (where the main
+  canvas route is hidden), every workspace is selectable in `Open canvas`
+  (including the active workspace and workspaces with live terminals):
+  mounted workspaces borrow their single live `Workbench` `<Canvas>` via a
+  stable portal root (`WorkspaceCanvasHost` + `CanvasDockHost`) without
+  unmounting or evicting, and unmounted workspaces open directly in canonical
+  `Canvas` edit mode (`defaultEditing`). Route-derived permission is transient
+  and never part of `DockState`; leaving `/chat` returns borrowed canvases to
+  the main workbench and closes conflicting mounted canvas tabs.
   Switching between the read-only and edit modes keeps the tab's viewport: Edit
   starts from the preview transform (`Canvas initialViewport`) and reports its
   settled local pan/zoom back (`onViewportChange`). Neither mode re-fits on the
@@ -299,6 +305,7 @@ The workbench has exactly two side regions plus a modal tier:
   keeps the floating toolbar's height. Only the mode badge and the edit-only
   creation toolbar differ, and both are overlays. Guards:
   `RightDock/__tests__/CanvasPreview.test.tsx`,
+  `Workbench/__tests__/WorkspaceCanvasHost.test.tsx`,
   `Canvas/bottomChromeRow.test.ts`.
 - **Modal tier.** The workspace settings drawer (`ui/Drawer` shell), the
   command palette, and app-shell dialogs/toasts (the

@@ -113,8 +113,9 @@ export const RightDock = ({
   workspaces,
   onOpenNodePage,
   onActivateWorkspace,
+  onOpenFullCanvas,
 }: RightDockProps) => {
-  const { store, setChatHost, setTerminalHost, setMcpAppHost, pinUrlReference,
+  const { store, setChatHost, setTerminalHost, setMcpAppHost, setCanvasHost, pinUrlReference,
     addDomSelectionToChat, submitDomReviewComments, addTabToChat, startSkillChat } = useDockContext();
   const state = useRightDockState();
   const { t } = useI18n();
@@ -153,6 +154,7 @@ export const RightDock = ({
   }, [store]);
 
   useLayoutEffect(() => {
+    store.setAllowMountedCanvasTabs(canvasTabEditingAllowed);
     store.setActiveWorkspace(activeWorkspaceId);
     // Expansion and tabs are workspace-scoped. Sliding the dock in or out
     // while the canvas behind it swaps instantly reads as a jolt, so the first
@@ -169,7 +171,7 @@ export const RightDock = ({
       cancelAnimationFrame(frame);
       classList.remove(RESIZING_CLASS);
     };
-  }, [activeWorkspaceId, hostView, store]);
+  }, [activeWorkspaceId, canvasTabEditingAllowed, hostView, store]);
   useChatPageDockEntry(store, hostView === 'chat' && !hidden, activeWorkspaceId);
 
   const activateKnownWorkspace = useCallback((workspaceId: string): boolean => {
@@ -378,6 +380,7 @@ export const RightDock = ({
         tabDrag={tabDrag}
         workspaces={workspaces}
         activeWorkspaceId={activeWorkspaceId}
+        allowMountedCanvasTabs={canvasTabEditingAllowed}
         activateFromUser={activateFromUser}
         closeFromUser={closeFromUser}
         setTabMenu={setTabMenu}
@@ -413,10 +416,12 @@ export const RightDock = ({
         setChatHost={setChatHost}
         setTerminalHost={setTerminalHost}
         setMcpAppHost={setMcpAppHost}
+        setCanvasHost={setCanvasHost}
         terminalHostMounted={terminalHostMounted}
         activeWorkspaceId={activeWorkspaceId}
         workspaces={workspaces}
         onOpenNodePage={onOpenNodePage}
+        onOpenFullCanvas={onOpenFullCanvas}
         pinUrlReference={pinUrlReference}
         onAddDomSelectionToChat={addDomSelectionToChat}
         onSubmitDomReviewComments={submitDomReviewComments}
