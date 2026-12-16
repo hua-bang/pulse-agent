@@ -4,6 +4,8 @@ const defaults = vi.hoisted(() => ({
   activateWorkspaceWindow: vi.fn(),
   ensureOperable: vi.fn(),
   getWebContentsForNode: vi.fn((_workspaceId: string, _nodeId: string): unknown => null),
+  captureScreenshot: vi.fn(),
+  readA11y: vi.fn(),
   readDOM: vi.fn(),
   readSelection: vi.fn(),
 }));
@@ -12,9 +14,9 @@ vi.mock('../../webview/registry', () => ({ getWebContentsForNode: defaults.getWe
 vi.mock('../../webview/ensure-operable', () => ({ ensureOperable: defaults.ensureOperable }));
 vi.mock('../../dock/tab-actions', () => ({ findDockLinkTab: () => undefined }));
 vi.mock('../../webview/reader', () => ({
-  readA11y: vi.fn(),
+  readA11y: defaults.readA11y,
   readDOM: defaults.readDOM,
-  captureScreenshot: vi.fn(),
+  captureScreenshot: defaults.captureScreenshot,
 }));
 vi.mock('../../webview/selection/read-selection', () => ({ readSelection: defaults.readSelection }));
 
@@ -23,6 +25,34 @@ import { createPageCapabilities } from './page-capabilities';
 import { setCanvasWindowPort } from '../../agent/window-port';
 
 describe('Page capabilities', () => {
+  it.each([undefined, false, true])('passes fullPage=%s to the live screenshot reader', async (fullPage) => {
+    const guest = {};
+    defaults.getWebContentsForNode.mockReturnValueOnce(guest);
+    defaults.captureScreenshot.mockResolvedValueOnce({ ok: true, imagePath: '/tmp/example.png' });
+    const runtime = new CapabilityRuntime(createPageCapabilities());
+    await expect(runtime.call(
+      'browser.page.read',
+      { nodeId: 'link:fixture', strategy: 'screenshot', fullPage },
+      { workspaceId: 'ws-1', actor: { kind: 'test' } },
+    )).resolves.toMatchObject({ ok: true, value: { strategy: 'screenshot', imagePath: '/tmp/example.png' } });
+    expect(defaults.captureScreenshot).toHaveBeenLastCalledWith(guest, fullPage === true);
+  });
+
+  it('defaults to the viewport when auto falls back from sparse DOM and AX text', async () => {
+    const guest = {};
+    defaults.getWebContentsForNode.mockReturnValueOnce(guest);
+    defaults.readDOM.mockResolvedValueOnce({ ok: true, text: 'Login' });
+    defaults.readA11y.mockResolvedValueOnce({ ok: true, text: 'Login' });
+    defaults.captureScreenshot.mockResolvedValueOnce({ ok: true, imagePath: '/tmp/example.png' });
+    const runtime = new CapabilityRuntime(createPageCapabilities());
+    await expect(runtime.call(
+      'browser.page.read',
+      { nodeId: 'link:fixture' },
+      { workspaceId: 'ws-1', actor: { kind: 'test' } },
+    )).resolves.toMatchObject({ ok: true, value: { strategy: 'screenshot', sparseTextFallback: true } });
+    expect(defaults.captureScreenshot).toHaveBeenLastCalledWith(guest, false);
+  });
+
   it('uses the runtime window port when the default live reader activates a missing node', async () => {
     defaults.activateWorkspaceWindow.mockResolvedValue({ ok: true });
     defaults.ensureOperable.mockImplementation(async (options: {

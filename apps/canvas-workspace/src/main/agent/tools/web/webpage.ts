@@ -111,6 +111,9 @@ export function createWebpageTools(workspaceId: string): Record<string, CanvasTo
           .positive()
           .optional()
           .describe('Maximum characters for DOM text output. Defaults to 12 000.'),
+        fullPage: z.boolean().optional().describe(
+          'Screenshots default to the viewport. Set true for up to 8000 px of the page. This can move fixed dialogs.',
+        ),
         sparseThreshold: z
           .number()
           .int()

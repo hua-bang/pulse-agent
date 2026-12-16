@@ -33,20 +33,29 @@ export const toBoundedSnapshotDataUrl = (
  * discard sweep degrade to "no snapshot" instead of hanging an IPC reply
  * or wedging the sweep's re-entrancy latch forever.
  */
-export const captureBoundedSnapshot = (
+export async function capturePageWithTimeout<T>(
+  wc: { capturePage: () => Promise<T> },
+  timeoutMs = CAPTURE_TIMEOUT_MS,
+): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      wc.capturePage(),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), timeoutMs);
+      }),
+    ]);
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function captureBoundedSnapshot(
   wc: { capturePage: () => Promise<CapturableImage> },
   timeoutMs = CAPTURE_TIMEOUT_MS,
-): Promise<string | undefined> =>
-  new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(undefined), timeoutMs);
-    wc.capturePage().then(
-      (image) => {
-        clearTimeout(timer);
-        resolve(toBoundedSnapshotDataUrl(image));
-      },
-      () => {
-        clearTimeout(timer);
-        resolve(undefined);
-      },
-    );
-  });
+): Promise<string | undefined> {
+  const image = await capturePageWithTimeout(wc, timeoutMs);
+  return image && toBoundedSnapshotDataUrl(image);
+}

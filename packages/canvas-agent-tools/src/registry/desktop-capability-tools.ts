@@ -55,6 +55,9 @@ const CAPABILITY_SCHEMAS: Record<string, z.ZodTypeAny> = {
     nodeId: z.string().optional().describe('Iframe canvas node id or right-dock link-tab id (from dock_list_tabs).'),
     strategy: z.enum(['auto', 'dom', 'a11y', 'screenshot']).optional(),
     workspaceId: z.string().optional().describe('Optional workspace ID.'),
+    fullPage: z.boolean().optional().describe(
+      'Screenshots default to the viewport. Set true for up to 8000 px of the page. This can move fixed dialogs.',
+    ),
     maxChars: z.number().int().positive().optional(),
   }),
   browser_read_selection: z.object({

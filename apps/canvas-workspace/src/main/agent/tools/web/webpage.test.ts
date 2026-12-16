@@ -47,6 +47,14 @@ describe('browser_read_page capability adapter', () => {
     mocks.readDOMElement.mockReset();
   });
 
+  it('forwards explicit full-page screenshots through the tool schema', async () => {
+    const tool = createWebpageTools('ws-1').browser_read_page;
+    const input = { nodeId: 'web-1', strategy: 'screenshot', fullPage: true };
+    mocks.runtimeCall.mockResolvedValue({ ok: true, value: { imagePath: '/tmp/example.png' } });
+    await tool.execute(tool.inputSchema.parse(input));
+    expect(mocks.runtimeCall).toHaveBeenCalledWith('browser.page.read', input, expect.anything());
+  });
+
   it('preserves the legacy success payload', async () => {
     mocks.runtimeCall.mockResolvedValue({
       ok: true,
