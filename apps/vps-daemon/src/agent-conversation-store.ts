@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { EntityRecord, PulseStorage } from '@pulse-coder/storage';
+import type { ChatRoomContentBlock } from './chat-room.js';
 
 export interface StoredChatAttachment {
   id: string;
@@ -19,6 +20,7 @@ export interface StoredChatMessage {
   turnStatus?: 'stopped' | 'failed';
   contextSnapshot?: Record<string, unknown>;
   attachments?: StoredChatAttachment[];
+  contentBlocks?: ChatRoomContentBlock[];
   toolCalls?: Array<{
     id: number;
     name: string;
@@ -57,6 +59,9 @@ export function extractStoredMessages(raw: unknown): StoredChatMessage[] {
           : {}),
         ...(Array.isArray(rec.attachments) && rec.attachments.length > 0
           ? { attachments: rec.attachments as StoredChatAttachment[] }
+          : {}),
+        ...(Array.isArray(rec.contentBlocks) && rec.contentBlocks.length > 0
+          ? { contentBlocks: rec.contentBlocks as ChatRoomContentBlock[] }
           : {}),
         ...(Array.isArray(rec.toolCalls) ? { toolCalls: rec.toolCalls as StoredChatMessage['toolCalls'] } : {}),
       });

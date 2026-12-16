@@ -59,7 +59,7 @@ import { listVpsSkills } from './agent-skills.js';
 import { createVpsTriggerController } from './agent-triggers.js';
 import { resolveVpsMcpConfigPaths } from './agent-web-tools.js';
 import type { CapabilityRelay } from './capability-relay.js';
-import { sanitizeToolPreviews, type ChatRoomHub } from './chat-room.js';
+import { MAX_CONTENT_BLOCKS, MAX_TOOL_PREVIEWS, sanitizeContentBlocks, sanitizeToolPreviews, type ChatRoomHub } from './chat-room.js';
 import {
   DelegationSessionMap,
   runRemoteDelegation,
@@ -546,9 +546,6 @@ export function createVpsAgentController(options: {
     };
 
     let fullAssistantText = '';
-    const recordedTools: NonNullable<StoredChatMessage['toolCalls']> = [];
-    const toolArgsById = new Map<string, Record<string, unknown>>();
-    const toolNameById = new Map<string, string>();
     const toolStartedById = new Map<string, number>();
     const toolFinishedById = new Map<string, number>();
     let toolSeq = 0;
@@ -558,56 +555,48 @@ export function createVpsAgentController(options: {
       const now = Date.now();
       if (!force && now - lastRoomPushAt < 180) return;
       lastRoomPushAt = now;
-      const runningPreviews = [...toolNameById.entries()]
-        .filter(([callId]) => !recordedTools.some((tool) => tool.toolCallId === callId))
-        .map(([callId, name], idx) => ({
-          id: recordedTools.length + idx + 1,
-          name,
-          status: 'running' as const,
-          args: toolArgsById.get(callId),
-          startedAt: toolStartedById.get(callId),
-        }));
-      const completedPreviews = recordedTools.map((tool) => ({
-        id: tool.id,
+      const snapshot = runs.snapshot(runId);
+      if (!snapshot) return;
+      const offset = Math.max(0, snapshot.tools.length - MAX_TOOL_PREVIEWS);
+      const tools = sanitizeToolPreviews(snapshot.tools.slice(offset).map((tool, index) => ({
+        id: offset + index + 1,
+        toolCallId: tool.toolCallId,
         name: tool.name,
-        status: tool.status === 'failed' ? ('failed' as const) : ('succeeded' as const),
+        status: tool.status,
         args: tool.args,
-        ...((tool.name === 'worker_dispatch' || tool.name === 'delegate_to_workspace') &&
-        typeof tool.result === 'string' &&
-        tool.result
-          ? { result: tool.result.slice(0, 800) }
-          : {}),
-        startedAt: tool.toolCallId ? toolStartedById.get(tool.toolCallId) : undefined,
-        finishedAt: tool.toolCallId ? toolFinishedById.get(tool.toolCallId) : undefined,
-      }));
-      const tools = sanitizeToolPreviews([...completedPreviews, ...runningPreviews]);
+        result: tool.name === 'worker_dispatch' || tool.name === 'delegate_to_workspace' ? tool.result : undefined,
+        startedAt: toolStartedById.get(tool.toolCallId),
+        finishedAt: toolFinishedById.get(tool.toolCallId),
+      })));
       chatRoomHub.updateStream(workspaceId, sessionId, {
         clientId,
         senderName,
         prompt: userText,
-        text: fullAssistantText,
+        text: snapshot.text,
+        contentBlocks: sanitizeContentBlocks(snapshot.contentBlocks.slice(-MAX_CONTENT_BLOCKS)),
         toolName,
         ...(tools ? { tools } : {}),
       });
     };
 
     const persistReply = async (turnStatus?: 'stopped' | 'failed', errorMessage?: string) => {
-      // Tools still running when the turn ended never produced a result.
-      const pending = [...toolNameById.entries()]
-        .filter(([callId]) => !recordedTools.some((tool) => tool.toolCallId === callId))
-        .map(([callId, name]) => ({
-          id: ++toolSeq,
-          name,
-          args: toolArgsById.get(callId) ?? {},
-          toolCallId: callId,
-          status: (turnStatus === 'failed' ? 'failed' : 'cancelled') as 'failed' | 'cancelled',
+      const snapshot = runs.snapshot(runId);
+      if (!snapshot) return;
+      const toolCalls = snapshot.tools.map((tool, index) => {
+        const { inputStreaming: _inputStreaming, ...details } = tool;
+        const call = { ...details, id: index + 1, args: tool.args ?? {} };
+        if (tool.status !== 'running') return { ...call, status: tool.status };
+        return {
+          ...call,
+          status: turnStatus === 'failed' ? 'failed' as const : 'cancelled' as const,
           ...(turnStatus === 'failed' && errorMessage ? { error: errorMessage.slice(0, 1000) } : {}),
-        }));
-      const toolCalls = [...recordedTools, ...pending];
+        };
+      });
       if (!fullAssistantText && toolCalls.length === 0 && !turnStatus) return;
       await appendConversationMessages(storage, workspaceId, sessionId, [{
         role: 'assistant',
-        content: fullAssistantText,
+        content: snapshot.text,
+        contentBlocks: snapshot.contentBlocks,
         timestamp: Date.now(),
         runId,
         ...(turnStatus ? { turnStatus } : {}),
@@ -834,8 +823,6 @@ export function createVpsAgentController(options: {
             rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)
               ? (rawArgs as Record<string, unknown>)
               : {};
-          toolArgsById.set(callId, args);
-          toolNameById.set(callId, name);
           toolStartedById.set(callId, Date.now());
           ctx.emit('tool_call', { toolCallId: callId, name, args });
           mirrorRoom(name, true);
@@ -864,20 +851,15 @@ export function createVpsAgentController(options: {
           const status = isError ? 'failed' : 'succeeded';
           const outcome = isError ? { error: serialized } : { result: serialized.slice(0, 4000) };
           if (callId) toolFinishedById.set(callId, Date.now());
-          recordedTools.push({
-            id: ++toolSeq,
-            name,
-            args: toolArgsById.get(callId) ?? {},
-            toolCallId: callId,
-            status,
-            ...outcome,
-          });
           ctx.emit('tool_result', { toolCallId: callId, name, status, ...outcome });
           mirrorRoom(undefined, true);
         },
       });
 
-      if (!fullAssistantText && engineText) fullAssistantText = engineText;
+      if (!fullAssistantText && engineText) {
+        fullAssistantText = engineText;
+        ctx.emit('text_delta', { delta: engineText });
+      }
       const stopped = ctx.signal.aborted;
       await persistReply(stopped ? 'stopped' : undefined);
       return { ok: true, stopped, response: fullAssistantText };

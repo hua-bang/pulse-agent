@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { followVpsRun, VpsRunStartError } from './run-stream';
+import { conversationSnapshotFromVpsRun, followVpsRun, type VpsActiveRun, VpsRunStartError } from './run-stream';
 
 const frame = (id: number, event: string, data: unknown) => `id: ${id}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 
@@ -93,6 +93,44 @@ describe('followVpsRun', () => {
     expect(toolCalls).toEqual(['t1']);
     expect(toolResults).toEqual(['t1:ok']);
     expect(result.response).toBe('Hello');
+  });
+
+  it('continues an attached draft across a replay gap without repeating text or calls', async () => {
+    const initial: VpsActiveRun = {
+      runId: 'r1',
+      seq: 2,
+      prompt: 'hi',
+      senderName: 'me',
+      clientId: 'c',
+      status: 'running',
+      text: 'First',
+      tools: [{ toolCallId: 'a', name: 'bash', status: 'running' }],
+      contentBlocks: [{ type: 'text', text: 'First' }, { type: 'tool', toolId: 1, toolCallId: 'a' }],
+    };
+    const { snapshot, after } = conversationSnapshotFromVpsRun({ storeId: 'ws', sessionId: 's1' }, [], initial);
+    expect(snapshot.draft?.contentBlocks).toEqual(initial.contentBlocks);
+    const events: string[] = [];
+    await followVpsRun({
+      endpoint: 'http://vps',
+      token: 't',
+      start: { kind: 'follow', runId: 'r1', after, initial },
+      fetchImpl: async () => sse([frame(9000, 'snapshot', {
+        text: 'FirstNextDone',
+        tools: [...initial.tools, { toolCallId: 'b', name: 'bash', status: 'succeeded' }],
+        contentBlocks: [
+          ...initial.contentBlocks!,
+          { type: 'text', text: 'Next' },
+          { type: 'tool', toolId: 2, toolCallId: 'b' },
+          { type: 'text', text: 'Done' },
+        ],
+        complete: { ok: true },
+      })]),
+      handlers: {
+        onText: delta => events.push(delta),
+        onToolCall: call => events.push(call.toolCallId),
+      },
+    });
+    expect(events).toEqual(['Next', 'b', 'Done']);
   });
 
   it('surfaces a refused start with the daemon code', async () => {

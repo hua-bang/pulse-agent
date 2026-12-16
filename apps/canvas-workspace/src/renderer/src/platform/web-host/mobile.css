@@ -157,6 +157,22 @@ html[data-pulse-web='true'] .canvas-container {
 
 /* H5 narrow viewport ergonomics (<= 768px) */
 @media (max-width: 768px) {
+  /* Keep expanded calls in the transcript's scroll flow. */
+  html[data-pulse-web='true'] .chat-tool-calls,
+  html[data-pulse-web='true'] .chat-tool-call-result {
+    max-height: none;
+    overflow: visible;
+  }
+
+  html[data-pulse-web='true'] .chat-jump-latest {
+    position: static;
+    transform: none;
+    flex: none;
+    align-self: center;
+    margin: 6px 0;
+    min-height: 36px;
+  }
+
   html[data-pulse-web='true'] button,
   html[data-pulse-web='true'] a,
   html[data-pulse-web='true'] [role='button'] {

@@ -90,6 +90,32 @@ describe('AgentRunHub', () => {
     expect(resumed.ended).toBe(true);
   });
 
+  it('keeps text and parallel calls in start order when results arrive in reverse', async () => {
+    const hub = new AgentRunHub();
+    hub.submit(info('r1'), async (ctx) => {
+      ctx.emit('text_delta', { delta: 'Before' });
+      ctx.emit('tool_input_start', { id: 'a', toolName: 'bash' });
+      ctx.emit('tool_call', { toolCallId: 'b', name: 'bash' });
+      ctx.emit('tool_call', { toolCallId: 'a', name: 'bash' });
+      ctx.emit('tool_result', { toolCallId: 'b', result: 'second' });
+      ctx.emit('text_delta', { delta: 'Af' });
+      ctx.emit('tool_result', { toolCallId: 'a', result: 'first' });
+      ctx.emit('text_delta', { delta: 'ter' });
+      return { ok: true };
+    });
+    await flush();
+    expect(hub.snapshot('r1')).toMatchObject({
+      text: 'BeforeAfter',
+      tools: [{ result: 'first' }, { result: 'second' }],
+      contentBlocks: [
+        { type: 'text', text: 'Before' },
+        { type: 'tool', toolId: 1, toolCallId: 'a' },
+        { type: 'tool', toolId: 2, toolCallId: 'b' },
+        { type: 'text', text: 'After' },
+      ],
+    });
+  });
+
   it('sends one snapshot when the resume gap is no longer buffered', async () => {
     const hub = new AgentRunHub();
     hub.submit(info('r1'), async (ctx) => {

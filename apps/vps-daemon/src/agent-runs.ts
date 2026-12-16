@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { ChatRoomContentBlock } from './chat-room.js';
 import { writeSseFrame } from './auth.js';
 
 /** Events kept per run for replay; a resume beyond this gets a snapshot. */
@@ -18,6 +19,7 @@ export interface AgentRunTool {
   toolCallId: string;
   name: string;
   args?: Record<string, unknown>;
+  inputStreaming?: boolean;
   status: 'running' | 'succeeded' | 'failed';
   result?: string;
   error?: string;
@@ -50,6 +52,7 @@ export interface AgentRunClarificationRequest {
 export interface AgentRunSnapshot extends AgentRunInfo {
   seq: number;
   text: string;
+  contentBlocks: ChatRoomContentBlock[];
   tools: AgentRunTool[];
   pendingClarification?: AgentRunClarificationRequest | null;
   complete?: Record<string, unknown>;
@@ -92,6 +95,7 @@ interface AgentRun {
   events: AgentRunEvent[];
   lastSeq: number;
   text: string;
+  contentBlocks: ChatRoomContentBlock[];
   tools: Map<string, AgentRunTool>;
   pendingClarification?: PendingClarificationWait | null;
   complete?: Record<string, unknown>;
@@ -140,6 +144,7 @@ export class AgentRunHub {
       events: [],
       lastSeq: 0,
       text: '',
+      contentBlocks: [],
       tools: new Map(),
       subscribers: new Set(),
     };
@@ -206,6 +211,7 @@ export class AgentRunHub {
       ...run.info,
       seq: run.lastSeq,
       text: run.text,
+      contentBlocks: run.contentBlocks.map((block) => ({ ...block })),
       tools: [...run.tools.values()].map((tool) => ({ ...tool })),
       pendingClarification: run.pendingClarification ? { ...run.pendingClarification.request } : null,
       ...(run.complete ? { complete: { ...run.complete } } : {}),
@@ -388,7 +394,26 @@ export class AgentRunHub {
   }
 
   private record(run: AgentRun, event: string, data: Record<string, unknown>): void {
-    if (event === 'text_delta' && typeof data.delta === 'string') run.text += data.delta;
+    if (event === 'text_delta' && typeof data.delta === 'string' && data.delta) {
+      run.text += data.delta;
+      const last = run.contentBlocks.at(-1);
+      if (last?.type === 'text') last.text += data.delta;
+      else run.contentBlocks.push({ type: 'text', text: data.delta });
+    }
+    // Input can start before the complete call. Reserve its position just once.
+    const callId = event === 'tool_input_start' ? data.id : data.toolCallId;
+    if (typeof callId === 'string' && !run.tools.has(callId)
+      && (event === 'tool_input_start' || event === 'tool_call' || event === 'tool_result')) {
+      run.contentBlocks.push({ type: 'tool', toolId: run.tools.size + 1, toolCallId: callId });
+      if (event === 'tool_input_start') {
+        run.tools.set(callId, {
+          toolCallId: callId,
+          name: typeof data.toolName === 'string' ? data.toolName : 'unknown',
+          status: 'running',
+          inputStreaming: true,
+        });
+      }
+    }
     if (event === 'tool_call' && typeof data.toolCallId === 'string') {
       run.tools.set(data.toolCallId, {
         toolCallId: data.toolCallId,
