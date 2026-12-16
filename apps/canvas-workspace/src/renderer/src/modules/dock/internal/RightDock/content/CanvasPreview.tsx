@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowsOutSimple } from '@phosphor-icons/react';
 import type { AgentContextDomReviewComment, AgentContextTabRef, CanvasNode, CanvasTransform } from '../../../../../types';
 import { useI18n } from '../../../../../i18n';
+import { Button } from '../../../../../components/ui';
 import { useCanvas, useCanvasFit } from '../../../../canvas';
 import { Canvas, CanvasSurface } from '../../../../canvas/surface';
 import { useCanvasRenderOrder, useCanvasVisibility } from '../../../../canvas/projection';
@@ -31,8 +33,11 @@ interface CanvasPreviewProps {
   tabRef?: AgentContextTabRef;
   targetWorkspaceId?: string;
   onAddTabToChat?: (workspaceId: string, tab: AgentContextTabRef) => Promise<ChatDeliveryReceipt>;
+  onOpenFullCanvas?: () => void;
   /** Transient host capability. Only the dedicated AI Chat route grants it. */
   editingAllowed?: boolean;
+  /** Open directly in edit mode when editingAllowed is true. */
+  defaultEditing?: boolean;
   /** Whether this pane is visible. Keyboard ownership is narrowed further by
    * the latest interaction between the editable pane and adjacent Chat. */
   active?: boolean;
@@ -64,7 +69,9 @@ export const CanvasPreview = ({
   tabRef,
   targetWorkspaceId,
   onAddTabToChat,
+  onOpenFullCanvas,
   editingAllowed = false,
+  defaultEditing = false,
   active = false,
   onNodesChange,
   onSelectionChange,
@@ -79,6 +86,7 @@ export const CanvasPreview = ({
   const editor = useCanvasPreviewEditorController({
     active,
     editingAllowed,
+    defaultEditing,
     workspaceId,
     onNodesChange,
     onSubmitDomReviewComments,
@@ -176,12 +184,17 @@ export const CanvasPreview = ({
     setLoaded(true);
   }, [replaceSnapshot, workspaceId]);
 
-  // Initial load (and reset when the previewed workspace changes).
+  // Reset framing and snapshot readiness when the previewed workspace changes.
   useEffect(() => {
     userMovedRef.current = false;
     setLoaded(false);
-    void load();
-  }, [load]);
+  }, [workspaceId]);
+
+  // Load the read-only snapshot whenever preview mode is shown without data
+  // (initial read-only mount, workspace switch, or clicking Done after defaultEditing).
+  useEffect(() => {
+    if (!editing && !loaded) void load();
+  }, [editing, loaded, load]);
 
   // Keep the preview live: re-load when the previewed workspace is written to
   // (agent/CLI, or edits in the main canvas). The store diff only carries ids,
@@ -269,8 +282,7 @@ export const CanvasPreview = ({
   const handleRetry = useCallback(() => {
     setError(false);
     setLoaded(false);
-    void load();
-  }, [load]);
+  }, []);
   const previewLabel = t('rightDock.canvasPreviewRegion', {
     name: canvasName ?? t('rightDock.canvasPreviewName'),
   });
@@ -323,14 +335,6 @@ export const CanvasPreview = ({
     return () => observer.disconnect();
   }, [loaded, visibleNodes, visibleNodesById, focusRequest, fitAllNodes, handleFocusNode]);
 
-  if (!loaded) {
-    return <CanvasPreviewState label={previewLabel} kind="loading" action={tabChatAction} />;
-  }
-
-  if (error) {
-    return <CanvasPreviewState label={previewLabel} kind="error" onRetry={handleRetry} action={tabChatAction} />;
-  }
-
   if (editing) {
     const editableLabel = t('rightDock.editableCanvasRegion', {
       name: canvasName ?? t('rightDock.canvasPreviewName'),
@@ -351,7 +355,7 @@ export const CanvasPreview = ({
             isActive={active}
             keyboardActive={keyboardActive}
             persistViewport={false}
-            initialViewport={transform}
+            initialViewport={loaded ? transform : undefined}
             onViewportChange={handleEditorViewportChange}
             clipboard={clipboard}
             onClipboardChange={handleClipboardChange}
@@ -372,9 +376,34 @@ export const CanvasPreview = ({
           onResetZoom={handleResetZoom}
           onFit={handleFitAll}
         />
-        {tabChatAction}
+        {(onOpenFullCanvas || tabChatAction) ? (
+          <div className="canvas-preview__top-actions">
+            {onOpenFullCanvas && (
+              <Button
+                variant="secondary"
+                size="xs"
+                className="canvas-preview__fullscreen"
+                onClick={onOpenFullCanvas}
+                title={t('rightDock.openFullCanvas')}
+                aria-label={t('rightDock.openFullCanvas')}
+              >
+                <ArrowsOutSimple size={13} />
+                <span>{t('rightDock.openFullCanvas')}</span>
+              </Button>
+            )}
+            {tabChatAction}
+          </div>
+        ) : null}
       </div>
     );
+  }
+
+  if (!loaded) {
+    return <CanvasPreviewState label={previewLabel} kind="loading" action={tabChatAction} />;
+  }
+
+  if (error) {
+    return <CanvasPreviewState label={previewLabel} kind="error" onRetry={handleRetry} action={tabChatAction} />;
   }
 
   return (

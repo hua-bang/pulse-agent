@@ -619,4 +619,60 @@ describe('DockPanes whole-tab Chat actions', () => {
     expect(document.getElementById(dockPaneElementId(artifactId))
       ?.querySelector('[data-tab-chat-action]')).not.toBeNull();
   });
+
+  it('registers a portal host instead of mounting a competing CanvasPreview for mounted workspaces on /chat', async () => {
+    const store = new DockStore();
+    store.setActiveWorkspace('ws1');
+    store.setMountedWorkspaces(['ws1']);
+    store.setAllowMountedCanvasTabs(true);
+    expect(store.openCanvasPreview('ws1', 'Marketing')).toBe(true);
+    const tab = store.getSnapshot().tabs[0]!;
+    const setCanvasHost = vi.fn();
+    const onOpenFullCanvas = vi.fn();
+
+    mount = document.createElement('div');
+    document.body.appendChild(mount);
+    root = createRoot(mount);
+
+    await import('../content/CanvasDockHost');
+    flushSync(() => root?.render(
+      <I18nProvider><DockPanes
+        store={store}
+        state={store.getSnapshot()}
+        activePaneId={tab.id}
+        dockVisible
+        chatTabEnabled={false}
+        canvasTabEditingAllowed
+        splitContentWidth={320}
+        splitDividerWidth={6}
+        onDividerMouseDown={() => undefined}
+        setChatHost={() => undefined}
+        setTerminalHost={() => undefined}
+        setCanvasHost={setCanvasHost}
+        terminalHostMounted={false}
+        activeWorkspaceId="ws1"
+        workspaces={[{ id: 'ws1', name: 'Marketing' }]}
+        onOpenNodePage={() => undefined}
+        onOpenFullCanvas={onOpenFullCanvas}
+        pinUrlReference={() => undefined}
+        onAddDomSelectionToChat={async () => ({ status: 'unavailable', target: null })}
+      /></I18nProvider>,
+    ));
+
+    await vi.waitFor(() => {
+      expect(mount?.querySelector('[data-canvas-portal-host="ws1"]')).not.toBeNull();
+    });
+    expect(latestCanvasPreviewProps.get('ws1')).toBeUndefined();
+    const portalEl = mount.querySelector<HTMLDivElement>('.canvas-preview__portal-host');
+    expect(portalEl).not.toBeNull();
+    expect(setCanvasHost).toHaveBeenCalledWith('ws1', {
+      element: portalEl,
+      visible: true,
+      keyboardActive: false,
+    });
+    const fullScreenBtn = mount.querySelector<HTMLButtonElement>('.canvas-preview__fullscreen');
+    expect(fullScreenBtn?.textContent).toContain('Full screen');
+    fullScreenBtn?.click();
+    expect(onOpenFullCanvas).toHaveBeenCalledWith('ws1');
+  }, 15_000);
 });

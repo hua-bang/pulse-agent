@@ -4,6 +4,7 @@ import { Canvas } from '../../../modules/canvas/surface';
 import { FileNodeEditorRegistryProvider } from '../../../shared/fileNodeEditorRegistry';
 import { ChatPanelLazy as ChatPanel } from '../../../modules/chat/lazy';
 import { isDockChatVisible, isDockTerminalVisible, useRightDock, useRightDockChatHost, useRightDockState } from '../../../modules/dock';
+import { useRightDockCanvasHosts } from '../../../shared/dockPort';
 import { buildDockTabRefs } from '../../../shared/dock/tabRefs';
 import type { SettingsSection } from '../../../modules/settings';
 import type { WorkspaceEntry } from '../../../shared/workspaces';
@@ -14,6 +15,7 @@ import { useChatInsertionBridge } from './useChatInsertionBridge';
 import { useEvictAndPreview, usePeekNode, usePreviewNodeActionBridge } from './usePreviewNodeActionBridge';
 import { useReferenceEntries } from './useReferenceEntries';
 import { useReferenceOperations } from './useReferenceOperations';
+import { WorkspaceCanvasHost } from './WorkspaceCanvasHost';
 import { WorkspaceTerminalPortal } from './WorkspaceTerminalPortal';
 import { useLoadedChatWorkspaceIds } from './useLoadedChatWorkspaceIds';
 import { ScheduledChatPanel } from '../../../modules/scheduled/surface';
@@ -80,6 +82,7 @@ export const Workbench: React.FC<WorkbenchProps> = ({
   const chatTargetBroker = useOptionalChatTargetBroker();
   const dockState = useRightDockState();
   const chatHost = useRightDockChatHost();
+  const dockCanvasHosts = useRightDockCanvasHosts();
   const chatPanelOpen = isDockChatVisible(dockState);
   const scheduledChatTaskId = dockState.scheduledChatTaskId;
   const loadedChatWorkspaceIds = useLoadedChatWorkspaceIds(chatPanelOpen, activeWorkspaceId);
@@ -231,60 +234,56 @@ export const Workbench: React.FC<WorkbenchProps> = ({
         <div className="canvas-viewport">
           {workspaces.filter((ws) => mountedWorkspaceIds.has(ws.id)).map((ws) => {
             const isActive = ws.id === activeWorkspaceId;
+            const dockCanvasHost = !canvasHostActive ? (dockCanvasHosts[ws.id] ?? null) : null;
+            const isPortaledToDock = Boolean(dockCanvasHost);
             return (
-              <div
-                key={ws.id}
-                className="canvas-host"
-                data-active={isActive ? 'on' : undefined}
-                style={isActive ? undefined : { display: 'none' }}
-              >
-                <div className="canvas-host__main">
-                  {(!isMobileViewport || (mobileCanvasAllowed && isActive)) && (
-                    <Canvas
-                      canvasId={ws.id}
-                      canvasName={ws.name}
-                      rootFolder={ws.rootFolder}
-                      isActive={canvasHostActive && isActive}
-                      persistViewport={!isWebHost || !isMobileViewport}
-                      initialViewport={isMobileViewport ? mobileViewports.current.get(ws.id) : undefined}
-                      onViewportChange={isMobileViewport ? rememberMobileViewport : undefined}
-                      onNodesChange={handleNodesChange}
-                      onSelectionChange={handleSelectionChange}
-                      focusNodeId={ws.id === focusRequest?.workspaceId ? focusRequest.nodeId : undefined}
-                      onFocusComplete={clearFocusRequest}
-                      deleteNodeId={ws.id === deleteRequest?.workspaceId ? deleteRequest.nodeId : undefined}
-                      onDeleteComplete={clearDeleteRequest}
-                      renameRequest={ws.id === renameRequest?.workspaceId ? renameRequest : undefined}
-                      onRenameComplete={clearRenameRequest}
-                      chatPanelOpen={chatPanelOpen}
-                      onChatOpen={dock.openChat}
-                      onChatToggle={dock.toggleChat}
-                      referenceDrawerOpen={referenceDrawerOpen}
-                      onReferenceToggle={() => setReferenceDrawerOpen((prev) => !prev)}
-                      onPinReferenceNode={(nodeId) => pinReferenceNode(ws.id, nodeId)}
-                      onAddToChat={(nodeId) => handleAddNodeToChat(ws.id, nodeId)}
-                      onAddDomSelectionToChat={(selection) => handleAddDomSelectionToChat(ws.id, selection)}
-                      onSubmitDomReviewComments={(comments) => handleSubmitDomReviewComments(ws.id, comments)}
-                      onAskAboutNodes={(prompt) => handleSubmitPrompt(ws.id, prompt)}
-                      resolveReferenceNode={referenceOperations.resolveReferenceNode}
-                      onOpenReferenceSource={referenceOperations.handleOpenReferenceSource}
-                      onUpdateReferenceSource={referenceOperations.updateReferenceSourceNode}
-                      referencePlacementRequest={isActive ? referenceOperations.referencePlacementRequest : null}
-                      onReferencePlacementComplete={referenceOperations.consumeReferencePlacementRequest}
-                      createReferenceNode={referenceOperations.createReferenceNodeFromEntry}
-                      referenceWorkspaces={workspaces}
-                      createCanvasReferenceNode={referenceOperations.createCanvasReferenceNode}
-                      clipboard={referenceOperations.canvasClipboard}
-                      onClipboardChange={referenceOperations.setCanvasClipboard}
-                      onFullscreenChange={isActive ? onFullscreenChange : undefined}
-                      onPasteReferences={referenceOperations.pasteReferencesIntoCanvas}
-                      nodePatchRequest={referenceOperations.nodePatchRequest?.workspaceId === ws.id ? referenceOperations.nodePatchRequest : undefined}
-                      onNodePatchComplete={referenceOperations.completeNodePatch}
-                      onSetRootFolder={onSetActiveRootFolder}
-                    />
-                  )}
-                </div>
-              </div>
+              <WorkspaceCanvasHost key={ws.id} isActive={isActive} dockCanvasHost={dockCanvasHost}>
+                {(!isMobileViewport || (mobileCanvasAllowed && isActive) || isPortaledToDock) && (
+                  <Canvas
+                    canvasId={ws.id}
+                    canvasName={ws.name}
+                    rootFolder={ws.rootFolder}
+                    isActive={isPortaledToDock ? Boolean(dockCanvasHost?.visible) : (canvasHostActive && isActive)}
+                    keyboardActive={isPortaledToDock ? Boolean(dockCanvasHost?.keyboardActive) : undefined}
+                    persistViewport={!isPortaledToDock && (!isWebHost || !isMobileViewport)}
+                    initialViewport={isMobileViewport ? mobileViewports.current.get(ws.id) : undefined}
+                    onViewportChange={isMobileViewport ? rememberMobileViewport : undefined}
+                    onNodesChange={handleNodesChange}
+                    onSelectionChange={handleSelectionChange}
+                    focusNodeId={ws.id === focusRequest?.workspaceId ? focusRequest.nodeId : undefined}
+                    onFocusComplete={clearFocusRequest}
+                    deleteNodeId={ws.id === deleteRequest?.workspaceId ? deleteRequest.nodeId : undefined}
+                    onDeleteComplete={clearDeleteRequest}
+                    renameRequest={ws.id === renameRequest?.workspaceId ? renameRequest : undefined}
+                    onRenameComplete={clearRenameRequest}
+                    chatPanelOpen={chatPanelOpen}
+                    onChatOpen={isPortaledToDock ? undefined : dock.openChat}
+                    onChatToggle={isPortaledToDock ? undefined : dock.toggleChat}
+                    referenceDrawerOpen={referenceDrawerOpen}
+                    onReferenceToggle={isPortaledToDock ? undefined : () => setReferenceDrawerOpen((prev) => !prev)}
+                    onPinReferenceNode={(nodeId) => pinReferenceNode(ws.id, nodeId)}
+                    onAddToChat={(nodeId) => handleAddNodeToChat(ws.id, nodeId)}
+                    onAddDomSelectionToChat={(selection) => handleAddDomSelectionToChat(ws.id, selection)}
+                    onSubmitDomReviewComments={(comments) => handleSubmitDomReviewComments(ws.id, comments)}
+                    onAskAboutNodes={(prompt) => handleSubmitPrompt(ws.id, prompt)}
+                    resolveReferenceNode={referenceOperations.resolveReferenceNode}
+                    onOpenReferenceSource={referenceOperations.handleOpenReferenceSource}
+                    onUpdateReferenceSource={referenceOperations.updateReferenceSourceNode}
+                    referencePlacementRequest={isActive ? referenceOperations.referencePlacementRequest : null}
+                    onReferencePlacementComplete={referenceOperations.consumeReferencePlacementRequest}
+                    createReferenceNode={referenceOperations.createReferenceNodeFromEntry}
+                    referenceWorkspaces={workspaces}
+                    createCanvasReferenceNode={referenceOperations.createCanvasReferenceNode}
+                    clipboard={referenceOperations.canvasClipboard}
+                    onClipboardChange={referenceOperations.setCanvasClipboard}
+                    onFullscreenChange={isPortaledToDock ? undefined : (isActive ? onFullscreenChange : undefined)}
+                    onPasteReferences={referenceOperations.pasteReferencesIntoCanvas}
+                    nodePatchRequest={referenceOperations.nodePatchRequest?.workspaceId === ws.id ? referenceOperations.nodePatchRequest : undefined}
+                    onNodePatchComplete={referenceOperations.completeNodePatch}
+                    onSetRootFolder={onSetActiveRootFolder}
+                  />
+                )}
+              </WorkspaceCanvasHost>
             );
           })}
         </div>

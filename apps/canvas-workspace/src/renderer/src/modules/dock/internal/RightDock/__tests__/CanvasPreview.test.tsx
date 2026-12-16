@@ -135,6 +135,7 @@ interface PreviewTestProps {
     comments: AgentContextDomReviewComment[],
   ) => Promise<boolean>;
   editingAllowed?: boolean;
+  defaultEditing?: boolean;
   active?: boolean;
 }
 
@@ -149,6 +150,7 @@ const previewTree = (props?: PreviewTestProps) => (
         onAddTabToChat={props?.onAddTabToChat}
         onSubmitDomReviewComments={props?.onSubmitDomReviewComments}
         editingAllowed={props?.editingAllowed}
+        defaultEditing={props?.defaultEditing}
         active={props?.active}
       />
     </AppShellProvider>
@@ -597,5 +599,23 @@ describe('CanvasPreview accessible read-only chrome', () => {
 
     expect(onAddTabToChat).toHaveBeenCalledWith('workspace-1', tabRef);
     expect(document.body.textContent).toContain('Added to AI Chat');
+  });
+
+  it('opens directly in Edit mode when defaultEditing is enabled and loads read-only on Done', async () => {
+    load.mockResolvedValue({
+      ok: true,
+      data: { nodes: [NODE], edges: [], transform: { x: 0, y: 0, scale: 1 } },
+    });
+    await renderPreview({ editingAllowed: true, defaultEditing: true, active: true });
+
+    expect(mount?.querySelector('[data-testid="editable-canvas"]')).not.toBeNull();
+    expect(load).not.toHaveBeenCalled();
+
+    const done = [...(mount?.querySelectorAll<HTMLButtonElement>('button') ?? [])]
+      .find((button) => button.textContent === 'Done');
+    await act(async () => done?.click());
+
+    await vi.waitFor(() => expect(mount?.querySelector('[data-testid="canvas-surface"]')).not.toBeNull());
+    expect(load).toHaveBeenCalledTimes(1);
   });
 });

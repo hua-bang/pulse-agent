@@ -1,4 +1,4 @@
-import { CHAT_TAB_ID, isTerminalTabId } from './dock-tab-ids';
+import { CHAT_TAB_ID, canvasPreviewTabId, isTerminalTabId } from './dock-tab-ids';
 import type { DockState } from '../dockTypes';
 
 /**
@@ -60,7 +60,29 @@ interface FullPageDockActions {
   openCanvasPreview: (workspaceId: string, title: string) => boolean;
   newLink: () => void;
   toggleContentTabs: () => void;
+  collapse?: () => void;
 }
+
+/** Whether a workspace's canvas tab is currently active and visible in the dock. */
+export const isWorkspaceCanvasTabActive = (
+  state: DockState,
+  workspaceId: string | undefined,
+): boolean => Boolean(
+  workspaceId && state.expanded && state.activeTabId === canvasPreviewTabId(workspaceId),
+);
+
+/** Toggle or focus a workspace's live canvas directly inside RightDock from /chat. */
+export const toggleFullPageWorkspaceCanvas = (
+  state: DockState,
+  workspace: { id: string; title: string },
+  actions: Pick<FullPageDockActions, 'openCanvasPreview' | 'collapse'>,
+): void => {
+  if (isWorkspaceCanvasTabActive(state, workspace.id)) {
+    actions.collapse?.();
+    return;
+  }
+  actions.openCanvasPreview(workspace.id, workspace.title);
+};
 
 /** Execute the always-actionable full-page chat dock control. */
 export const toggleFullPageDockContentTabs = (

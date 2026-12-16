@@ -20,7 +20,7 @@ import type {
 import type { CanvasConfigScope, CanvasSkillEntry } from '../../../../types';
 import { mcpAppTabId, skillTabId } from '../../../../shared/dock/dock-tab-ids';
 import type { ChatDeliveryReceipt } from '../../../chat';
-import { DockPortProvider, type DockActions } from '../../../../shared/dockPort';
+import { DockPortProvider, type DockActions, type DockCanvasHost } from '../../../../shared/dockPort';
 
 type SubmitDomReviewComments = (
   workspaceId: string,
@@ -35,6 +35,8 @@ interface RightDockContextValue {
   setTerminalHost: (el: HTMLDivElement | null) => void;
   mcpAppHosts: Readonly<Record<string, HTMLDivElement>>;
   setMcpAppHost: (instanceId: string, el: HTMLDivElement | null) => void;
+  canvasHosts: Readonly<Record<string, DockCanvasHost>>;
+  setCanvasHost: (workspaceId: string, host: DockCanvasHost | null) => void;
   pinUrlReference: (url: string, title?: string) => void;
   registerPinUrlReference: (handler: (url: string, title?: string) => void) => () => void;
   addDomSelectionToChat: (workspaceId: string, selection: AgentContextDomSelectionRef) => Promise<ChatDeliveryReceipt>;
@@ -66,6 +68,25 @@ export const RightDockProvider = ({ children }: { children: ReactNode }) => {
       if (el) next[instanceId] = el;
       else delete next[instanceId];
       return next;
+    });
+  }, []);
+  const [canvasHosts, setCanvasHosts] = useState<Record<string, DockCanvasHost>>({});
+  const setCanvasHost = useCallback((workspaceId: string, host: DockCanvasHost | null) => {
+    setCanvasHosts((current) => {
+      const prev = current[workspaceId];
+      if (!host) {
+        if (!prev) return current;
+        const next = { ...current };
+        delete next[workspaceId];
+        return next;
+      }
+      if (
+        prev
+        && prev.element === host.element
+        && prev.visible === host.visible
+        && prev.keyboardActive === host.keyboardActive
+      ) return current;
+      return { ...current, [workspaceId]: host };
     });
   }, []);
   const pinUrlReferenceRef = useRef<((url: string, title?: string) => void) | null>(null);
@@ -129,6 +150,8 @@ export const RightDockProvider = ({ children }: { children: ReactNode }) => {
     setTerminalHost,
     mcpAppHosts,
     setMcpAppHost,
+    canvasHosts,
+    setCanvasHost,
     pinUrlReference,
     registerPinUrlReference,
     addDomSelectionToChat,
@@ -139,7 +162,7 @@ export const RightDockProvider = ({ children }: { children: ReactNode }) => {
     registerAddTabToChat,
     startSkillChat,
     registerStartSkillChat,
-  }), [store, chatHost, terminalHost, mcpAppHosts, setMcpAppHost, pinUrlReference, registerPinUrlReference, addDomSelectionToChat, registerAddDomSelectionToChat, submitDomReviewComments, registerSubmitDomReviewComments, addTabToChat, registerAddTabToChat, startSkillChat, registerStartSkillChat]);
+  }), [store, chatHost, terminalHost, mcpAppHosts, setMcpAppHost, canvasHosts, setCanvasHost, pinUrlReference, registerPinUrlReference, addDomSelectionToChat, registerAddDomSelectionToChat, submitDomReviewComments, registerSubmitDomReviewComments, addTabToChat, registerAddTabToChat, startSkillChat, registerStartSkillChat]);
   return (
     <RightDockContext.Provider value={value}>
       <DockPortBridge>{children}</DockPortBridge>
@@ -227,7 +250,8 @@ const DockPortBridge = ({ children }: { children: ReactNode }) => {
     chatHost: context.chatHost,
     terminalHost: context.terminalHost,
     mcpAppHosts: context.mcpAppHosts,
-  }), [actions, context.store, context.chatHost, context.terminalHost, context.mcpAppHosts]);
+    canvasHosts: context.canvasHosts,
+  }), [actions, context.store, context.chatHost, context.terminalHost, context.mcpAppHosts, context.canvasHosts]);
   return <DockPortProvider value={value}>{children}</DockPortProvider>;
 };
 

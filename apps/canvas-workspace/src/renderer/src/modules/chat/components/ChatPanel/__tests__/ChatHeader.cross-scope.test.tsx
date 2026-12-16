@@ -84,4 +84,37 @@ describe('ChatHeader cross-scope sessions', () => {
 
     act(() => root.unmount());
   });
+
+  it('renders the Continue in full chat button when onOpenFullChat is provided', () => {
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    const onOpenFullChat = vi.fn();
+    act(() => root.render(
+      <I18nProvider>
+        <ChatHeader
+          title="Current chat"
+          sessionMenuOpen={false}
+          sessionMenuRef={createRef<HTMLDivElement>()}
+          sessions={[]}
+          otherSessions={[]}
+          onToggleSessionMenu={vi.fn(async () => undefined)}
+          onCloseSessionMenu={vi.fn()}
+          onNewSession={vi.fn(async () => undefined)}
+          onLoadSession={vi.fn(async () => undefined)}
+          onOpenFullChat={onOpenFullChat}
+          onOpenSettings={vi.fn()}
+          settingsLabel="Settings"
+          onOpenPromptSettings={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </I18nProvider>,
+    ));
+
+    const btn = host.querySelector<HTMLButtonElement>('[aria-label="Continue in full chat"]');
+    expect(btn).not.toBeNull();
+    act(() => btn?.click());
+    expect(onOpenFullChat).toHaveBeenCalledTimes(1);
+
+    act(() => root.unmount());
+  });
 });

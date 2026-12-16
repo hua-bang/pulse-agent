@@ -20,6 +20,7 @@ import {
 import { getTogglePinPatch, reorderTabs, updateTerminalAgentType, type DockTabDropPosition } from '../tabs/dock-tab-operations';
 import { applyDockSplitState, getComparisonSurvivorId, getSplitViewToggle, getDockPaneSelection } from '../../../../../shared/dock/dock-split-state';
 import { isDockChatVisible } from './dock-visibility';
+import { mountedCanvasTabIds, openCanvasPreviewTab, sameWorkspaceSet } from './dock-canvas-tabs';
 import { openSkillTab } from './dock-skill-tabs';
 import { getCloseScheduledChatPatch, getOpenChatPatch, getOpenScheduledChatPatch, getRefreshScheduledChatPatch } from './dock-chat-state';
 import { getToggleContentTabsPatch } from '../../../../../shared/dock/dock-content-tabs';
@@ -52,6 +53,7 @@ export class DockStore {
   private state: DockState = INITIAL;
   private listeners = new Set<() => void>();
   private nextLinkOrdinal = 1;
+  private allowMountedCanvasTabs = false;
   private readonly linkSessions: DockLinkSessionStore;
   /** Closed web tabs, kept across launches; reopen and the switcher read it. */
   readonly archive: DockTabArchive;
@@ -179,45 +181,43 @@ export class DockStore {
     });
   }
 
-  /** Open a canvas preview tab. It defaults to read-only; the dedicated AI
-   *  Chat host may grant a transient, explicit edit mode. Deduped
-   *  by workspace so re-opening the same canvas re-activates its tab. Returns
-   *  false when refused (the workspace is live in the main Workbench). */
+  /** Open or focus a canvas tab (deduped by workspace). Refused while live in
+   *  the main Workbench unless the host route borrows live canvases via Portal. */
   openCanvasPreview(workspaceId: string, title: string): boolean {
-    // Never preview a canvas that's already live in the main Workbench.
-    if (this.state.mountedWorkspaceIds.has(workspaceId)) return false;
-    const id = canvasPreviewTabId(workspaceId);
-    const existing = this.state.tabs.find((tab) => tab.id === id);
-    if (existing) {
-      this.commit({
-        tabs: this.state.tabs.map((tab) => (tab.id === id ? { ...tab, title } : tab)),
-        activeTabId: id,
-        expanded: true,
-      });
-      return true;
-    }
-    const tab: DockPreviewTab = { id, kind: 'canvas', title, workspaceId };
-    this.commit({ tabs: [...this.state.tabs, tab], activeTabId: id, expanded: true });
+    if (!this.allowMountedCanvasTabs && this.state.mountedWorkspaceIds.has(workspaceId)) return false;
+    this.commit(openCanvasPreviewTab(this.state.tabs, workspaceId, title));
     return true;
   }
 
-  /** Publish the set of workspaces the main Workbench has mounted (live). Any
-   *  canvas preview whose workspace just became mounted is closed, so
-   *  the same canvas is never both live and previewed at once. */
+  /** Publish workspaces mounted by the main Workbench. Closes conflicting
+   *  canvas tabs when the host route does not borrow live canvases via Portal. */
   setMountedWorkspaces(ids: Iterable<string>): void {
     const next = new Set(ids);
-    const cur = this.state.mountedWorkspaceIds;
-    if (next.size === cur.size && [...next].every((id) => cur.has(id))) return;
-    for (const id of next) this.linkSessions.removePreview(canvasPreviewTabId(id));
+    if (sameWorkspaceSet(next, this.state.mountedWorkspaceIds)) return;
+    if (!this.allowMountedCanvasTabs) this.evictMountedCanvasPreviews(next);
     this.commit({ mountedWorkspaceIds: next });
-    for (const tab of this.state.tabs) {
-      if (tab.kind === 'canvas' && next.has(tab.workspaceId)) this.close(tab.id);
+    if (!this.allowMountedCanvasTabs) {
+      for (const id of mountedCanvasTabIds(this.state.tabs, next)) this.close(id);
     }
   }
 
-  /** Whether a canvas preview may be opened without violating one-writer. */
+  /** Route-derived policy: true on /chat where live canvases portal into the dock. */
+  setAllowMountedCanvasTabs(allowed: boolean): void {
+    if (this.allowMountedCanvasTabs === allowed) return;
+    this.allowMountedCanvasTabs = allowed;
+    if (!allowed) {
+      this.evictMountedCanvasPreviews(this.state.mountedWorkspaceIds);
+      for (const id of mountedCanvasTabIds(this.state.tabs, this.state.mountedWorkspaceIds)) this.close(id);
+    }
+  }
+
+  private evictMountedCanvasPreviews(ids: ReadonlySet<string>): void {
+    for (const id of ids) this.linkSessions.removePreview(canvasPreviewTabId(id));
+  }
+
+  /** Whether a canvas tab may be opened without violating one-writer. */
   canPreviewCanvas(workspaceId: string): boolean {
-    return !this.state.mountedWorkspaceIds.has(workspaceId);
+    return this.allowMountedCanvasTabs || !this.state.mountedWorkspaceIds.has(workspaceId);
   }
 
   /** Open a URL as a web tab; see `dock-link-commands.ts` for the rules. */
@@ -330,7 +330,7 @@ export class DockStore {
 
   setActiveWorkspace(workspaceId: string): void {
     if (!workspaceId || workspaceId === this.state.activeTerminalWorkspaceId) return;
-    this.commit(this.linkSessions.switchWorkspace(this.state, workspaceId));
+    this.commit(this.linkSessions.switchWorkspace(this.state, workspaceId, this.allowMountedCanvasTabs));
     this.tabCleanup.firstVisit(workspaceId, this.getTabActivity(), this.state, Date.now(), (id, reason) => this.close(id, reason));
   }
 

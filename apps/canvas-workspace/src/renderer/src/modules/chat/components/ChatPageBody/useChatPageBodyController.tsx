@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, type KeyboardEventHandler } from 'react';
-import { useRightDock, useRightDockState } from '../../../../shared/dockPort';
-import { isDockContentTabVisible, toggleFullPageDockContentTabs } from '../../../../shared/dock/dock-content-tabs';
 import { SessionBackBar } from '../SessionBackBar';
 import { useChatComposerController } from '../ChatComposer/useChatComposerController';
 import { isExternalOnlyRoleMessage } from '../../mentions/roleMentionItems';
@@ -19,7 +17,7 @@ import { useSubmitDomReviewComments } from '../ChatComposer/useSubmitDomReviewCo
 import { useSubmitPrompt } from '../ChatComposer/useSubmitPrompt';
 import { submitQuickAction } from '../ChatComposer/submitQuickAction';
 import { scopeSessionStoreId } from '../../../../../../shared/agent-chat';
-import { buildChatPageDockTabRefs } from '../utils/chatPageDockTabs';
+import { useChatPageDockControls } from './hooks/useChatPageDockControls';
 import { useChatPageNewSession } from './hooks/useChatPageNewSession';
 import { useConversationCompletionNotices } from '../../sessions/useConversationCompletionNotices';
 import type { ChatViewProps } from '../ChatView/types';
@@ -59,32 +57,18 @@ export const useChatPageBodyController = ({
 }: ChatPageBodyProps) => {
   const { t } = useI18n();
   const { notify } = useAppShell();
-  const dock = useRightDock();
-  const dockState = useRightDockState();
-  // The dock's Tab strip sits beside this page (chat tab hidden here), so the
-  // control is a plain show/hide.
   const workspaceId = agentScope.kind === 'workspace' ? agentScope.workspaceId : undefined;
   const addReplyToCanvas = useAddReplyToCanvas(workspaceId);
   const workspaceLabel = workspaceId
     ? allWorkspaces.find(workspace => workspace.id === workspaceId)?.name
     : undefined;
-  const dockTabsVisible = isDockContentTabVisible(dockState);
-  const dockTabs = useMemo(() => buildChatPageDockTabRefs(dockState), [dockState]);
-  // Always actionable; empty scopes fall back to a fresh browser tab.
-  const handleToggleDockTabs = useCallback(() => {
-    // The Tab panel takes the room the session list used. Left open, the
-    // list turned into an overlay over the conversation and the composer,
-    // so opening the panel folds the list away; its toggle brings it back.
-    if (!dockTabsVisible && !railCollapsed) onToggleRail();
-    toggleFullPageDockContentTabs(
-      dockState,
-      workspaceId ? {
-        id: workspaceId,
-        title: allWorkspaces.find(w => w.id === workspaceId)?.name ?? workspaceId,
-      } : undefined,
-      dock,
-    );
-  }, [allWorkspaces, dock, dockState, dockTabsVisible, onToggleRail, railCollapsed, workspaceId]);
+  const {
+    dockTabs,
+    dockTabsVisible,
+    canvasTabActive,
+    handleToggleDockTabs,
+    handleToggleWorkspaceCanvas,
+  } = useChatPageDockControls({ workspaceId, allWorkspaces, railCollapsed, onToggleRail });
   const scopeId = scopeSessionStoreId(agentScope);
   const sessionStoreId = scopeSessionStoreId(agentScope);
   const {
@@ -469,7 +453,8 @@ export const useChatPageBodyController = ({
       sessionTitleSource: sessionRail.allSessions.find(session => session.isCurrent)?.preview
         || messageSessionTitleSource(messages.find(message => message.role === 'user'), t('chat.imageFallback')),
       workspaceLabel: chatDestinationLabel,
-      onOpenCanvas: !fixedChat && agentScope.kind === 'workspace' ? onExit : undefined,
+      canvasTabActive,
+      onOpenCanvas: !fixedChat && agentScope.kind === 'workspace' ? handleToggleWorkspaceCanvas : undefined,
       railCollapsed,
       onToggleRail,
       anchors,

@@ -101,6 +101,16 @@
   color: var(--text-muted);
 }
 
+.chat-page-topbar-workspace[data-active='true'] {
+  border-color: var(--accent-border);
+  background: var(--accent-light);
+  color: var(--accent);
+}
+
+.chat-page-topbar-workspace[data-active='true'] svg {
+  color: var(--accent);
+}
+
 .chat-page-topbar-workspace span {
   overflow: hidden;
   text-overflow: ellipsis;

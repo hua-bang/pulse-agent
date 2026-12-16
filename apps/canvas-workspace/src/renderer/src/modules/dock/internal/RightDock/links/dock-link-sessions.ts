@@ -36,7 +36,7 @@ export class DockLinkSessionStore {
     for (const view of this.views.values()) view.tabs = view.tabs.filter(tab => tab.id !== id);
   }
 
-  switchWorkspace(state: DockState, workspaceId: string): Partial<DockState> {
+  switchWorkspace(state: DockState, workspaceId: string, allowMountedCanvasTabs = false): Partial<DockState> {
     const leavingId = state.activeTerminalWorkspaceId;
     this.capture(leavingId, state.tabs, state.activeTabId, state.expanded);
     // Its tabs leave the screen now; nothing there is visible until re-entry.
@@ -58,7 +58,7 @@ export class DockLinkSessionStore {
     const view = this.views.get(workspaceId);
     const remainingLinks = new Map((links?.tabs ?? []).map(tab => [tab.id, tab]));
     const tabs = (view?.tabs ?? []).flatMap<DockPreviewTab>(tab => {
-      if (tab.kind === 'canvas' && state.mountedWorkspaceIds.has(tab.workspaceId)) return [];
+      if (tab.kind === 'canvas' && !allowMountedCanvasTabs && state.mountedWorkspaceIds.has(tab.workspaceId)) return [];
       if (tab.kind !== 'link') return [tab];
       const live = remainingLinks.get(tab.id);
       remainingLinks.delete(tab.id);

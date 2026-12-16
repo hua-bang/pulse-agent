@@ -28,7 +28,9 @@ interface ChatPageTopbarProps {
   fixedTitle?: string;
   sessionTitleSource?: string;
   workspaceLabel?: string;
-  /** Jump directly from full-screen chat into the workspace canvas. */
+  /** Whether the workspace's canvas tab is currently active in the RightDock. */
+  canvasTabActive?: boolean;
+  /** Toggle or focus this workspace's live canvas directly inside RightDock. */
   onOpenCanvas?: () => void;
   railCollapsed: boolean;
   onToggleRail: () => void;
@@ -44,6 +46,7 @@ export const ChatPageTopbar = ({
   fixedTitle,
   sessionTitleSource,
   workspaceLabel,
+  canvasTabActive = false,
   onOpenCanvas,
   railCollapsed,
   onToggleRail,
@@ -88,11 +91,13 @@ export const ChatPageTopbar = ({
             <span>{workspaceLabel}</span>
           </>
         );
-        const canvasTitle = `${workspaceLabel} — ${t('workspaceNodes.openOnCanvas')}`;
+        const canvasTitle = `${workspaceLabel} — ${t('rightDock.openCanvas')}`;
         return onOpenCanvas ? (
           <Button
             size="xs"
             className="chat-page-topbar-workspace"
+            data-active={canvasTabActive || undefined}
+            aria-pressed={canvasTabActive}
             onClick={onOpenCanvas}
             title={canvasTitle}
             aria-label={canvasTitle}

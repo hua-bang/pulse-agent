@@ -38,6 +38,7 @@ interface Props {
   tabDrag: ReturnType<typeof useDockTabDrag>;
   workspaces: WorkspaceEntry[];
   activeWorkspaceId: string;
+  allowMountedCanvasTabs?: boolean;
   activateFromUser: (tabId: string) => void;
   closeFromUser: (tabId: string) => void;
   setTabMenu: Dispatch<SetStateAction<{ tabId: string; x: number; y: number } | null>>;
@@ -63,6 +64,7 @@ export const DockTabStrip = ({
   tabDrag,
   workspaces,
   activeWorkspaceId,
+  allowMountedCanvasTabs = false,
   activateFromUser,
   closeFromUser,
   setTabMenu,
@@ -203,6 +205,7 @@ export const DockTabStrip = ({
             newTabTitle={t('rightDock.newTabTitle')}
             mountedWorkspaceIds={state.mountedWorkspaceIds}
             terminalWorkspaceIds={new Set(Object.keys(state.terminalTabsByWorkspace))}
+            allowMountedCanvasTabs={allowMountedCanvasTabs}
           />
         </Suspense>
       )}

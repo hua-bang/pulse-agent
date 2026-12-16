@@ -244,3 +244,55 @@ it('resolves a relative or empty VPS cwd via remoteVps.listDirs before opening t
     Object.defineProperty(window, 'canvasWorkspace', { configurable: true, value: original });
   }
 });
+
+it('unblocks active and terminal workspaces in Open canvas picker when allowMountedCanvasTabs is enabled', async () => {
+  await import('../WorkspaceDockPicker');
+  const store = new DockStore();
+  store.setActiveWorkspace('ws-main');
+  store.setMountedWorkspaces(['ws-main', 'ws-term']);
+  store.setAllowMountedCanvasTabs(true);
+
+  mount = document.createElement('div');
+  document.body.appendChild(mount);
+  root = createRoot(mount);
+  act(() => root?.render(
+    <I18nProvider>
+      <DockCreationControls
+        store={store}
+        workspaces={[
+          { id: 'ws-main', name: 'Marketing' },
+          { id: 'ws-term', name: 'DashBoard' },
+        ]}
+        activeWorkspaceId="ws-main"
+        showTerminal
+        newTabTitle="New tab"
+        mountedWorkspaceIds={new Set(['ws-main', 'ws-term'])}
+        terminalWorkspaceIds={new Set(['ws-term'])}
+        allowMountedCanvasTabs
+      />
+    </I18nProvider>,
+  ));
+
+  const trigger = mount.querySelector<HTMLButtonElement>('[aria-label="New tab"]');
+  act(() => trigger?.click());
+  const menu = await waitForMenu();
+  const openCanvasBtn = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+    .find((item) => item.textContent === 'Open canvas');
+  await act(async () => { openCanvasBtn?.click(); });
+
+  await vi.waitFor(() => {
+    expect(document.querySelector('#dock-workspace-picker-results')).not.toBeNull();
+  });
+
+  const options = [...document.querySelectorAll<HTMLButtonElement>('#dock-workspace-picker-results [role="option"]')];
+  expect(options).toHaveLength(2);
+  expect(options[0].disabled).toBe(false);
+  expect(options[1].disabled).toBe(false);
+  expect(options[0].textContent).not.toContain('Open in main');
+  expect(options[1].textContent).not.toContain('Terminal running');
+
+  act(() => options[0].click());
+  expect(store.getSnapshot().tabs).toMatchObject([
+    { kind: 'canvas', workspaceId: 'ws-main', title: 'Marketing' },
+  ]);
+});

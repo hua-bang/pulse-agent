@@ -65,12 +65,19 @@ interface DockStateStore {
   getSnapshot: () => DockState;
 }
 
+export interface DockCanvasHost {
+  element: HTMLDivElement;
+  visible: boolean;
+  keyboardActive: boolean;
+}
+
 interface DockPortValue {
   actions: DockActions;
   stateStore: DockStateStore;
   chatHost: HTMLDivElement | null;
   terminalHost: HTMLDivElement | null;
   mcpAppHosts: Readonly<Record<string, HTMLDivElement>>;
+  canvasHosts: Readonly<Record<string, DockCanvasHost>>;
 }
 
 const DockPortContext = createContext<DockPortValue | null>(null);
@@ -92,4 +99,7 @@ export const useRightDockState = (): DockState => {
 };
 export const useRightDockMcpAppHost = (instanceId: string): HTMLDivElement | null => (
   useDockPort().mcpAppHosts[instanceId] ?? null
+);
+export const useRightDockCanvasHosts = (): Readonly<Record<string, DockCanvasHost>> => (
+  useDockPort().canvasHosts
 );
