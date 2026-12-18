@@ -39,12 +39,15 @@ export const useChatPagePendingSession = ({
     // session-anchored) and the newly shown conversation can send immediately.
     abandonRef.current?.();
     let cancelled = false;
-    void loadSessionRef.current(pendingSessionId).then((result) => {
+    const finish = (loaded: boolean) => {
       if (cancelled) return;
-      const loaded = result !== false;
       failedIntentRef.current = loaded ? null : intent;
       consumedRef.current(pendingSessionIntentId, loaded);
-    });
+      if (!loaded && typeof __PULSE_WEB_HOST__ !== 'undefined' && __PULSE_WEB_HOST__) {
+        window.dispatchEvent(new CustomEvent('pulse-h5-session-failed', { detail: intent }));
+      }
+    };
+    void loadSessionRef.current(pendingSessionId).then(result => finish(result !== false), () => finish(false));
     return () => { cancelled = true; };
   }, [pendingSessionId, pendingSessionIntentId, sessionStoreId]);
 

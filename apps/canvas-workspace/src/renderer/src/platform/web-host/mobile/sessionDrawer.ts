@@ -38,6 +38,7 @@ export function bindSessionDrawer(host: HTMLElement, api: MobileApi, session: We
     const current = opts.current();
     const canManage = session.role === 'admin' && !session.workspaceId;
     const usesGlobalChat = session.role !== 'viewer';
+    const globalLabel = document.documentElement.lang.startsWith('zh') ? '全局会话' : undefined;
     const local = (id: string) => !api.requiresSignIn?.(id) && (!session.workspaceId || session.workspaceId === id);
     dismiss = openMobileDrawer({
       ...current,
@@ -45,6 +46,7 @@ export function bindSessionDrawer(host: HTMLElement, api: MobileApi, session: We
       workspaces,
       folders: manifest?.folders,
       usesGlobalChat,
+      globalLabel,
       isGlobalActive: current.storeId === GLOBAL_CHAT_STORE_ID,
       activeWorkspaceId: current.storeId ?? current.activeWorkspaceId,
       canCreateWorkspace: canManage,
@@ -71,7 +73,7 @@ export function bindSessionDrawer(host: HTMLElement, api: MobileApi, session: We
         if (!signal.aborted && host.isConnected) open(search.value);
       },
       scopes: usesGlobalChat ? [
-        { id: GLOBAL_CHAT_STORE_ID, name: '全局' },
+        { id: GLOBAL_CHAT_STORE_ID, name: globalLabel ?? '全局' },
         ...workspaces.filter(item => local(item.id)),
       ] : [],
       listSessions: async workspaceId => {

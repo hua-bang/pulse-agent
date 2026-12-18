@@ -7,6 +7,38 @@ import { useChatPagePendingSession } from '../useChatPagePendingSession';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 describe('useChatPagePendingSession', () => {
+  it.each(['rejected', 'false'])('reports a %s load failure to the active H5 drawer', async mode => {
+    vi.stubGlobal('__PULSE_WEB_HOST__', true);
+    const failed = vi.fn();
+    const consumed = vi.fn();
+    const root = createRoot(document.createElement('div'));
+    const Probe = () => {
+      useChatPagePendingSession({
+        handleLoadSession: async () => {
+          if (mode === 'rejected') throw new Error('offline');
+          return false;
+        },
+        onSessionConsumed: consumed,
+        pendingSessionId: 'session-a',
+        pendingSessionIntentId: 7,
+        retrySession: async () => {},
+        sessionStoreId: 'workspace-a',
+      });
+      return null;
+    };
+    window.addEventListener('pulse-h5-session-failed', failed);
+    try {
+      await act(async () => root.render(<Probe />));
+      expect(consumed).toHaveBeenCalledWith(7, false);
+      expect(failed).toHaveBeenCalledOnce();
+      expect(failed.mock.calls[0][0].detail).toEqual({ workspaceId: 'workspace-a', sessionId: 'session-a' });
+    } finally {
+      act(() => root.unmount());
+      window.removeEventListener('pulse-h5-session-failed', failed);
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('re-enters the parent transition when a selected session is retried', async () => {
     const onConsumed = vi.fn();
     const onJumpToSession = vi.fn();

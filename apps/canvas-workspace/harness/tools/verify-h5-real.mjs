@@ -537,7 +537,23 @@ async function seedRealDaemon(endpoint, token, workDir) {
   }
 }
 
+// WebKit reports a page error if navigation tears down an in-flight presence POST.
+// Let the request finish before changing fixtures, keeping error guards active.
+const presenceRequests = new WeakMap();
+async function navigateFixture(page, url, options) {
+  const pending = presenceRequests.get(page);
+  if (pending?.size) await Promise.all([...pending].map(request => request.response().then(res => res?.finished())));
+  return page.goto(url, options);
+}
+
 function attachNetworkAndErrorGuards(page) {
+  const pending = new Set();
+  presenceRequests.set(page, pending);
+  page.on('request', request => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === '/v1/presence') pending.add(request);
+  });
+  page.on('requestfinished', request => pending.delete(request));
+  page.on('requestfailed', request => pending.delete(request));
   const pageErrors = [];
   const failedRequests = [];
   page.on('pageerror', (err) => {
@@ -747,7 +763,7 @@ async function verifyDrawerTaps(browser, appUrl, width, browserName, outDir) {
     checks.push({ action, ...bounds });
   };
   try {
-    await page.goto(appUrl, { waitUntil: 'domcontentloaded' });
+    await navigateFixture(page, appUrl, { waitUntil: 'domcontentloaded' });
     await tap('[data-h5-tab="cards"]');
     await tap('[data-h5-node="note-1"]');
     await tap('[data-h5-action="ask-node"]');
@@ -857,7 +873,7 @@ async function verifyNodeAsk(page, appUrl, width, outDir, browserName) {
     }
   };
   await page.setViewportSize({ width, height: width === 320 ? 640 : 844 });
-  await page.goto(appUrl, { waitUntil: 'domcontentloaded' });
+  await navigateFixture(page, appUrl, { waitUntil: 'domcontentloaded' });
   await tap('[data-h5-tab="cards"]');
   await tap('[data-h5-node="note-1"]');
   const readerToday = '[data-h5-view="reader"] [data-h5-action="open-today"]';
@@ -983,7 +999,7 @@ async function verifyTaskReturn(page, appUrl, width, outDir, browserName) {
     await button.tap({ timeout: 6000 });
     taps.push({ action, centerY });
   };
-  await page.goto(appUrl, { waitUntil: 'domcontentloaded' });
+  await navigateFixture(page, appUrl, { waitUntil: 'domcontentloaded' });
   const priority = '[data-h5-view="reader"] [data-h5-action="open-today"]';
   await page.locator('[data-h5-chat-topbar] [data-h5-action="open-today"]').filter({ hasText: '待处理 2' }).waitFor({ timeout: 6000 });
   await page.locator('.chat-page .chat-input').waitFor({ timeout: 6000 });
@@ -1046,7 +1062,7 @@ async function verifyTaskReturn(page, appUrl, width, outDir, browserName) {
 }
 
 async function verifyWorkspaceTopbars(page, appUrl, width, outDir, browserName) {
-  await page.goto(`${appUrl}&h5_scope=workspace&h5_tab=chat&h5_ws=${WORKSPACE_ID}`, { waitUntil: 'domcontentloaded' });
+  await navigateFixture(page, `${appUrl}&h5_scope=workspace&h5_tab=chat&h5_ws=${WORKSPACE_ID}`, { waitUntil: 'domcontentloaded' });
   const measurements = [];
   let chatReference;
   let workspaceTitle;
@@ -1212,7 +1228,7 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
   const { pageErrors, failedRequests } = attachNetworkAndErrorGuards(page);
 
   try {
-    await page.goto(appUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
+    await navigateFixture(page, appUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
     await page.waitForSelector('[data-h5-tab="chat"]', { state: 'visible', timeout: timeoutMs });
     await page.waitForTimeout(900);
 
@@ -1531,7 +1547,7 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
 
     // The page remains on the global route while history selects a project.
     await page.setViewportSize({ width: 320, height: 740 });
-    await page.goto(`${appUrl}&h5_scope=global&h5_tab=chat`, { waitUntil: 'domcontentloaded' });
+    await navigateFixture(page, `${appUrl}&h5_scope=global&h5_tab=chat`, { waitUntil: 'domcontentloaded' });
     const bar = page.locator('[data-h5-chat-topbar]');
     const scope = bar.locator('[data-h5-chat-scope-label]');
     const title = bar.locator('[data-h5-chat-title]');
@@ -1541,7 +1557,7 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
     assert.equal(await scope.textContent(), 'Review');
     await page.screenshot({ path: path.join(outDir, `${browserName}-320-project.png`), scale: 'css' });
     await bar.locator('[data-h5-action="chat-new"]').tap({ timeout: 5000 });
-    await title.filter({ hasText: /^New AI chat$/ }).waitFor({ timeout: 6000 });
+    await title.filter({ hasText: /^(?:New AI chat|新对话)$/ }).waitFor({ timeout: 6000 });
     assert.equal(await scope.textContent(), 'Review');
     await assertNoHorizontalOverflow(page, `${browserName}/project-chat`);
     await page.screenshot({ path: path.join(outDir, `${browserName}-320-project-new.png`), scale: 'css' });
@@ -1569,7 +1585,7 @@ async function verifyDesktopWebRegression(browser, browserName, appUrl, timeoutM
   const { pageErrors, failedRequests } = attachNetworkAndErrorGuards(page);
 
   try {
-    await page.goto(appUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
+    await navigateFixture(page, appUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
     await page.waitForSelector('#root', { state: 'attached', timeout: timeoutMs });
     await page.waitForTimeout(1_000);
 

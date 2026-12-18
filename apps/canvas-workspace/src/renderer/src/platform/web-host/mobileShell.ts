@@ -432,6 +432,9 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
   host.querySelectorAll<HTMLButtonElement>('[data-h5-action="more"]').forEach((btn) => {
     btn.addEventListener('click', openMenu);
   });
+  const notifyDraft = () => showH5Toast(document.documentElement.lang === 'en'
+    ? 'Draft kept in the previous chat' : '草稿已保留在原对话');
+  window.addEventListener('pulse-h5-draft-retained', notifyDraft);
   const chatHeader = bindChatTopbarActions(host, () => activeWorkspaceId, workspaceName, () => cancelMention?.());
 
   const unbindCanvasNodeClick = bindCanvasNodeClick({
@@ -485,6 +488,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
     unbindCanvasNodeClick();
     canvasChatDrawer.destroy();
     unbindViewport();
+    window.removeEventListener('pulse-h5-draft-retained', notifyDraft);
     chatHeader.destroy();
     unbindChatUx();
     window.removeEventListener(H5_WORKSPACE_CREATED_EVENT, onWorkspaceCreated);

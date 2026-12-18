@@ -119,12 +119,16 @@ export function bindChatTopbarActions(
   function refresh() {
     const data = currentHeader()?.dataset;
     const store = data?.chatStore;
+    const project = store && store !== GLOBAL_CHAT_STORE_ID && !scheduledTaskIdFromStoreId(store);
+    label.toggleAttribute('data-project', Boolean(project));
+    if (create) create.disabled = isPage() && !store;
     title.hidden = !store;
     title.textContent = store ? data.chatTitle ?? '' : '';
     if (!store) label.textContent = isPage() ? 'Pulse Agent' : workspaceName(activeWorkspace());
     else if (store === GLOBAL_CHAT_STORE_ID) label.textContent = '全局';
     else if (scheduledTaskIdFromStoreId(store)) label.textContent = '定时任务';
     else label.textContent = data.chatWorkspace || workspaceName(store);
+    label.title = label.textContent ?? '';
   }
 
   // The session rail and dock menu also expose session management actions.

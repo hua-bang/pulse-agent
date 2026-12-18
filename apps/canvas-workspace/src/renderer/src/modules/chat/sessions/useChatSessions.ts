@@ -235,7 +235,7 @@ export function useChatSessions({
         // An empty current pointer is intentionally omitted from history. Do
         // not erase the live pointer just because the list has no listable
         // current row while a new chat is being composed.
-        if (listedCurrent) setActiveSessionId(listedCurrent.sessionId);
+        if (listedCurrent) setActiveSessionId(current => current ?? listedCurrent.sessionId);
       }
 
       if (allResult) {
@@ -245,7 +245,7 @@ export function useChatSessions({
           nextOtherSessions = partitioned.otherSessions;
           nextCurrentScopeName = partitioned.currentScopeName;
           const listedCurrent = nextSessions.find(session => session.isCurrent);
-          if (listedCurrent) setActiveSessionId(listedCurrent.sessionId);
+          if (listedCurrent) setActiveSessionId(current => current ?? listedCurrent.sessionId);
         }
       } else {
         nextOtherSessions = [];

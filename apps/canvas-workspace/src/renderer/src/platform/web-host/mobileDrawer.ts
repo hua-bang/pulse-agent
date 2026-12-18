@@ -139,6 +139,7 @@ export function showH5Toast(message: string): void {
 }
 
 export interface MobileDrawerOptions extends RecentOptions {
+  globalLabel?: string;
   workspaces: readonly MobileWorkspaceItem[];
   folders?: readonly MobileWorkspaceFolder[];
   activeWorkspaceId: string;
@@ -185,7 +186,7 @@ export function openMobileDrawer(opts: MobileDrawerOptions): () => void {
         <div class="pulse-h5-recent"></div>
         ${
           opts.usesGlobalChat
-            ? `<button type="button" class="pulse-h5-drawer-item pulse-h5-drawer-item--global${opts.isGlobalActive ? ' is-active' : ''}" data-drawer-action="global"><span>◎ Pulse Agent</span></button>`
+            ? `<button type="button" class="pulse-h5-drawer-item pulse-h5-drawer-item--global${opts.isGlobalActive ? ' is-active' : ''}" data-drawer-action="global"><span>${escapeHtml(opts.globalLabel ?? '◎ Pulse Agent')}</span></button>`
             : ''
         }
         ${opts.onToday ? '<button type="button" class="pulse-h5-drawer-item" data-drawer-action="today">今日与任务动态</button>' : ''}

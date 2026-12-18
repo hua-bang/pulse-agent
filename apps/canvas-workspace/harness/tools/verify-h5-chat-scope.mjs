@@ -798,6 +798,18 @@ async function verifyMobileScenarios(browser, browserName, appUrl, daemonEndpoin
       guards,
     );
     await page.locator('.chat-empty-state').first().waitFor({ state: 'visible', timeout: 8_000 });
+    const feedback = await page.evaluate(() => {
+      const toast = document.querySelector('.pulse-h5-toast');
+      const today = document.querySelector('[data-h5-chat-topbar] [data-h5-action="open-today"]');
+      const rect = today?.getBoundingClientRect();
+      return {
+        retained: /草稿已保留在原对话|Draft kept in the previous chat/.test(toast?.textContent ?? ''),
+        todayReachable: Boolean(rect && today.contains(document.elementFromPoint(
+          rect.left + rect.width / 2, rect.top + rect.height / 2,
+        ))),
+      };
+    });
+    record('draft-feedback-keeps-today-reachable', feedback.retained && feedback.todayReachable, feedback);
     const draftAfterNew1 = await readComposerText();
     const newSessionDraftText = '项目 A 新会话独立草稿_ISOLATED';
     const observedNewSessionDraft = await typeIntoComposer(newSessionDraftText);

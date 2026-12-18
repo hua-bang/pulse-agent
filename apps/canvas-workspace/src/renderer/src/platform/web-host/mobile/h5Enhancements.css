@@ -209,6 +209,11 @@
     display: inline-flex;
     align-items: center;
     gap: 10px;
+    top: calc(60px + env(safe-area-inset-top));
+    pointer-events: none;
+  }
+
+  .pulse-h5-toast.is-visible .pulse-h5-toast__action {
     pointer-events: auto;
   }
 
@@ -882,6 +887,9 @@
 }
 
 @media (max-width: 768px) {
+  [data-h5-chat-scope-label][data-project]::before { content: '项目 · '; }
+  :lang(en) [data-h5-chat-scope-label][data-project]::before { content: 'Project · '; }
+  [data-h5-action='chat-new']:disabled { opacity: 0.45; }
   .pulse-h5-chat-context {
     display: grid;
     min-width: 0;

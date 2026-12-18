@@ -204,7 +204,7 @@ describe('mountMobileWebShell', () => {
     }
   });
 
-  it('keeps the same search and target when opening times out and the user retries', async () => {
+  it.each(['failure', 'slow'] as const)('keeps search and retries the exact session after %s', async outcome => {
     const api = createMockApi();
     const listSessions = vi.fn(async () => ({
       ok: true,
@@ -223,19 +223,80 @@ describe('mountMobileWebShell', () => {
     vi.useFakeTimers();
     try {
       document.querySelector<HTMLButtonElement>('.pulse-h5-recent-row')!.click();
-      vi.advanceTimersByTime(10000);
+      const status = document.querySelector<HTMLElement>('.pulse-h5-recent-status')!;
+      const detail = { workspaceId: 'ws-2', sessionId: 'thread' };
+      expect(status.textContent).toBe('正在打开会话…');
+      expect(status.querySelector('button')).toBeNull();
+      if (outcome === 'failure') {
+        window.dispatchEvent(new CustomEvent('pulse-h5-session-failed', { detail }));
+        expect(status.textContent).toContain('无法打开会话');
+        window.dispatchEvent(new CustomEvent('pulse-h5-session-resolved', { detail }));
+        expect(document.documentElement.dataset.pulseH5Modal).toBe('true');
+      } else {
+        vi.advanceTimersByTime(2000);
+        expect(status.textContent).toContain('仍在打开会话');
+      }
       expect(search.value).toBe('Second');
-      document.querySelector<HTMLButtonElement>('.pulse-h5-recent-status button')!.click();
+      const retry = status.querySelector('button')!;
+      expect(retry.textContent).toBe('重试');
+      retry.click();
+      expect(status.textContent).toBe('正在打开会话…');
+      expect(search.value).toBe('Second');
       expect(opened.mock.calls.map(([event]) => event.detail)).toEqual([
         { workspaceId: 'ws-2', sessionId: 'thread' },
         { workspaceId: 'ws-2', sessionId: 'thread' },
       ]);
-      document.querySelector<HTMLButtonElement>('[data-drawer-close]')!.click();
-      vi.advanceTimersByTime(10000);
+      window.dispatchEvent(new CustomEvent('pulse-h5-session-resolved', { detail }));
+      vi.advanceTimersByTime(3000);
       expect(search.isConnected).toBe(false);
+      expect(status.textContent).toBe('');
     } finally {
       vi.useRealTimers();
       window.removeEventListener(H5_OPEN_SESSION_EVENT, opened);
+    }
+  });
+
+  it('ignores late results after choosing another workspace or changing the search', async () => {
+    const api = createMockApi();
+    Object.assign(api, { agent: { listSessions: async () => ({
+      ok: true,
+      sessions: [{ sessionId: 'same', title: 'Plan', messageCount: 1, date: '2026-01-01' }],
+    }) } });
+    unmount = mountMobileWebShell(api, session);
+    await vi.waitFor(() => expect(document.querySelector('[data-h5-cards-ws-label]')?.textContent).toBe('Main'));
+    document.querySelector<HTMLButtonElement>('[data-h5-action="open-drawer"]')!.click();
+    const search = document.querySelector<HTMLInputElement>('.pulse-h5-drawer-search')!;
+    const status = document.querySelector<HTMLElement>('.pulse-h5-recent-status')!;
+    await vi.waitFor(() => expect(document.querySelectorAll('.pulse-h5-recent-row')).toHaveLength(3));
+    const rows = Array.from(document.querySelectorAll<HTMLButtonElement>('.pulse-h5-recent-row'));
+    const main = rows.find(row => row.textContent?.includes('Main'))!;
+    const second = rows.find(row => row.textContent?.includes('Second'))!;
+    const inform = (result: string, workspaceId: string, sessionId = 'same') => {
+      window.dispatchEvent(new CustomEvent('pulse-h5-session-' + result, { detail: { workspaceId, sessionId } }));
+    };
+    vi.useFakeTimers();
+    try {
+      main.click();
+      vi.advanceTimersByTime(2000);
+      second.click();
+      inform('failed', 'ws-1');
+      inform('resolved', 'ws-1');
+      inform('failed', 'ws-2', 'other');
+      expect(status.textContent).toBe('正在打开会话…');
+      search.value = 'Main';
+      search.dispatchEvent(new Event('input'));
+      inform('failed', 'ws-2');
+      inform('resolved', 'ws-2');
+      vi.advanceTimersByTime(2500);
+      expect(status.textContent).toBe('');
+      expect(search.isConnected).toBe(true);
+      document.querySelector<HTMLButtonElement>('.pulse-h5-recent-row')!.click();
+      vi.advanceTimersByTime(2500);
+      inform('resolved', 'ws-1');
+      vi.advanceTimersByTime(300);
+      expect(search.isConnected).toBe(false);
+    } finally {
+      vi.useRealTimers();
     }
   });
 
@@ -896,6 +957,28 @@ describe('mountMobileWebShell', () => {
     page.remove();
     refresh();
     expect(title.textContent).toBe('');
+  });
+
+  it('uses the Chinese global session label for the shortcut and search results', async () => {
+    const lang = document.documentElement.lang;
+    document.documentElement.lang = 'zh-CN';
+    try {
+      const api = createMockApi();
+      Object.assign(api, { agent: { listSessions: async () => ({
+        ok: true,
+        sessions: [{ sessionId: 'thread', messageCount: 1, date: '2026-01-01' }],
+      }) } });
+      unmount = mountMobileWebShell(api, session);
+      document.querySelector<HTMLButtonElement>('[data-h5-chat-topbar] [data-h5-action="open-drawer"]')!.click();
+      expect(document.querySelector('[data-drawer-action="global"]')?.textContent).toBe('全局会话');
+      const search = document.querySelector<HTMLInputElement>('.pulse-h5-drawer-search')!;
+      search.value = '全局会话';
+      search.dispatchEvent(new Event('input'));
+      await vi.waitFor(() => expect(document.querySelector('.pulse-h5-recent-row small')?.textContent).toBe('全局会话'));
+      expect(document.querySelector('.pulse-h5-recent-row span')?.textContent).toBe('未命名会话');
+    } finally {
+      document.documentElement.lang = lang;
+    }
   });
 
   it('uses Pulse Agent label for global chat in topbar and drawer', async () => {

@@ -85,7 +85,6 @@ vi.mock('../ChatPageBody', async () => {
       busyElsewhere: false,
       pendingSessionId: props.pendingSessionId,
       focusInput: composer.focusInput,
-      clearInput: composer.clearInput,
       handleNewSession,
       onClearBackStack: props.onClearBackStack,
       onCreateNewSessionInScope: props.onCreateNewSessionInScope,
@@ -124,6 +123,13 @@ vi.mock('../ChatPageBody', async () => {
         'data-rail-new': true,
         onClick: (event: { currentTarget: Element }) => newSession.handleNewSessionFromRail(event.currentTarget),
       }, 'rail new'),
+      React.createElement('button', {
+        type: 'button',
+        'data-workspace-new': true,
+        onClick: (event: { currentTarget: Element }) => {
+          if (scope.kind === 'workspace') newSession.handleNewSessionInWorkspace(scope.workspaceId, event.currentTarget);
+        },
+      }, 'new in this workspace'),
       React.createElement('div', { ref: composer.editableRef, contentEditable: true, 'data-composer': true }),
     );
   };
@@ -333,20 +339,42 @@ describe('composer drafts do not leak across sessions or scopes', () => {
     expect(probe.latest?.input).toBe('global draft');
   });
 
-  it('H5 + in A keeps the unsent draft of the session it left (A1)', async () => {
-    setViewport('h5');
+  it.each(['h5', 'desktop'] as const)('%s: topbar + from A keeps the unsent draft of A1', async (viewport) => {
+    setViewport(viewport);
     await renderPage();
     await openFromHistory('a-1', WS_A);
     await type('A1 draft');
 
     await clickPagePlus();
-    await openFromHistory('a-1', WS_A);
+    // H5 inherits A; desktop keeps the "New chat is global" rule.
+    expect(pageScope()).toBe(viewport === 'h5' ? WS_A : GLOBAL_CHAT_STORE_ID);
+    expect(probe.latest?.input).toBe('');
 
+    await openFromHistory('a-1', WS_A);
     expect(probe.latest?.input).toBe('A1 draft');
   });
 
-  it('cross-scope New chat (rail, A -> global) opens a blank global composer', async () => {
-    setViewport('h5');
+  it.each(['h5', 'desktop'] as const)('%s: same-scope New chat in A opens blank and keeps A1', async (viewport) => {
+    setViewport(viewport);
+    await renderPage();
+    await openFromHistory('a-1', WS_A);
+    await type('A1 draft');
+
+    await act(async () => {
+      host?.querySelector<HTMLButtonElement>('[data-workspace-new]')?.click();
+      await Promise.resolve();
+    });
+    expect(probe.createdInStores).toEqual([WS_A]);
+    expect(probe.latest?.sessionId).toBe(`${WS_A}-new-1`);
+    expect(probe.latest?.input).toBe('');
+    expect(host?.querySelector('[data-composer]')?.textContent).toBe('');
+
+    await openFromHistory('a-1', WS_A);
+    expect(probe.latest?.input).toBe('A1 draft');
+  });
+
+  it.each(['h5', 'desktop'] as const)('%s: cross-scope New chat (rail, A -> global) opens blank and keeps A1', async (viewport) => {
+    setViewport(viewport);
     await renderPage();
     await type('global draft');
     await openFromHistory('a-1', WS_A);
@@ -358,9 +386,12 @@ describe('composer drafts do not leak across sessions or scopes', () => {
     });
 
     expect(pageScope()).toBe(GLOBAL_CHAT_STORE_ID);
+    expect(probe.latest?.sessionId).toBe(`${GLOBAL_CHAT_STORE_ID}-ipc-new`);
     expect(probe.latest?.input).toBe('');
     await openFromHistory('a-1', WS_A);
     expect(probe.latest?.input).toBe('A1 draft');
+    await openFromHistory('g-1', GLOBAL_CHAT_STORE_ID);
+    expect(probe.latest?.input).toBe('global draft');
   });
 });
 

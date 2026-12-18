@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { scopeSessionStoreId } from '../../../../../../../shared/agent-chat';
 import type { AgentNewSessionResult, AgentScope } from '../../../../../types';
-import { clearChatComposerDraft } from '../../../composer/chatComposerDraftStore';
 import { restoreComposerFocusAfterRender } from '../../utils/focusRecovery';
 
 const isH5Chat = () => typeof __PULSE_WEB_HOST__ !== 'undefined' && __PULSE_WEB_HOST__
@@ -14,7 +13,6 @@ interface Options {
   busyElsewhere: boolean;
   pendingSessionId: string | null;
   focusInput: () => void;
-  clearInput: () => void;
   handleNewSession: () => Promise<{ ok: boolean }>;
   onClearBackStack?: () => void;
   onCreateNewSessionInScope?: (scope: AgentScope) => Promise<AgentNewSessionResult>;
@@ -29,7 +27,6 @@ export const useChatPageNewSession = ({
   busyElsewhere,
   pendingSessionId,
   focusInput,
-  clearInput,
   handleNewSession,
   onClearBackStack,
   onCreateNewSessionInScope,
@@ -46,17 +43,16 @@ export const useChatPageNewSession = ({
     // run keeps writing to its archived copy. Only a pointer swap
     // (sessionLoading) or another surface owning the current session
     // (busyElsewhere) blocks it.
-    const mobile = isH5Chat();
-    if (sessionLoading || busyElsewhere || (mobile && pendingSessionId)) return false;
+    if (sessionLoading || busyElsewhere || (isH5Chat() && pendingSessionId)) return false;
     onClearBackStack?.();
 
+    // A new session reads its own key. Preserve both the previous session and
+    // any unassigned draft created before a session ID was available.
     const targetStoreId = scopeSessionStoreId(targetScope);
     if (targetStoreId === sessionStoreId) {
       const result = await handleNewSession();
       if (result.ok) {
         onNewSessionCreated?.(targetScope);
-        // The composer switches draft keys with the session. This callback still owns the old key.
-        if (!mobile) clearInput();
         restoreComposerFocusAfterRender(focusInput, trigger);
       }
       return result.ok;
@@ -65,17 +61,12 @@ export const useChatPageNewSession = ({
     if (!onCreateNewSessionInScope) return false;
     const result = await onCreateNewSessionInScope(targetScope);
     if (result.ok) {
-      if (!mobile) {
-        clearInput();
-        clearChatComposerDraft(targetStoreId);
-      }
       onNewSessionCreated?.(targetScope);
       pendingNewSessionFocusRef.current = trigger;
     }
     return result.ok;
   }, [
     busyElsewhere,
-    clearInput,
     focusInput,
     handleNewSession,
     onClearBackStack,

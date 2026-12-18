@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mountMobileWebShell } from '../mobileShell';
-import { H5_EXIT_GLOBAL_CHAT_EVENT, H5_SELECT_WORKSPACE_EVENT, type H5WorkspaceSelection } from '../types';
+import { H5_CHAT_HEADER_CHANGE, H5_EXIT_GLOBAL_CHAT_EVENT, H5_SELECT_WORKSPACE_EVENT, type H5WorkspaceSelection } from '../types';
 import { writePendingWebNav } from '../webWorkspaceList';
 import type { MobileApi } from './workspaceSwitch';
 import { createCanvasChatDrawer } from './canvasChatDrawer';
@@ -254,7 +254,11 @@ describe('createCanvasChatDrawer', () => {
       page.dataset.chatStore = '';
       plus.click();
       expect(create).not.toHaveBeenCalled();
+      expect(plus.disabled).toBe(true);
       page.dataset.chatStore = 'B';
+      window.dispatchEvent(new Event(H5_CHAT_HEADER_CHANGE));
+      expect(plus.disabled).toBe(false);
+      expect(bar.querySelector('[data-h5-chat-scope-label][data-project]')).toBeTruthy();
       plus.click();
       expect(create).toHaveBeenCalledOnce();
       page.remove();

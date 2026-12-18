@@ -167,7 +167,14 @@ export const useChatPageBodyController = ({
     skipInitialHistory: initialPendingSessionId !== null || pendingSessionId !== null,
   });
   const chatDestinationLabel = agentScope.kind === 'workspace' ? workspaceLabel : undefined;
-  const newSession = useChatPageNewSession({ agentScope, sessionStoreId, sessionLoading, busyElsewhere, pendingSessionId, focusInput, clearInput, handleNewSession, onClearBackStack, onCreateNewSessionInScope, onNewSessionCreated });
+  const hasDraft = Boolean(input.trim() || attachments.length);
+  const afterCreate = useCallback((scope: typeof agentScope) => {
+    onNewSessionCreated?.(scope);
+    if (hasDraft && activeSessionId && isMobileWebViewport() && document.documentElement.dataset.pulseH5Tab === 'chat') {
+      window.dispatchEvent(new Event('pulse-h5-draft-retained'));
+    }
+  }, [activeSessionId, hasDraft, onNewSessionCreated]);
+  const newSession = useChatPageNewSession({ agentScope, sessionStoreId, sessionLoading, busyElsewhere, pendingSessionId, focusInput, handleNewSession, onClearBackStack, onCreateNewSessionInScope, onNewSessionCreated: afterCreate });
 
   const handleTargetSkillChat = useCallback(async (skillName: string) => {
     if (loading || sessionLoading || busyElsewhere) throw new Error(t('chat.generating'));

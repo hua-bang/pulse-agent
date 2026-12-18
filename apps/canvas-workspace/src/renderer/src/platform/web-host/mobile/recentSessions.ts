@@ -32,7 +32,6 @@ export function bindRecentSessions(panel: HTMLElement, opts: RecentOptions, clos
   results.before(status);
   search.value = opts.query;
   let pending: PageSession | undefined;
-  let failedTarget: PageSession | undefined;
   let activePage = opts.page;
   let timer = 0;
   let frame = 0;
@@ -48,7 +47,7 @@ export function bindRecentSessions(panel: HTMLElement, opts: RecentOptions, clos
 
   function formatSession(session: AgentSessionInfo) {
     const preview = displayText(session.preview);
-    const title = displayText(session.title) || preview || '未命名对话';
+    const title = displayText(session.title) || preview || '未命名会话';
     const time = session.updatedAt ?? (Date.parse(session.date) || 0);
     return {
       session,
@@ -65,40 +64,66 @@ export function bindRecentSessions(panel: HTMLElement, opts: RecentOptions, clos
     failed: false,
   }));
 
-  function fail(target: PageSession) {
+  function stopWaiting() {
     pending = undefined;
-    failedTarget = target;
-    status.replaceChildren('未能打开会话', action('重试', () => select(target)));
+    window.clearTimeout(timer);
+    status.replaceChildren();
+  }
+
+  function sameSession(current: PageSession | undefined, target: PageSession) {
+    return current && current.workspaceId === target.workspaceId && current.sessionId === target.sessionId;
+  }
+
+  function offerRetry(target: PageSession, message: string) {
+    const retry = action('重试', () => {
+      if (!status.contains(retry)) return;
+      stopWaiting();
+      select(target);
+    });
+    status.replaceChildren(message, retry);
+  }
+
+  function fail(target: PageSession) {
+    if (pending !== target) return;
+    stopWaiting();
+    offerRetry(target, '无法打开会话');
   }
 
   function select(target: PageSession) {
-    if (pending || signal.aborted) return;
-    if (activePage?.workspaceId === target.workspaceId && activePage.sessionId === target.sessionId) {
+    if (signal.aborted || sameSession(pending, target)) return;
+    if (sameSession(activePage, target)) {
       close();
       return;
     }
-    failedTarget = undefined;
+    stopWaiting();
     activePage = undefined;
     pending = target;
     status.textContent = '正在打开会话…';
     section.scrollTop = 0;
-    timer = window.setTimeout(() => fail(target), 10000);
-    if (!opts.openSession(target)) {
-      window.clearTimeout(timer);
+    // A slow request may still succeed while the retry action is visible.
+    timer = window.setTimeout(() => {
+      if (pending === target) offerRetry(target, '仍在打开会话…');
+    }, 2000);
+    try {
+      if (!opts.openSession(target)) fail(target);
+    } catch {
       fail(target);
     }
   }
 
-  const resolved = (event: Event) => {
+  const onResult = (event: Event) => {
     const detail = (event as CustomEvent<PageSession>).detail;
-    const target = pending ?? failedTarget;
-    if (target && detail?.workspaceId === target.workspaceId && detail.sessionId === target.sessionId) close();
+    if (!pending || !detail || !sameSession(pending, detail)) return;
+    if (event.type === 'pulse-h5-session-failed') fail(pending);
+    else close();
   };
-  window.addEventListener('pulse-h5-session-resolved', resolved);
+  window.addEventListener('pulse-h5-session-resolved', onResult);
+  window.addEventListener('pulse-h5-session-failed', onResult);
   signal.addEventListener('abort', () => {
-    window.clearTimeout(timer);
+    stopWaiting();
     window.cancelAnimationFrame(frame);
-    window.removeEventListener('pulse-h5-session-resolved', resolved);
+    window.removeEventListener('pulse-h5-session-resolved', onResult);
+    window.removeEventListener('pulse-h5-session-failed', onResult);
   });
 
   function render() {
@@ -188,10 +213,7 @@ export function bindRecentSessions(panel: HTMLElement, opts: RecentOptions, clos
   }
 
   search.oninput = () => {
-    if (failedTarget) {
-      status.replaceChildren();
-      failedTarget = undefined;
-    }
+    stopWaiting();
     limit = 8;
     section.scrollTop = 0;
     render();
