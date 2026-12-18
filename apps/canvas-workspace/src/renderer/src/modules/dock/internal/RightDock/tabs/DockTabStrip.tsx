@@ -1,4 +1,4 @@
-import { lazy, Suspense, useSyncExternalStore, type ReactNode, type CSSProperties, type Dispatch, type SetStateAction } from 'react';
+import { lazy, Suspense, useMemo, useSyncExternalStore, type ReactNode, type CSSProperties, type Dispatch, type SetStateAction } from 'react';
 import type { WorkspaceEntry } from '../../../../../shared/workspaces';
 import { GLOBAL_CHAT_STORE_ID } from '../../../../../../../shared/agent-chat';
 import { useI18n } from '../../../../../i18n';
@@ -11,7 +11,7 @@ import { idleTabIds } from './dock-tab-cleanup';
 import { DockContentTab } from './DockContentTab';
 import { DockTabIcon } from './DockTabIcon';
 import type { DockComparisonPair, DockState } from '../state/dock-types';
-import type { DockTabSwitcherItem } from './dock-tab-items';
+import { disambiguateDockTabLabels, type DockTabSwitcherItem } from './dock-tab-items';
 import type { useDockTabDrag } from './useDockTabDrag';
 import { useDockTabIndicator } from './useDockTabIndicator';
 
@@ -78,6 +78,7 @@ export const DockTabStrip = ({
   useSyncExternalStore(store.archive.subscribe, store.archive.getRevision);
   const archived = store.archive.list(state.activeTerminalWorkspaceId)
     .map(({ tab, closedAt, reason }) => ({ item: tab, closedAt, reason }));
+  const tabLabels = useMemo(() => disambiguateDockTabLabels(state.tabs), [state.tabs]);
   // The observer owner mounts with its DOM, including on the first lazy open.
   const tabIndicator = useDockTabIndicator({ scopeId: state.activeTerminalWorkspaceId,
     activeTabId: activePaneId, visible: tabStripVisible,
@@ -164,6 +165,7 @@ export const DockTabStrip = ({
           <DockContentTab
             key={tab.id}
             tab={tab}
+            displayTitle={tabLabels.get(tab.id) ?? tab.title}
             visual={getDockTabVisualState(tab.id, activePaneId, splitTabIds)}
             tabIndex={rovingTabId === tab.id ? 0 : -1}
             registerTab={tabIndicator.registerTab}

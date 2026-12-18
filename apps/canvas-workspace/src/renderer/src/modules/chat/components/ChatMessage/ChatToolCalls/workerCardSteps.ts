@@ -97,6 +97,30 @@ function classifyShellAction(command: string, zh: boolean): string {
   return zh ? '执行命令' : 'Run command';
 }
 
+/**
+ * Strip shell invocation wrappers (`/bin/zsh -lc '...'`, `stty -echo;`,
+ * `PYTHON_HISTORY=/dev/null`) so timeline rows surface the actual command.
+ */
+export function cleanShellCommand(raw: string): string {
+  let text = raw.trim();
+  const shellMatch = text.match(/^(?:\/usr\/bin\/env\s+)?(?:\/bin\/)?(?:zsh|bash|sh)\s+-\w*c\s+([\s\S]+)$/);
+  if (shellMatch) {
+    text = shellMatch[1]!.trim();
+    if (
+      (text.startsWith("'") && text.endsWith("'")) ||
+      (text.startsWith('"') && text.endsWith('"'))
+    ) {
+      text = text.slice(1, -1).trim();
+    }
+  }
+  text = text
+    .replace(/^stty\s+-echo\s*;\s*/i, '')
+    .replace(/^(?:[A-Z_][A-Z0-9_]*=(?:'[^']*'|"[^"]*"|\S+)\s+)+/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text || raw.trim();
+}
+
 function shortFileName(raw: string): string {
   const clean = raw.trim().replace(/^…\//, '');
   const parts = clean.split(/[\\/]/).filter(Boolean);
@@ -282,10 +306,11 @@ export function buildWorkerTimelineItems(
         }
       }
       const label = labelToolAction(current.toolName, current.detail, zh);
+      const rawDetail = current.detail ?? '';
       const detail =
-        current.detail && (groupKind === 'read' || groupKind === 'edit')
-          ? current.detail
-          : current.detail ?? '';
+        groupKind === 'command' && rawDetail
+          ? cleanShellCommand(rawDetail)
+          : rawDetail;
       items.push({
         id: current.id,
         tone: current.status === 'error' ? 'error' : current.status === 'running' ? 'active' : 'ok',

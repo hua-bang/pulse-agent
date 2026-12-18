@@ -26,6 +26,7 @@ interface Props {
   stepCount?: number;
   deniedActions?: string[];
   logText: string;
+  onToggleExpand?: () => void;
   onOpenComposer: () => void;
   onSendInput: (text: string, submit: boolean) => Promise<void>;
   onCancelTakeover: () => void;
@@ -50,12 +51,12 @@ export const WorkerCardBody = ({
   stepCount,
   deniedActions,
   logText,
+  onToggleExpand,
   onOpenComposer,
   onSendInput,
   onCancelTakeover,
   onConfirmTakeover,
 }: Props) => {
-  const [resultExpanded, setResultExpanded] = useState(false);
   const [copiedResult, setCopiedResult] = useState(false);
 
   const compactResult = useMemo(
@@ -121,7 +122,7 @@ export const WorkerCardBody = ({
 
       {showResult && finalResult && (
         <div className="chat-worker-card__result-box">
-          {resultExpanded ? (
+          {previewOpen ? (
             <>
               <div className="chat-worker-card__result-full">
                 <MarkdownPreview content={finalResult} />
@@ -131,33 +132,26 @@ export const WorkerCardBody = ({
                   variant="secondary"
                   size="xs"
                   className="chat-worker-card__inline-link"
-                  onClick={() => setResultExpanded(false)}
-                >
-                  {zh ? '收起结论' : 'Collapse'}
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  className="chat-worker-card__inline-link"
                   onClick={handleCopyResult}
                 >
-                  {copiedResult ? (zh ? '已复制' : 'Copied') : zh ? '复制' : 'Copy'}
+                  {copiedResult ? (zh ? '已复制' : 'Copied') : zh ? '复制结论' : 'Copy'}
                 </Button>
               </div>
             </>
           ) : (
-            <div className="chat-worker-card__result-compact">
+            <div
+              className="chat-worker-card__result-compact"
+              onClick={onToggleExpand}
+              role={onToggleExpand ? 'button' : undefined}
+              tabIndex={onToggleExpand ? 0 : undefined}
+              onKeyDown={onToggleExpand ? (event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  onToggleExpand();
+                }
+              } : undefined}
+            >
               <span className="chat-worker-card__result-text">{compactResult.preview}</span>
-              {compactResult.truncated && (
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  className="chat-worker-card__inline-link"
-                  onClick={() => setResultExpanded(true)}
-                >
-                  {zh ? '展开' : 'More'}
-                </Button>
-              )}
             </div>
           )}
         </div>

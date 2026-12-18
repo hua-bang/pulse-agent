@@ -67,6 +67,7 @@ export const WorkerStepTimeline = ({
   const hasTimeline = items.length > 0;
   const hasPrompt = Boolean(promptPreview || cwd);
   const [tab, setTab] = useState<DrawerTab>(() => (hasTimeline ? 'timeline' : 'raw'));
+  const [showCollapsedDone, setShowCollapsedDone] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const followScroll = useRef(true);
 
@@ -79,6 +80,21 @@ export const WorkerStepTimeline = ({
         ? 'raw'
         : tab;
 
+  // Fold leading completed steps when the timeline grows long (> 4 items),
+  // keeping active, error, and recent steps immediately readable.
+  let foldableCount = 0;
+  if (items.length > 4) {
+    const keepTail = 3;
+    const maxFoldable = items.length - keepTail;
+    while (foldableCount < maxFoldable && items[foldableCount]?.tone === 'ok') {
+      foldableCount += 1;
+    }
+    if (foldableCount < 2) foldableCount = 0;
+  }
+  const hiddenDoneItems = foldableCount > 0 ? items.slice(0, foldableCount) : [];
+  const visibleItems =
+    foldableCount > 0 && !showCollapsedDone ? items.slice(foldableCount) : items;
+
   useEffect(() => {
     if (followScroll.current && scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
@@ -87,44 +103,6 @@ export const WorkerStepTimeline = ({
 
   return (
     <div id={id} className="chat-worker-card__drawer">
-      <div className="chat-worker-card__tabs" data-worker-drawer-tabs="">
-        <Button
-          variant="secondary"
-          size="xs"
-          aria-pressed={activeTab === 'timeline'}
-          className={`chat-worker-card__tab${activeTab === 'timeline' ? ' chat-worker-card__tab--active' : ''}`}
-          onClick={() => {
-            followScroll.current = true;
-            setTab('timeline');
-          }}
-        >
-          {zh ? `执行时间线 (${items.length})` : `Timeline (${items.length})`}
-        </Button>
-        {hasPrompt && (
-          <Button
-            variant="secondary"
-            size="xs"
-            aria-pressed={activeTab === 'prompt'}
-            className={`chat-worker-card__tab${activeTab === 'prompt' ? ' chat-worker-card__tab--active' : ''}`}
-            onClick={() => setTab('prompt')}
-          >
-            {zh ? '派发指令' : 'Prompt'}
-          </Button>
-        )}
-        <Button
-          variant="secondary"
-          size="xs"
-          aria-pressed={activeTab === 'raw'}
-          className={`chat-worker-card__tab${activeTab === 'raw' ? ' chat-worker-card__tab--active' : ''}`}
-          onClick={() => {
-            followScroll.current = true;
-            setTab('raw');
-          }}
-        >
-          {zh ? '原始日志' : 'Raw log'}
-        </Button>
-      </div>
-
       <div
         ref={scrollRef}
         className="chat-worker-card__drawer-body"
@@ -137,25 +115,40 @@ export const WorkerStepTimeline = ({
         {activeTab === 'timeline' && (
           items.length > 0 ? (
             <div className="chat-worker-timeline" aria-label={zh ? '执行时间线' : 'Execution timeline'}>
-              {items.map((item) => (
+              {hiddenDoneItems.length > 0 && (
+                <button
+                  type="button"
+                  className="chat-worker-timeline__fold"
+                  aria-expanded={showCollapsedDone}
+                  onClick={() => setShowCollapsedDone((current) => !current)}
+                >
+                  {renderStepBadge('ok')}
+                  <span>
+                    {showCollapsedDone
+                      ? zh
+                        ? '收起已完成步骤'
+                        : 'Hide completed steps'
+                      : zh
+                        ? `${hiddenDoneItems.length} 个已完成步骤`
+                        : `${hiddenDoneItems.length} completed steps`}
+                  </span>
+                </button>
+              )}
+              {visibleItems.map((item) => (
                 <div
                   key={item.id}
                   className={`chat-worker-timeline__item chat-worker-timeline__item--${item.tone}`}
                 >
                   {renderStepBadge(item.tone)}
-                  <div className="chat-worker-timeline__content">
-                    <div className="chat-worker-timeline__row">
-                      <span className="chat-worker-timeline__label">{item.label}</span>
-                      {item.durationLabel && (
-                        <span className="chat-worker-timeline__dur">{item.durationLabel}</span>
-                      )}
-                    </div>
-                    {item.detail && (
-                      <div className="chat-worker-timeline__detail" title={item.detail}>
-                        {item.detail}
-                      </div>
-                    )}
-                  </div>
+                  <span className="chat-worker-timeline__label">{item.label}</span>
+                  {item.detail && (
+                    <span className="chat-worker-timeline__detail" title={item.detail}>
+                      {item.detail}
+                    </span>
+                  )}
+                  {item.durationLabel && (
+                    <span className="chat-worker-timeline__dur">{item.durationLabel}</span>
+                  )}
                 </div>
               ))}
             </div>
@@ -189,6 +182,44 @@ export const WorkerStepTimeline = ({
             {logText || (zh ? '正在等待 Worker 输出…' : 'Waiting for worker output…')}
           </pre>
         )}
+      </div>
+
+      <div className="chat-worker-card__tabs" data-worker-drawer-tabs="">
+        <Button
+          variant="secondary"
+          size="xs"
+          aria-pressed={activeTab === 'timeline'}
+          className={`chat-worker-card__tab${activeTab === 'timeline' ? ' chat-worker-card__tab--active' : ''}`}
+          onClick={() => {
+            followScroll.current = true;
+            setTab('timeline');
+          }}
+        >
+          {zh ? `步骤 (${items.length})` : `Timeline (${items.length})`}
+        </Button>
+        {hasPrompt && (
+          <Button
+            variant="secondary"
+            size="xs"
+            aria-pressed={activeTab === 'prompt'}
+            className={`chat-worker-card__tab${activeTab === 'prompt' ? ' chat-worker-card__tab--active' : ''}`}
+            onClick={() => setTab('prompt')}
+          >
+            {zh ? '指令' : 'Prompt'}
+          </Button>
+        )}
+        <Button
+          variant="secondary"
+          size="xs"
+          aria-pressed={activeTab === 'raw'}
+          className={`chat-worker-card__tab${activeTab === 'raw' ? ' chat-worker-card__tab--active' : ''}`}
+          onClick={() => {
+            followScroll.current = true;
+            setTab('raw');
+          }}
+        >
+          {zh ? '原始日志' : 'Raw log'}
+        </Button>
       </div>
     </div>
   );

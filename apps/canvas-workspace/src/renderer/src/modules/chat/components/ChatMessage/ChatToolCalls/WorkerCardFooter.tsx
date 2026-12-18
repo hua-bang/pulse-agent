@@ -77,12 +77,24 @@ export const WorkerCardFooter = ({
   onStop,
 }: Props) => {
   if (isMobileViewport) {
-    if (['completed', 'stopped', 'exited'].includes(liveState)) return null;
+    const isTerminalState = ['completed', 'stopped', 'exited'].includes(liveState);
+    if (isTerminalState && !canSendFollowUp && !hasOverview && needsSessionBinding) return null;
     return (
       <div className="chat-worker-card__mobile-actions">
+        {isTerminalState && canSendFollowUp && (
+          <Button variant="secondary" size="sm" onClick={onOpenDetails}>
+            {liveState === 'exited' || liveState === 'stopped'
+              ? zh
+                ? '恢复续跑'
+                : 'Resume'
+              : zh
+                ? '继续追问'
+                : 'Follow up'}
+          </Button>
+        )}
         {hasOverview && (
           <Button variant="secondary" size="sm" onClick={onOpenDetails}>
-            {progressCount > 0 && liveState !== 'error'
+            {!isTerminalState && progressCount > 0 && liveState !== 'error'
               ? zh
                 ? `查看 ${progressCount} 条记录 ›`
                 : `View activity (${progressCount}) ›`

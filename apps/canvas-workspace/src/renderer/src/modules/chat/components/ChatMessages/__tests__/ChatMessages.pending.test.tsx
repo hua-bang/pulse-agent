@@ -128,4 +128,45 @@ describe('ChatMessages scheduled pending state', () => {
     expect(host.querySelector('.chat-activity-status')).not.toBeNull();
     expect(host.querySelector('.chat-interrupted-turn')).toBeNull();
   });
+
+  it('does not render Response interrupted when the thread ends with a system [Worker Event] notice', () => {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+
+    act(() => {
+      root?.render(
+        <I18nProvider>
+          <ChatMessages
+            messages={[
+              { role: 'user', content: '检查进度', timestamp: 100 },
+              { role: 'assistant', content: '正在核对。', timestamp: 101 },
+              {
+                role: 'user',
+                content: '[Worker Event] Claude Code ("Folio 审计", dispatchId: w-1, ptySessionId: worker:w-1) finished (status: completed).',
+                timestamp: 102,
+              },
+            ]}
+            loading={false}
+            workspaceId="ws"
+            conversationKey="session-worker-event"
+            streamingTools={[]}
+            messageTools={new Map()}
+            collapsedSections={new Set()}
+            expandedTools={new Set()}
+            pendingClarify={null}
+            clarifyInput=""
+            onClarifyInputChange={vi.fn()}
+            onAnswerClarification={vi.fn(async () => undefined)}
+            onToggleSection={vi.fn()}
+            onToggleToolExpand={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    expect(host.querySelector('.chat-message-worker-event')).not.toBeNull();
+    expect(host.textContent).not.toContain('Response interrupted');
+    expect(host.querySelector('.chat-turn-outcome--failed')).toBeNull();
+  });
 });

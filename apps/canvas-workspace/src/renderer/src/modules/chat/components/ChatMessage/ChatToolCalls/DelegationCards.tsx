@@ -289,14 +289,18 @@ export const DelegationCards = ({ items }: DelegationCardsProps) => {
           </span>
         </div>
       )}
-      {workerCards.map((card) => (
-        <WorkerDispatchCard
-          key={`worker-${card.id}`}
-          card={card}
-          onOpenTerminal={handleOpenWorker}
-          onStateChange={handleWorkerStateChange}
-        />
-      ))}
+      {workerCards.length > 0 && (
+        <div className="chat-worker-list">
+          {workerCards.map((card) => (
+            <WorkerDispatchCard
+              key={`worker-${card.id}`}
+              card={card}
+              onOpenTerminal={handleOpenWorker}
+              onStateChange={handleWorkerStateChange}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 };

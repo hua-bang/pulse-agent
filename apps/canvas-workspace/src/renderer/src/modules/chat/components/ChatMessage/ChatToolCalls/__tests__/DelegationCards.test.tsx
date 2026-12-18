@@ -331,4 +331,36 @@ describe('DelegationCards in ChatToolCalls', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('strips shell wrappers in timeline steps and folds leading completed steps when long', async () => {
+    const { cleanShellCommand } = await import('../workerCardSteps');
+    expect(cleanShellCommand("/bin/zsh -lc 'stty -echo; PYTHON_HISTORY=/dev/null python3 -B -q'"))
+      .toBe('python3 -B -q');
+    expect(cleanShellCommand('/bin/bash -c "gh pr checks 1429"')).toBe('gh pr checks 1429');
+
+    const { WorkerStepTimeline } = await import('../WorkerStepTimeline');
+    const items = [
+      { id: '1', tone: 'ok' as const, label: 'Run command', detail: 'step-one' },
+      { id: '2', tone: 'ok' as const, label: 'Run command', detail: 'step-two' },
+      { id: '3', tone: 'ok' as const, label: 'Run command', detail: 'step-three' },
+      { id: '4', tone: 'error' as const, label: 'Run command', detail: 'step-four' },
+      { id: '5', tone: 'active' as const, label: 'Run command', detail: 'step-five' },
+    ];
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root?.render(
+        <WorkerStepTimeline id="drawer-test" zh={false} items={items} logText="" />,
+      );
+    });
+    const foldBtn = host.querySelector<HTMLButtonElement>('.chat-worker-timeline__fold');
+    expect(foldBtn?.textContent).toContain('2 completed steps');
+    expect(host.textContent).not.toContain('step-one');
+    expect(host.textContent).toContain('step-five');
+
+    await act(async () => foldBtn?.click());
+    expect(host.textContent).toContain('step-one');
+    expect(host.textContent).toContain('step-two');
+  });
 });

@@ -28,8 +28,9 @@
   }
 
   html[data-pulse-web='true'][data-pulse-h5-canvas-chat='half'] .chat-panel-header {
-    min-height: 46px;
-    padding-block: 4px;
+    min-height: 36px;
+    padding-block: 2px;
+    border-bottom-color: transparent;
   }
 
   html[data-pulse-web='true'] .pulse-h5-reader-overlay .pulse-h5-topbar button,

@@ -8,7 +8,7 @@
   align-items: center;
   gap: 4px;
   margin-top: 4px;
-  padding-top: 8px;
+  padding-top: 6px;
   border-top: 1px solid var(--border);
   flex: none;
   max-height: 40vh;
@@ -16,6 +16,91 @@
   scrollbar-width: none;
 }
 
-.sidebar-apps-rail > .sidebar-rail-btn {
+.sidebar-apps-rail__items {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+
+.sidebar-apps-rail__items > .sidebar-rail-btn {
   flex: none;
+}
+
+.sidebar-apps-rail__toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 28px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex: none;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.sidebar-apps-rail__toggle:hover,
+.sidebar-apps-rail__toggle:focus-visible {
+  background: rgba(var(--shade-rgb), 0.05);
+  color: var(--text-secondary);
+}
+
+.sidebar-apps-rail__toggle:focus-visible {
+  outline: 2px solid var(--accent-border);
+  outline-offset: -2px;
+}
+
+.sidebar-apps-rail__toggle--active {
+  color: var(--accent);
+}
+
+.sidebar-apps-rail__chevron {
+  flex: none;
+  transition: transform 0.15s ease;
+}
+
+.sidebar-apps-rail__chevron--expanded {
+  transform: rotate(90deg);
+}
+
+.sidebar-apps-rail__active-dot {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+
+.sidebar--rail-expanded .sidebar-apps-rail__items {
+  align-items: stretch;
+}
+
+.sidebar--rail-expanded .sidebar-apps-rail__toggle {
+  width: 100%;
+  height: 24px;
+  justify-content: flex-start;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.sidebar--rail-expanded .sidebar-apps-rail__active-dot {
+  position: static;
+  margin-left: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-apps-rail__chevron,
+  .sidebar-apps-rail__toggle {
+    transition: none;
+  }
 }

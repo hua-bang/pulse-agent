@@ -178,3 +178,30 @@ describe('chat Markdown workspace images', () => {
     expect(renderMarkdown('![image](javascript:alert%281%29)')).not.toContain('<img');
   });
 });
+
+describe('chat Markdown local file links', () => {
+  it('renders explicit local file:/// links as clickable anchors', () => {
+    const html = renderMarkdown(
+      '[筛选菜单实测截图](file:///Users/bytedance/Code/folio-table/output/playwright/controls/17-toolbar-filter-popover.png)',
+    );
+    const container = document.createElement('div');
+    container.innerHTML = html;
+    const anchor = container.querySelector('a');
+    expect(anchor).not.toBeNull();
+    expect(anchor?.textContent).toBe('筛选菜单实测截图');
+    expect(anchor?.getAttribute('href')).toBe(
+      'file:///Users/bytedance/Code/folio-table/output/playwright/controls/17-toolbar-filter-popover.png',
+    );
+  });
+
+  it('still rejects unsafe protocols and remote file:// host URLs', () => {
+    for (const bad of [
+      '[xss](javascript:alert(1))',
+      '[smb](file://evil.example/share/secret.txt)',
+    ]) {
+      const container = document.createElement('div');
+      container.innerHTML = renderMarkdown(bad);
+      expect(container.querySelector('a')).toBeNull();
+    }
+  });
+});
