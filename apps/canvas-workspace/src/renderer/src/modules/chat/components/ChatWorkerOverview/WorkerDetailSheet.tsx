@@ -5,6 +5,7 @@ import { SpinnerIcon } from '../../../../components/icons';
 import { Button, TextField } from '../../../../components/ui';
 import { AgentIcon } from '../../../coding-agent/icon';
 import { buildWorkerTimelineItems } from '../ChatMessage/ChatToolCalls/workerCardSteps';
+import { MarkdownPreview } from '../ChatMessage/MarkdownContent/MarkdownPreview';
 import type { WorkerOverviewEntry } from './context';
 import { WorkerDetailTimeline } from './WorkerDetailTimeline';
 import {
@@ -38,6 +39,8 @@ export const WorkerDetailSheet = ({
   const [replyText, setReplyText] = useState('');
   const [sending, setSending] = useState(false);
   const [confirmTakeover, setConfirmTakeover] = useState(false);
+  const [promptOpen, setPromptOpen] = useState(false);
+  const [stepsOpenWhenSettled, setStepsOpenWhenSettled] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const logRef = useRef<HTMLDivElement | null>(null);
   const followLogRef = useRef(true);
@@ -145,6 +148,9 @@ export const WorkerDetailSheet = ({
   const hasDeniedActions = Boolean(entry.deniedActions && entry.deniedActions.length > 0);
   const showResumeHint =
     (entry.state === 'exited' || entry.state === 'stopped') && isResumable;
+  const hasSettledResult =
+    (entry.state === 'completed' || entry.state === 'exited') && Boolean(entry.finalResult);
+  const showTimelineExpanded = !hasSettledResult || stepsOpenWhenSettled;
 
   return createPortal(
     <>
@@ -172,93 +178,131 @@ export const WorkerDetailSheet = ({
         </div>
 
         <div className="chat-worker-detail__header">
-          <div className="chat-worker-detail__header-top">
-            <div className="chat-worker-detail__meta-col">
-              <div
-                className={`chat-worker-detail__status chat-worker-detail__status--${entry.state}`}
-              >
-                {entry.state === 'unknown' ||
-                entry.state === 'starting' ||
-                entry.state === 'running' ? (
-                  <SpinnerIcon size={11} className="chat-spin" />
-                ) : (
-                  <span
-                    className={`chat-worker-overview__dot chat-worker-overview__dot--${entry.state === 'needs_attention' ? 'warning' : entry.state === 'error' ? 'error' : entry.state === 'unavailable' ? 'unavailable' : 'done'}`}
-                  />
-                )}
-                <AgentIcon id={entry.agentType} size={13} />
-                <span className="chat-worker-detail__agent">{entry.agentLabel}</span>
-                <span aria-hidden="true">·</span>
-                {entry.model && (
-                  <>
-                    <span className="chat-worker-detail__model">{entry.model}</span>
-                    <span aria-hidden="true">·</span>
-                  </>
-                )}
-                <span>{statusLabel}</span>
-              </div>
-              <div className="chat-worker-detail__title">{entry.title}</div>
-            </div>
+          <div className="chat-worker-detail__nav">
             <button
               type="button"
-              className="chat-worker-overview__close"
-              aria-label={zh ? '关闭详情' : 'Close details'}
+              className="chat-worker-detail__back"
+              aria-label={zh ? '返回主对话' : 'Back to main chat'}
               onClick={onClose}
             >
-              ×
+              <span>← {zh ? '返回主对话' : 'Back'}</span>
+              <kbd className="chat-worker-detail__esc">Esc</kbd>
             </button>
-          </div>
-
-          <div className="chat-worker-detail__actions">
-            {isActive && (
+            <div className="chat-worker-detail__nav-actions">
               <Button
                 variant="secondary"
                 size="xs"
-                className="chat-worker-detail__btn chat-worker-detail__btn--stop"
-                disabled={entry.stopStatus === 'pending'}
-                onClick={onStop}
+                className="chat-worker-detail__btn chat-worker-detail__btn--terminal"
+                disabled={unavailable || needsSessionBinding}
+                data-action="worker-terminal-open"
+                data-worker-dispatch-id={entry.dispatchId}
+                data-pty-session-id={entry.ptySessionId}
+                onClick={handleTerminalClick}
               >
-                {zh ? '停止' : 'Stop'}
+                {needsSessionBinding
+                  ? zh
+                    ? '初始化中…'
+                    : 'Init…'
+                  : zh
+                    ? '在终端继续 ↗'
+                    : 'Terminal ↗'}
               </Button>
-            )}
-            <Button
-              variant="secondary"
-              size="xs"
-              className="chat-worker-detail__btn"
-              onClick={() => {
-                onClose();
-                onLocate();
-              }}
-            >
-              {zh ? '定位消息' : 'Locate'}
-            </Button>
-            <Button
-              variant="secondary"
-              size="xs"
-              className="chat-worker-detail__btn"
-              onClick={() => void onRefresh()}
-            >
-              {zh ? '刷新' : 'Refresh'}
-            </Button>
-            <Button
-              variant="secondary"
-              size="xs"
-              className="chat-worker-detail__btn chat-worker-detail__btn--terminal"
-              disabled={unavailable || needsSessionBinding}
-              data-action="worker-terminal-open"
-              data-worker-dispatch-id={entry.dispatchId}
-              data-pty-session-id={entry.ptySessionId}
-              onClick={handleTerminalClick}
-            >
-              {needsSessionBinding
-                ? zh
-                  ? '初始化中…'
-                  : 'Init…'
-                : zh
-                  ? '接管终端'
-                  : 'Open terminal'}
-            </Button>
+              {isActive && (
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  className="chat-worker-detail__btn chat-worker-detail__btn--stop"
+                  disabled={entry.stopStatus === 'pending'}
+                  onClick={onStop}
+                >
+                  {zh ? '停止' : 'Stop'}
+                </Button>
+              )}
+              <button
+                type="button"
+                className="chat-worker-detail__icon-btn"
+                title={zh ? '刷新状态' : 'Refresh'}
+                aria-label={zh ? '刷新状态' : 'Refresh'}
+                onClick={() => void onRefresh()}
+              >
+                ↻
+              </button>
+              <button
+                type="button"
+                className="chat-worker-detail__icon-btn"
+                title={zh ? '定位消息' : 'Locate message'}
+                aria-label={zh ? '定位消息' : 'Locate message'}
+                onClick={() => {
+                  onClose();
+                  onLocate();
+                }}
+              >
+                ⌖
+              </button>
+            </div>
           </div>
+
+          <div className="chat-worker-detail__identity">
+            <span
+              className={`chat-worker-card__icon chat-worker-card__icon--${entry.state}`}
+              aria-hidden="true"
+            >
+              <AgentIcon id={entry.agentType} size={14} />
+              <span
+                className={`chat-worker-card__corner-badge chat-worker-card__corner-badge--${entry.state}`}
+              >
+                {entry.state === 'starting' || entry.state === 'running' ? (
+                  <SpinnerIcon size={8} className="chat-spin" />
+                ) : entry.state === 'needs_attention' ? (
+                  '?'
+                ) : null}
+              </span>
+            </span>
+            <div className="chat-worker-detail__meta-col">
+              <div className="chat-worker-detail__title">{entry.title}</div>
+              <div className="chat-worker-detail__submeta">
+                <span className="chat-worker-detail__agent">{entry.agentLabel}</span>
+                {entry.model && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="chat-worker-detail__model">{entry.model}</span>
+                  </>
+                )}
+                <span aria-hidden="true">·</span>
+                <span
+                  className={`chat-worker-detail__status-text chat-worker-detail__status--${entry.state}`}
+                >
+                  {statusLabel}
+                </span>
+                {durationLabel && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>{durationLabel}</span>
+                  </>
+                )}
+                {entry.promptPreview && (
+                  <button
+                    type="button"
+                    className="chat-worker-detail__prompt-toggle"
+                    aria-expanded={promptOpen}
+                    onClick={() => setPromptOpen((prev) => !prev)}
+                  >
+                    {promptOpen
+                      ? zh
+                        ? '收起任务说明 ▴'
+                        : 'Hide task ▴'
+                      : zh
+                        ? '任务说明 ▾'
+                        : 'Task ▾'}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {promptOpen && entry.promptPreview && (
+            <div className="chat-worker-detail__prompt-box">{entry.promptPreview}</div>
+          )}
 
           {entry.stopStatus && (
             <div className="chat-worker-stop-notice" role="status">
@@ -294,41 +338,53 @@ export const WorkerDetailSheet = ({
           }}
         >
           {entry.error && <div className="chat-worker-detail__error">{entry.error}</div>}
-          {(entry.device || durationLabel || shortSession) && (
+          {(entry.device || shortSession) && (
             <div className="chat-worker-detail__pair">
               <span>
                 {[entry.device, shortSession ? `id:${shortSession}…` : undefined]
                   .filter(Boolean)
                   .join(' · ')}
               </span>
-              {durationLabel && (
-                <span>{zh ? `已运行 ${durationLabel}` : `Elapsed ${durationLabel}`}</span>
-              )}
             </div>
           )}
-          {timelineItems.length > 0 && (
-            <WorkerDetailTimeline zh={zh} items={timelineItems} />
-          )}
-          {timelineItems.length === 0 && logLines.length === 0 && (
-            <div className="chat-worker-detail__empty">
-              {entry.state === 'unavailable'
-                ? zh ? '无法读取 Worker 状态，请刷新重试。' : 'Worker status unavailable. Refresh to retry.'
-                : entry.summaryLine || (zh ? '正在等待 Worker 输出…' : 'Waiting for worker output…')}
-            </div>
-          )}
-          {(entry.state === 'completed' || entry.state === 'exited') && entry.finalResult && (
+          {hasSettledResult && entry.finalResult && (
             <div className="chat-worker-detail__result">
               <div className="chat-worker-detail__result-label">
                 {zh ? '最终结论' : 'Final result'}
               </div>
-              <div className="chat-worker-detail__result-text">{entry.finalResult}</div>
+              <div className="chat-worker-detail__result-text">
+                <MarkdownPreview content={entry.finalResult} />
+              </div>
             </div>
           )}
-          {entry.promptPreview && (
-            <details className="chat-worker-detail__raw">
-              <summary>{zh ? '派发指令' : 'Prompt'}</summary>
-              <div className="chat-worker-detail__prompt-box">{entry.promptPreview}</div>
-            </details>
+          {timelineItems.length > 0 && (
+            <div className="chat-worker-detail__steps-block">
+              {hasSettledResult && (
+                <button
+                  type="button"
+                  className="chat-worker-detail__steps-toggle"
+                  aria-expanded={showTimelineExpanded}
+                  onClick={() => setStepsOpenWhenSettled((prev) => !prev)}
+                >
+                  <span>{showTimelineExpanded ? '▾' : '▸'}</span>
+                  <span>
+                    {zh
+                      ? `执行步骤 (${timelineItems.length})`
+                      : `Execution steps (${timelineItems.length})`}
+                  </span>
+                </button>
+              )}
+              {showTimelineExpanded && <WorkerDetailTimeline zh={zh} items={timelineItems} />}
+            </div>
+          )}
+          {timelineItems.length === 0 && logLines.length === 0 && !hasSettledResult && (
+            <div className="chat-worker-detail__empty">
+              {entry.state === 'unavailable'
+                ? zh
+                  ? '无法读取 Worker 状态，请刷新重试。'
+                  : 'Worker status unavailable. Refresh to retry.'
+                : entry.summaryLine || (zh ? '正在等待 Worker 输出…' : 'Waiting for worker output…')}
+            </div>
           )}
           {logLines.length > 0 && (
             <details className="chat-worker-detail__raw">

@@ -145,9 +145,11 @@ export const WorkerDispatchCard = ({
     [steps, logLines, liveState, zh],
   );
 
+  const useDetailSheet = Boolean(overview);
+
   const handleHeaderClick = () => {
     if (!canInteract) return;
-    if (isMobileViewport && overview) {
+    if (useDetailSheet && overview) {
       overview.openWorkerDetail(entry.dispatchId);
       return;
     }
@@ -185,19 +187,62 @@ export const WorkerDispatchCard = ({
     : structuredSnap?.finishedAt
       ? formatWorkerDuration(effectiveStart, structuredSnap.finishedAt)
       : undefined;
+  const [stepsOpenInCompleted, setStepsOpenInCompleted] = useState(false);
   const shortSession = formatShortSession(
     entry.agentType,
     entry.cliSessionId,
     entry.codexSessionId,
   );
-  const metaParts = [
+  const metaParts = [agentLabel, durationLabel].filter(Boolean);
+  const fullMetaTooltip = [
     agentLabel,
     structuredSnap?.model,
     durationLabel,
     shortSession ? `id:${shortSession}` : undefined,
-  ].filter(Boolean);
+  ]
+    .filter(Boolean)
+    .join(' · ');
   const failure =
     liveState === 'error' ? card.error || structuredSnap?.error || summaryLine : undefined;
+
+  const latestStep = timelineItems.at(-1);
+  const inlineSummary = useMemo(() => {
+    if (failure) return failure;
+    if (liveState === 'needs_attention') {
+      return deniedActions?.length
+        ? zh
+          ? `权限受限：${deniedActions.slice(0, 2).join(', ')}`
+          : `Blocked: ${deniedActions.slice(0, 2).join(', ')}`
+        : zh
+          ? '等待你的确认后继续'
+          : 'Waiting for your confirmation';
+    }
+    if (isActivelyRunning) {
+      if (latestStep) {
+        return latestStep.detail ? `${latestStep.label} ${latestStep.detail}` : latestStep.label;
+      }
+      const fallback = progressLines.at(-1)?.replace(/^▶\s*/, '').trim();
+      return fallback || (zh ? '执行中…' : 'Running…');
+    }
+    if (structuredSnap?.finalResult) {
+      const compact = structuredSnap.finalResult
+        .replace(/[#*_`>\-\[\]()]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      return compact.length > 96 ? `${compact.slice(0, 96)}…` : compact;
+    }
+    if (liveState === 'stopped') return zh ? '已手动停止' : 'Stopped';
+    return undefined;
+  }, [
+    deniedActions,
+    failure,
+    isActivelyRunning,
+    latestStep,
+    liveState,
+    progressLines,
+    structuredSnap?.finalResult,
+    zh,
+  ]);
 
   useReportWorkerCard(
     local.entry,
@@ -217,50 +262,154 @@ export const WorkerDispatchCard = ({
 
   const Header = canInteract ? Button : 'div';
   const statusText = getWorkerStatusLabel(liveState, zh, 0);
+  const hasCompletedResult =
+    (liveState === 'completed' || liveState === 'exited') && Boolean(structuredSnap?.finalResult);
+  const showInlineBody = !useDetailSheet || liveState === 'error';
+  const cardExpanded =
+    !useDetailSheet &&
+    (previewOpen ||
+      composerOpen ||
+      confirmTakeover ||
+      isActivelyRunning ||
+      liveState === 'needs_attention' ||
+      liveState === 'error');
 
   return (
     <div
-      className={`chat-worker-card chat-worker-card--${liveState}${isFailed ? ' chat-worker-card--failed' : ''}`}
+      className={`chat-worker-card chat-worker-card--${liveState}${isFailed ? ' chat-worker-card--failed' : ''}${cardExpanded ? ' chat-worker-card--expanded' : ''}${useDetailSheet ? ' chat-worker-card--orca' : ''}`}
       data-worker-dispatch-id={card.dispatchId}
       data-pty-session-id={card.ptySessionId || undefined}
       data-worker-state={liveState}
       data-worker-mode={structuredSnap?.mode ?? 'terminal'}
     >
-      <Header
-        className="chat-worker-card__header"
-        aria-expanded={canInteract && !isMobileViewport ? previewOpen : undefined}
-        aria-controls={previewOpen && !isMobileViewport ? drawerId : undefined}
-        onClick={canInteract ? handleHeaderClick : undefined}
-      >
-        <span className="chat-worker-card__icon" aria-hidden="true">
-          <AgentIcon id={card.agentType} size={15} />
-        </span>
-        <span className="chat-worker-card__title-col">
+      <div className="chat-worker-card__row-shell">
+        <Header
+          className="chat-worker-card__header"
+          aria-expanded={canInteract && !useDetailSheet ? previewOpen : undefined}
+          aria-controls={previewOpen && !useDetailSheet ? drawerId : undefined}
+          onClick={canInteract ? handleHeaderClick : undefined}
+        >
           <span
-            className={`chat-worker-card__title${isFailed ? ' chat-worker-card__title--error' : ''}`}
-            title={detailText}
+            className={`chat-worker-card__icon chat-worker-card__icon--${liveState}`}
+            aria-label={`${agentLabel} · ${statusText}`}
+            title={fullMetaTooltip || `${agentLabel} · ${statusText}`}
           >
-            {detailText}
+            <AgentIcon id={card.agentType} size={13} />
+            <span
+              className={`chat-worker-card__corner-badge chat-worker-card__corner-badge--${liveState}`}
+              aria-hidden="true"
+            >
+              {liveState === 'starting' || liveState === 'running' ? (
+                <SpinnerIcon size={8} className="chat-tool-call-spinner" />
+              ) : liveState === 'needs_attention' ? (
+                '?'
+              ) : null}
+            </span>
           </span>
-          <span className="chat-worker-card__name">{metaParts.join(' · ')}</span>
-        </span>
-        <span className={`chat-worker-card__status chat-worker-card__status--${liveState}`}>
-          {liveState === 'starting' || liveState === 'running' ? (
-            <SpinnerIcon size={10} className="chat-tool-call-spinner" />
+
+          {useDetailSheet ? (
+            <span className="chat-worker-card__main">
+              <span className="chat-worker-card__line-top">
+                <span
+                  className={`chat-worker-card__title${isFailed ? ' chat-worker-card__title--error' : ''}`}
+                  title={detailText}
+                >
+                  {detailText}
+                </span>
+                <span className="chat-worker-card__row-meta">
+                  {durationLabel && (
+                    <span className="chat-worker-card__name" title={fullMetaTooltip}>
+                      {durationLabel}
+                    </span>
+                  )}
+                  {canInteract && (
+                    <span className="chat-worker-card__disclosure" aria-hidden="true">
+                      ›
+                    </span>
+                  )}
+                </span>
+              </span>
+              {inlineSummary && (
+                <span className="chat-worker-card__line-sub">
+                  <span
+                    className={`chat-worker-card__inline-summary${liveState === 'needs_attention' ? ' chat-worker-card__inline-summary--attention' : ''}`}
+                    title={inlineSummary}
+                  >
+                    {inlineSummary}
+                  </span>
+                </span>
+              )}
+            </span>
           ) : (
-            <span className="chat-worker-card__status-dot" aria-hidden="true" />
+            <>
+              <span className="chat-worker-card__title-col">
+                <span
+                  className={`chat-worker-card__title${isFailed ? ' chat-worker-card__title--error' : ''}`}
+                  title={detailText}
+                >
+                  {detailText}
+                </span>
+                {metaParts.length > 0 && (
+                  <span className="chat-worker-card__name" title={fullMetaTooltip}>
+                    {metaParts.join(' · ')}
+                  </span>
+                )}
+              </span>
+              <span className="chat-worker-card__row-meta">
+                {liveState !== 'completed' && (
+                  <span className={`chat-worker-card__status chat-worker-card__status--${liveState}`}>
+                    <span>{statusText}</span>
+                  </span>
+                )}
+                {canInteract && (
+                  <span
+                    className={`chat-worker-card__disclosure${previewOpen ? ' chat-worker-card__disclosure--open' : ''}`}
+                    aria-hidden="true"
+                  >
+                    {CHEVRON_SVG}
+                  </span>
+                )}
+              </span>
+            </>
           )}
-          <span>{statusText}</span>
-        </span>
-        {canInteract && (
-          <span
-            className={`chat-worker-card__disclosure${previewOpen ? ' chat-worker-card__disclosure--open' : ''}`}
-            aria-hidden="true"
+        </Header>
+
+        {useDetailSheet && liveState === 'needs_attention' && canInteract && (
+          <Button
+            variant="primary"
+            size="xs"
+            className="chat-worker-card__attn-cta"
+            onClick={(event) => {
+              event.stopPropagation();
+              if (deniedActions?.length) handleTerminalClick();
+              else handleHeaderClick();
+            }}
           >
-            {isMobileViewport && overview ? '›' : CHEVRON_SVG}
-          </span>
+            {deniedActions?.length
+              ? zh
+                ? '切入终端'
+                : 'Open terminal'
+              : zh
+                ? '去确认'
+                : 'Review'}
+          </Button>
         )}
-      </Header>
+
+        {useDetailSheet && isActivelyRunning && liveState !== 'needs_attention' && canInteract && (
+          <Button
+            variant="secondary"
+            size="xs"
+            className="chat-worker-card__hover-stop chat-worker-card__stop-btn"
+            disabled={entry.stopStatus === 'pending'}
+            onClick={(event) => {
+              event.stopPropagation();
+              handleStop();
+            }}
+          >
+            {zh ? '停止' : 'Stop'}
+          </Button>
+        )}
+      </div>
 
       {entry.stopStatus && (
         <div className="chat-worker-stop-notice" role="status">
@@ -268,45 +417,81 @@ export const WorkerDispatchCard = ({
         </div>
       )}
 
-      <WorkerCardBody
-        zh={zh}
-        liveState={liveState}
-        canInteract={canInteract}
-        isMobileViewport={isMobileViewport}
-        previewOpen={previewOpen}
-        isLiveTerminal={isLiveTerminal}
-        isResumable={isResumable}
-        composerOpen={composerOpen}
-        confirmTakeover={confirmTakeover}
-        sending={sending}
-        failure={failure}
-        finalResult={structuredSnap?.finalResult}
-        fallbackProgressLine={progressLines.at(-1)}
-        latestStep={timelineItems.at(-1)}
-        stepCount={entry.stepCount}
-        deniedActions={deniedActions}
-        logText={logText}
-        onOpenComposer={() => {
-          if (isMobileViewport && overview) overview.openWorkerDetail(entry.dispatchId);
-          else setComposerOpen(true);
-        }}
-        onSendInput={sendInput}
-        onCancelTakeover={() => setConfirmTakeover(false)}
-        onConfirmTakeover={openTerminalNow}
-      />
-
-      {previewOpen && canInteract && !isMobileViewport && (
-        <WorkerStepTimeline
-          id={drawerId}
+      {showInlineBody && (
+        <WorkerCardBody
           zh={zh}
-          items={timelineItems}
+          liveState={liveState}
+          canInteract={canInteract}
+          isMobileViewport={isMobileViewport}
+          previewOpen={previewOpen}
+          isLiveTerminal={isLiveTerminal}
+          isResumable={isResumable}
+          composerOpen={composerOpen}
+          confirmTakeover={confirmTakeover}
+          sending={sending}
+          failure={failure}
+          finalResult={useDetailSheet ? undefined : structuredSnap?.finalResult}
+          fallbackProgressLine={useDetailSheet ? undefined : progressLines.at(-1)}
+          latestStep={useDetailSheet ? undefined : latestStep}
+          stepCount={entry.stepCount}
+          deniedActions={deniedActions}
           logText={logText}
-          promptPreview={entry.promptPreview ?? card.prompt}
-          cwd={entry.cwd ?? card.cwd}
+          onToggleExpand={canInteract ? handleHeaderClick : undefined}
+          onOpenComposer={() => {
+            if (useDetailSheet && overview) overview.openWorkerDetail(entry.dispatchId);
+            else setComposerOpen(true);
+          }}
+          onSendInput={sendInput}
+          onCancelTakeover={() => setConfirmTakeover(false)}
+          onConfirmTakeover={openTerminalNow}
         />
       )}
 
-      {canInteract && (
+      {previewOpen && canInteract && !useDetailSheet && (
+        hasCompletedResult ? (
+          <div className="chat-worker-card__activity-section">
+            <button
+              type="button"
+              className="chat-worker-card__activity-toggle"
+              aria-expanded={stepsOpenInCompleted}
+              onClick={() => setStepsOpenInCompleted((current) => !current)}
+            >
+              <span>
+                {zh
+                  ? `执行过程 (${timelineItems.length || entry.stepCount || 0})`
+                  : `Activity (${timelineItems.length || entry.stepCount || 0})`}
+              </span>
+              <span
+                className={`chat-worker-card__disclosure${stepsOpenInCompleted ? ' chat-worker-card__disclosure--open' : ''}`}
+                aria-hidden="true"
+              >
+                {CHEVRON_SVG}
+              </span>
+            </button>
+            {stepsOpenInCompleted && (
+              <WorkerStepTimeline
+                id={drawerId}
+                zh={zh}
+                items={timelineItems}
+                logText={logText}
+                promptPreview={entry.promptPreview ?? card.prompt}
+                cwd={entry.cwd ?? card.cwd}
+              />
+            )}
+          </div>
+        ) : (
+          <WorkerStepTimeline
+            id={drawerId}
+            zh={zh}
+            items={timelineItems}
+            logText={logText}
+            promptPreview={entry.promptPreview ?? card.prompt}
+            cwd={entry.cwd ?? card.cwd}
+          />
+        )
+      )}
+
+      {canInteract && !useDetailSheet && (
         <WorkerCardFooter
           zh={zh}
           dispatchId={card.dispatchId}

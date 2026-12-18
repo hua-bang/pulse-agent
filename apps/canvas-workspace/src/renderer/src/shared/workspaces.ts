@@ -52,3 +52,57 @@ export const selectActiveAfterDeletion = (
 
 /** Drag payload for a sidebar workspace row: the workspace id. */
 export const WORKSPACE_DRAG_TYPE = 'application/x-workspace-id';
+
+const RECENT_WORKSPACES_KEY = 'pulse-canvas.recent-workspaces';
+const RECENT_WORKSPACE_TIMESTAMPS_KEY = 'pulse-canvas.recent-workspace-timestamps';
+const RECENT_LIMIT = 20;
+const recentWorkspaceListeners = new Set<() => void>();
+
+/** Workspace ids, most recently opened first. Best-effort local storage. */
+export const readRecentWorkspaceIds = (): string[] => {
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(RECENT_WORKSPACES_KEY) ?? '[]');
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+};
+
+/** Last-visited timestamps (epoch ms) keyed by workspace id. */
+export const readRecentWorkspaceTimestamps = (): Record<string, number> => {
+  try {
+    const raw = window.localStorage.getItem(RECENT_WORKSPACE_TIMESTAMPS_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const timestamps: Record<string, number> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+        timestamps[key] = value;
+      }
+    }
+    return timestamps;
+  } catch {
+    return {};
+  }
+};
+
+export const subscribeRecentWorkspaces = (listener: () => void): (() => void) => {
+  recentWorkspaceListeners.add(listener);
+  return () => {
+    recentWorkspaceListeners.delete(listener);
+  };
+};
+
+export const recordRecentWorkspace = (id: string): void => {
+  if (!id) return;
+  const ids = [id, ...readRecentWorkspaceIds().filter((existing) => existing !== id)].slice(0, RECENT_LIMIT);
+  const timestamps = { ...readRecentWorkspaceTimestamps(), [id]: Date.now() };
+  try {
+    window.localStorage.setItem(RECENT_WORKSPACES_KEY, JSON.stringify(ids));
+    window.localStorage.setItem(RECENT_WORKSPACE_TIMESTAMPS_KEY, JSON.stringify(timestamps));
+  } catch {
+    // Recency is best-effort only.
+  }
+  for (const listener of recentWorkspaceListeners) listener();
+};

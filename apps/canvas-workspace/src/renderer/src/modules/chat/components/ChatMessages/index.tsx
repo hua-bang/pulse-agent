@@ -164,10 +164,14 @@ export const ChatMessages = ({
     (latest, message, index) => (message.role === 'user' ? index : latest),
     -1,
   );
+  const lastMessage = messages[messages.length - 1];
+  const isTrailingWorkerEvent = lastMessage?.role === 'user'
+    && lastMessage.content.startsWith('[Worker Event]');
   const replyMissing = !effectiveLoading
     && !sessionLoading
     && !pendingLabel
     && !pendingClarify
+    && !isTrailingWorkerEvent
     && latestUserMessageIndex >= 0
     && latestUserMessageIndex === messages.length - 1;
   // Rows ask for the count only when a recovery action needs it, so appending

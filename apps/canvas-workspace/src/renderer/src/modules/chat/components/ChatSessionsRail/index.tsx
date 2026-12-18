@@ -7,6 +7,11 @@ import {
 } from '../../../../components/icons';
 import { Button, TextField } from '../../../../components/ui';
 import { useI18n } from '../../../../i18n';
+import {
+  readRecentWorkspaceTimestamps,
+  recordRecentWorkspace,
+  subscribeRecentWorkspaces,
+} from '../../../../shared/workspaces';
 import { ChatSessionRailItem } from './ChatSessionRailItem';
 import { useSessionContentSearch } from './useSessionContentSearch';
 import type { WorkspaceOption } from '../../../../types';
@@ -14,15 +19,17 @@ import type { ChatSessionsRailProps, UnifiedSession } from './types';
 export type { ChatSessionsRailProps, UnifiedSession } from './types';
 
 const SESSION_PREVIEW_LIMIT = 10;
+const GLOBAL_SESSION_PREVIEW_LIMIT = 4;
+const WORKSPACE_PREVIEW_LIMIT = 6;
 const GLOBAL_CHAT_ID = '__global_chat__';
 const EMPTY_WORKSPACES: WorkspaceOption[] = [];
 
 /**
- * Always-visible sessions rail for ChatPage. Shows a single unified list of
- * sessions from all workspaces. The active chat still has an owning scope;
- * each history row carries that scope as metadata.
+ * Always-visible sessions rail for ChatPage. Shows global chats in a
+ * collapsible top section followed by workspace folders sorted by urgency and
+ * recent activity/visits so active work stays at the top of the rail.
  *
- * Layout: "New chat" stays pinned at the top while the session list scrolls.
+ * Layout: "New chat" and search stay pinned at the top while the list scrolls.
  */
 export const ChatSessionsRail = ({
   allSessions,
@@ -41,7 +48,32 @@ export const ChatSessionsRail = ({
   const { t } = useI18n();
   const railId = useId().replace(/:/g, '');
   const [searchQuery, setSearchQuery] = useState('');
+  const [globalCollapsed, setGlobalCollapsed] = useState(false);
+  const [showAllWorkspaces, setShowAllWorkspaces] = useState(false);
   const [expandedSessionGroupIds, setExpandedSessionGroupIds] = useState<Set<string>>(new Set());
+  const [workspaceVisits, setWorkspaceVisits] = useState<Record<string, number>>(readRecentWorkspaceTimestamps);
+
+  useEffect(() => (
+    subscribeRecentWorkspaces(() => {
+      setWorkspaceVisits(readRecentWorkspaceTimestamps());
+    })
+  ), []);
+
+  const recordWorkspaceVisit = (workspaceId: string) => {
+    if (!workspaceId || workspaceId === GLOBAL_CHAT_ID) return;
+    recordRecentWorkspace(workspaceId);
+  };
+
+  const handleSelectSession = (session: UnifiedSession) => {
+    recordWorkspaceVisit(session.workspaceId);
+    onSelectSession(session);
+  };
+
+  const handleNewSessionInWorkspace = (workspaceId: string, trigger: Element | null) => {
+    recordWorkspaceVisit(workspaceId);
+    onNewSessionInWorkspace?.(workspaceId, trigger);
+  };
+
   const allSessionGroups = useMemo(() => {
     const groups = new Map<string, {
       id: string;
@@ -70,22 +102,44 @@ export const ChatSessionsRail = ({
       });
     }
     return Array.from(groups.values())
-      .sort((left, right) => {
-        const globalRank = (group: { id: string }) => group.id === GLOBAL_CHAT_ID ? 0 : 1;
-        return globalRank(left) - globalRank(right)
-          || left.name.localeCompare(right.name)
-          || left.id.localeCompare(right.id);
-      })
-      .map((group) => ({
-        ...group,
-        sessions: group.sessions.slice().sort((left, right) => (
+      .map((group) => {
+        const sortedSessions = group.sessions.slice().sort((left, right) => (
           Number(Boolean(right.isPinned)) - Number(Boolean(left.isPinned))
           || (right.updatedAt ?? 0) - (left.updatedAt ?? 0)
           || right.date.localeCompare(left.date)
           || right.sessionId.localeCompare(left.sessionId)
-        )),
-      }));
-  }, [allSessions, workspaces]);
+        ));
+        let latestUpdatedAt = 0;
+        let latestDate = '';
+        let hasWaiting = false;
+        let hasRunning = false;
+        for (const session of sortedSessions) {
+          if ((session.updatedAt ?? 0) > latestUpdatedAt) latestUpdatedAt = session.updatedAt ?? 0;
+          if (session.date > latestDate) latestDate = session.date;
+          if (session.waitingApproval) hasWaiting = true;
+          if (session.running) hasRunning = true;
+        }
+        const lastVisitedAt = workspaceVisits[group.id] ?? 0;
+        const activityAt = Math.max(latestUpdatedAt, lastVisitedAt);
+        const urgencyRank = hasWaiting ? 0 : hasRunning ? 1 : 2;
+        return {
+          ...group,
+          sessions: sortedSessions,
+          activityAt,
+          latestDate,
+          urgencyRank,
+        };
+      })
+      .sort((left, right) => {
+        const globalRank = (group: { id: string }) => group.id === GLOBAL_CHAT_ID ? 0 : 1;
+        return globalRank(left) - globalRank(right)
+          || left.urgencyRank - right.urgencyRank
+          || right.activityAt - left.activityAt
+          || right.latestDate.localeCompare(left.latestDate)
+          || left.name.localeCompare(right.name)
+          || left.id.localeCompare(right.id);
+      });
+  }, [allSessions, workspaces, workspaceVisits]);
   const normalizedQuery = searchQuery.trim().toLocaleLowerCase();
   const { ids: contentMatches, searching: contentSearching } = useSessionContentSearch(searchQuery);
   const sessionGroups = useMemo(() => {
@@ -139,7 +193,154 @@ export const ChatSessionsRail = ({
     });
   };
 
+  const globalGroup = sessionGroups.find((group) => group.id === GLOBAL_CHAT_ID) ?? null;
+  const workspaceGroups = sessionGroups.filter((group) => group.id !== GLOBAL_CHAT_ID);
+  const showsAllWorkspaces = Boolean(normalizedQuery) || showAllWorkspaces;
+  const workspacePreview = workspaceGroups.slice(0, WORKSPACE_PREVIEW_LIMIT);
+  const activeWorkspaceGroup = workspaceGroups.find((group) => group.id === activeGroupId);
+  const visibleWorkspaceGroups = showsAllWorkspaces
+    ? workspaceGroups
+    : activeWorkspaceGroup && !workspacePreview.includes(activeWorkspaceGroup)
+      ? [...workspacePreview.slice(0, -1), activeWorkspaceGroup]
+      : workspacePreview;
+  const hiddenWorkspaceCount = workspaceGroups.length - visibleWorkspaceGroups.length;
+
   const railBusy = disabled || Boolean(pendingSessionKey);
+
+  const renderGroupSection = (group: (typeof sessionGroups)[number], groupIndex: number) => {
+    const listId = `${railId}-sessions-${groupIndex}`;
+    const isGlobalGroup = group.id === GLOBAL_CHAT_ID;
+    const isActiveGroup = group.id === activeGroupId;
+    const collapsed = isGlobalGroup
+      ? !normalizedQuery && globalCollapsed
+      : !normalizedQuery && collapsedGroupIds.has(group.id);
+    const previewLimit = isGlobalGroup ? GLOBAL_SESSION_PREVIEW_LIMIT : SESSION_PREVIEW_LIMIT;
+    const showsAllSessions = Boolean(normalizedQuery) || expandedSessionGroupIds.has(group.id);
+    const sessionPreview = group.sessions.slice(0, previewLimit);
+    const currentSession = group.sessions.find((session) => session.isCurrent);
+    const visibleSessions = showsAllSessions
+      ? group.sessions
+      : currentSession && !sessionPreview.includes(currentSession)
+        ? [...sessionPreview.slice(0, -1), currentSession]
+        : sessionPreview;
+    const hiddenSessionCount = group.sessions.length - visibleSessions.length;
+    const folderHasWaiting = collapsed && group.sessions.some((session) => session.waitingApproval);
+    const folderHasRunning = collapsed && !folderHasWaiting && group.sessions.some((session) => session.running);
+
+    return (
+      <section
+        className={`chat-page-rail-group${isGlobalGroup ? ' chat-page-rail-group--global' : ''}`}
+        key={group.id}
+      >
+        {isGlobalGroup ? (
+          <div className="chat-page-rail-global-row">
+            <Button
+              variant="secondary"
+              size="xs"
+              className={`chat-page-rail-global-toggle${isActiveGroup ? ' chat-page-rail-global-toggle--active' : ''}`}
+              onClick={() => setGlobalCollapsed((current) => !current)}
+              aria-expanded={!collapsed}
+              aria-controls={listId}
+            >
+              <ChevronRightIcon
+                size={11}
+                className={`chat-page-rail-folder-chevron${collapsed ? '' : ' chat-page-rail-folder-chevron--expanded'}`}
+              />
+              <span className="chat-page-rail-global-title">{t('chat.globalSessions')}</span>
+              {(folderHasWaiting || folderHasRunning) && (
+                <span
+                  className={`chat-page-rail-folder-status chat-page-rail-folder-status--${folderHasWaiting ? 'waiting' : 'running'}`}
+                  title={t(folderHasWaiting ? 'chat.session.waitingApproval' : 'chat.sessionRunning')}
+                  aria-label={t(folderHasWaiting ? 'chat.session.waitingApproval' : 'chat.sessionRunning')}
+                />
+              )}
+            </Button>
+            {group.sessions.length > 0 && (
+              <span className="chat-page-rail-global-count">{group.sessions.length}</span>
+            )}
+          </div>
+        ) : (
+          <div className={`chat-page-rail-folder-row${group.canCreateDraft && onNewSessionInWorkspace ? ' chat-page-rail-folder-row--actionable' : ''}`}>
+            <Button
+              variant="secondary"
+              size="xs"
+              className={`chat-page-rail-folder${isActiveGroup ? ' chat-page-rail-folder--active' : ''}`}
+              onClick={() => toggleGroup(group.id)}
+              aria-expanded={!collapsed}
+              aria-controls={listId}
+            >
+              <ChevronRightIcon
+                size={11}
+                className={`chat-page-rail-folder-chevron${collapsed ? '' : ' chat-page-rail-folder-chevron--expanded'}`}
+              />
+              <span className="chat-page-rail-folder-name">{group.name}</span>
+              {(folderHasWaiting || folderHasRunning) && (
+                <span
+                  className={`chat-page-rail-folder-status chat-page-rail-folder-status--${folderHasWaiting ? 'waiting' : 'running'}`}
+                  title={t(folderHasWaiting ? 'chat.session.waitingApproval' : 'chat.sessionRunning')}
+                  aria-label={t(folderHasWaiting ? 'chat.session.waitingApproval' : 'chat.sessionRunning')}
+                />
+              )}
+            </Button>
+            <span className="chat-page-rail-folder-action-slot">
+              {group.sessions.length > 0 && (
+                <span className="chat-page-rail-folder-count">{group.sessions.length}</span>
+              )}
+              {group.canCreateDraft && onNewSessionInWorkspace && (
+                <Button
+                  variant="icon"
+                  size="xs"
+                  className="chat-page-rail-folder-new"
+                  disabled={newSessionDisabled}
+                  onClick={(event) => handleNewSessionInWorkspace(group.id, event.currentTarget)}
+                  title={t('chat.newChatInWorkspace', { name: group.name })}
+                  aria-label={t('chat.newChatInWorkspace', { name: group.name })}
+                >
+                  <PlusIcon size={13} strokeWidth={1.4} />
+                </Button>
+              )}
+            </span>
+          </div>
+        )}
+        <div id={listId} className="chat-page-rail-list" role="list">
+          {!collapsed && visibleSessions.map((session) => (
+            <div
+              key={`${session.workspaceId}:${session.sessionId}`}
+              className="chat-page-rail-item-row"
+              role="listitem"
+            >
+              <ChatSessionRailItem
+                session={session}
+                onSelectSession={handleSelectSession}
+                onRenameSession={onRenameSession}
+                onDeleteSession={onDeleteSession}
+                onTogglePinSession={onTogglePinSession}
+                disabled={disabled}
+                pending={pendingSessionKey === `${session.workspaceId}:${session.sessionId}`}
+              />
+            </div>
+          ))}
+          {!collapsed && !normalizedQuery && group.sessions.length > previewLimit && (
+            <Button
+              variant="secondary"
+              size="xs"
+              className="chat-page-rail-more"
+              onClick={() => setExpandedSessionGroupIds((current) => {
+                const next = new Set(current);
+                if (next.has(group.id)) next.delete(group.id);
+                else next.add(group.id);
+                return next;
+              })}
+            >
+              {showsAllSessions
+                ? t('chat.showFewerSessions')
+                : t('chat.showMoreSessions', { count: hiddenSessionCount })}
+            </Button>
+          )}
+        </div>
+      </section>
+    );
+  };
 
   return (
     <aside
@@ -187,108 +388,27 @@ export const ChatSessionsRail = ({
             <div className="chat-page-rail-empty" role="status">{t('chat.noMatchingSessions')}</div>
           )
         ) : (
-          sessionGroups.map((group, groupIndex) => {
-            const listId = `${railId}-sessions-${groupIndex}`;
-            const isGlobalGroup = group.id === GLOBAL_CHAT_ID;
-            const collapsed = !isGlobalGroup && !normalizedQuery && collapsedGroupIds.has(group.id);
-            const showsAllSessions = Boolean(normalizedQuery) || expandedSessionGroupIds.has(group.id);
-            const sessionPreview = group.sessions.slice(0, SESSION_PREVIEW_LIMIT);
-            const currentSession = group.sessions.find((session) => session.isCurrent);
-            const visibleSessions = showsAllSessions
-              ? group.sessions
-              : currentSession && !sessionPreview.includes(currentSession)
-                ? [...sessionPreview.slice(0, -1), currentSession]
-                : sessionPreview;
-            const hiddenSessionCount = group.sessions.length - visibleSessions.length;
-            const folderHasWaiting = collapsed && group.sessions.some((session) => session.waitingApproval);
-            const folderHasRunning = collapsed && !folderHasWaiting && group.sessions.some((session) => session.running);
-            return (
-              <section
-                className={`chat-page-rail-group${isGlobalGroup ? ' chat-page-rail-group--global' : ''}`}
-                key={group.id}
-              >
-                {!isGlobalGroup && (
-                  <div className={`chat-page-rail-folder-row${group.canCreateDraft && onNewSessionInWorkspace ? ' chat-page-rail-folder-row--actionable' : ''}`}>
-                    <Button
-                      variant="secondary"
-                      size="xs"
-                      className="chat-page-rail-folder"
-                      onClick={() => toggleGroup(group.id)}
-                      aria-expanded={!collapsed}
-                      aria-controls={listId}
-                    >
-                      <ChevronRightIcon
-                        size={11}
-                        className={`chat-page-rail-folder-chevron${collapsed ? '' : ' chat-page-rail-folder-chevron--expanded'}`}
-                      />
-                      <span className="chat-page-rail-folder-name">{group.name}</span>
-                      {(folderHasWaiting || folderHasRunning) && (
-                        <span
-                          className={`chat-page-rail-folder-status chat-page-rail-folder-status--${folderHasWaiting ? 'waiting' : 'running'}`}
-                          title={t(folderHasWaiting ? 'chat.session.waitingApproval' : 'chat.sessionRunning')}
-                          aria-label={t(folderHasWaiting ? 'chat.session.waitingApproval' : 'chat.sessionRunning')}
-                        />
-                      )}
-                    </Button>
-                    <span className="chat-page-rail-folder-action-slot">
-                      {group.sessions.length > 0 && (
-                        <span className="chat-page-rail-folder-count">{group.sessions.length}</span>
-                      )}
-                      {group.canCreateDraft && onNewSessionInWorkspace && (
-                        <Button
-                          variant="icon"
-                          size="xs"
-                          className="chat-page-rail-folder-new"
-                          disabled={newSessionDisabled}
-                          onClick={(event) => onNewSessionInWorkspace(group.id, event.currentTarget)}
-                          title={t('chat.newChatInWorkspace', { name: group.name })}
-                          aria-label={t('chat.newChatInWorkspace', { name: group.name })}
-                        >
-                          <PlusIcon size={13} strokeWidth={1.4} />
-                        </Button>
-                      )}
-                    </span>
-                  </div>
+          <>
+            {globalGroup && renderGroupSection(globalGroup, 0)}
+            {visibleWorkspaceGroups.length > 0 && (
+              <div className={`chat-page-rail-workspaces${globalGroup ? ' chat-page-rail-workspaces--divided' : ''}`}>
+                <div className="chat-page-rail-section-label">{t('chat.recentWorkspaces')}</div>
+                {visibleWorkspaceGroups.map((group, index) => renderGroupSection(group, index + 1))}
+                {!normalizedQuery && workspaceGroups.length > WORKSPACE_PREVIEW_LIMIT && (
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    className="chat-page-rail-more chat-page-rail-more-workspaces"
+                    onClick={() => setShowAllWorkspaces((current) => !current)}
+                  >
+                    {showsAllWorkspaces
+                      ? t('chat.showFewerWorkspaces')
+                      : t('chat.showMoreWorkspaces', { count: hiddenWorkspaceCount })}
+                  </Button>
                 )}
-                <div id={listId} className="chat-page-rail-list" role="list">
-                  {!collapsed && visibleSessions.map((session) => (
-                    <div
-                      key={`${session.workspaceId}:${session.sessionId}`}
-                      className="chat-page-rail-item-row"
-                      role="listitem"
-                    >
-                      <ChatSessionRailItem
-                        session={session}
-                        onSelectSession={onSelectSession}
-                        onRenameSession={onRenameSession}
-                        onDeleteSession={onDeleteSession}
-                        onTogglePinSession={onTogglePinSession}
-                        disabled={disabled}
-                        pending={pendingSessionKey === `${session.workspaceId}:${session.sessionId}`}
-                      />
-                    </div>
-                  ))}
-                  {!collapsed && !normalizedQuery && group.sessions.length > SESSION_PREVIEW_LIMIT && (
-                    <Button
-                      variant="secondary"
-                      size="xs"
-                      className="chat-page-rail-more"
-                      onClick={() => setExpandedSessionGroupIds((current) => {
-                        const next = new Set(current);
-                        if (next.has(group.id)) next.delete(group.id);
-                        else next.add(group.id);
-                        return next;
-                      })}
-                    >
-                      {showsAllSessions
-                        ? t('chat.showFewerSessions')
-                        : t('chat.showMoreSessions', { count: hiddenSessionCount })}
-                    </Button>
-                  )}
-                </div>
-              </section>
-            );
-          })
+              </div>
+            )}
+          </>
         )}
       </div>
     </aside>

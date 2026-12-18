@@ -219,14 +219,15 @@ export const SidebarRail = ({
           <ScheduledIcon size={15} />
         </RailButton>
       )}
-      {onOpenMcpApp ? (
-        <AppsSection activeView={activeView} activeAppKey={activeMcpAppKey} onOpenApp={onOpenMcpApp}>
+      {(onOpenMcpApp || pluginEntries) && (
+        <AppsSection
+          activeView={activeView}
+          activeAppKey={activeMcpAppKey}
+          onOpenApp={onOpenMcpApp}
+          hasActiveChild={pluginNavItems.some((item) => item.path === activeView)}
+        >
           {pluginEntries}
         </AppsSection>
-      ) : pluginEntries && (
-        <div className="sidebar-apps-rail" role="group" aria-label={t('sidebar.apps')}>
-          {pluginEntries}
-        </div>
       )}
       {tree}
       <div className="sidebar-rail-spacer" />

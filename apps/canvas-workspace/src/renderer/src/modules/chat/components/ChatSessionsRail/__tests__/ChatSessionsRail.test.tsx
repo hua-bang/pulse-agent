@@ -15,6 +15,7 @@ afterEach(() => {
   host?.remove();
   root = null;
   host = null;
+  window.localStorage.clear();
 });
 
 const sessions: UnifiedSession[] = [
@@ -809,5 +810,221 @@ describe('ChatSessionsRail workspace tree', () => {
     expect(newSession?.getAttribute('aria-disabled')).toBe('true');
     expect(onNewSession).not.toHaveBeenCalled();
     expect(onSelectSession).toHaveBeenCalledWith(sessions[0]);
+  });
+
+  it('orders workspaces by urgency and recent activity rather than alphabetically', async () => {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+
+    const recencySessions: UnifiedSession[] = [
+      {
+        sessionId: 's-alpha',
+        workspaceId: 'ws-alpha',
+        workspaceName: 'Alpha',
+        date: '2026-07-10',
+        updatedAt: 1_000,
+        messageCount: 1,
+        preview: 'Old alpha chat',
+      },
+      {
+        sessionId: 's-zebra',
+        workspaceId: 'ws-zebra',
+        workspaceName: 'Zebra',
+        date: '2026-07-29',
+        updatedAt: 5_000,
+        messageCount: 1,
+        preview: 'Recent zebra chat',
+      },
+      {
+        sessionId: 's-run',
+        workspaceId: 'ws-run',
+        workspaceName: 'Middle Running',
+        date: '2026-07-15',
+        updatedAt: 2_000,
+        messageCount: 1,
+        preview: 'Running chat',
+        running: true,
+      },
+      {
+        sessionId: 's-wait',
+        workspaceId: 'ws-wait',
+        workspaceName: 'Waiting Approval',
+        date: '2026-07-12',
+        updatedAt: 1_500,
+        messageCount: 1,
+        preview: 'Waiting chat',
+        waitingApproval: true,
+      },
+    ];
+
+    await act(async () => {
+      root?.render(
+        <I18nProvider>
+          <ChatSessionsRail
+            allSessions={recencySessions}
+            workspaces={[
+              { id: 'ws-alpha', name: 'Alpha' },
+              { id: 'ws-empty', name: 'Empty' },
+              { id: 'ws-run', name: 'Middle Running' },
+              { id: 'ws-wait', name: 'Waiting Approval' },
+              { id: 'ws-zebra', name: 'Zebra' },
+            ]}
+            onNewSession={vi.fn()}
+            onSelectSession={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    expect(Array.from(
+      host.querySelectorAll('.chat-page-rail-folder-name'),
+      (node) => node.textContent,
+    )).toEqual(['Waiting Approval', 'Middle Running', 'Zebra', 'Alpha', 'Empty']);
+  });
+
+  it('promotes a workspace on session select without reordering when toggling its folder', async () => {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    const onSelectSession = vi.fn();
+
+    const orderedSessions: UnifiedSession[] = [
+      {
+        sessionId: 's-recent',
+        workspaceId: 'ws-recent',
+        workspaceName: 'Recent WS',
+        date: '2026-07-29',
+        updatedAt: 5_000,
+        messageCount: 1,
+        preview: 'Recent chat',
+      },
+      {
+        sessionId: 's-older',
+        workspaceId: 'ws-older',
+        workspaceName: 'Older WS',
+        date: '2026-07-20',
+        updatedAt: 1_000,
+        messageCount: 1,
+        preview: 'Older chat',
+      },
+    ];
+
+    await act(async () => {
+      root?.render(
+        <I18nProvider>
+          <ChatSessionsRail
+            allSessions={orderedSessions}
+            onNewSession={vi.fn()}
+            onSelectSession={onSelectSession}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    const folderNames = () => Array.from(
+      host!.querySelectorAll('.chat-page-rail-folder-name'),
+      (node) => node.textContent,
+    );
+    expect(folderNames()).toEqual(['Recent WS', 'Older WS']);
+
+    // Expanding the second folder to peek must not jump its position.
+    const folders = Array.from(host.querySelectorAll<HTMLButtonElement>('.chat-page-rail-folder'));
+    await act(async () => folders[1].click());
+    expect(folderNames()).toEqual(['Recent WS', 'Older WS']);
+
+    // Selecting a session inside Older WS records a visit and promotes it.
+    const olderItem = Array.from(host.querySelectorAll<HTMLButtonElement>('.chat-page-rail-item'))
+      .find((item) => item.textContent?.includes('Older chat'));
+    expect(olderItem).toBeDefined();
+    await act(async () => olderItem?.click());
+    expect(onSelectSession).toHaveBeenCalledWith(orderedSessions[1]);
+    expect(folderNames()).toEqual(['Older WS', 'Recent WS']);
+  });
+
+  it('collapses global chat independently and previews four global sessions by default', async () => {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+
+    const manyGlobal: UnifiedSession[] = Array.from({ length: 7 }, (_, index) => ({
+      sessionId: `g-${index}`,
+      workspaceId: '__global_chat__',
+      workspaceName: 'Global Chat',
+      date: `2026-07-${String(29 - index).padStart(2, '0')}`,
+      updatedAt: 10_000 - index * 100,
+      messageCount: 1,
+      preview: `Global item ${index + 1}`,
+    }));
+
+    await act(async () => {
+      root?.render(
+        <I18nProvider>
+          <ChatSessionsRail
+            allSessions={[...manyGlobal, ...sessions]}
+            onNewSession={vi.fn()}
+            onSelectSession={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    const globalSection = host.querySelector('.chat-page-rail-group--global')!;
+    expect(globalSection.querySelectorAll('.chat-page-rail-item')).toHaveLength(4);
+    expect(globalSection.querySelector('.chat-page-rail-more')?.textContent).toBe('Show 3 more');
+
+    const toggle = globalSection.querySelector<HTMLButtonElement>('.chat-page-rail-global-toggle');
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+
+    await act(async () => toggle?.click());
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+    expect(globalSection.querySelectorAll('.chat-page-rail-item')).toHaveLength(0);
+  });
+
+  it('folds overflow workspaces beyond six while keeping the active workspace visible and searchable', async () => {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+
+    const manyWorkspaces = Array.from({ length: 8 }, (_, index) => ({
+      id: `ws-${index}`,
+      name: `Workspace ${index + 1}`,
+    }));
+    const manyWorkspaceSessions: UnifiedSession[] = manyWorkspaces.map((workspace, index) => ({
+      sessionId: `sess-${index}`,
+      workspaceId: workspace.id,
+      workspaceName: workspace.name,
+      date: `2026-07-${String(28 - index).padStart(2, '0')}`,
+      updatedAt: 10_000 - index * 100,
+      messageCount: 1,
+      preview: `Chat in ${workspace.name}`,
+      isCurrent: index === 7,
+    }));
+
+    await act(async () => {
+      root?.render(
+        <I18nProvider>
+          <ChatSessionsRail
+            allSessions={manyWorkspaceSessions}
+            workspaces={manyWorkspaces}
+            onNewSession={vi.fn()}
+            onSelectSession={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    const visibleNames = () => Array.from(
+      host!.querySelectorAll('.chat-page-rail-folder-name'),
+      (node) => node.textContent,
+    );
+    expect(visibleNames()).toHaveLength(6);
+    expect(visibleNames()).toContain('Workspace 8');
+
+    const moreWorkspaces = host.querySelector<HTMLButtonElement>('.chat-page-rail-more-workspaces');
+    expect(moreWorkspaces?.textContent).toBe('Show 2 more workspaces');
+
+    await act(async () => moreWorkspaces?.click());
+    expect(visibleNames()).toHaveLength(8);
   });
 });

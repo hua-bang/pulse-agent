@@ -6,6 +6,8 @@ import { useMenuKeyboardNav } from '../../../../hooks/useMenuKeyboardNav';
 import { SessionTitle } from '../SessionTitle';
 import { Button, TextField } from '../../../../components/ui';
 import { ChatSessionRailItem } from '../ChatSessionsRail/ChatSessionRailItem';
+import { useSessionContentSearch } from '../ChatSessionsRail/useSessionContentSearch';
+import { recordRecentWorkspace } from '../../../../shared/workspaces';
 import { useConversationSnapshots } from '../../runtime/conversationStore';
 import { useConversationCompletions } from '../../runtime/conversationCompletionStore';
 import { conversationKeyId } from '../../../../../../shared/conversation-runtime';
@@ -27,6 +29,7 @@ interface ChatHeaderProps {
   sessions: Array<{
     sessionId: string;
     date: string;
+    updatedAt?: number;
     messageCount: number;
     isCurrent: boolean;
     preview?: string;
@@ -84,7 +87,7 @@ export const ChatHeader = ({
   onClose,
   anchors,
 }: ChatHeaderProps) => {
-  const { t, language } = useI18n();
+  const { t } = useI18n();
   const menuId = useId();
   const [editingSessionIds, setEditingSessionIds] = useState<Set<string>>(() => new Set());
   const [sessionFilter, setSessionFilter] = useState('');
@@ -105,20 +108,30 @@ export const ChatHeader = ({
     }
     return { running, waiting, done };
   }, [completions, liveSnapshots, scopeStoreId]);
-  const showFilter = sessions.length + otherSessions.length > 6;
+  const showFilter = sessions.length + otherSessions.length > 4;
   const normalizedFilter = sessionFilter.trim().toLowerCase();
+  const { ids: contentMatches, searching: contentSearching } = useSessionContentSearch(
+    sessionMenuOpen ? sessionFilter : '',
+  );
   const filteredSessions = useMemo(() => {
     if (!normalizedFilter) return sessions;
-    return sessions.filter((s) =>
-      `${s.title ?? ''} ${s.preview ?? ''} ${s.date}`.toLowerCase().includes(normalizedFilter),
-    );
-  }, [normalizedFilter, sessions]);
+    return sessions.filter((s) => (
+      `${s.title ?? ''} ${s.preview ?? ''} ${s.date}`.toLowerCase().includes(normalizedFilter)
+      || contentMatches.has(s.sessionId)
+    ));
+  }, [contentMatches, normalizedFilter, sessions]);
   const filteredOtherSessions = useMemo(() => {
-    if (!normalizedFilter) return otherSessions;
-    return otherSessions.filter((s) =>
-      `${s.title ?? ''} ${s.preview ?? ''} ${s.workspaceName} ${s.date}`.toLowerCase().includes(normalizedFilter),
-    );
-  }, [normalizedFilter, otherSessions]);
+    const sorted = otherSessions.slice().sort((left, right) => (
+      (right.updatedAt ?? 0) - (left.updatedAt ?? 0)
+      || right.date.localeCompare(left.date)
+      || right.sessionId.localeCompare(left.sessionId)
+    ));
+    if (!normalizedFilter) return sorted;
+    return sorted.filter((s) => (
+      `${s.title ?? ''} ${s.preview ?? ''} ${s.workspaceName} ${s.date}`.toLowerCase().includes(normalizedFilter)
+      || contentMatches.has(s.sessionId)
+    ));
+  }, [contentMatches, normalizedFilter, otherSessions]);
   const handleEditingChange = useCallback((sessionId: string, editing: boolean) => {
     setEditingSessionIds(current => {
       if (current.has(sessionId) === editing) return current;
@@ -208,8 +221,8 @@ export const ChatHeader = ({
                   value={sessionFilter}
                   onChange={(event) => setSessionFilter(event.target.value)}
                   onKeyDown={(event) => event.stopPropagation()}
-                  placeholder={language === 'zh' ? '筛选会话…' : 'Filter chats…'}
-                  aria-label={language === 'zh' ? '筛选会话' : 'Filter chats'}
+                  placeholder={t('chat.searchSessions')}
+                  aria-label={t('chat.searchSessions')}
                 />
               </div>
             )}
@@ -217,6 +230,18 @@ export const ChatHeader = ({
               <div className="chat-session-menu-loading">
                 <SpinnerIcon size={14} className="chat-spin" />
                 <span>{t('chat.loadingSessions')}</span>
+              </div>
+            )}
+            {normalizedFilter && filteredSessions.length === 0 && filteredOtherSessions.length === 0 && (
+              <div className="chat-session-menu-loading" role="status">
+                {contentSearching ? (
+                  <>
+                    <SpinnerIcon size={14} className="chat-spin" />
+                    <span>{t('chat.searchingSessions')}</span>
+                  </>
+                ) : (
+                  <span>{t('chat.noMatchingSessions')}</span>
+                )}
               </div>
             )}
             {filteredSessions.length > 0 && (
@@ -296,7 +321,12 @@ export const ChatHeader = ({
                             title={t('chat.openInScope')}
                             aria-label={t('chat.openInScope')}
                             disabled={disabled}
-                            onClick={() => onOpenOriginalSession(session)}
+                            onClick={() => {
+                              if (session.sourceWorkspaceId && session.sourceWorkspaceId !== '__global_chat__') {
+                                recordRecentWorkspace(session.sourceWorkspaceId);
+                              }
+                              onOpenOriginalSession(session);
+                            }}
                           >
                             <ExternalLinkIcon size={13} />
                           </Button>

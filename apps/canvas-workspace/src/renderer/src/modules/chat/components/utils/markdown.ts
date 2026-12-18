@@ -63,6 +63,15 @@ const markdown = new MarkdownIt({
   breaks: true,
 });
 
+// markdown-it rejects all `file:` URLs by default. Allow explicit local `file:///`
+// links so agent file citations render as clickable anchors (opened via openPath
+// in useChatMessagesController) while keeping unsafe schemes and remote UNC hosts blocked.
+const defaultValidateLink = markdown.validateLink.bind(markdown);
+markdown.validateLink = (url: string): boolean => {
+  if (/^file:\/\/\//i.test(url.trim())) return true;
+  return defaultValidateLink(url);
+};
+
 const defaultSoftBreak = markdown.renderer.rules.softbreak!;
 markdown.renderer.rules.softbreak = (tokens, index, options, env, renderer) => (
   env?.softBreaks === false

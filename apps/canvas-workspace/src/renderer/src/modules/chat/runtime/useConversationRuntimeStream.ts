@@ -166,6 +166,10 @@ export function useConversationRuntimeStream({
       if (readConversationSnapshot(targetKey).status === 'running') return;
       if (Array.isArray(payload?.messages)) {
         setConversationMessages(targetKey, payload.messages);
+        const tail = payload.messages[payload.messages.length - 1];
+        if (tail?.role === 'user') {
+          attach();
+        }
       }
     });
     return () => {

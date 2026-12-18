@@ -16,6 +16,7 @@ import type { DockTabVisualState } from './dock-tab-visual-state';
 
 interface Props {
   tab: DockPreviewTab;
+  displayTitle?: string;
   visual: DockTabVisualState;
   tabIndex: number;
   registerTab: (id: string, element: HTMLButtonElement | null) => void;
@@ -33,6 +34,7 @@ interface Props {
 
 export const DockContentTab = ({
   tab,
+  displayTitle,
   visual,
   tabIndex,
   registerTab,
@@ -114,7 +116,7 @@ export const DockContentTab = ({
           kind={tab.kind}
           faviconUrl={tab.kind === 'link' ? tab.faviconUrl : undefined}
         />
-        <span className="right-dock__tab-title">{tab.title}</span>
+        <span className="right-dock__tab-title">{displayTitle ?? tab.title}</span>
         {tab.pinned && <PushPin size={12} weight="fill" className="right-dock__tab-pin" aria-label={t('rightDock.pinned')} />}
       </button>
       <button
