@@ -541,6 +541,10 @@ async function seedRealDaemon(endpoint, token, workDir) {
 // Let the request finish before changing fixtures, keeping error guards active.
 const presenceRequests = new WeakMap();
 async function navigateFixture(page, url, options) {
+  // CanvasPresenceOverlay debounces selection/viewport updates by 700 ms.
+  if (page.url() !== 'about:blank' && page.context().browser()?.browserType().name() === 'webkit') {
+    await page.waitForTimeout(800);
+  }
   const pending = presenceRequests.get(page);
   if (pending?.size) await Promise.all([...pending].map(request => request.response().then(res => res?.finished())));
   return page.goto(url, options);
