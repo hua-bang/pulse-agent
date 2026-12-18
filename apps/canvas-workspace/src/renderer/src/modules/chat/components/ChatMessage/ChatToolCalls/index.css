@@ -707,7 +707,7 @@
   align-items: center;
   justify-content: center;
   font-size: 8px;
-  font-weight: 700;
+  font-weight: 500;
   line-height: 1;
 }
 
@@ -1235,7 +1235,7 @@
   justify-content: center;
   flex: none;
   font-size: 10.5px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--text-muted);
 }
 

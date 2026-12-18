@@ -269,7 +269,7 @@
 .chat-page-rail-global-toggle--active .chat-page-rail-global-title,
 .chat-page-rail-folder--active .chat-page-rail-folder-name {
   color: var(--ink);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .chat-page-rail-global-count,
