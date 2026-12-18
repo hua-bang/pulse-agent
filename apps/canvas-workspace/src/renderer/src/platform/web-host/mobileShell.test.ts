@@ -7,6 +7,7 @@ import { createWorkspaceSwitch } from './mobile/workspaceSwitch';
 import { writePendingWebNav } from './webWorkspaceList';
 import {
   H5_CANVAS_ZOOM_EVENT,
+  H5_CHAT_HEADER_CHANGE,
   H5_ASK_NODE_EVENT,
   H5_COMPOSER_READY_EVENT,
   H5_EXIT_GLOBAL_CHAT_EVENT,
@@ -148,6 +149,109 @@ describe('mountMobileWebShell', () => {
     }
   });
 
+  it('opens a recent session in its owner after partial failure without changing the canvas', async () => {
+    vi.stubGlobal('innerWidth', 390);
+    const api = createMockApi();
+    let offline = true;
+    const listSessions = vi.fn(async ({ scope }) => {
+      if (scope.workspaceId === 'ws-2' && offline) return { ok: false };
+      return {
+        ok: true,
+        sessions: [{
+          sessionId: 'same', title: scope.workspaceId === 'ws-2' ? '<Review>' : 'Other',
+          preview: 'Status @[node:private-id|Plan] @[node:cut-off', messageCount: 1, date: '2026-01-01', isCurrent: true,
+          updatedAt: scope.workspaceId === 'ws-2' ? 2 : 1,
+        }],
+      };
+    });
+    Object.assign(api, { agent: { listSessions } });
+    unmount = mountMobileWebShell(api, session);
+    await vi.waitFor(() => expect(document.querySelector('[data-h5-cards-ws-label]')?.textContent).toBe('Main'));
+    const click = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!.click();
+    click('[data-h5-chat-topbar] [data-h5-action="open-drawer"]');
+    const search = document.querySelector<HTMLInputElement>('.pulse-h5-drawer-search')!;
+    search.value = ' sEcOnD ';
+    search.dispatchEvent(new Event('input'));
+    await vi.waitFor(() => expect(document.querySelector('.pulse-h5-recent')?.textContent).toContain('重试'));
+    expect(document.querySelector('[data-drawer-ws="ws-1"]')?.parentElement?.hidden).toBe(true);
+    offline = false;
+    click('.pulse-h5-recent button');
+    await vi.waitFor(() => expect(document.querySelector('.pulse-h5-recent-row')?.textContent).toContain('<Review>'));
+    expect(document.querySelector('.pulse-h5-recent-row')?.textContent).toContain('Status Plan …');
+    expect(document.querySelector('.pulse-h5-recent-row')?.textContent).not.toContain('private-id');
+    expect(search.value).toBe(' sEcOnD ');
+    expect(listSessions).toHaveBeenCalledTimes(4);
+    search.value = 'status';
+    search.dispatchEvent(new Event('input'));
+    expect(document.querySelectorAll('.pulse-h5-recent-row')).toHaveLength(3);
+    const opened = vi.fn();
+    window.addEventListener(H5_OPEN_SESSION_EVENT, opened);
+    try {
+      click('.pulse-h5-recent-row');
+      click('.pulse-h5-recent-row');
+      expect(opened).toHaveBeenCalledOnce();
+      const detail = { workspaceId: 'ws-2', sessionId: 'same' };
+      expect(opened.mock.calls[0][0].detail).toEqual(detail);
+      window.dispatchEvent(new CustomEvent('pulse-h5-session-resolved', {
+        detail: { ...detail, workspaceId: 'ws-1' },
+      }));
+      expect(document.documentElement.dataset.pulseH5Modal).toBe('true');
+      window.dispatchEvent(new CustomEvent('pulse-h5-session-resolved', { detail }));
+      await vi.waitFor(() => expect(search.isConnected).toBe(false));
+      expect(api.store.save).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener(H5_OPEN_SESSION_EVENT, opened);
+    }
+  });
+
+  it('keeps the same search and target when opening times out and the user retries', async () => {
+    const api = createMockApi();
+    const listSessions = vi.fn(async () => ({
+      ok: true,
+      sessions: [{ sessionId: 'thread', messageCount: 1, title: 'Planning', date: '2026-01-01' }],
+    }));
+    Object.assign(api, { agent: { listSessions } });
+    unmount = mountMobileWebShell(api, session);
+    await vi.waitFor(() => expect(document.querySelector('[data-h5-cards-ws-label]')?.textContent).toBe('Main'));
+    document.querySelector<HTMLButtonElement>('[data-h5-action="open-drawer"]')!.click();
+    const search = document.querySelector<HTMLInputElement>('.pulse-h5-drawer-search')!;
+    search.value = 'Second';
+    search.dispatchEvent(new Event('input'));
+    await vi.waitFor(() => expect(document.querySelector('.pulse-h5-recent-row')).toBeTruthy());
+    const opened = vi.fn();
+    window.addEventListener(H5_OPEN_SESSION_EVENT, opened);
+    vi.useFakeTimers();
+    try {
+      document.querySelector<HTMLButtonElement>('.pulse-h5-recent-row')!.click();
+      vi.advanceTimersByTime(10000);
+      expect(search.value).toBe('Second');
+      document.querySelector<HTMLButtonElement>('.pulse-h5-recent-status button')!.click();
+      expect(opened.mock.calls.map(([event]) => event.detail)).toEqual([
+        { workspaceId: 'ws-2', sessionId: 'thread' },
+        { workspaceId: 'ws-2', sessionId: 'thread' },
+      ]);
+      document.querySelector<HTMLButtonElement>('[data-drawer-close]')!.click();
+      vi.advanceTimersByTime(10000);
+      expect(search.isConnected).toBe(false);
+    } finally {
+      vi.useRealTimers();
+      window.removeEventListener(H5_OPEN_SESSION_EVENT, opened);
+    }
+  });
+
+  it.each(['viewer', 'collaborator'] as const)('limits drawer queries for a scoped %s', async role => {
+    const api = createMockApi();
+    const listSessions = vi.fn(async () => ({ ok: true, sessions: [] }));
+    Object.assign(api, { agent: { listSessions } });
+    unmount = mountMobileWebShell(api, { ...session, role, workspaceId: 'ws-1' });
+    await vi.waitFor(() => expect(document.querySelector('[data-h5-cards-ws-label]')?.textContent).toBe('Main'));
+    document.querySelector<HTMLButtonElement>('[data-h5-action="open-drawer"]')!.click();
+    expect(document.querySelector('[data-drawer-ws="ws-2"]')).toBeNull();
+    expect(document.querySelector('[data-drawer-remove-ws]')).toBeNull();
+    expect(listSessions).toHaveBeenCalledTimes(role === 'viewer' ? 0 : 2);
+    expect(listSessions).not.toHaveBeenCalledWith({ scope: { kind: 'workspace', workspaceId: 'ws-2' } });
+  });
+
   it('isolates a failed selection, cancels stale reads and commits only a successful retry', async () => {
     const api = createMockApi();
     let release!: () => void;
@@ -159,6 +263,9 @@ describe('mountMobileWebShell', () => {
     const click = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!.click();
     const select = () => {
       click('[data-h5-view="cards"] [data-h5-action="open-drawer"]');
+      const query = document.querySelector<HTMLInputElement>('.pulse-h5-drawer-search')!;
+      query.value = 'Second';
+      query.dispatchEvent(new Event('input'));
       click('[data-drawer-ws="ws-2"]');
     };
     click('[data-h5-tab="cards"]');
@@ -175,6 +282,7 @@ describe('mountMobileWebShell', () => {
     expect(api.store.save).not.toHaveBeenCalled();
     expect(document.querySelector('[data-h5-cards-ws-label]')?.textContent).toBe('Main');
     expect(search.value).toBe('Design');
+    expect(document.querySelector<HTMLInputElement>('.pulse-h5-drawer-search')?.value).toBe('Second');
     vi.mocked(api.store.load).mockResolvedValueOnce({ ok: true, data: emptyCanvas() });
     click('dialog button');
     await vi.waitFor(() => expect(document.querySelector('[data-h5-cards-ws-label]')?.textContent).toBe('Second'));
@@ -467,7 +575,7 @@ describe('mountMobileWebShell', () => {
     unmount = mountMobileWebShell(createMockApi(), { ...session, role });
     const today = role === 'admin' || role === 'collaborator' ? ['open-today'] : [];
     const expected = {
-      chat: [...today, 'chat-history', 'chat-new'],
+      chat: [...today, 'chat-history', ...(role === 'viewer' ? [] : ['chat-new'])],
       cards: [...today, 'more'],
       canvas: [...today, 'more', ...(role === 'viewer' ? [] : ['quick-create'])],
     };
@@ -576,7 +684,7 @@ describe('mountMobileWebShell', () => {
     }
   });
 
-  it.each(['chat-history', 'chat-new'])('drops undelivered mentions before %s', async action => {
+  it.each(['open-drawer', 'chat-history', 'chat-new'])('drops undelivered mentions before %s', async action => {
     vi.stubGlobal('innerWidth', 390);
     unmount = mountMobileWebShell(createMockApi(), session);
     const click = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!.click();
@@ -715,6 +823,24 @@ describe('mountMobileWebShell', () => {
     }
   });
 
+  it('lets visualViewport own keyboard state when the drawer returns focus', async () => {
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('visualViewport', Object.assign(new EventTarget(), {
+      height: window.innerHeight, offsetTop: 0,
+    }));
+    unmount = mountMobileWebShell(createMockApi(), session);
+    document.querySelector<HTMLButtonElement>('[data-h5-action="open-drawer"]')!.click();
+    const close = document.querySelector<HTMLButtonElement>('[data-drawer-close]')!;
+    close.focus();
+    close.blur();
+    close.click();
+    document.documentElement.dataset.pulseH5Keyboard = 'true';
+    await new Promise(resolve => setTimeout(resolve, 160));
+    expect(document.documentElement.dataset.pulseH5Keyboard).toBe('true');
+    window.visualViewport?.dispatchEvent(new Event('resize'));
+    expect(document.documentElement.dataset.pulseH5Keyboard).toBeUndefined();
+  });
+
   it('sets data-pulse-h5-keyboard when focusing a text input or contenteditable composer on mobile', async () => {
     const origWidth = window.innerWidth;
     Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
@@ -738,6 +864,38 @@ describe('mountMobileWebShell', () => {
     } finally {
       Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
     }
+  });
+
+  it('tracks the live page across manifest refresh, rename, pending selection and unmount', async () => {
+    const page = document.createElement('div');
+    page.dataset.chatSurface = 'page';
+    page.dataset.chatStore = 'ws-2';
+    page.dataset.chatTitle = 'Release';
+    page.innerHTML = '<button data-chat-action="new"></button>';
+    document.body.append(page);
+    const create = vi.fn();
+    page.querySelector('button')!.onclick = create;
+    unmount = mountMobileWebShell(createMockApi(), session);
+    const title = document.querySelector('[data-h5-chat-title]')!;
+    const label = document.querySelector('[data-h5-chat-scope-label]')!;
+    const refresh = () => window.dispatchEvent(new Event(H5_CHAT_HEADER_CHANGE));
+    await vi.waitFor(() => expect(label.textContent).toBe('Second'));
+    expect(title.textContent).toBe('Release');
+    page.dataset.chatTitle = '<Renamed>';
+    refresh();
+    expect(title.textContent).toBe('<Renamed>');
+    delete page.dataset.chatStore;
+    refresh();
+    expect(title.textContent).toBe('');
+    document.querySelector<HTMLButtonElement>('[data-h5-action="chat-new"]')!.click();
+    expect(create).not.toHaveBeenCalled();
+    page.dataset.chatStore = '__global_chat__';
+    page.dataset.chatTitle = 'New AI chat';
+    refresh();
+    expect(label.textContent).toBe('全局');
+    page.remove();
+    refresh();
+    expect(title.textContent).toBe('');
   });
 
   it('uses Pulse Agent label for global chat in topbar and drawer', async () => {

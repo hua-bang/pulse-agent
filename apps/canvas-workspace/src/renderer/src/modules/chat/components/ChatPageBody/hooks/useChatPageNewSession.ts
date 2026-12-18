@@ -4,6 +4,9 @@ import type { AgentNewSessionResult, AgentScope } from '../../../../../types';
 import { clearChatComposerDraft } from '../../../composer/chatComposerDraftStore';
 import { restoreComposerFocusAfterRender } from '../../utils/focusRecovery';
 
+const isH5Chat = () => typeof __PULSE_WEB_HOST__ !== 'undefined' && __PULSE_WEB_HOST__
+  && window.innerWidth <= 768 && document.documentElement.dataset.pulseH5Tab === 'chat';
+
 interface Options {
   agentScope: AgentScope;
   sessionStoreId: string;
@@ -43,7 +46,8 @@ export const useChatPageNewSession = ({
     // run keeps writing to its archived copy. Only a pointer swap
     // (sessionLoading) or another surface owning the current session
     // (busyElsewhere) blocks it.
-    if (sessionLoading || busyElsewhere) return false;
+    const mobile = isH5Chat();
+    if (sessionLoading || busyElsewhere || (mobile && pendingSessionId)) return false;
     onClearBackStack?.();
 
     const targetStoreId = scopeSessionStoreId(targetScope);
@@ -51,7 +55,8 @@ export const useChatPageNewSession = ({
       const result = await handleNewSession();
       if (result.ok) {
         onNewSessionCreated?.(targetScope);
-        clearInput();
+        // The composer switches draft keys with the session. This callback still owns the old key.
+        if (!mobile) clearInput();
         restoreComposerFocusAfterRender(focusInput, trigger);
       }
       return result.ok;
@@ -60,8 +65,10 @@ export const useChatPageNewSession = ({
     if (!onCreateNewSessionInScope) return false;
     const result = await onCreateNewSessionInScope(targetScope);
     if (result.ok) {
-      clearInput();
-      clearChatComposerDraft(targetStoreId);
+      if (!mobile) {
+        clearInput();
+        clearChatComposerDraft(targetStoreId);
+      }
       onNewSessionCreated?.(targetScope);
       pendingNewSessionFocusRef.current = trigger;
     }
@@ -74,13 +81,14 @@ export const useChatPageNewSession = ({
     onClearBackStack,
     onCreateNewSessionInScope,
     onNewSessionCreated,
+    pendingSessionId,
     sessionLoading,
     sessionStoreId,
   ]);
 
   const handleNewSessionFromTopbar = useCallback(() => {
-    void startNewSessionInScope({ kind: 'global' }, document.activeElement);
-  }, [startNewSessionInScope]);
+    void startNewSessionInScope(isH5Chat() ? agentScope : { kind: 'global' }, document.activeElement);
+  }, [agentScope, startNewSessionInScope]);
 
   const handleNewSessionFromRail = useCallback((trigger: Element | null) => {
     void startNewSessionInScope({ kind: 'global' }, trigger);

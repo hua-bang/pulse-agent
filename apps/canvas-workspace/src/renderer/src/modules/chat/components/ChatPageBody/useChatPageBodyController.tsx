@@ -1,3 +1,4 @@
+import { isMobileWebViewport } from '../../../../shared/canvasMotion';
 import { useCallback, useEffect, useMemo, useRef, type KeyboardEventHandler } from 'react';
 import { SessionBackBar } from '../SessionBackBar';
 import { useChatComposerController } from '../ChatComposer/useChatComposerController';
@@ -195,13 +196,20 @@ export const useChatPageBodyController = ({
   useEffect(() => {
     if (!pendingSessionId && !sessionLoading && activeSessionId) {
       onActiveSessionResolved?.(activeSessionId, sessionsStoreId);
-      if (typeof __PULSE_WEB_HOST__ !== 'undefined' && __PULSE_WEB_HOST__ && window.innerWidth <= 768) {
-        window.dispatchEvent(new CustomEvent('pulse-h5-session-resolved', {
-          detail: { sessionId: activeSessionId, workspaceId: sessionsStoreId },
-        }));
-      }
     }
   }, [activeSessionId, onActiveSessionResolved, pendingSessionId, sessionLoading, sessionsStoreId]);
+
+  // History rows can still belong to the previous store while the page changes scope.
+  const mobileStoreId = typeof __PULSE_WEB_HOST__ !== 'undefined' && __PULSE_WEB_HOST__
+    && !fixedChat && !pendingSessionId && !sessionLoading && !sessionError
+    && activeSessionId === conversationSessionId ? scopeId : undefined;
+  useEffect(() => {
+    if (!mobileStoreId || !activeSessionId || window.innerWidth > 768) return;
+    window.dispatchEvent(new CustomEvent('pulse-h5-session-resolved', {
+      detail: { sessionId: activeSessionId, workspaceId: mobileStoreId },
+    }));
+  }, [activeSessionId, mobileStoreId]);
+
   const retrySessionTransition = useChatPagePendingSession({ handleLoadSession, onAbandonCurrentTurn: disposeCurrentTurn, onJumpToSession, onSessionConsumed, pendingSessionId, pendingSessionIntentId, retrySession, sessionStoreId });
 
   const notConfigured = canvasModels.status !== undefined && !canvasModels.status.apiKeyPresent;
@@ -301,7 +309,7 @@ export const useChatPageBodyController = ({
       && !isExternalOnlyRoleMessage(input)
       && hasDraft
       && !mentionSelecting
-      && event.key === 'Enter'
+      && !isMobileWebViewport() && event.key === 'Enter'
       && !event.shiftKey
       && !isImeComposing(event)
     ) {
@@ -444,14 +452,23 @@ export const useChatPageBodyController = ({
     },
   };
 
+  const firstMessageTitle = () => messageSessionTitleSource(
+    messages.find(message => message.role === 'user'), t('chat.imageFallback'),
+  );
+
   return {
     showRail: !fixedChat,
     railCollapsed,
     sessionRail,
     topbar: {
+      mobileStoreId,
+      mobileSessionId: mobileStoreId ? activeSessionId ?? undefined : undefined,
+      mobileTitleSource: mobileStoreId && (sessionRail.allSessions.find(session =>
+        session.workspaceId === mobileStoreId && session.sessionId === activeSessionId
+      )?.preview || firstMessageTitle()),
       fixedTitle: fixedChat?.title,
       sessionTitleSource: sessionRail.allSessions.find(session => session.isCurrent)?.preview
-        || messageSessionTitleSource(messages.find(message => message.role === 'user'), t('chat.imageFallback')),
+        || firstMessageTitle(),
       workspaceLabel: chatDestinationLabel,
       canvasTabActive,
       onOpenCanvas: !fixedChat && agentScope.kind === 'workspace' ? handleToggleWorkspaceCanvas : undefined,

@@ -1,0 +1,100 @@
+@media (max-width: 768px) {
+  .pulse-h5-drawer-backdrop .pulse-h5-drawer {
+    width: min(360px, 88vw);
+    max-width: 88vw;
+    height: var(--h5-vv-height, 100%);
+    margin-top: var(--h5-vv-offset-top, 0);
+    gap: 10px;
+  }
+
+  .pulse-h5-drawer .pulse-h5-drawer-section {
+    min-height: 0;
+    overscroll-behavior: contain;
+  }
+
+  .pulse-h5-drawer-section > * {
+    flex-shrink: 0;
+  }
+
+  .pulse-h5-drawer-search {
+    flex: none;
+    width: 100%;
+    box-sizing: border-box;
+    height: 44px;
+    padding: 0 12px;
+    color: var(--text);
+    background: var(--surface-alt);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+    font-size: 16px;
+  }
+
+  .pulse-h5-drawer-section [hidden],
+  .pulse-h5-drawer-section.is-searching > [data-drawer-action],
+  .pulse-h5-recent-status:empty,
+  .pulse-h5-recent:empty {
+    display: none;
+  }
+
+  .pulse-h5-recent,
+  .pulse-h5-recent-status {
+    font-size: 13px;
+    color: var(--text-secondary);
+  }
+
+  .pulse-h5-recent .pulse-h5-drawer-label {
+    margin: 0 0 4px;
+    font-size: 12px;
+  }
+
+  .pulse-h5-recent button,
+  .pulse-h5-recent-status button {
+    min-height: 44px;
+    background: transparent;
+    color: var(--text);
+    padding: 8px 10px;
+    border: 0;
+    border-radius: var(--radius-xl);
+    font: inherit;
+    text-align: left;
+  }
+
+  .pulse-h5-recent-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 8px;
+    align-items: baseline;
+    width: 100%;
+  }
+
+  .pulse-h5-recent-row span,
+  .pulse-h5-recent-row small {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .pulse-h5-recent-row span {
+    font-size: 15px;
+    font-weight: 550;
+  }
+
+  .pulse-h5-recent-row time,
+  .pulse-h5-recent-row small {
+    color: var(--text-secondary);
+    font-size: 12px;
+  }
+
+  .pulse-h5-recent-row small {
+    grid-column: 1 / -1;
+  }
+
+  .pulse-h5-recent-row[aria-current],
+  .pulse-h5-recent button:active {
+    background: var(--surface-alt);
+  }
+
+  html[data-pulse-h5-keyboard='true'] .pulse-h5-drawer-foot {
+    display: none;
+  }
+}

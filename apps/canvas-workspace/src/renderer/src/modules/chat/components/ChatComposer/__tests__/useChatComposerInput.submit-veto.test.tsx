@@ -63,6 +63,33 @@ function enterKeyEvent() {
 }
 
 describe('composer submit veto', () => {
+  it('keeps Enter available for H5 line breaks, including during a run', async () => {
+    const onSubmit = vi.fn(async () => true);
+    const onSubmitDuringRun = vi.fn(async () => true);
+    let running = false;
+    const data = document.documentElement.dataset;
+    const previous = data.pulseWeb;
+    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(390);
+    try {
+      data.pulseWeb = 'true';
+      await mount({ onSubmit, onSubmitDuringRun, isSubmitBlocked: () => false, isRunning: () => running });
+      for (running of [false, true]) {
+        const event: React.KeyboardEvent = enterKeyEvent();
+        await act(async () => latest!.handleKeyDown(event));
+        expect(event.preventDefault).not.toHaveBeenCalled();
+      }
+      expect(onSubmitDuringRun).not.toHaveBeenCalled();
+      expect(onSubmit).not.toHaveBeenCalled();
+      running = false;
+      data.pulseWeb = 'false';
+      await act(async () => latest!.handleKeyDown(enterKeyEvent()));
+      expect(onSubmit).toHaveBeenCalledOnce();
+    } finally {
+      if (previous === undefined) delete data.pulseWeb;
+      else data.pulseWeb = previous;
+    }
+  });
+
   it('blocks BOTH submit paths while the veto is up', async () => {
     const onSubmit = vi.fn(async () => true);
     let blocked = true;
@@ -121,6 +148,8 @@ describe('composer submit veto', () => {
     act(() => latest?.replaceInput('next step'));
 
     await act(async () => { latest!.handleKeyDown(enterKeyEvent()); });
+    expect(onSubmitDuringRun).not.toHaveBeenCalled();
+    expect(await latest!.submitCurrentInputDuringRun('follow-up')).toBe(false);
     expect(onSubmitDuringRun).not.toHaveBeenCalled();
 
     blocked = false;

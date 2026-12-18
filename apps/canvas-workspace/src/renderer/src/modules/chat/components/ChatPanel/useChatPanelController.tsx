@@ -1,3 +1,4 @@
+import { isMobileWebViewport } from '../../../../shared/canvasMotion';
 import { useCallback, useEffect, useMemo, useRef, type KeyboardEventHandler } from 'react';
 import { ChatAnchors } from '../ChatAnchors';
 import { ChatHeader } from './ChatHeader';
@@ -176,6 +177,7 @@ export const useChatPanelController = ({
     knowledgeTags,
     dockTabs,
     collectStructuredContext: true,
+    eagerLoad: typeof __PULSE_WEB_HOST__ !== 'undefined' && __PULSE_WEB_HOST__ && chatTargetActive && window.innerWidth <= 768,
     conversationVisible: chatTargetActive,
     getRequestContext: () => requestContextRef.current });
 
@@ -342,7 +344,7 @@ export const useChatPanelController = ({
       && !isExternalOnlyRoleMessage(input)
       && hasDraft
       && !mentionSelecting
-      && event.key === 'Enter'
+      && !isMobileWebViewport() && event.key === 'Enter'
       && !event.shiftKey
       && !isImeComposing(event)
     ) {
@@ -423,6 +425,7 @@ export const useChatPanelController = ({
           scopeLabel={scopeLabel}
           scopeBadge={scopeLabel}
           scopeStoreId={scopeId}
+          mobileTitle={chatTargetActive && draftReady && !sessionLoading ? firstUserMessage || sessionTitle : undefined}
           title={firstUserMessage ? <SessionTitle value={firstUserMessage} /> : sessionTitle}
           onToggleSessionMenu={openSessionMenu}
           onCloseSessionMenu={closeSessionMenu}

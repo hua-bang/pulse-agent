@@ -4,7 +4,7 @@ import { clearWebHostCredentials } from './authGate';
 import { H5_ICONS, escapeHtml } from './mobileCardsRender';
 import { bindCanvasZoomMenu, renderCanvasZoomMenuHtml } from './mobile/canvasZoomMenu';
 import { mountAnimatedBackdrop } from './mobileDrawer';
-import { H5_ASK_NODE_EVENT, H5_COMPOSER_READY_EVENT, WEB_HOST_PRIMARY_KEY, type WebHostAuthSession } from './types';
+import { WEB_HOST_PRIMARY_KEY, type WebHostAuthSession } from './types';
 
 type CreateKind = 'text' | 'image' | 'iframe';
 
@@ -359,25 +359,7 @@ export function openConnectionMenuSheet(opts: {
   });
 }
 
-export function requestNodeMention(workspaceId: string, nodeId: string, failed: () => void) {
-  const detail = { workspaceId, nodeId, accepted: false };
-  const cancel = () => {
-    window.clearTimeout(timeout);
-    window.removeEventListener(H5_COMPOSER_READY_EVENT, deliver);
-  };
-  const deliver = () => {
-    if (window.innerWidth > 768) return cancel();
-    window.dispatchEvent(new CustomEvent(H5_ASK_NODE_EVENT, { detail }));
-    if (detail.accepted) cancel();
-  };
-  const timeout = window.setTimeout(() => {
-    cancel();
-    failed();
-  }, 4000);
-  window.addEventListener(H5_COMPOSER_READY_EVENT, deliver);
-  deliver();
-  return cancel;
-}
+export { requestNodeMention } from './mobile/nodeMention';
 
 /** Delete a node and its incident edges from a workspace. */
 export async function deleteMobileNode(

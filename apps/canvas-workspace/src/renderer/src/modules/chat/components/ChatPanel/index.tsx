@@ -9,6 +9,7 @@ export const ChatPanel = (props: ChatPanelProps) => {
   const { chatRoom, ...viewProps } = useChatPanelController(props);
   const { workspaceId, conversationKey, messages, loading, streamingTools } = viewProps.thread;
   const sharedRoom = useSharedChatRoom({
+    editableRef: viewProps.composer.editableRef,
     workspaceId,
     conversationId: conversationKey ?? '',
     messages,

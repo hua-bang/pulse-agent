@@ -446,8 +446,15 @@ describe('useSharedChatRoom streaming deduplication', () => {
     (window as unknown as { canvasWorkspace: { remoteVps: Record<string, unknown> } }).canvasWorkspace.remoteVps.enqueueChatRoom = enqueueChatRoom;
 
     const root = createRoot(host);
+    const editor = document.createElement('div');
+    const box = document.createElement('div');
+    box.dataset.h5MentionHost = 'ws-1';
+    const reference = document.createElement('div');
+    reference.className = 'pulse-h5-reference';
+    box.append(reference, editor);
     function SubmitHarness() {
       latest = useSharedChatRoom({
+        editableRef: { current: editor },
         workspaceId: 'ws-1',
         conversationId: 'sess-1',
         messages: [],
@@ -467,6 +474,32 @@ describe('useSharedChatRoom streaming deduplication', () => {
       root.render(createElement(I18nProvider, null, createElement(SubmitHarness)));
       await Promise.resolve();
     });
+
+    for (const state of ['loading', 'failed']) {
+      reference.dataset.state = state;
+      expect(await latest?.onSubmit()).toBe(false);
+      expect(enqueueChatRoom).not.toHaveBeenCalled();
+      expect(clearInput).not.toHaveBeenCalled();
+    }
+    reference.dataset.state = 'ready';
+    // H5 Enter must reach the editor without enqueueing an incomplete draft.
+    const data = document.documentElement.dataset;
+    const original = data.pulseWeb;
+    const width = vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(320);
+    try {
+      data.pulseWeb = 'true';
+      const preventDefault = vi.fn();
+      await act(async () => {
+        latest?.onKeyDown({ key: 'Enter', nativeEvent: {}, preventDefault } as never);
+      });
+      expect(preventDefault).not.toHaveBeenCalled();
+      expect(enqueueChatRoom).not.toHaveBeenCalled();
+      expect(clearInput).not.toHaveBeenCalled();
+    } finally {
+      width.mockRestore();
+      if (original === undefined) delete data.pulseWeb;
+      else data.pulseWeb = original;
+    }
 
     await act(async () => {
       await latest?.onSubmit();

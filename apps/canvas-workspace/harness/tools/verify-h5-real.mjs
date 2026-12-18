@@ -611,6 +611,13 @@ async function checkDrawer(editor, nodeId, stage) {
       return rect.left >= 0 && rect.right <= width && rect.top >= offsetTop
         && rect.bottom <= offsetTop + height && element.contains(hit);
     };
+    const reference = dock.querySelector('.pulse-h5-reference');
+    const row = reference?.getBoundingClientRect();
+    const gaps = row?.height
+      ? [row.top - handle.getBoundingClientRect().bottom, box.getBoundingClientRect().top - row.bottom]
+      : [box.getBoundingClientRect().top - handle.getBoundingClientRect().bottom];
+    const referenceAccessible = !row?.height || (visible(reference)
+      && [...reference.querySelectorAll('button')].filter(button => button.offsetWidth).every(visible));
     const controls = [...handle.querySelectorAll('button'), ...box.querySelectorAll('.chat-input-footer button')]
       .filter(button => button.offsetWidth);
     const rect = chip.getBoundingClientRect();
@@ -618,7 +625,7 @@ async function checkDrawer(editor, nodeId, stage) {
     return {
       viewport: [offsetTop, offsetTop + height],
       headerHeight: handle.offsetHeight,
-      gap: Math.round(box.getBoundingClientRect().top - handle.getBoundingClientRect().bottom),
+      gap: Math.round(Math.max(...gaps)), gaps, referenceAccessible,
       editorHeight: input.clientHeight,
       chipBounds: [rect.top, rect.bottom],
       label: label.textContent,
@@ -632,7 +639,7 @@ async function checkDrawer(editor, nodeId, stage) {
   const keyboard = stage.includes('keyboard');
   if (!metrics.hit || !metrics.chipVisible || metrics.controls < 6
     || !metrics.actions.includes('close') || !metrics.actions.includes(keyboard ? 'keyboard' : 'toggle')
-    || (keyboard && (metrics.gap < 0 || metrics.gap > 12))
+    || (keyboard && (!metrics.referenceAccessible || metrics.gaps.some(gap => gap < 0 || gap > 12)))
     || (nodeId === 'note-2' && metrics.label !== LONG_NODE_TITLE)) {
     throw new Error(`${stage}: drawer content clipped or unreachable ${JSON.stringify(metrics)}`);
   }
@@ -968,9 +975,13 @@ async function verifyTaskReturn(page, appUrl, width, outDir, browserName) {
   const tap = async (selector, action) => {
     const button = page.locator(selector);
     await button.waitFor({ timeout: 6000 });
-    const bounds = await button.boundingBox();
+    // The attention list can replace its buttons during a refresh.
+    const centerY = await button.evaluate(element => {
+      const bounds = element.getBoundingClientRect();
+      return Math.round(bounds.y + bounds.height / 2);
+    });
     await button.tap({ timeout: 6000 });
-    taps.push({ action, centerY: Math.round(bounds.y + bounds.height / 2) });
+    taps.push({ action, centerY });
   };
   await page.goto(appUrl, { waitUntil: 'domcontentloaded' });
   const priority = '[data-h5-view="reader"] [data-h5-action="open-today"]';
@@ -1038,6 +1049,7 @@ async function verifyWorkspaceTopbars(page, appUrl, width, outDir, browserName) 
   await page.goto(`${appUrl}&h5_scope=workspace&h5_tab=chat&h5_ws=${WORKSPACE_ID}`, { waitUntil: 'domcontentloaded' });
   const measurements = [];
   let chatReference;
+  let workspaceTitle;
   for (const tab of ['chat', 'cards', 'canvas', 'chat']) {
     await page.locator(`[data-h5-tab="${tab}"]`).tap({ timeout: 6000 });
     const bar = page.locator(`[data-h5-${tab}-topbar]`);
@@ -1082,13 +1094,24 @@ async function verifyWorkspaceTopbars(page, appUrl, width, outDir, browserName) 
         controls,
       };
     });
-    const { controls, ...appearance } = layout;
+    const { controls, title, textTop, font, ...appearance } = layout;
+    if (tab === 'chat') {
+      const session = await bar.locator('[data-h5-chat-title]').boundingBox();
+      assert.ok(session && session.width > 0 && session.y >= controls[0].top);
+      assert.ok(session.y + session.height <= title[1], 'Chat title overlaps the workspace name');
+      assert.ok(title[1] + title[3] <= controls[0].top + controls[0].height);
+      assert.equal(font[0], '11px');
+    } else {
+      assert.equal(font[0], '15px');
+      workspaceTitle ??= { title, textTop, font };
+      assert.deepEqual({ title, textTop, font }, workspaceTitle);
+    }
     const { action, ...primary } = controls.at(-1);
     const reference = JSON.stringify({ ...appearance, menu: controls[0], primary });
     chatReference ??= reference;
     const invalid = controls.some((item, index) => !item.hit || item.top + item.height / 2 !== 29
       || (index && controls[index - 1].left + controls[index - 1].width > item.left));
-    if (invalid || !layout.clipped || layout.font[0] !== '15px' || layout.font[1] !== '500'
+    if (invalid || !layout.clipped || font[1] !== '500'
       || controls[0].left !== 14 || controls[0].height !== 38 || primary.width !== 44 || primary.height !== 44
       || action !== { chat: 'chat-new', cards: 'more', canvas: 'quick-create' }[tab] || reference !== chatReference) {
       throw new Error(`[${browserName}/${width}/${tab}] Topbar differs from chat: ${JSON.stringify(layout)}`);
@@ -1098,6 +1121,10 @@ async function verifyWorkspaceTopbars(page, appUrl, width, outDir, browserName) 
       await page.screenshot({ path: path.join(outDir, `${browserName}-${width}-topbar-${tab}.png`), scale: 'css' });
     }
     await bar.locator('[data-h5-action="open-drawer"]').tap({ timeout: 4000 });
+    // The button moves with the drawer. Tap its final position after the slide-in.
+    await page.locator('.pulse-h5-drawer-backdrop.is-open .pulse-h5-drawer').evaluate(async panel => {
+      await Promise.all(panel.getAnimations().map(animation => animation.finished));
+    }, undefined, { timeout: 4000 });
     await page.locator('[data-drawer-close]').tap({ timeout: 4000 });
     await page.locator('.pulse-h5-drawer').waitFor({ state: 'detached', timeout: 4000 });
     await page.evaluate(() => {
@@ -1257,13 +1284,11 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
     tabs.push({ tab: 'chat', screenshot: chatShot });
 
     const chatScroller = page.locator('.chat-page .chat-messages');
-    const sessionRail = page.locator('#chat-page-session-rail');
-    const selectSession = async (title) => {
-      const railToggle = page.locator('.chat-page-topbar [aria-controls="chat-page-session-rail"]');
-      if (await railToggle.getAttribute('aria-expanded') !== 'true') {
-        await page.click('[data-h5-action="chat-history"]');
-      }
-      await sessionRail.getByText(title, { exact: true }).click({ timeout: 5_000 });
+    const drawer = page.locator('.pulse-h5-drawer');
+    const selectSession = async title => {
+      await page.locator('[data-h5-chat-topbar] [data-h5-action="open-drawer"]').tap();
+      await drawer.getByText(title, { exact: true }).tap({ timeout: 6000 });
+      await drawer.waitFor({ state: 'hidden', timeout: 6000 });
     };
     const savedScrollTop = await chatScroller.evaluate((el) => {
       el.scrollTop = 240;
@@ -1281,10 +1306,6 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
     if (Math.abs(firstChatFrame.scrollTop - savedScrollTop) > 1) {
       throw new Error(`[${browserName}] First Chat frame after session switch: expected scrollTop ${savedScrollTop}, got ${firstChatFrame.scrollTop}`);
     }
-    if (await page.locator('.chat-page-topbar [aria-controls="chat-page-session-rail"]').getAttribute('aria-expanded') === 'true') {
-      await page.click('[data-h5-action="chat-history"]');
-    }
-
     // --- 2. Mobile Drawer + Bind Primary Host bottom sheet ---
     await page.locator('[data-h5-chat-topbar] [data-h5-action="open-drawer"]').first().click();
     await page.waitForSelector('.pulse-h5-drawer', { state: 'visible', timeout: 5_000 });
@@ -1507,6 +1528,23 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
       topbars.push(await verifyWorkspaceTopbars(page, appUrl, width, outDir, browserName));
     }
     const previewDrag = await verifyPreviewGestures(page, browserName, outDir);
+
+    // The page remains on the global route while history selects a project.
+    await page.setViewportSize({ width: 320, height: 740 });
+    await page.goto(`${appUrl}&h5_scope=global&h5_tab=chat`, { waitUntil: 'domcontentloaded' });
+    const bar = page.locator('[data-h5-chat-topbar]');
+    const scope = bar.locator('[data-h5-chat-scope-label]');
+    const title = bar.locator('[data-h5-chat-title]');
+    await scope.filter({ hasText: '全局' }).waitFor({ timeout: 6000 });
+    await selectSession('Release');
+    await title.filter({ hasText: /^Release$/ }).waitFor({ timeout: 6000 });
+    assert.equal(await scope.textContent(), 'Review');
+    await page.screenshot({ path: path.join(outDir, `${browserName}-320-project.png`), scale: 'css' });
+    await bar.locator('[data-h5-action="chat-new"]').tap({ timeout: 5000 });
+    await title.filter({ hasText: /^New AI chat$/ }).waitFor({ timeout: 6000 });
+    assert.equal(await scope.textContent(), 'Review');
+    await assertNoHorizontalOverflow(page, `${browserName}/project-chat`);
+    await page.screenshot({ path: path.join(outDir, `${browserName}-320-project-new.png`), scale: 'css' });
 
     if (pageErrors.length > 0) {
       throw new Error(`[${browserName}/mobile] Observed ${pageErrors.length} pageerror(s): ${pageErrors.join(' | ')}`);

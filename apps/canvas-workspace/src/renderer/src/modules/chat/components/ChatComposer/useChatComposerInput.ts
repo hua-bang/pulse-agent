@@ -1,3 +1,4 @@
+import { isMobileWebViewport } from '../../../../shared/canvasMotion';
 import { useCallback, useEffect } from 'react';
 import { isImeComposing } from '../../../../utils/ime';
 import { serializeEditable } from '../../mentions/mentions';
@@ -118,7 +119,7 @@ export function useChatComposerInput({
     if (handleMentionKeyDown(event)) return;
     if (handleHistoryKeyDown(event)) return;
 
-    if (event.key === 'Enter' && !event.shiftKey) {
+    if (event.key === 'Enter' && !event.shiftKey && !isMobileWebViewport()) {
       event.preventDefault();
       if (!isRunning?.()) {
         void submitCurrentInput();

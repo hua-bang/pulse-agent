@@ -49,7 +49,16 @@ describe('useChatPageNewSession', () => {
     host.remove();
   });
 
-  it('creates a session in the same workspace via the primary handler', async () => {
+  it.each([
+    [true, 320, 'topbar', true],
+    [true, 390, 'rail', false],
+    [true, 1280, 'topbar', false],
+    [false, 390, 'topbar', false],
+    [true, 390, 'workspace', true],
+  ] as const)('web=%s width=%i %s creates in workspace=%s', async (web, width, entry, sameScope) => {
+    vi.stubGlobal('__PULSE_WEB_HOST__', web);
+    vi.stubGlobal('innerWidth', width);
+    document.documentElement.dataset.pulseH5Tab = 'chat';
     const host = document.createElement('div');
     document.body.appendChild(host);
     const root = createRoot(host);
@@ -72,7 +81,11 @@ describe('useChatPageNewSession', () => {
         onCreateNewSessionInScope,
       });
       return (
-        <button type="button" onClick={(event) => newSession.handleNewSessionInWorkspace('workspace-a', event.currentTarget)}>
+        <button type="button" onClick={(event) => {
+          if (entry === 'topbar') newSession.handleNewSessionFromTopbar();
+          if (entry === 'rail') newSession.handleNewSessionFromRail(event.currentTarget);
+          if (entry === 'workspace') newSession.handleNewSessionInWorkspace('workspace-a', event.currentTarget);
+        }}>
           New chat in workspace
         </button>
       );
@@ -84,8 +97,11 @@ describe('useChatPageNewSession', () => {
       await Promise.resolve();
     });
 
-    expect(handleNewSession).toHaveBeenCalled();
-    expect(handleNewSession.mock.calls.length).toBe(1);
+    vi.unstubAllGlobals();
+    delete document.documentElement.dataset.pulseH5Tab;
+    expect(handleNewSession).toHaveBeenCalledTimes(sameScope ? 1 : 0);
+    expect(onCreateNewSessionInScope).toHaveBeenCalledTimes(sameScope ? 0 : 1);
+    if (!sameScope) expect(onCreateNewSessionInScope).toHaveBeenCalledWith({ kind: 'global' });
 
     act(() => root.unmount());
     host.remove();

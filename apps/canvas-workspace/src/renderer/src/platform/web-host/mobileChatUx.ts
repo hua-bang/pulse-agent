@@ -1,3 +1,5 @@
+import { GLOBAL_CHAT_STORE_ID, scheduledTaskIdFromStoreId } from '../../../../shared/agent-chat';
+import { H5_CHAT_HEADER_CHANGE } from './types';
 import { writeH5UrlState } from './mobile/h5UrlState';
 
 export type MobileTab = 'chat' | 'cards' | 'canvas';
@@ -95,24 +97,65 @@ export function bindMobileChatUx(
 }
 
 /** Wires single-bar mobile Chat header actions to the active ChatPageTopbar or RightDock controls. */
-export function bindChatTopbarActions(host: HTMLElement, cancelMention?: () => void): void {
-  const isGlobal = () => document.documentElement.dataset.pulseH5Global === 'true';
-  const historyBtn = host.querySelector<HTMLButtonElement>('[data-h5-action="chat-history"]');
-  // Prevent outside-click listeners from closing the session menu before our toggle click fires.
-  historyBtn?.addEventListener('mousedown', (e) => e.stopPropagation());
-  historyBtn?.addEventListener('pointerdown', (e) => e.stopPropagation());
-  historyBtn?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    cancelMention?.();
-    const selector = isGlobal()
-      ? '.chat-page-topbar [aria-controls="chat-page-session-rail"]'
-      : '.right-dock .chat-panel-header .chat-panel-title-btn, .right-dock .chat-panel-header button[aria-expanded]';
-    document.querySelector<HTMLButtonElement>(selector)?.click();
+export function bindChatTopbarActions(
+  host: HTMLElement,
+  activeWorkspace: () => string,
+  workspaceName: (id: string) => string,
+  cancelMention: () => void,
+) {
+  const title = host.querySelector<HTMLElement>('[data-h5-chat-title]')!;
+  const label = host.querySelector<HTMLElement>('[data-h5-chat-scope-label]')!;
+  // The page can show any project selected from history, independently of the canvas.
+  const isPage = () => document.documentElement.dataset.pulseH5Global === 'true';
+  function currentHeader() {
+    // The page rail can recover a pending or failed session before its store resolves.
+    if (isPage()) return document.querySelector<HTMLElement>('[data-chat-surface="page"]');
+    const workspace = activeWorkspace();
+    if (!workspace) return undefined;
+    const docks = document.querySelectorAll<HTMLElement>('[data-chat-surface="dock"][data-chat-store]');
+    return Array.from(docks).find(header => header.dataset.chatStore === workspace);
+  }
+
+  function refresh() {
+    const data = currentHeader()?.dataset;
+    const store = data?.chatStore;
+    title.hidden = !store;
+    title.textContent = store ? data.chatTitle ?? '' : '';
+    if (!store) label.textContent = isPage() ? 'Pulse Agent' : workspaceName(activeWorkspace());
+    else if (store === GLOBAL_CHAT_STORE_ID) label.textContent = '全局';
+    else if (scheduledTaskIdFromStoreId(store)) label.textContent = '定时任务';
+    else label.textContent = data.chatWorkspace || workspaceName(store);
+  }
+
+  // The session rail and dock menu also expose session management actions.
+  const history = host.querySelector<HTMLButtonElement>('[data-h5-action="chat-history"]');
+  history?.addEventListener('mousedown', event => event.stopPropagation());
+  history?.addEventListener('pointerdown', event => event.stopPropagation());
+  history?.addEventListener('click', event => {
+    event.stopPropagation();
+    cancelMention();
+    currentHeader()?.querySelector<HTMLButtonElement>('[data-chat-action="history"]')?.click();
   });
-  host.querySelector<HTMLButtonElement>('[data-h5-action="chat-new"]')?.addEventListener('click', () => {
-    cancelMention?.();
-    const scope = isGlobal() ? '.chat-page-topbar' : '.right-dock .chat-panel-header';
-    const btns = document.querySelectorAll<HTMLButtonElement>(`${scope} .chat-panel-action-btn`);
-    btns[btns.length - 1]?.click();
+  const create = host.querySelector<HTMLButtonElement>('[data-h5-action="chat-new"]');
+  create?.addEventListener('click', () => {
+    cancelMention();
+    const header = currentHeader();
+    if (!header?.dataset.chatStore) return;
+    header.querySelector<HTMLButtonElement>('[data-chat-action="new"]')?.click();
   });
+  window.addEventListener(H5_CHAT_HEADER_CHANGE, refresh);
+  window.addEventListener('pulse-h5-tab-change', refresh);
+  return {
+    refresh,
+    storeId: () => currentHeader()?.dataset.chatStore,
+    page() {
+      const data = isPage() ? currentHeader()?.dataset : undefined;
+      if (!data?.chatStore || !data.chatSession) return undefined;
+      return { workspaceId: data.chatStore, sessionId: data.chatSession };
+    },
+    destroy() {
+      window.removeEventListener(H5_CHAT_HEADER_CHANGE, refresh);
+      window.removeEventListener('pulse-h5-tab-change', refresh);
+    },
+  };
 }

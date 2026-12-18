@@ -1,3 +1,4 @@
+import { isMobileWebViewport } from '../../../../shared/canvasMotion';
 import { useRef, useEffect, useState, useMemo, type ClipboardEventHandler, type KeyboardEventHandler, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
 import './index.css';
 import type { CanvasModelStatus, ChatImageAttachment } from '../../../../types';
@@ -258,6 +259,7 @@ export const ChatInput = ({
           ref={editableRef}
           className="chat-input"
           contentEditable={!interactionDisabled}
+          enterKeyHint={isMobileWebViewport() ? 'enter' : undefined}
           role="combobox"
           aria-disabled={interactionDisabled || undefined}
           aria-label={t('chat.messageInput')}
@@ -282,12 +284,22 @@ export const ChatInput = ({
                 : t('chat.askCanvas'))
             : (loading ? t('chat.generatingPlaceholder') : t('chat.askAnything')))}
           onInput={onInput}
-          onKeyDown={event=>{if(active.current.size && event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();return}onKeyDown(event)}}
+          onKeyDown={event=>{if(active.current.size && !isMobileWebViewport() && event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();return}onKeyDown(event)}}
           onPaste={onPaste}
           onClick={(event) => {
             const chip = (event.target as HTMLElement).closest<HTMLElement>(
               '.chat-mention-chip--clickable',
             );
+            // A single tap beside a noneditable node can select the whole chip on Chrome.
+            // Keep the next typed character from replacing the reference.
+            if (!chip && event.detail === 1 && isMobileWebViewport()) {
+              const selection = window.getSelection();
+              if (selection?.rangeCount && !selection.isCollapsed) {
+                const range = selection.getRangeAt(0);
+                const node = range.cloneContents().querySelector('[data-mention-kind="node"]');
+                if (node && range.toString().trim() === node.textContent?.trim()) selection.collapseToEnd();
+              }
+            }
             if (chip) onMentionNavigate?.(chip);
           }}
         />
@@ -364,6 +376,7 @@ export const ChatInput = ({
               {onQueue && <Button
                 variant="icon"
                 size="md"
+                onMouseDown={event => { if (isMobileWebViewport()) event.preventDefault(); }}
                 className={`chat-send-btn${canQueue ? ' chat-send-btn--active' : ''}`}
                 onClick={() => void onQueue()}
                 disabled={!canQueue}
@@ -385,6 +398,7 @@ export const ChatInput = ({
               </button>
             </>) : (
               <button
+                onMouseDown={event => { if (isMobileWebViewport()) event.preventDefault(); }}
                 className={`chat-send-btn${canSend ? ' chat-send-btn--active' : ''}`}
                 onClick={async (event) => {
                   const trigger = event.currentTarget;

@@ -1,3 +1,4 @@
+import { hasPendingReference } from '../utils/hasPendingReference';
 import { useCallback, useRef, useState, type RefObject } from 'react';
 import type {
   AgentRequestContext,
@@ -51,16 +52,17 @@ export const useChatComposerSubmission = ({
   }, [collectStructuredContext, editableRef, getRequestContext]);
 
   const submitCurrentInput = useCallback(async (requestContext?: AgentRequestContext) => {
-    if (isSubmitBlocked?.() || attachmentSendBlocked) return false;
+    if (isSubmitBlocked?.() || hasPendingReference(editableRef.current) || attachmentSendBlocked) return false;
     const readyAttachments = attachments.filter(attachment => (
       attachment.status === undefined || attachment.status === 'ready'
     ));
     const accepted = await onSubmit(input, collectRequestContext(requestContext), readyAttachments);
     if (accepted) clearInput();
     return accepted;
-  }, [attachmentSendBlocked, attachments, clearInput, collectRequestContext, input, isSubmitBlocked, onSubmit]);
+  }, [attachmentSendBlocked, attachments, clearInput, collectRequestContext, editableRef, input, isSubmitBlocked, onSubmit]);
 
   const submitCurrentInputDuringRun = useCallback(async (mode: ChatRunInputMode) => {
+    if (isSubmitBlocked?.() || hasPendingReference(editableRef.current)) return false;
     if (!onSubmitDuringRun || runInputSubmittingRef.current || attachmentSendBlocked || attachments.length > 0) return false;
     runInputSubmittingRef.current = true;
     setRunInputSubmitting(true);
@@ -72,7 +74,7 @@ export const useChatComposerSubmission = ({
       runInputSubmittingRef.current = false;
       setRunInputSubmitting(false);
     }
-  }, [attachmentSendBlocked, attachments.length, clearInput, collectRequestContext, input, onSubmitDuringRun]);
+  }, [attachmentSendBlocked, attachments.length, clearInput, collectRequestContext, editableRef, input, isSubmitBlocked, onSubmitDuringRun]);
 
   return { runInputSubmitting, submitCurrentInput, submitCurrentInputDuringRun };
 };

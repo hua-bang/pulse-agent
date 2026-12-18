@@ -20,7 +20,7 @@ export function useH5NodeAsk(
   insertNode: (node: CanvasNode) => void,
 ) {
   useEffect(() => {
-    if (typeof __PULSE_WEB_HOST__ === 'undefined' || !__PULSE_WEB_HOST__ || !workspaceId) return;
+    if (typeof __PULSE_WEB_HOST__ === 'undefined' || !__PULSE_WEB_HOST__) return;
     let resize: ResizeObserver | undefined;
     const stopTracking = () => {
       resize?.disconnect();
@@ -28,7 +28,7 @@ export function useH5NodeAsk(
     };
     const onAsk = (event: Event) => {
       const request = (event as CustomEvent<H5NodeRequest>).detail;
-      if (window.innerWidth > 768 || request?.workspaceId !== workspaceId || request.accepted) return;
+      if (!workspaceId || window.innerWidth > 768 || request?.workspaceId !== workspaceId || request.accepted) return;
       const node = nodes?.find(item => item.id === request.nodeId);
       const editor = editableRef.current;
       if (!node || !editor?.isContentEditable || !editor.getClientRects().length) return;
@@ -56,11 +56,14 @@ export function useH5NodeAsk(
     };
     window.addEventListener(H5_ASK_NODE_EVENT, onAsk);
     const editor = editableRef.current;
+    const container = editor?.closest<HTMLElement>('.chat-input-container');
+    if (container) container.dataset.h5MentionHost = workspaceId ?? '';
     const interactions = ['pointerdown', 'keydown', 'input', 'wheel', 'blur'];
     for (const type of interactions) editor?.addEventListener(type, stopTracking);
     window.dispatchEvent(new Event(H5_COMPOSER_READY_EVENT));
     return () => {
       stopTracking();
+      if (container) delete container.dataset.h5MentionHost;
       for (const type of interactions) editor?.removeEventListener(type, stopTracking);
       window.removeEventListener(H5_ASK_NODE_EVENT, onAsk);
     };

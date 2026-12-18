@@ -64,6 +64,8 @@ describe('ChatHeader New chat while a reply streams', () => {
     const [menuNew, actionNew] = newChatButtons();
     expect(menuNew.disabled).toBe(false);
     expect(actionNew.disabled).toBe(false);
+    expect(host.querySelector('[data-chat-action="new"]')).toBe(actionNew);
+    expect(host.querySelector('[data-chat-action="history"]')).toBe(host.querySelector('.chat-panel-title-btn'));
     await act(async () => actionNew.click());
     expect(onNewSession).toHaveBeenCalledOnce();
   });

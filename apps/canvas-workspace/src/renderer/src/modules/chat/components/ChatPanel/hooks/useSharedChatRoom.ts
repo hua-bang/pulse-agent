@@ -1,3 +1,5 @@
+import { hasPendingReference } from '../../utils/hasPendingReference';
+import { isMobileWebViewport } from '../../../../../shared/canvasMotion';
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEventHandler } from 'react';
 import type {
   RemoteVpsChatRoomActiveTurn,
@@ -14,6 +16,7 @@ import { buildSharedDisplayMessages, findRunningToolName, toContentBlockPreviews
 import type { AgentChatContentBlock } from '../../../../../../../shared/agent-chat';
 
 interface UseSharedChatRoomOptions {
+  editableRef?: React.RefObject<HTMLDivElement>;
   workspaceId: string;
   conversationId: string;
   messages: readonly AgentChatMessage[];
@@ -42,6 +45,7 @@ export interface SharedChatRoomState {
 }
 
 export function useSharedChatRoom({
+  editableRef,
   workspaceId,
   conversationId,
   messages,
@@ -353,6 +357,7 @@ export function useSharedChatRoom({
   }, [conversationId, isRemote, loading, supported, workspaceId]);
 
   const wrappedOnSubmit = useCallback(async () => {
+    if (hasPendingReference(editableRef?.current)) return false;
     const api = window.canvasWorkspace?.remoteVps;
     const trimmed = input.trim();
     if (!isRemote || !supported || !workspaceId || !conversationId || !trimmed || !api?.enqueueChatRoom) {
@@ -392,13 +397,13 @@ export function useSharedChatRoom({
     }
     clearInput();
     return true;
-  }, [clearInput, conversationId, input, isRemote, notify, onSubmit, supported, t, workspaceId]);
+  }, [clearInput, conversationId, editableRef, input, isRemote, notify, onSubmit, supported, t, workspaceId]);
 
   const wrappedOnKeyDown = useCallback<KeyboardEventHandler<HTMLDivElement>>(
     (event) => {
       if (
         isRemote && supported && workspaceId && conversationId
-        && !mentionOpen && input.trim() && event.key === 'Enter' && !event.shiftKey && !isImeComposing(event)
+        && !mentionOpen && input.trim() && !isMobileWebViewport() && event.key === 'Enter' && !event.shiftKey && !isImeComposing(event)
       ) {
         event.preventDefault();
         void wrappedOnSubmit();

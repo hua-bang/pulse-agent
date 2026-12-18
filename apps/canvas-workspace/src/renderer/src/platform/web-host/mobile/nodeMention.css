@@ -1,0 +1,104 @@
+.pulse-h5-reference {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  html[data-pulse-web='true'] .pulse-h5-reference {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    padding: 2px 10px;
+    margin-bottom: 6px;
+    border-radius: var(--radius-lg);
+    background: color-mix(in srgb, currentColor 6%, transparent);
+    font-size: 13px;
+    line-height: 18px;
+    min-height: 36px;
+  }
+
+  .pulse-h5-reference > div {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .pulse-h5-reference small {
+    color: var(--text-muted);
+  }
+
+  .pulse-h5-reference :is(strong, small) {
+    display: block;
+    font-weight: 500;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .pulse-h5-reference button {
+    min-height: 36px;
+    padding: 0 5px;
+    background: transparent;
+    color: inherit;
+    border: 0;
+    font: inherit;
+    font-weight: 500;
+  }
+
+  .pulse-h5-reference[data-state='failed'] {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .pulse-h5-reference[data-state='failed'] > div {
+    flex-basis: 100%;
+    margin-top: 5px;
+  }
+
+  .pulse-h5-reference[data-state='failed'] span {
+    flex: 1;
+    color: var(--error);
+  }
+
+  .pulse-h5-reference[data-state='ready'] span {
+    color: var(--success);
+  }
+
+  [data-h5-mention-host] .chat-send-btn[inert] {
+    opacity: 0.4;
+  }
+
+  html[data-pulse-h5-keyboard='true'][data-pulse-h5-canvas-chat] .pulse-h5-reference {
+    margin-bottom: 2px;
+    padding-block: 0;
+  }
+
+  html[data-pulse-h5-keyboard='true'][data-pulse-h5-canvas-chat] .pulse-h5-reference small {
+    display: none;
+  }
+
+  html[data-pulse-web='true'][data-pulse-h5-keyboard='true'][data-pulse-h5-canvas-chat]
+    .chat-panel:has(.chat-messages) .pulse-h5-reference ~ .chat-input-box .chat-input {
+    max-height: clamp(48px, calc(var(--h5-vv-height, 100dvh) - 228px), 128px);
+  }
+
+  .pulse-h5-shell > .pulse-h5-reference {
+    position: fixed;
+    inset: auto 12px calc(76px + env(safe-area-inset-bottom));
+    z-index: var(--layer-toast);
+    background: Canvas;
+    color: CanvasText;
+    pointer-events: auto;
+  }
+}
+
+/* The inline chip already displays the reference. Keep recovery actions visible on failure. */
+@media (max-width: 768px) {
+  html[data-pulse-web='true'][data-pulse-h5-keyboard='true'][data-pulse-h5-canvas-chat]
+    .pulse-h5-reference[data-state='ready'] {
+    display: none;
+  }
+  html[data-pulse-web='true'][data-pulse-h5-keyboard='true'][data-pulse-h5-canvas-chat]
+    .chat-panel:has(.chat-messages) .pulse-h5-reference[data-state='ready'] ~ .chat-input-box .chat-input {
+    max-height: clamp(48px, calc(var(--h5-vv-height, 100dvh) - 160px), 128px);
+  }
+}
