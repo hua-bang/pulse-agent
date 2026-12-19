@@ -4,13 +4,13 @@ import type { MobileWorkspaceFolder, MobileWorkspaceItem } from '../mobileCardsR
 import { setMobileChatTitle } from '../mobileChatUx';
 import { openMobileDrawer, type MobileDrawerOptions } from '../mobileDrawer';
 import { openCreateWorkspaceSheet } from '../mobileQuickActions';
-import { handlePrimaryHostDrawerAction, renderPrimaryHostDrawerHtml } from '../primaryHost';
+import { handlePrimaryHostDrawerAction, readOwnedHosts, renderPrimaryHostDrawerHtml } from '../primaryHost';
 import { H5_CREATE_WORKSPACE_EVENT, H5_JOIN_SHARED_EVENT, type WebHostAuthSession } from '../types';
 import { readSavedWebWorkspaces } from '../webWorkspaceList';
 import { bindChatContinuity, hideH5Toast } from './chatContinuity';
 import { queryChatDrafts } from './chatDraftBridge';
 import { showH5ActionToast } from './h5SafeDelete';
-import { h5Copy } from './h5Copy';
+import { h5Copy, isEnglishUi } from './h5Copy';
 import type { PageSession } from './taskReturn';
 import type { MobileApi } from './workspaceSwitch';
 
@@ -71,6 +71,9 @@ export function bindSessionDrawer(host: HTMLElement, api: MobileApi, session: We
       !session.workspaceId || item.id === session.workspaceId || api.requiresSignIn?.(item.id));
     const current = opts.current();
     const inChat = document.documentElement.dataset.pulseH5Tab === 'chat';
+    const createChat = inChat && session.role !== 'viewer'
+      ? host.querySelector<HTMLButtonElement>('[data-h5-action="chat-new"]')
+      : null;
     const storeId = inChat ? current.storeId : current.activeWorkspaceId;
     const canManage = session.role === 'admin' && !session.workspaceId;
     const usesGlobalChat = session.role !== 'viewer';
@@ -95,8 +98,12 @@ export function bindSessionDrawer(host: HTMLElement, api: MobileApi, session: We
       canCreateWorkspace: canManage,
       currentEndpoint: session.endpoint,
       savedWorkspaces: readSavedWebWorkspaces(),
-      primaryHostHtml: renderPrimaryHostDrawerHtml(session),
+      deviceLabels: inChat
+        ? new Map(readOwnedHosts().map(host => [host.endpoint, host.label ?? '']))
+        : undefined,
+      primaryHostHtml: renderPrimaryHostDrawerHtml(session, inChat ? (isEnglishUi() ? 'en' : 'zh') : undefined),
       onPrimaryHostAction: action => handlePrimaryHostDrawerAction(action, message => showH5ActionToast(message), session),
+      onNewChat: createChat && !createChat.disabled ? () => createChat.click() : undefined,
       onToday: opts.onToday,
       onOpenMenu: opts.onOpenMenu,
       onSelectGlobal: () => opts.openChat(),

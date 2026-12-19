@@ -1100,6 +1100,39 @@ describe('mountMobileWebShell', () => {
     }
   });
 
+  it('separates H5 chats, workspace actions and device controls in English', async () => {
+    const lang = document.documentElement.lang;
+    document.documentElement.lang = 'en';
+    const page = document.createElement('div');
+    page.dataset.chatSurface = 'page';
+    page.dataset.chatStore = '__global_chat__';
+    document.body.append(page);
+    try {
+      unmount = mountMobileWebShell(createMockApi(), session);
+      await vi.waitFor(() => expect(document.querySelector('[data-h5-cards-ws-label]')?.textContent).toBe('Main'));
+      document.querySelector<HTMLButtonElement>('[data-h5-chat-topbar] [data-h5-action="open-drawer"]')!.click();
+      const picker = document.querySelector<HTMLButtonElement>('[data-drawer-projects]')!;
+      const projects = document.querySelector<HTMLElement>('#pulse-h5-projects')!;
+      const devices = document.querySelector<HTMLDetailsElement>('.pulse-h5-connections')!;
+      expect(devices.open).toBe(false);
+      expect(devices.textContent).toContain('Devices and settings');
+      expect(devices.textContent).not.toMatch(/[一-龥]/);
+      expect(projects.hidden).toBe(true);
+      expect(projects.querySelector('[data-drawer-action="join-ws"]')).not.toBeNull();
+      expect(projects.querySelector('[data-drawer-action="today"]')).toBeNull();
+      devices.open = true;
+      picker.click();
+      expect(devices.open).toBe(false);
+      expect(picker.textContent).toContain('Back to chats');
+      expect(projects.hidden).toBe(false);
+      expect(projects.querySelector('[data-drawer-action="global"]')?.getAttribute('aria-current')).toBe('true');
+      picker.click();
+      expect(picker.textContent).toContain('Pulse Agent');
+    } finally {
+      document.documentElement.lang = lang;
+    }
+  });
+
   it('uses Pulse Agent label for global chat in topbar and drawer', async () => {
     unmount = mountMobileWebShell(createMockApi(), session);
     await new Promise((r) => setTimeout(r, 10));
@@ -1127,6 +1160,11 @@ describe('mountMobileWebShell', () => {
       expect(document.querySelector('[data-h5-chat-scope-label]')?.textContent).toBe('Second');
       expect(events.some((ev) => ev.type === 'open-global')).toBe(false);
       expect(events.some((ev) => ev.type === 'exit-global' && ev.keepDockOpen === true)).toBe(true);
+
+      document.querySelector<HTMLButtonElement>('[data-h5-chat-topbar] [data-h5-action="open-drawer"]')!.click();
+      document.querySelector<HTMLButtonElement>('[data-drawer-projects]')!.click();
+      expect(document.querySelector('[data-drawer-ws="ws-2"]')?.getAttribute('aria-current')).toBe('true');
+      document.querySelector<HTMLButtonElement>('[data-drawer-close]')!.click();
 
       // Subsequent mount without pending nav defaults back to Pulse Agent global chat.
       unmount();

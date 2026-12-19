@@ -88,3 +88,7 @@ export const setCanvasMotion = (mode: CanvasMotionMode, heavy: boolean): void =>
     }
   }
 };
+
+/** Canvas also hosts a mobile chat drawer. Only the Agent tab owns this layout. */
+export const isH5AgentTab = () =>
+  isMobileWebViewport() && document.documentElement.dataset.pulseH5Tab === 'chat';

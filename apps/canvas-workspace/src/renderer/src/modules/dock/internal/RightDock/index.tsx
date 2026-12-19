@@ -12,7 +12,7 @@ import { useDragResize } from '../../../../components/ui';
 import { useI18n } from '../../../../i18n';
 import { formatShortcutId } from '../../../../shortcuts/registry';
 import { CHAT_TAB_ID } from './state/dock-store';
-import { useDockContext, useRightDockState } from './context';
+import { MobileWorkerTerminal, useDockContext, useRightDockState } from './context';
 import type { RightDockProps } from './state/dock-types';
 import { useConsumePendingLinks } from '../../../../platform/browser/useConsumePendingLinks';
 import { useDockLinkOpens } from './links/useDockLinkOpens';
@@ -69,10 +69,6 @@ const DockTabStrip = lazy(() => import('./tabs/DockTabStrip').then(m => ({ defau
 const DockReadingControls = lazy(() => import('./reading/DockReadingControls').then(m => ({ default: m.DockReadingControls })));
 const DockKeyboardController = lazy(() => import('./DockKeyboardController').then((m) => ({ default: m.DockKeyboardController })));
 const TabContextMenu = lazy(() => import('./tabs/TabContextMenu').then((m) => ({ default: m.TabContextMenu })));
-const MobileWorkerTerminal = lazy(() =>
-  import('../MobileWorkerTerminal').then((m) => ({ default: m.MobileWorkerTerminal })),
-);
-
 function readStoredWidth(): number | null {
   if (typeof window === 'undefined') return null;
   try {

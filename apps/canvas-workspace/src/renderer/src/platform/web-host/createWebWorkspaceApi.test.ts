@@ -257,6 +257,30 @@ describe('createWebWorkspaceApi', () => {
     expect(completed).toMatchObject({ ok: true, response: 'Hello world' });
   });
 
+  it.each(['chat', 'canvas', 'cards'])('only requests interactive Workers on the H5 Agent page (%s)', async tab => {
+    const data = document.documentElement.dataset;
+    const bodies: { interactiveWorkers?: boolean }[] = [];
+    vi.stubGlobal('innerWidth', 390);
+    data.pulseWeb = 'true';
+    data.pulseH5Tab = tab;
+    try {
+      globalThis.fetch = vi.fn(async (url, init) => {
+        if (String(url).endsWith('/v1/agent/chat')) bodies.push(JSON.parse(String(init?.body)));
+        return new Response('event: complete\ndata: {"ok":true,"response":"ok"}\n\n', {
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      });
+      const api = createWebWorkspaceApi(createSession());
+      await api.agent.conversationChat({ kind: 'workspace', workspaceId: 'ws' }, 'example', 'hello', []);
+      expect(bodies).toHaveLength(1);
+      expect(bodies[0].interactiveWorkers).toBe(tab === 'chat' ? true : undefined);
+    } finally {
+      delete data.pulseH5Tab;
+      delete data.pulseWeb;
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('connects Web PTY spawn/stream/write/exit to /v1/pty/* and blocks viewer role', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();

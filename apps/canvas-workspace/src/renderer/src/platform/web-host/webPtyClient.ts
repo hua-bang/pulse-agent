@@ -1,3 +1,5 @@
+import { submitWorkerInput } from './mobile/worker/workerInput';
+import type { WebWorkerPty } from '../../shared/workerTerminalEvents';
 import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
 import type { WebHostAuthSession } from './types';
 
@@ -6,9 +8,7 @@ type PtyApi = CanvasWorkspaceApi['pty'];
 export function createWebPtyClient(
   session: WebHostAuthSession,
   getActiveWorkspaceId: () => string | undefined,
-): PtyApi & {
-  subscribe: (id: string, onData: (data: string) => void, onExit: (code: number) => void) => () => void;
-} {
+): PtyApi & WebWorkerPty {
   const dataListeners = new Map<string, Set<(data: string) => void>>();
   const exitListeners = new Map<string, Set<(exitCode: number) => void>>();
   const streamControllers = new Map<string, AbortController>();
@@ -472,6 +472,7 @@ export function createWebPtyClient(
 
   return {
     ...client,
+    submitWorkerInput: (id, data, worker) => submitWorkerInput(session, id, data, worker),
     subscribe(id, onData, onExit) {
       if (session.role === 'viewer') return () => {};
       const removeData = client.onData(id, onData);

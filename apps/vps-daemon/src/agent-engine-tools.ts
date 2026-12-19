@@ -33,6 +33,7 @@ export interface VpsEngineToolsContext {
   sessionId?: string;
   workDir: string;
   ptyHub?: PtyHub;
+  interactiveWorkers?: boolean;
   principal?: AuthPrincipal;
   signal: AbortSignal;
   isAdmin?: boolean;
@@ -696,6 +697,7 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
     ...(ctx.ptyHub
       ? createVpsWorkerTools({
           ptyHub: ctx.ptyHub,
+          interactiveWorkers: ctx.interactiveWorkers,
           workspaceId,
           sessionId: ctx.sessionId,
           workDir,

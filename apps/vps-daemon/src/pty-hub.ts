@@ -1,4 +1,4 @@
-import { sharedStructuredWorkerManager } from '@pulse-coder/canvas-agent-tools';
+import { formatWorkerSubmission, sharedStructuredWorkerManager } from '@pulse-coder/canvas-agent-tools';
 import { withUtf8Locale } from '@pulse-coder/canvas-agent-tools/pty-locale';
 import { execFile } from 'node:child_process';
 import { accessSync, chmodSync, constants, existsSync, readdirSync } from 'node:fs';
@@ -9,7 +9,7 @@ import { dirname, join, resolve } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { readJsonBody, sendJson, writeSseFrame } from './auth.js';
 import type { WorkspaceDirRegistry } from './agent-workdir.js';
-import type { AuthPrincipal } from './shares.js';
+import { resolveStorageScopeId, type AuthPrincipal } from './shares.js';
 import { acceptWebSocket, rejectUpgrade, type WsConnection } from './ws-frame.js';
 
 function expandHome(dir: string): string {
@@ -112,6 +112,7 @@ export interface ManagedPtyProcess {
 
 export type PtySpawner = (options: {
   shell: string;
+  args?: string[];
   cols: number;
   rows: number;
   cwd: string;
@@ -211,6 +212,7 @@ function ensureNodePtySpawnHelperExecutable(): void {
 
 async function defaultPtySpawner(options: {
   shell: string;
+  args?: string[];
   cols: number;
   rows: number;
   cwd: string;
@@ -221,7 +223,7 @@ async function defaultPtySpawner(options: {
   const shellArgs = /(?:^|\/)(?:bash|zsh|sh)$/.test(options.shell) ? ['-l'] : [];
   const env = { ...options.env };
   delete env.ELECTRON_RUN_AS_NODE;
-  const proc = pty.spawn(options.shell, shellArgs, {
+  const proc = pty.spawn(options.shell, options.args ?? shellArgs, {
     name: 'xterm-256color',
     cols: options.cols,
     rows: options.rows,
@@ -262,7 +264,12 @@ export class PtyHub {
 
   private canAccessSession(id: string, principal: AuthPrincipal): boolean {
     if (principal.kind === 'admin') return true;
+    const snapshot = sharedStructuredWorkerManager.getSnapshot(id);
+    if (snapshot?.ownerScopeId && snapshot.workspaceId &&
+        resolveStorageScopeId(principal, snapshot.workspaceId) !== snapshot.ownerScopeId) return false;
     const existing = this.sessions.get(id);
+    if (!existing && snapshot?.interactive) return snapshot.workspaceId === principal.share.workspaceId ||
+      snapshot.ownerScopeId === resolveStorageScopeId(principal, '__global_chat__');
     if (!existing) return true;
     return existing.workspaceId === principal.share.workspaceId;
   }
@@ -279,6 +286,8 @@ export class PtyHub {
       env?: Record<string, string | undefined>;
     },
     principal: AuthPrincipal = { kind: 'admin' },
+    // Internal only. Never use request-body fields to choose a program.
+    worker?: { command: string; args: string[] },
   ): Promise<
     | { ok: true; pid: number; reused: boolean }
     | { ok: false; error: string; forbidden?: boolean }
@@ -306,9 +315,14 @@ export class PtyHub {
           error: 'Share token cannot access PTY session outside its workspace',
         };
       }
+      if (worker) return { ok: false, error: 'Worker PTY already exists' };
       // Do not resize an existing live PTY when another client attaches;
       // otherwise opening a mobile/zoomed peer shrinks the active host TUI.
       return { ok: true, pid: existing.proc.pid, reused: true };
+    }
+
+    if (sharedStructuredWorkerManager.getSnapshot(id)?.interactive) {
+      return { ok: false, error: 'This Worker process has ended' };
     }
 
     // Web clients do not know the workspace folder, so a workspace terminal
@@ -344,7 +358,8 @@ export class PtyHub {
 
     try {
       const proc = await this.spawner({
-        shell: pickShell(),
+        shell: worker?.command ?? pickShell(),
+        args: worker?.args,
         cols: payload.cols ?? 120,
         rows: payload.rows ?? 32,
         cwd,
@@ -738,9 +753,30 @@ export class PtyHub {
       return true;
     }
     if (req.method === 'POST' && action === 'write') {
-      const body = await readJsonBody<{ data?: string }>(req);
-      let ok = typeof body.data === 'string' && this.write(sessionId, body.data);
-      if (!ok && typeof body.data === 'string' && sharedStructuredWorkerManager.has(sessionId)) {
+      const body = await readJsonBody<{
+        data?: string;
+        worker?: { dispatchId: string; sessionId: string; startedAt: number; mode: string };
+      }>(req);
+      const identity = body.worker;
+      const worker = sharedStructuredWorkerManager.getSnapshot(sessionId);
+      if (identity && (!worker || worker.dispatchId !== identity.dispatchId ||
+          worker.sessionId !== identity.sessionId || worker.startedAt !== identity.startedAt ||
+          worker.mode !== identity.mode || !this.canAccessSession(sessionId, principal) ||
+          (worker.mode === 'terminal') !== this.sessions.has(sessionId))) {
+        sendJson(res, 409, { ok: false, code: 'worker_changed' });
+        return true;
+      }
+      // Frame only identified chat submissions. Record the original text below,
+      // and leave raw terminal keystrokes and permission responses alone.
+      const data = identity && worker?.interactive &&
+          typeof body.data === 'string' && body.data.endsWith('\r')
+        ? formatWorkerSubmission(worker.agentType, body.data.slice(0, -1), worker.state)
+        : body.data;
+      let ok = typeof data === 'string' && this.write(sessionId, data);
+      if (ok && identity && worker?.interactive && body.data) {
+        sharedStructuredWorkerManager.recordTerminalFollowUp(sessionId, body.data);
+      }
+      if (!ok && typeof body.data === 'string' && worker && !worker.interactive) {
         const trimmed = body.data.replace(/[\r\n]+$/, '').trim();
         ok = trimmed ? sharedStructuredWorkerManager.sendFollowUp(sessionId, trimmed).ok : true;
       }

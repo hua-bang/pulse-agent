@@ -9,6 +9,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import { isH5AgentTab } from '../../../../shared/canvasMotion';
 import type {
   StructuredWorkerStep,
   WorkerLiveState,
@@ -18,6 +19,8 @@ export type WorkerOverviewState = WorkerLiveState | 'unknown' | 'unavailable';
 
 export interface WorkerOverviewEntry {
   dispatchId: string;
+  sessionId?: string;
+  interactive?: boolean;
   agentType: string;
   agentLabel: string;
   title: string;
@@ -149,6 +152,8 @@ export const ChatWorkerOverviewProvider = ({
           existing.state === entry.state &&
           existing.stopStatus === entry.stopStatus &&
           existing.mode === entry.mode &&
+          existing.interactive === entry.interactive &&
+          existing.sessionId === entry.sessionId &&
           existing.title === entry.title &&
           existing.agentLabel === entry.agentLabel &&
           existing.startedAt === entry.startedAt &&
@@ -240,7 +245,9 @@ export const ChatWorkerOverviewProvider = ({
   }, []);
 
   const sendWorkerInput = useCallback(async (dispatchId: string, text: string, submit = true) => {
-    await callbacksRef.current.get(dispatchId)?.onSendInput?.(text, submit);
+    const send = callbacksRef.current.get(dispatchId)?.onSendInput;
+    if (!send && isH5AgentTab()) throw new Error('Worker unavailable');
+    await send?.(text, submit);
   }, []);
 
   const refreshWorker = useCallback(async (dispatchId: string) => {
@@ -334,7 +341,9 @@ export function useReportWorkerCard(
       },
       onSendInput: async (text: string, submit = true) => {
         const cb = callbacksRef.current;
-        if (cb && typeof cb !== 'function') await cb.onSendInput?.(text, submit);
+        const send = typeof cb === 'function' ? undefined : cb?.onSendInput;
+        if (!send && isH5AgentTab()) throw new Error('Worker unavailable');
+        await send?.(text, submit);
       },
       onStop: () => {
         const cb = callbacksRef.current;
@@ -374,6 +383,8 @@ export function useReportWorkerCard(
     entry.model,
     entry.device,
     entry.logLines,
+    entry.interactive,
+    entry.sessionId,
     entry.ptySessionId,
     entry.cliSessionId,
     entry.codexSessionId,

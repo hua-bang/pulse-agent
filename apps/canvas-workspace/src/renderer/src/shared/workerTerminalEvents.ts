@@ -50,3 +50,22 @@ export function onOpenWorkerTerminal(handler: (target: WorkerTerminalTarget) => 
   window.addEventListener(OPEN_WORKER_TERMINAL_EVENT, listener);
   return () => window.removeEventListener(OPEN_WORKER_TERMINAL_EVENT, listener);
 }
+
+export interface WorkerInputIdentity {
+  dispatchId: string;
+  sessionId: string;
+  startedAt: number;
+  mode: 'terminal' | 'structured';
+}
+
+/** Only the Web host can attach without spawning and report HTTP write acceptance. */
+export interface WebWorkerPty {
+  subscribe: NonNullable<WorkerTerminalTarget['subscribe']>;
+  submitWorkerInput: (id: string, data: string, worker: WorkerInputIdentity) => Promise<'accepted' | 'rejected' | 'unknown'>;
+}
+
+export function isWebWorkerPty(pty: unknown): pty is WebWorkerPty {
+  return typeof pty === 'object' && pty !== null &&
+    'subscribe' in pty && typeof pty.subscribe === 'function' &&
+    'submitWorkerInput' in pty && typeof pty.submitWorkerInput === 'function';
+}

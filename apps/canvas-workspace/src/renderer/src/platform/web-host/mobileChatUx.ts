@@ -152,7 +152,9 @@ export function bindChatTopbarActions(
   window.addEventListener('pulse-h5-tab-change', refresh);
   return {
     refresh,
-    storeId: () => currentHeader()?.dataset.chatStore,
+    // After cross-host navigation the workspace is known before its dock mounts.
+    // A global page can instead belong to a different project selected from history.
+    storeId: () => currentHeader()?.dataset.chatStore ?? (isPage() ? undefined : activeWorkspace()),
     page() {
       const data = isPage() ? currentHeader()?.dataset : undefined;
       if (!data?.chatStore || !data.chatSession) return undefined;

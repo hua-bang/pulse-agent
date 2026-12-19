@@ -1,3 +1,4 @@
+import { isH5AgentTab } from '../../shared/canvasMotion';
 import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
 import type { AgentChatMessage, AgentRequestContext, AgentScope } from '../../../../shared/agent-chat';
 import { conversationKey } from '../../../../shared/conversation-runtime';
@@ -284,6 +285,7 @@ export function createWebAgentRuntime(
         follow(sessionId, {
           kind: 'start',
           body: {
+            ...(isH5AgentTab() ? { interactiveWorkers: true } : {}),
             workspaceId,
             sessionId,
             runId,

@@ -1,4 +1,5 @@
 import { useCallback, useRef } from 'react';
+import { isH5AgentTab } from '../../../../shared/canvasMotion';
 import type {
   AgentContextTabRef,
   AgentScope,
@@ -103,6 +104,10 @@ export const useMentionItems = ({
       allWorkspaces ? loadCanvasNodeMentionItems(allWorkspaces, workspaceId) : [],
     ]);
     const workerItems = buildWorkerMentionItems(messages);
+    // Always leave room for new dispatches in the capped Worker section.
+    if (isH5AgentTab()) {
+      workerItems.sort((a, b) => Number(Boolean(a.workerPtySessionId)) - Number(Boolean(b.workerPtySessionId)));
+    }
     const items: MentionItem[] = [...workerItems, ...roleItems, ...appItems, ...pluginItems];
     if (dockTabs) items.push(...buildTabMentionItems(dockTabs, describeTab));
     items.push(...buildStaticMentionItems({

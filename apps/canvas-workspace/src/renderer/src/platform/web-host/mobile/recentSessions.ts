@@ -1,7 +1,7 @@
 import { type AgentSessionInfo, GLOBAL_CHAT_STORE_ID } from '../../../../../shared/agent-chat';
 import type { H5SessionState } from './attention';
 import type { H5DraftSummary } from './chatDraftBridge';
-import { h5Copy } from './h5Copy';
+import { h5Copy, isEnglishUi } from './h5Copy';
 import type { PageSession } from './taskReturn';
 import { action, addSessionActions, type SessionChange } from './drawer/sessionActions';
 import './recentSessions.css';
@@ -165,13 +165,25 @@ export function bindRecentSessions(panel: HTMLElement, opts: RecentOptions, clos
 
   function filterProjects(value: string) {
     const query = value.trim().toLowerCase();
-    for (const row of rows) row.hidden = !row.textContent?.toLowerCase().includes(query);
-    for (const label of list.querySelectorAll<HTMLElement>('.pulse-h5-drawer-folder, .pulse-h5-drawer-label')) {
+    const matches = (node?: Element | null) => node?.textContent?.toLowerCase().includes(query);
+    for (const row of rows) {
+      const device = row.closest('.pulse-h5-device-group')?.querySelector('.pulse-h5-drawer-label');
+      const folder = row.closest('.pulse-h5-folder-group')?.querySelector('.pulse-h5-drawer-folder');
+      row.hidden = !matches(row) && !matches(device) && !matches(folder);
+    }
+    for (const group of list.querySelectorAll<HTMLElement>('.pulse-h5-device-group, .pulse-h5-folder-group')) {
+      group.hidden = !group.querySelector('.pulse-h5-drawer-row:not([hidden])');
+    }
+    for (const label of list.querySelectorAll<HTMLElement>(':scope > .pulse-h5-drawer-folder, :scope > .pulse-h5-drawer-label')) {
       label.hidden = Boolean(query);
     }
     list.hidden = Boolean(query) && rows.every(row => row.hidden);
+    const noMatch = panel.querySelector<HTMLElement>('[data-no-workspaces]');
+    if (noMatch) noMatch.hidden = !list.hidden;
     const workspaceLabel = list.previousElementSibling;
-    if (workspaceLabel instanceof HTMLElement) workspaceLabel.hidden = list.hidden;
+    if (workspaceLabel instanceof HTMLElement && workspaceLabel.matches('.pulse-h5-drawer-label')) {
+      workspaceLabel.hidden = list.hidden;
+    }
   }
 
   function render() {
@@ -189,7 +201,7 @@ export function bindRecentSessions(panel: HTMLElement, opts: RecentOptions, clos
     if (opts.retryManifest) {
       results.append(action(copy.manifestRetry, () => void opts.retryManifest?.(search, signal)));
     }
-    if (groups.length) {
+    if (groups.length && (query || document.documentElement.dataset.pulseH5Tab !== 'chat')) {
       const heading = document.createElement('div');
       heading.className = 'pulse-h5-drawer-label';
       heading.textContent = copy.recentHeading;
@@ -199,7 +211,23 @@ export function bindRecentSessions(panel: HTMLElement, opts: RecentOptions, clos
     if (failed.length) {
       results.append(action(copy.partialFailed, () => void load(failed)));
     }
-    for (const item of matches.slice(0, limit)) results.append(renderRow(item));
+    const grouped = document.documentElement.dataset.pulseH5Tab === 'chat' && !query;
+    const today = new Date().setHours(0, 0, 0, 0);
+    let previous = '';
+    for (const item of matches.slice(0, limit)) {
+      const section = item.pinned ? 'pinned' : item.time >= today ? 'today' : 'earlier';
+      if (grouped && section !== previous) {
+        const label = document.createElement('div');
+        label.className = 'pulse-h5-drawer-label';
+        const names = isEnglishUi()
+          ? { pinned: 'Pinned', today: 'Today', earlier: 'Earlier' }
+          : { pinned: '置顶', today: '今天', earlier: '更早' };
+        label.textContent = names[section];
+        results.append(label);
+        previous = section;
+      }
+      results.append(renderRow(item));
+    }
     if (matches.length > limit) {
       results.append(action(copy.showMore, () => {
         limit += 30;

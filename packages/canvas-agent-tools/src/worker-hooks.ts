@@ -10,6 +10,9 @@ export interface WorkerHookStatusEvent {
   ts: number;
   codexSessionId?: string;
   summaryLine?: string;
+  reply?: string;
+  prompt?: string;
+  turnId?: string;
 }
 
 export interface PreparedWorkerPtyHooks {
@@ -64,6 +67,7 @@ export function prepareWorkerPtyHooks(
   dispatchId: string,
   ptySessionId: string,
   hookDir = DEFAULT_HOOK_DIR,
+  includeReply = false,
 ): PreparedWorkerPtyHooks {
   const dir = ensureHookDir(hookDir);
   const safeId = sanitizeId(dispatchId);
@@ -71,13 +75,43 @@ export function prepareWorkerPtyHooks(
 
   if (agentType === 'claude-code') {
     const settingsFile = join(dir, `${safeId}.claude-settings.json`);
+    const stopScript = join(dir, `${safeId}.claude-stop.mjs`);
+    if (includeReply) {
+      writeFileSync(stopScript, [
+        "import { readFileSync, renameSync, writeFileSync } from 'node:fs';",
+        "const payload = JSON.parse(readFileSync(0, 'utf8'));",
+        "const submitted = payload.hook_event_name === 'UserPromptSubmit';",
+        "const prompt = submitted && typeof payload.prompt === 'string' ? payload.prompt.slice(0, 4096) : '';",
+        "const reply = typeof payload.last_assistant_message === 'string' ? payload.last_assistant_message.slice(0, 8192) : '';",
+        `const out = { ...${JSON.stringify({ dispatchId, ptySessionId })}, state: submitted ? 'running' : 'idle', ts: Date.now(), prompt, reply, summaryLine: reply.slice(0, 120) };`,
+        `const dest = ${JSON.stringify(stateFile)};`,
+        // fs.watch can coalesce a quick submit and stop. Preserve that submit
+        // only for the same live CLI session, never from an earlier completion.
+        "out.sessionId = payload.session_id;",
+        "if (!submitted && out.sessionId) {",
+        "  try {",
+        "    const prev = JSON.parse(readFileSync(dest, 'utf8'));",
+        "    if (prev.state === 'running' && prev.dispatchId === out.dispatchId &&",
+        "        prev.ptySessionId === out.ptySessionId && prev.sessionId === out.sessionId) {",
+        "      out.prompt = prev.prompt;",
+        "    }",
+        "  } catch {}",
+        "}",
+        "const tmp = dest + '.' + process.pid;",
+        "writeFileSync(tmp, JSON.stringify(out), { mode: 0o600 });",
+        'renameSync(tmp, dest);',
+      ].join('\n'), { mode: 0o600 });
+    }
     const makeHook = (state: WorkerLiveState) => [
       {
         hooks: [
           {
             type: 'command',
-            command: buildAtomicStateWriteCommand(stateFile, dispatchId, ptySessionId, state),
-            async: true,
+            command: includeReply && (state === 'idle' || state === 'running')
+              ? `ELECTRON_RUN_AS_NODE=1 ${shellQuote(process.execPath)} ${shellQuote(stopScript)}`
+              : buildAtomicStateWriteCommand(stateFile, dispatchId, ptySessionId, state),
+            // Finish the local atomic write before the next interactive hook starts.
+            async: !(includeReply && (state === 'idle' || state === 'running')),
           },
         ],
       },
@@ -121,8 +155,14 @@ export function prepareWorkerPtyHooks(
     'const msg = typeof payload["last-assistant-message"] === "string" ? payload["last-assistant-message"].split("\\n")[0].trim().slice(0, 120) : "";',
     'const threadId = typeof payload["thread-id"] === "string" ? payload["thread-id"] : undefined;',
     `const out = { dispatchId: ${JSON.stringify(dispatchId)}, ptySessionId: ${JSON.stringify(ptySessionId)}, state: 'idle', ts: Date.now(), ...(threadId ? { codexSessionId: threadId } : {}), ...(msg ? { summaryLine: msg } : {}) };`,
-    `const tmp = ${JSON.stringify(`${stateFile}.tmp`)};`,
-    `try { writeFileSync(tmp, JSON.stringify(out), 'utf-8'); renameSync(tmp, ${JSON.stringify(stateFile)}); } catch {}`,
+    ...(includeReply ? [
+      'const prompts = payload["input-messages"];',
+      'if (Array.isArray(prompts) && typeof prompts.at(-1) === "string") out.prompt = prompts.at(-1).slice(0, 4096);',
+      'if (typeof payload["turn-id"] === "string") out.turnId = payload["turn-id"];',
+      'if (typeof payload["last-assistant-message"] === "string") out.reply = payload["last-assistant-message"].slice(0, 8192);',
+    ] : []),
+    `const tmp = ${JSON.stringify(`${stateFile}.tmp`)} + process.pid;`,
+    `try { writeFileSync(tmp, JSON.stringify(out), { mode: 0o600 }); renameSync(tmp, ${JSON.stringify(stateFile)}); } catch {}`,
   ].join('\n');
   const tmp = `${notifyScript}.tmp`;
   writeFileSync(tmp, scriptBody, 'utf-8');
@@ -135,7 +175,7 @@ export function prepareWorkerPtyHooks(
 
 export function cleanupWorkerHookFiles(dispatchId: string, hookDir = DEFAULT_HOOK_DIR): void {
   const safeId = sanitizeId(dispatchId);
-  for (const suffix of ['.state.json', '.claude-settings.json', '.codex-notify.mjs']) {
+  for (const suffix of ['.state.json', '.claude-settings.json', '.claude-stop.mjs', '.codex-notify.mjs']) {
     try {
       rmSync(join(hookDir, `${safeId}${suffix}`), { force: true });
     } catch {
@@ -162,6 +202,9 @@ function parseStateFile(filePath: string): WorkerHookStatusEvent | null {
       state: parsed.state as WorkerLiveState,
       ts: typeof parsed.ts === 'number' ? parsed.ts : Date.now(),
       codexSessionId: typeof parsed.codexSessionId === 'string' ? parsed.codexSessionId : undefined,
+      prompt: typeof parsed.prompt === 'string' ? parsed.prompt.slice(0, 4096) : undefined,
+      turnId: typeof parsed.turnId === 'string' ? parsed.turnId : undefined,
+      reply: typeof parsed.reply === 'string' ? parsed.reply.slice(0, 8192) : undefined,
       summaryLine: typeof parsed.summaryLine === 'string' ? parsed.summaryLine : undefined,
     };
   } catch {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildWorkerDispatchIds,
+  formatWorkerSubmission,
   buildWorkerMentionPromptGuidance,
   parseWorkerMentions,
   planWorkerLaunchCommand,
@@ -9,6 +10,15 @@ import {
 } from './worker-dispatch.js';
 
 describe('worker-dispatch helpers', () => {
+  it('separates the Codex submit key from pasted lines and preserves other CLIs', () => {
+    expect(formatWorkerSubmission('codex', '检查\n边界')).toBe('\x1b[200~检查\n边界\x1b[201~\r');
+    expect(formatWorkerSubmission('codex', 'a\x1b[201~b')).toBe('\x1b[200~a[201~b\x1b[201~\r');
+    expect(formatWorkerSubmission('codex', '')).toBe('\r');
+    expect(formatWorkerSubmission('claude-code', 'one')).toBe('one\r');
+    expect(formatWorkerSubmission('codex', 'y', 'needs_attention')).toBe('y\r');
+    expect(formatWorkerSubmission('agy', 'two')).toBe('two\r');
+  });
+
   it('generates deterministic dispatchId, ptySessionId, and CLI binding ids', () => {
     const cc = buildWorkerDispatchIds('claude-code');
     expect(cc.dispatchId).toMatch(/^w-cc-[0-9a-f]{6}$/);

@@ -410,6 +410,7 @@ export function createVpsAgentController(options: {
   }
 
   interface ExecuteRunInput {
+    interactiveWorkers?: boolean;
     requestContext?: VpsTurnRequestContext;
     mentionedWorkspaceIds?: string[];
     attachments?: StoredChatAttachment[];
@@ -765,6 +766,7 @@ export function createVpsAgentController(options: {
     try {
       const engine = await getWarmEngine(mcpConfigPaths);
       const turnTools = createVpsEngineTools({
+        interactiveWorkers: turnInput.interactiveWorkers,
         storage,
         dataDir,
         workspaceId: logicalWorkspaceId,
@@ -791,7 +793,8 @@ export function createVpsAgentController(options: {
       if (replyImageTool) turnTools[replyImageTool.name] = replyImageTool;
       const workerRoutingGuidance = buildWorkerRoutingPromptGuidance(
         userText,
-        sharedStructuredWorkerManager.listSnapshots({ sessionId }),
+        sharedStructuredWorkerManager.listSnapshots({ sessionId })
+          .filter(worker => !worker.ownerScopeId || worker.ownerScopeId === workspaceId),
       );
       const effectiveSystemPrompt = `${systemPrompt}\n\n${workerRoutingGuidance}`;
       const engineText = await engine.run(context, {
@@ -895,6 +898,7 @@ export function createVpsAgentController(options: {
       workspaceId?: string;
       sessionId?: string;
       message?: string;
+      interactiveWorkers?: boolean;
       senderName?: string;
       clientId?: string;
       runId?: string;
@@ -983,6 +987,7 @@ export function createVpsAgentController(options: {
       await triggers.cancelSessionFollowups(storageScopeId, sessionId).catch(() => undefined);
     }
     lastWorkerSessionContext.set(sessionKey, {
+      interactiveWorkers: body.interactiveWorkers === true,
       llmConfig,
       runDir,
       storageScopeId,
@@ -997,6 +1002,7 @@ export function createVpsAgentController(options: {
       senderName: resolvePrincipalName(principal, body.senderName),
       prompt: userText,
     }, (ctx) => executeRun(ctx, llmConfig, runDir, {
+      interactiveWorkers: body.interactiveWorkers === true,
       requestContext: body.requestContext,
       mentionedWorkspaceIds: body.mentionedWorkspaceIds,
       attachments: attachments.length > 0 ? attachments : undefined,
@@ -1029,6 +1035,7 @@ export function createVpsAgentController(options: {
       llmConfig: Parameters<typeof executeRun>[1];
       runDir: string;
       storageScopeId: string;
+      interactiveWorkers: boolean;
       principal: AuthPrincipal;
       isGlobalScope: boolean;
     }
@@ -1037,8 +1044,9 @@ export function createVpsAgentController(options: {
   const unsubscribeWorkerFinish = sharedStructuredWorkerManager.onDidFinish((snapshot) => {
     if (!snapshot.sessionId) return;
     const directKey = `${snapshot.workspaceId || GLOBAL_CHAT_SCOPE_ID}:${snapshot.sessionId}`;
-    const matchedEntry =
-      lastWorkerSessionContext.get(directKey) ??
+    const matchedEntry = snapshot.ownerScopeId
+      ? lastWorkerSessionContext.get(`${snapshot.ownerScopeId}:${snapshot.sessionId}`)
+      : lastWorkerSessionContext.get(directKey) ??
       [...lastWorkerSessionContext.entries()].find(([k]) => k.endsWith(`:${snapshot.sessionId}`))?.[1];
     if (!matchedEntry) return;
     const sessionKey = `${matchedEntry.storageScopeId}:${snapshot.sessionId}`;
@@ -1055,6 +1063,7 @@ export function createVpsAgentController(options: {
       },
       (ctx) =>
         executeRun(ctx, matchedEntry.llmConfig, matchedEntry.runDir, {
+          interactiveWorkers: matchedEntry.interactiveWorkers,
           principal: matchedEntry.principal,
           isGlobalScope: matchedEntry.isGlobalScope,
         }),

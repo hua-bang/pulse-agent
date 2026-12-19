@@ -1,3 +1,4 @@
+import { groupWorkspaces } from './mobile/drawer/deviceGroups';
 import type { CanvasNode } from '../../../../shared/canvas';
 import { toFileUrl } from '../../utils/fileUrl';
 import {
@@ -406,15 +407,9 @@ function renderWorkspaceIconHtml(icon: unknown): string {
   return H5_ICONS.workspace;
 }
 
-function hostLabelFromEndpoint(endpoint: string): string {
-  try {
-    return new URL(endpoint).host || endpoint;
-  } catch {
-    return endpoint;
-  }
-}
-
 export function renderDrawerWorkspaceRows(opts: {
+  agentLanguage?: 'zh' | 'en';
+  deviceLabels?: ReadonlyMap<string, string>;
   workspaces: readonly MobileWorkspaceItem[];
   folders?: readonly MobileWorkspaceFolder[];
   activeWorkspaceId: string;
@@ -423,7 +418,11 @@ export function renderDrawerWorkspaceRows(opts: {
   currentEndpoint?: string;
   savedWorkspaces?: ReadonlyArray<{ workspaceId: string; endpoint: string; shareLabel?: string }>;
 }): string {
+  const en = opts.agentLanguage === 'en';
   if (opts.workspaces.length === 0) {
+    if (opts.agentLanguage) {
+      return `<div class="pulse-h5-drawer-empty">${en ? 'No workspaces on this device' : '当前设备暂无工作区'}</div>`;
+    }
     return '<div class="pulse-h5-drawer-empty">暂无已绑定工作区，可在下方新建或加入分享</div>';
   }
   const renderRow = (w: MobileWorkspaceItem, nested = false) => `
@@ -433,33 +432,12 @@ export function renderDrawerWorkspaceRows(opts: {
       </button>
       ${
         opts.canRemove
-          ? `<button type="button" class="pulse-h5-drawer-remove" data-drawer-remove-ws="${escapeHtml(w.id)}" title="移除工作区" aria-label="移除工作区">${H5_ICONS.close}</button>`
+          ? `<button type="button" class="pulse-h5-drawer-remove" data-drawer-remove-ws="${escapeHtml(w.id)}" title="${en ? 'Remove workspace' : '移除工作区'}" aria-label="${en ? 'Remove workspace' : '移除工作区'}">${H5_ICONS.close}</button>`
           : ''
       }
     </div>`;
 
-  const currentEp = opts.currentEndpoint?.replace(/\/+$/, '');
-  const savedById = new Map((opts.savedWorkspaces ?? []).map((s) => [s.workspaceId, s]));
-  const primaryList: MobileWorkspaceItem[] = [];
-  const externalGroups = new Map<string, MobileWorkspaceItem[]>();
-  for (const w of opts.workspaces) {
-    const saved = savedById.get(w.id);
-    const savedEp = saved?.endpoint.replace(/\/+$/, '');
-    const isOtherHost = Boolean(currentEp && savedEp && savedEp !== currentEp);
-    if (saved?.shareLabel && isOtherHost) {
-      const bucket = externalGroups.get('共享给我') ?? [];
-      bucket.push(w);
-      externalGroups.set('共享给我', bucket);
-    } else if (isOtherHost && savedEp) {
-      const label = `来自 ${hostLabelFromEndpoint(savedEp)}`;
-      const bucket = externalGroups.get(label) ?? [];
-      bucket.push(w);
-      externalGroups.set(label, bucket);
-    } else {
-      primaryList.push(w);
-    }
-  }
-
+  const { local: primaryList, groups, label } = groupWorkspaces(opts);
   const folders = opts.folders ?? [];
   const folderIds = new Set(folders.map((f) => f.id));
   const grouped = new Map<string, MobileWorkspaceItem[]>();
@@ -477,13 +455,18 @@ export function renderDrawerWorkspaceRows(opts: {
   for (const f of folders) {
     const items = grouped.get(f.id);
     if (!items || items.length === 0) continue;
-    parts.push(`<div class="pulse-h5-drawer-folder">${H5_ICONS.folder}<span>${escapeHtml(f.name)}</span></div>`);
-    parts.push(...items.map((w) => renderRow(w, true)));
+    const heading = `<div class="pulse-h5-drawer-folder">${H5_ICONS.folder}<span>${escapeHtml(f.name)}</span></div>`;
+    const folder = heading + items.map(item => renderRow(item, true)).join('');
+    parts.push(opts.agentLanguage ? `<div class="pulse-h5-folder-group">${folder}</div>` : folder);
   }
   parts.push(...ungrouped.map((w) => renderRow(w, false)));
-  for (const [label, items] of externalGroups) {
-    parts.push(`<div class="pulse-h5-drawer-label">${escapeHtml(label)}</div>`);
-    parts.push(...items.map((w) => renderRow(w, false)));
-  }
-  return parts.join('');
+  const section = (title: string, rows: string) => {
+    const body = `<div class="pulse-h5-drawer-label">${escapeHtml(title)}</div>${rows}`;
+    return opts.agentLanguage ? `<section class="pulse-h5-device-group">${body}</section>` : body;
+  };
+  const local = parts.join('');
+  return [
+    opts.agentLanguage && local ? section(label, local) : local,
+    ...groups.map(group => section(group.label, group.items.map(item => renderRow(item)).join(''))),
+  ].join('');
 }

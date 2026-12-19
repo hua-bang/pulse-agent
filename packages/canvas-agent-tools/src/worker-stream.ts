@@ -58,6 +58,7 @@ interface ManagedStructuredRun {
   takeoverConsumed?: boolean;
   turnCount?: number;
   stepSeq?: number;
+  lastHook?: WorkerHookStatusEvent;
 }
 
 function isSnapshotResumable(s: Pick<StructuredWorkerSnapshot, 'agentType' | 'cliSessionId' | 'codexSessionId'>): boolean {
@@ -401,7 +402,9 @@ export class StructuredWorkerManager {
     if (this.runs.size <= MAX_RETAINED_RUNS) return;
     for (const [key, run] of this.runs) {
       if (this.runs.size <= MAX_RETAINED_RUNS) break;
-      const isLiveTerminal = run.snapshot.mode === 'terminal' && ACTIVE_STATES.has(run.snapshot.state);
+      const isLiveTerminal = run.snapshot.mode === 'terminal' && (
+        run.snapshot.interactive ? run.snapshot.finishedAt === undefined : ACTIVE_STATES.has(run.snapshot.state)
+      );
       if (run.child || isLiveTerminal) continue;
       this.runs.delete(key);
     }
@@ -645,7 +648,11 @@ export class StructuredWorkerManager {
   }
 
   /** Register a terminal-mode worker in the unified SSOT store so hooks and exit events keep it synced. */
-  registerTerminalWorker(input: Omit<StartStructuredWorkerInput, 'prompt'>): StructuredWorkerSnapshot {
+  registerTerminalWorker(input: Omit<StartStructuredWorkerInput, 'prompt'> & {
+    interactive?: boolean;
+    prompt?: string;
+    ownerScopeId?: string;
+  }): StructuredWorkerSnapshot {
     this.ensureHookWatcher();
     const dangerousMode = Boolean(input.dangerousMode);
     const snapshot: StructuredWorkerSnapshot = {
@@ -658,6 +665,11 @@ export class StructuredWorkerManager {
       workspaceId: input.workspaceId,
       sessionId: input.sessionId,
       notifyOnComplete: input.notifyOnComplete ?? false,
+      ...(input.interactive ? {
+        interactive: true,
+        ownerScopeId: input.ownerScopeId,
+        promptPreview: input.prompt?.slice(0, 400),
+      } : {}),
       mode: 'terminal',
       state: 'running',
       startedAt: Date.now(),
@@ -732,6 +744,7 @@ export class StructuredWorkerManager {
   sendFollowUp(ptySessionId: string, text: string): { ok: boolean; queued?: boolean; error?: string } {
     const run = this.runs.get(ptySessionId);
     if (!run) return { ok: false, error: `Structured worker not found: ${ptySessionId}` };
+    if (run.snapshot.interactive) return { ok: false, error: 'The interactive Worker has exited' };
     const clean = text.trim();
     if (!clean) return { ok: false, error: 'Follow-up text is empty' };
     if (run.child) {
@@ -779,7 +792,7 @@ export class StructuredWorkerManager {
 
   buildTakeoverCommand(ptySessionId: string, hooks?: PreparedWorkerPtyHooks): string | null {
     const run = this.runs.get(ptySessionId);
-    if (!run || run.takeoverConsumed) return null;
+    if (!run || run.takeoverConsumed || run.snapshot.interactive) return null;
     const effectiveHooks =
       hooks ?? prepareWorkerPtyHooks(run.snapshot.agentType, run.snapshot.dispatchId, ptySessionId);
     const plan = planWorkerLaunchCommand({
@@ -826,17 +839,48 @@ export class StructuredWorkerManager {
   /** Apply a turn-level status update reported by a lightweight PTY hook. */
   applyHookEvent(event: WorkerHookStatusEvent): void {
     const run = this.runs.get(event.ptySessionId);
-    if (!run || run.snapshot.state === 'stopped' || run.snapshot.finishedAt !== undefined) return;
+    if (!run || run.snapshot.dispatchId !== event.dispatchId ||
+        run.snapshot.state === 'stopped' || run.snapshot.finishedAt !== undefined) return;
+    // fs.watch may deliver multiple notifications for the same state-file write.
+    // Identical text on a later turn is still a separate event.
+    const prev = run.lastHook;
+    if (prev && event.ts < prev.ts) return;
+    if (prev && event.state === prev.state && event.codexSessionId === prev.codexSessionId) {
+      if (event.turnId && prev.turnId === event.turnId) return;
+      if (event.ts === prev.ts && event.summaryLine === prev.summaryLine &&
+          event.prompt === prev.prompt && event.reply === prev.reply && event.turnId === prev.turnId) return;
+    }
+    run.lastHook = event;
     const s = run.snapshot;
     s.state = event.state;
     if (event.codexSessionId && s.agentType === 'codex') {
       s.codexSessionId = event.codexSessionId;
       s.resumable = isSnapshotResumable(s);
     }
+    const prompt = s.interactive && event.prompt?.trim();
+    if (prompt) {
+      const last = s.steps?.at(-1);
+      const initial = !last && s.promptPreview === prompt.slice(0, 400);
+      const submitted = last?.speaker === 'user' && last.detail === prompt;
+      if (!initial && !submitted) {
+        appendStep(run, {
+          kind: 'followup', speaker: 'user', detail: prompt,
+          status: 'done', startedAt: event.ts,
+        });
+      }
+    }
+    const reply = s.interactive && event.state === 'idle' ? event.reply?.trim() : undefined;
+    if (reply) {
+      s.finalResult = reply.slice(0, 8192);
+      appendStep(run, {
+        kind: 'note', speaker: 'assistant', status: 'done',
+        detail: s.finalResult, startedAt: event.ts,
+      });
+    }
     if (event.summaryLine) {
       s.summaryLine = event.summaryLine;
       appendLog(s.logLines, event.summaryLine);
-      appendStep(run, {
+      if (!reply) appendStep(run, {
         kind: event.state === 'error' ? 'error' : 'note',
         detail: event.summaryLine,
         status: event.state === 'error' ? 'error' : 'done',
@@ -847,7 +891,19 @@ export class StructuredWorkerManager {
     if (event.state === 'running') {
       s.finishedAt = undefined;
     }
-    this.emitChanged(s);
+    if (reply && s.notifyOnComplete) this.emitFinished(s);
+    else this.emitChanged(s);
+  }
+
+  /** Only record explicit chat submissions. Raw terminal keystrokes can include secrets. */
+  recordTerminalFollowUp(ptySessionId: string, text: string): void {
+    const run = this.runs.get(ptySessionId);
+    if (!run?.snapshot.interactive || run.snapshot.finishedAt !== undefined || !text.trim()) return;
+    appendStep(run, {
+      kind: 'followup', speaker: 'user', detail: text.trim().slice(0, 4096),
+      startedAt: Date.now(), status: 'done',
+    });
+    this.emitChanged(run.snapshot);
   }
 
   /** Flip an idle/waiting terminal worker back to running when the user submits input in PTY. */
