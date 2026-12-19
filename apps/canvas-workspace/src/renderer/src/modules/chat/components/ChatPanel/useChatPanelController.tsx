@@ -1,3 +1,4 @@
+import { queueControls } from '../utils/queueControls';
 import { isMobileWebViewport } from '../../../../shared/canvasMotion';
 import { useCallback, useEffect, useMemo, useRef, type KeyboardEventHandler } from 'react';
 import { ChatAnchors } from '../ChatAnchors';
@@ -488,11 +489,9 @@ export const useChatPanelController = ({
         onInsertFile: sessionLoading ? undefined : insertFileMention,
         onRetryAttachment: retryAttachment,
         sendDisabled: attachmentSendBlocked || busyElsewhere || Boolean(sessionError),
-        interactionDisabled: busyElsewhere, runInputDisabled: runInputSubmitting,
+        interactionDisabled: busyElsewhere, runInputDisabled: runInputSubmitting || runQueue?.queueBlocked,
         onSubmit: handleSubmit, onQueue: () => submitCurrentInputDuringRun('follow-up'),
-        queuedInputs: runQueue?.queuedInputs, steeringInputId: runQueue?.steeringInputId,
-        onSteerQueued: runQueue?.steerQueuedInput, onRemoveQueued: runQueue?.removeQueuedInput,
-        onAbort: runQueue?.abortAndClearQueue ?? abort, modelStatus: canvasModels.status, modelSelection: canvasModels.selection,
+        ...queueControls(runQueue, abort), modelStatus: canvasModels.status, modelSelection: canvasModels.selection,
         modelLabel: canvasModels.selectedLabel, onSelectModel: canvasModels.selectModel,
         onOpenModelSettings: openModelSettingsFromSwitcher, contextComposer: true,
     },

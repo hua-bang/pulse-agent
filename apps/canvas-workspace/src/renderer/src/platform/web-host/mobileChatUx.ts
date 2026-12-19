@@ -1,6 +1,7 @@
 import { GLOBAL_CHAT_STORE_ID, scheduledTaskIdFromStoreId } from '../../../../shared/agent-chat';
 import { H5_CHAT_HEADER_CHANGE } from './types';
 import { writeH5UrlState } from './mobile/h5UrlState';
+import { h5Copy } from './mobile/h5Copy';
 
 export type MobileTab = 'chat' | 'cards' | 'canvas';
 
@@ -105,6 +106,7 @@ export function bindChatTopbarActions(
 ) {
   const title = host.querySelector<HTMLElement>('[data-h5-chat-title]')!;
   const label = host.querySelector<HTMLElement>('[data-h5-chat-scope-label]')!;
+  const pill = title.closest<HTMLElement>('[data-h5-action="open-drawer"]');
   // The page can show any project selected from history, independently of the canvas.
   const isPage = () => document.documentElement.dataset.pulseH5Global === 'true';
   function currentHeader() {
@@ -124,11 +126,14 @@ export function bindChatTopbarActions(
     if (create) create.disabled = isPage() && !store;
     title.hidden = !store;
     title.textContent = store ? data.chatTitle ?? '' : '';
+    const copy = h5Copy();
     if (!store) label.textContent = isPage() ? 'Pulse Agent' : workspaceName(activeWorkspace());
-    else if (store === GLOBAL_CHAT_STORE_ID) label.textContent = '全局';
-    else if (scheduledTaskIdFromStoreId(store)) label.textContent = '定时任务';
+    else if (store === GLOBAL_CHAT_STORE_ID) label.textContent = copy.global;
+    else if (scheduledTaskIdFromStoreId(store)) label.textContent = copy.scheduled;
     else label.textContent = data.chatWorkspace || workspaceName(store);
     label.title = label.textContent ?? '';
+    // Narrow screens truncate the title; assistive tech still hears the full title and owner.
+    pill?.setAttribute('aria-label', copy.pillLabel(title.textContent ?? '', label.textContent ?? ''));
   }
 
   // The session rail and dock menu also expose session management actions.

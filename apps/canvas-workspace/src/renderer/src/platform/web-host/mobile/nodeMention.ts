@@ -18,6 +18,7 @@ export function requestNodeMention(workspaceId: string, nodeId: string, failed: 
     .find(item => item.dataset.h5Node === nodeId);
   const canvasNode = Array.from(document.querySelectorAll<HTMLElement>('.canvas-node[data-node-id]'))
     .find(item => item.dataset.nodeId === nodeId);
+  const english = document.documentElement.lang.toLowerCase().startsWith('en');
   const row = document.createElement('div');
   row.className = 'pulse-h5-reference';
   row.setAttribute('role', 'status');
@@ -25,19 +26,19 @@ export function requestNodeMention(workspaceId: string, nodeId: string, failed: 
   title.textContent = card?.querySelector('.pulse-h5-card-title')?.textContent
     || canvasNode?.querySelector('.node-title, .canvas-node-mobile-lite__title')?.textContent
     || (!document.documentElement.dataset.pulseH5CanvasChat && shell?.querySelector('.pulse-h5-reader-title')?.textContent)
-    || '所选卡片';
+    || (english ? 'Selected card' : '所选卡片');
   const destination = document.createElement('small');
   const subject = document.createElement('div');
   subject.append(title, destination);
   const status = document.createElement('span');
   const retry = document.createElement('button');
   retry.type = 'button';
-  retry.textContent = '重试';
+  retry.textContent = english ? 'Retry' : '重试';
   retry.onclick = start;
   const remove = document.createElement('button');
   remove.type = 'button';
-  remove.textContent = '移除';
-  remove.setAttribute('aria-label', '移除引用');
+  remove.textContent = english ? 'Remove' : '移除引用';
+  remove.setAttribute('aria-label', english ? 'Remove reference' : '移除引用');
   remove.onclick = () => {
     const chip = state === 'ready' ? findChip() : undefined;
     const editor = chip?.parentElement?.closest('[contenteditable]');
@@ -113,7 +114,11 @@ export function requestNodeMention(workspaceId: string, nodeId: string, failed: 
   function render(next: typeof state) {
     state = next;
     row.dataset.state = next;
-    status.textContent = next === 'ready' ? '已引用' : next === 'loading' ? '正在引用…' : '引用失败，重试或移除后可发送';
+    // Once inserted, the editor chip carries the card name. Keep the destination visible.
+    title.hidden = next === 'ready';
+    status.textContent = english
+      ? { ready: 'Added', loading: 'Adding…', failed: 'Card not added' }[next]
+      : { ready: '已引用', loading: '正在引用…', failed: '引用失败，暂不能发送' }[next];
     retry.hidden = next !== 'failed';
     sync();
   }

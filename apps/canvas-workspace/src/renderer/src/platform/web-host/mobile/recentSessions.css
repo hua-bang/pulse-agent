@@ -106,9 +106,47 @@
     grid-column: 1 / -1;
   }
 
+  /* The full current title and owner, which the narrow topbar truncates. */
+  .pulse-h5-recent-current {
+    padding: 4px 10px 10px;
+    color: var(--text);
+    font-size: 13px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+
+  .pulse-h5-recent-state {
+    justify-self: end;
+    padding: 1px 8px;
+    border-radius: var(--radius-pill);
+    background: var(--surface-alt);
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-style: normal;
+    white-space: nowrap;
+  }
+
+  .pulse-h5-recent-state[data-state='reply'],
+  .pulse-h5-recent-state[data-state='approval'] {
+    background: var(--tint-warning);
+    color: var(--text-warning);
+  }
+
+  .pulse-h5-recent-state[data-state='running'] {
+    color: var(--accent);
+  }
+
   .pulse-h5-recent-row[aria-current],
   .pulse-h5-recent button:active {
     background: var(--surface-alt);
+  }
+
+  /* The second-tap state names the action instead of a bare icon. */
+  .pulse-h5-drawer-remove[data-confirm-remove='1'] {
+    width: auto;
+    padding: 0 10px;
+    color: var(--danger);
+    white-space: nowrap;
   }
 
   html[data-pulse-h5-keyboard='true'] .pulse-h5-drawer-foot {

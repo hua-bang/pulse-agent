@@ -1,6 +1,12 @@
 import type { WebHostAuthSession } from '../types';
 import type { MobileApi } from './workspaceSwitch';
 import { createMobileDutyCenter, type DutyChatTarget, type DutyInboxItem } from './dutyCenter';
+import { hideH5Toast } from './chatContinuity';
+import type { H5ToastAction } from './h5SafeDelete';
+import { h5Copy } from './h5Copy';
+
+/** Live state of one conversation, as reported by the host's attention feed. */
+export type H5SessionState = 'reply' | 'approval' | 'running';
 
 const globalStore = '__global_chat__';
 type Run = DutyChatTarget & {
@@ -54,17 +60,20 @@ export function mountAttention(options: {
   retryManifest: () => Promise<void>;
   current: () => DutyChatTarget | undefined;
   open: (target: DutyChatTarget & { sessionId: string }) => void;
-  toast: (message: string) => void;
+  toast: (message: string, action?: H5ToastAction) => void;
 }) {
   const { host, session, workspaces, toast } = options;
   async function open(target: DutyChatTarget) {
     const workspaceId = target.workspaceId === '__global__' ? globalStore : target.workspaceId;
     if (workspaceId !== globalStore && !workspaces()?.some((item) => item.id === workspaceId)) {
-      return toast('当前主机无法打开该工作区');
+      return toast(h5Copy().hostCannotOpen);
     }
     const scope = workspaceId === globalStore ? { kind: 'global' as const } : { kind: 'workspace' as const, workspaceId };
     const sessionId = target.sessionId || (await options.api.agent.getCurrentSession({ scope }).catch(() => null))?.sessionId;
-    if (!sessionId) return toast('无法打开对话，请刷新');
+    if (!sessionId) {
+      const copy = h5Copy();
+      return toast(copy.openChatFailed, { label: copy.retry, onAction: () => void open(target) });
+    }
     if (!disposed) options.open({ ...target, workspaceId, sessionId });
   }
   const overlay = host.querySelector<HTMLElement>('[data-h5-view="duty"]');
@@ -85,7 +94,11 @@ export function mountAttention(options: {
 
   const project = (run: DutyChatTarget) => run.workspaceId === globalStore ? 'Pulse Agent'
     : workspaces()?.find(entry => entry.id === run.workspaceId)?.name ?? '工作区';
-  const state = (run: Run) => run.requestId ? run.kind === 'approval' ? '待确认' : '待回复' : '运行中';
+  const stateOf = (run: Run): H5SessionState => run.requestId ? run.kind === 'approval' ? 'approval' : 'reply' : 'running';
+  const state = (run: Run) => {
+    const copy = h5Copy();
+    return { approval: copy.needsApproval, reply: copy.needsReply, running: copy.running }[stateOf(run)];
+  };
 
   function syncActions() {
     const task = options.current();
@@ -95,7 +108,8 @@ export function mountAttention(options: {
     const needs = actionable.length + pendingInbox.length;
     const unknown = !runs || !inbox;
     const count = needs || runs?.length || 0;
-    const label = needs ? '待处理' : runs?.length ? '运行中' : '今日';
+    const copy = h5Copy();
+    const label = needs ? copy.pending : runs?.length ? copy.running : copy.today;
     const first = actionable[0];
     const index = actionable.findIndex(matches);
     const another = actionable[index + 1] ?? (index > 0 ? first : undefined);
@@ -203,6 +217,7 @@ export function mountAttention(options: {
   }
 
   function openToday() {
+    hideH5Toast();
     if (!options.current() && runs?.length === 1 && inbox && !inbox.some((item) => item.bucket === 'needs-you')) {
       void visit(runs[0]);
     } else {
@@ -228,6 +243,11 @@ export function mountAttention(options: {
     ...center,
     refresh,
     syncActions,
+    /** Unknown until the first successful attention sync. */
+    sessionState(workspaceId: string, sessionId: string): H5SessionState | undefined {
+      const run = runs?.find(row => row.workspaceId === workspaceId && row.sessionId === sessionId);
+      return run ? stateOf(run) : undefined;
+    },
     destroy() {
       disposed = true;
       window.clearTimeout(timer);

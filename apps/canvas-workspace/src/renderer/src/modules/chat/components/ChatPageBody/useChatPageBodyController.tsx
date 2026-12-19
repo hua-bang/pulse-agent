@@ -1,3 +1,4 @@
+import { queueControls } from '../utils/queueControls';
 import { isMobileWebViewport } from '../../../../shared/canvasMotion';
 import { useCallback, useEffect, useMemo, useRef, type KeyboardEventHandler } from 'react';
 import { SessionBackBar } from '../SessionBackBar';
@@ -25,6 +26,7 @@ import type { ChatViewProps } from '../ChatView/types';
 import type { ChatPageBodyProps } from './types';
 import { useAddReplyToCanvas } from '../../runtime/useAddReplyToCanvas';
 import { messageSessionTitleSource } from '../utils/sessionTitle';
+import { announceH5DraftRetained } from '../../../../platform/web-host/mobile/chatDraftBridge';
 export const useChatPageBodyController = ({
   agentScope,
   contextSnapshot,
@@ -170,10 +172,9 @@ export const useChatPageBodyController = ({
   const hasDraft = Boolean(input.trim() || attachments.length);
   const afterCreate = useCallback((scope: typeof agentScope) => {
     onNewSessionCreated?.(scope);
-    if (hasDraft && activeSessionId && isMobileWebViewport() && document.documentElement.dataset.pulseH5Tab === 'chat') {
-      window.dispatchEvent(new Event('pulse-h5-draft-retained'));
-    }
-  }, [activeSessionId, hasDraft, onNewSessionCreated]);
+    // H5 names the kept conversation and offers a one-tap return to it.
+    if (hasDraft && activeSessionId) announceH5DraftRetained(sessionStoreId, activeSessionId);
+  }, [activeSessionId, hasDraft, onNewSessionCreated, sessionStoreId]);
   const newSession = useChatPageNewSession({ agentScope, sessionStoreId, sessionLoading, busyElsewhere, pendingSessionId, focusInput, handleNewSession, onClearBackStack, onCreateNewSessionInScope, onNewSessionCreated: afterCreate });
 
   const handleTargetSkillChat = useCallback(async (skillName: string) => {
@@ -449,11 +450,9 @@ export const useChatPageBodyController = ({
       onInsertFile: sessionLoading ? undefined : insertFileMention,
       onRetryAttachment: retryAttachment,
       sendDisabled: attachmentSendBlocked || busyElsewhere || Boolean(sessionError),
-      interactionDisabled: busyElsewhere, runInputDisabled: runInputSubmitting,
+      interactionDisabled: busyElsewhere, runInputDisabled: runInputSubmitting || runQueue?.queueBlocked,
       onSubmit: handleSubmit, onQueue: () => submitCurrentInputDuringRun('follow-up'),
-      queuedInputs: runQueue?.queuedInputs, steeringInputId: runQueue?.steeringInputId,
-      onSteerQueued: runQueue?.steerQueuedInput, onRemoveQueued: runQueue?.removeQueuedInput,
-      onAbort: runQueue?.abortAndClearQueue ?? abort, modelStatus: canvasModels.status, modelSelection: canvasModels.selection,
+      ...queueControls(runQueue, abort), modelStatus: canvasModels.status, modelSelection: canvasModels.selection,
       modelLabel: canvasModels.selectedLabel, onSelectModel: canvasModels.selectModel,
       onOpenModelSettings: openModelSettingsFromSwitcher, contextComposer: true,
     },

@@ -1,15 +1,40 @@
 import type { AgentSessionInfo } from '../../../../../shared/agent-chat';
+import type { H5SessionState } from './attention';
+import type { H5DraftSummary } from './chatDraftBridge';
+import { h5Copy } from './h5Copy';
 import type { PageSession } from './taskReturn';
 import './recentSessions.css';
+
+type RowState = H5SessionState | 'draft';
 
 export interface RecentOptions {
   query: string;
   scopes: { id: string; name: string }[];
   storeId?: string;
   page?: PageSession;
+  /** The conversation on screen, so a truncated narrow-screen title can be checked here. */
+  currentChat?: { title: string; scope: string };
   listSessions: (id: string) => Promise<AgentSessionInfo[]>;
   openSession: (target: PageSession) => boolean;
   retryManifest?: (search: HTMLInputElement, signal: AbortSignal) => Promise<void>;
+  sessionState?: (workspaceId: string, sessionId: string) => H5SessionState | undefined;
+  drafts?: () => H5DraftSummary[];
+  /** Resume a draft that was typed before its conversation had an ID. */
+  resumeDraft?: (storeId: string) => void;
+}
+
+interface RecentRow {
+  workspaceId: string;
+  name: string;
+  title: string;
+  meta: string;
+  time: number;
+  haystack: string;
+  state?: RowState;
+  sessionId?: string;
+  current?: boolean;
+  /** Known only from a local draft: the host list has not returned this conversation. */
+  local?: boolean;
 }
 
 function action(label: string, click: () => void) {
@@ -36,7 +61,10 @@ export function bindRecentSessions(panel: HTMLElement, opts: RecentOptions, clos
   let timer = 0;
   let frame = 0;
   let limit = 8;
-  const dateFormat = new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric' });
+  const localOnly = new Set<string>();
+  const rowKey = (target: PageSession) => JSON.stringify([target.workspaceId, target.sessionId]);
+  const copy = h5Copy();
+  const dateFormat = new Intl.DateTimeFormat(document.documentElement.lang || 'zh-CN', { month: 'short', day: 'numeric' });
   // Stored previews can end in a truncated mention. Keep its internal IDs out of the menu.
   function displayText(value = '') {
     return value.replace(/@\[([^\]]*)(\]|$)/g, (_, marker: string, end: string) => {
@@ -47,7 +75,7 @@ export function bindRecentSessions(panel: HTMLElement, opts: RecentOptions, clos
 
   function formatSession(session: AgentSessionInfo) {
     const preview = displayText(session.preview);
-    const title = displayText(session.title) || preview || '未命名会话';
+    const title = displayText(session.title) || preview || copy.untitled;
     const time = session.updatedAt ?? (Date.parse(session.date) || 0);
     return {
       session,
@@ -75,7 +103,7 @@ export function bindRecentSessions(panel: HTMLElement, opts: RecentOptions, clos
   }
 
   function offerRetry(target: PageSession, message: string) {
-    const retry = action('重试', () => {
+    const retry = action(copy.retry, () => {
       if (!status.contains(retry)) return;
       stopWaiting();
       select(target);
@@ -86,7 +114,8 @@ export function bindRecentSessions(panel: HTMLElement, opts: RecentOptions, clos
   function fail(target: PageSession) {
     if (pending !== target) return;
     stopWaiting();
-    offerRetry(target, '无法打开会话');
+    // The draft stays in the store either way, so say so for a conversation the host did not list.
+    offerRetry(target, localOnly.has(rowKey(target)) ? copy.localOpenFailed : copy.openFailed);
   }
 
   function select(target: PageSession) {
@@ -98,14 +127,17 @@ export function bindRecentSessions(panel: HTMLElement, opts: RecentOptions, clos
     stopWaiting();
     activePage = undefined;
     pending = target;
-    status.textContent = '正在打开会话…';
+    status.textContent = copy.opening;
     section.scrollTop = 0;
     // A slow request may still succeed while the retry action is visible.
     timer = window.setTimeout(() => {
-      if (pending === target) offerRetry(target, '仍在打开会话…');
+      if (pending === target) offerRetry(target, copy.stillOpening);
     }, 2000);
     try {
-      if (!opts.openSession(target)) fail(target);
+      if (opts.openSession(target)) return;
+      // The shell refuses only targets this host cannot open, so say so instead of a bare failure.
+      stopWaiting();
+      offerRetry(target, copy.openUnavailable);
     } catch {
       fail(target);
     }
@@ -138,54 +170,140 @@ export function bindRecentSessions(panel: HTMLElement, opts: RecentOptions, clos
     const workspaceLabel = list.previousElementSibling;
     if (workspaceLabel instanceof HTMLElement) workspaceLabel.hidden = hideWorkspaces;
     section.classList.toggle('is-searching', Boolean(query));
-    const matches = groups.flatMap(group => {
-      const scopeMatches = group.name.toLowerCase().includes(query);
-      return group.sessions
-        .filter(item => scopeMatches || item.haystack.includes(query))
-        .map(item => ({ ...item, workspaceId: group.id, name: group.name }));
-    }).sort((a, b) => b.time - a.time);
+    const matches = collectRows()
+      .filter(row => !query || row.name.toLowerCase().includes(query) || row.haystack.includes(query))
+      .sort((a, b) => b.time - a.time);
     results.replaceChildren();
+    if (opts.currentChat?.title && !query) {
+      const current = document.createElement('div');
+      current.className = 'pulse-h5-recent-current';
+      current.textContent = copy.current(opts.currentChat.title, opts.currentChat.scope);
+      results.append(current);
+    }
     if (opts.retryManifest) {
-      results.append(action('工作区未加载，重试', () => void opts.retryManifest?.(search, signal)));
+      results.append(action(copy.manifestRetry, () => void opts.retryManifest?.(search, signal)));
     }
     if (groups.length) {
       const heading = document.createElement('div');
       heading.className = 'pulse-h5-drawer-label';
-      heading.textContent = '最近会话';
+      heading.textContent = copy.recentHeading;
       results.append(heading);
     }
     const failed = groups.filter(group => group.failed);
     if (failed.length) {
-      results.append(action('部分会话加载失败，重试', () => void load(failed)));
+      results.append(action(copy.partialFailed, () => void load(failed)));
     }
-    for (const { workspaceId, name, session, title, preview, time } of matches.slice(0, limit)) {
-      const { sessionId } = session;
-      const row = action('', () => select({ workspaceId, sessionId }));
-      row.className = 'pulse-h5-recent-row';
-      row.dataset.selectSession = sessionId;
-      const active = opts.page ? opts.page.workspaceId === workspaceId && opts.page.sessionId === sessionId
-        : session.isCurrent;
-      if (active && opts.storeId === workspaceId) row.setAttribute('aria-current', 'true');
-      const text = document.createElement('span');
-      text.textContent = title;
-      const meta = document.createElement('small');
-      meta.textContent = preview && preview !== title ? name + ' · ' + preview : name;
-      const date = document.createElement('time');
-      date.textContent = time && Number.isFinite(new Date(time).getTime()) ? dateFormat.format(time) : '';
-      row.append(text, date, meta);
-      results.append(row);
-    }
+    for (const item of matches.slice(0, limit)) results.append(renderRow(item));
     if (matches.length > limit) {
-      results.append(action('显示更多会话', () => {
+      results.append(action(copy.showMore, () => {
         limit += 30;
         render();
       }));
     }
-    if (groups.some(group => group.loading)) results.append('正在加载会话…');
+    if (groups.some(group => group.loading)) results.append(copy.loading);
     else if (!matches.length && !failed.length) {
-      if (hideWorkspaces) results.append('没有匹配的结果');
-      else if (!query && groups.length) results.append('暂无最近会话');
+      if (hideWorkspaces) results.append(copy.noMatch);
+      else if (!query && groups.length) results.append(copy.noRecent);
     }
+  }
+
+  /** Sessions with messages, plus drafts the user has not sent yet, with live run state. */
+  function collectRows(): RecentRow[] {
+    const drafts = opts.drafts?.() ?? [];
+    localOnly.clear();
+    // Groups are the authorized scopes, so a draft from another host or project never becomes a row.
+    return groups.flatMap(group => {
+      const own = drafts.filter(draft => draft.storeId === group.id);
+      const rows = group.sessions.flatMap(({ session, title, preview, time, haystack }): RecentRow[] => {
+        const { sessionId } = session;
+        const draft = own.find(entry => entry.sessionId === sessionId);
+        if (!session.messageCount && !draft) return [];
+        const shown = draft ? `${copy.draft}：${draft.text}` : preview && preview !== title ? preview : '';
+        return [{
+          workspaceId: group.id,
+          name: group.name,
+          sessionId,
+          title: session.messageCount ? title : copy.newChat,
+          meta: shown ? `${group.name} · ${shown}` : group.name,
+          time: Math.max(time, draft?.updatedAt ?? 0),
+          haystack: draft ? `${haystack} ${draft.text.toLowerCase()}` : haystack,
+          state: opts.sessionState?.(group.id, sessionId) ?? (draft ? 'draft' : undefined),
+          current: opts.page
+            ? opts.page.workspaceId === group.id && opts.page.sessionId === sessionId
+            : session.isCurrent,
+        }];
+      });
+      // A new conversation can hold a draft before the host lists it (no messages yet, or a stale list).
+      const listed = new Set(group.sessions.map(item => item.session.sessionId));
+      for (const draft of own) {
+        if (group.loading || !draft.sessionId || listed.has(draft.sessionId)) continue;
+        const target = { workspaceId: group.id, sessionId: draft.sessionId };
+        localOnly.add(rowKey(target));
+        rows.push({
+          ...target,
+          name: group.name,
+          title: copy.newChat,
+          meta: `${group.name} · ${copy.draft}：${draft.text}`,
+          time: draft.updatedAt,
+          haystack: draft.text.toLowerCase(),
+          state: opts.sessionState?.(group.id, draft.sessionId) ?? 'draft',
+          current: opts.page?.workspaceId === group.id && opts.page.sessionId === draft.sessionId,
+          local: true,
+        });
+      }
+      const unstarted = own.find(draft => !draft.sessionId);
+      if (unstarted && opts.resumeDraft) {
+        rows.push({
+          workspaceId: group.id,
+          name: group.name,
+          title: copy.unstartedDraft,
+          meta: unstarted.text ? `${group.name} · ${copy.draft}：${unstarted.text}` : group.name,
+          time: unstarted.updatedAt,
+          haystack: unstarted.text.toLowerCase(),
+          state: 'draft',
+        });
+      }
+      return rows;
+    });
+  }
+
+  function renderRow(item: RecentRow) {
+    const { workspaceId, sessionId } = item;
+    const row = action('', () => {
+      if (sessionId) return select({ workspaceId, sessionId });
+      close();
+      opts.resumeDraft?.(workspaceId);
+    });
+    row.className = 'pulse-h5-recent-row';
+    if (sessionId) row.dataset.selectSession = sessionId;
+    if (item.local) row.dataset.localDraft = '';
+    else row.dataset.resumeDraft = workspaceId;
+    if (item.current && opts.storeId === workspaceId) row.setAttribute('aria-current', 'true');
+    const text = document.createElement('span');
+    text.textContent = item.title;
+    const meta = document.createElement('small');
+    meta.textContent = item.meta;
+    row.append(text, item.state ? renderState(item.state) : renderDate(item.time), meta);
+    return row;
+  }
+
+  function renderState(state: RowState) {
+    const badge = document.createElement('em');
+    badge.className = 'pulse-h5-recent-state';
+    badge.dataset.state = state;
+    badge.textContent = {
+      reply: copy.needsReply,
+      approval: copy.needsApproval,
+      running: copy.running,
+      draft: copy.draft,
+    }[state];
+    return badge;
+  }
+
+  function renderDate(time: number) {
+    const date = document.createElement('time');
+    date.textContent = time && Number.isFinite(new Date(time).getTime()) ? dateFormat.format(time) : '';
+    return date;
   }
 
   async function load(batch: typeof groups) {
@@ -198,7 +316,8 @@ export function bindRecentSessions(panel: HTMLElement, opts: RecentOptions, clos
       try {
         const sessions = await opts.listSessions(group.id);
         if (signal.aborted) return;
-        group.sessions = sessions.filter(session => session.sessionId && session.messageCount > 0).map(formatSession);
+        // Empty conversations stay so a draft typed into one can be found again.
+        group.sessions = sessions.filter(session => session.sessionId).map(formatSession);
       } catch {
         group.failed = true;
       }

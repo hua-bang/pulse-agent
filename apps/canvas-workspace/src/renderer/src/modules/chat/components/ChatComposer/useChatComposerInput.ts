@@ -9,6 +9,7 @@ import { useSkillMentionInsertion } from './useSkillMentionInsertion';
 import { useContextMentionInsertions } from './useContextMentionInsertions';
 import { useMentionItems } from './useMentionItems';
 import { useMentionPopup } from './useMentionPopup';
+import { chatComposerDraftKey } from '../../composer/chatComposerDraftStore';
 import { useChatComposerDraft } from './useChatComposerDraft';
 import { useChatComposerSubmission } from './useChatComposerSubmission';
 import { useComposerHistoryRecall } from './useComposerHistoryRecall';
@@ -101,6 +102,7 @@ export function useChatComposerInput({
     attachments,
     attachmentSendBlocked: chatAttachments.sendBlocked,
     clearInput,
+    draftKey: chatComposerDraftKey(scopeId, sessionId),
     collectStructuredContext,
     editableRef,
     getRequestContext,

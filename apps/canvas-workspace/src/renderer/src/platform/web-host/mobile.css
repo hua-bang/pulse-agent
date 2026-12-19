@@ -1752,8 +1752,8 @@ html[data-pulse-web='true'] .canvas-container {
     position: fixed;
     right: 16px;
     bottom: calc(168px + env(safe-area-inset-bottom));
-    width: 36px;
-    height: 36px;
+    width: 44px;
+    height: 44px;
     border-radius: var(--radius-pill);
     border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
     background: color-mix(in srgb, var(--surface) 88%, transparent);

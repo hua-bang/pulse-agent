@@ -26,7 +26,7 @@
     color: var(--text-muted);
   }
 
-  .pulse-h5-reference :is(strong, small) {
+  .pulse-h5-reference :is(strong, small):not([hidden]) {
     display: block;
     font-weight: 500;
     overflow: hidden;
@@ -35,7 +35,8 @@
   }
 
   .pulse-h5-reference button {
-    min-height: 36px;
+    min-height: 44px;
+    min-width: 44px;
     padding: 0 5px;
     background: transparent;
     color: inherit;

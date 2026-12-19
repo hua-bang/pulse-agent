@@ -3,6 +3,7 @@ import type { CanvasSaveData } from '../../../../../shared/canvas';
 import type { CanvasWorkspaceApi } from '../../../../../shared/api/workspace-api';
 import { readSavedWebWorkspaces } from '../webWorkspaceList';
 import { H5_SELECT_WORKSPACE_EVENT, type H5WorkspaceSelection } from '../types';
+import { h5Copy } from './h5Copy';
 
 export type MobileApi = CanvasWorkspaceApi & {
   previewWorkspace?: (id: string) => Promise<CanvasSaveData | null>;
@@ -22,7 +23,6 @@ export function createWorkspaceSwitch(
   title.setAttribute('role', 'status');
   const message = document.createElement('p');
   const retry = document.createElement('button');
-  retry.textContent = '重新加载';
   const back = document.createElement('button');
   panel.append(title, message, retry, back);
   host.append(panel);
@@ -111,11 +111,13 @@ export function createWorkspaceSwitch(
   async function select(id: string, restoring = false) {
     const ticket = ++sequence;
     pending = id;
+    const copy = h5Copy();
     retry.onclick = () => void select(id, restoring);
-    title.textContent = `正在加载${name(id)}`;
+    retry.textContent = copy.reload;
+    title.textContent = copy.loadingWorkspace(name(id));
     message.textContent = '';
     retry.hidden = true;
-    back.textContent = `返回${name(current())}`;
+    back.textContent = copy.backTo(name(current()));
     if (!panel.open) panel.showModal();
     try {
       if (api.requiresSignIn?.(id)) {
@@ -135,8 +137,8 @@ export function createWorkspaceSwitch(
       await next;
     } catch {
       if (ticket !== sequence) return;
-      title.textContent = `无法加载${name(id)}`;
-      message.textContent = '请检查连接。原工作区已保留。';
+      title.textContent = copy.loadWorkspaceFailed(name(id));
+      message.textContent = copy.loadWorkspaceHint;
       retry.hidden = false;
       return;
     }

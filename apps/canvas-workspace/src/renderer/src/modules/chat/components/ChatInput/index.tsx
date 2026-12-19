@@ -55,7 +55,7 @@ interface ChatInputProps {
   onRemoveQueued?: (id: number) => void;
   onEditQueued?: (id: number) => void;
   onReorderQueued?: (id: number, direction: 'up' | 'down') => void;
-  onAbort: () => Promise<boolean>;
+  onAbort: (action?: 'check') => Promise<boolean>;
   /** Focus/navigate to a clicked mention chip's target (node or workspace). */
   onMentionNavigate?: (chip: HTMLElement) => void;
   /** Optional compact strip rendered inside `.chat-input-container` right above the input box. */
@@ -123,10 +123,25 @@ export const ChatInput = ({
   composerAccessory,
 }: ChatInputProps) => {
   const { t } = useI18n();
-  const [stop,setStop]=useState('');
+  const [stop, setStop] = useState<'stopping' | 'requested' | 'stopped' | 'unconfirmed' | 'checking' | 'ended'>();
+  const stopAttempt = useRef(0);
+  const stopping = stop === 'stopping' || stop === 'checking';
   const [jobs,setJobs]=useState<{file:File,failed:boolean}[]>([]);
   const active=useRef(new Set<File>());
-  useEffect(()=>{if(loading)setStop('')},[loading]);
+  useEffect(() => {
+    if (loading) {
+      stopAttempt.current++;
+      setStop(undefined);
+    }
+  }, [loading]);
+  useEffect(() => {
+    if (!loading && stop === 'requested') setStop('stopped');
+    if (!loading && stop === 'unconfirmed') setStop('ended');
+    if (!stop || stopping) return;
+    const expiry = window.setTimeout(() => setStop(undefined), 5000);
+    return () => window.clearTimeout(expiry);
+  }, [loading, stop, stopping]);
+  useEffect(() => () => { stopAttempt.current++; }, []);
   useEffect(()=>()=>active.current.clear(),[]);
   function remove(file:File){ active.current.delete(file);setJobs(prev=>prev.filter(j=>j.file!==file)) }
   function stage(file:File){
@@ -140,14 +155,15 @@ export const ChatInput = ({
       onInsertFile(path,dir);remove(file);
     },onStageError:()=>setJobs(prev=>prev.map(j=>j.file===file?{file,failed:true}:j))});
   }
-  async function requestStop(event: { currentTarget: HTMLButtonElement }) {
-    const trigger = event.currentTarget;
-    setStop('正在停止…');
-    const confirmed = await onAbort().catch(() => false);
+  async function requestStop(trigger: HTMLButtonElement, check = false) {
+    const attempt = ++stopAttempt.current;
+    setStop(check ? 'checking' : 'stopping');
+    const confirmed = await (check ? onAbort('check') : onAbort()).catch(() => false);
+    if (attempt !== stopAttempt.current) return;
     if (confirmed && (document.activeElement === trigger || document.activeElement === document.body)) {
       editableRef.current?.focus();
     }
-    setStop(confirmed?'已停止':'停止未确认，任务可能仍在运行');
+    setStop(confirmed ? 'requested' : 'unconfirmed');
   }
   const fileDrop = useChatFileDrop({
     disabled: interactionDisabled,
@@ -170,7 +186,7 @@ export const ChatInput = ({
   );
   const hasSendableContent = Boolean(input.trim() || readyAttachments.length > 0);
   const canSend = hasSendableContent && !sendDisabled && !attachmentSendBlocked;
-  const canQueue = Boolean(canSend && !runInputDisabled && attachments.length === 0);
+  const canQueue = Boolean(canSend && !stop && !runInputDisabled && attachments.length === 0);
   const queueButtonLabel = attachments.length > 0
     ? t('chat.queueAttachmentsUnsupported')
     : t('chat.queueMessage');
@@ -198,6 +214,7 @@ export const ChatInput = ({
       {onSteerQueued && onRemoveQueued && (
         <ChatRunQueue
           inputs={queuedInputs}
+          disabled={interactionDisabled || stopping}
           steeringInputId={steeringInputId}
           onSteer={onSteerQueued}
           onRemove={onRemoveQueued}
@@ -207,7 +224,16 @@ export const ChatInput = ({
       )}
       {composerAccessory}
       {(stop || jobs.length > 0) && <div aria-live="polite" className="v2-feedback">
-      {stop && <div>{stop}{loading && stop.startsWith('停止未') && <button onClick={requestStop}>重试</button>}</div>}
+      {stop && (
+        <div data-stop-state={stop}>
+          {t(`chat.queue.${stop}`)}
+          {loading && stop === 'unconfirmed' && (
+            <Button size="xs" onClick={event => void requestStop(event.currentTarget, true)}>
+              {t('chat.queue.check')}
+            </Button>
+          )}
+        </div>
+      )}
       {jobs.map(({file,failed},index)=><div key={index}><span>{file.name}</span>{failed?'上传失败':'上传中…'}{failed&&<button onClick={()=>stage(file)}>重试</button>}<button onClick={()=>remove(file)}>移除</button></div>)}
       </div>}
       <div
@@ -373,29 +399,29 @@ export const ChatInput = ({
               />
             )}
             {loading ? (<>
-              {onQueue && <Button
-                variant="icon"
-                size="md"
-                onMouseDown={event => { if (isMobileWebViewport()) event.preventDefault(); }}
-                className={`chat-send-btn${canQueue ? ' chat-send-btn--active' : ''}`}
-                onClick={() => void onQueue()}
-                disabled={!canQueue}
-                title={queueButtonLabel}
-                aria-label={queueButtonLabel}
-              >
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                  <path d="M8 13V4.5M8 4.5l-3.5 3.5M8 4.5l3.5 3.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              </Button>}
-              <button
-                className="chat-send-btn chat-send-btn--stop" disabled={stop==='正在停止…'} onClick={requestStop}
+              {onQueue && (
+                <Button
+                  size="sm"
+                  onMouseDown={event => { if (isMobileWebViewport()) event.preventDefault(); }}
+                  className={`chat-send-btn chat-queue-btn${canQueue ? ' chat-send-btn--active' : ''}`}
+                  onClick={() => void onQueue()}
+                  disabled={!canQueue}
+                  title={queueButtonLabel}
+                  aria-label={queueButtonLabel}
+                >
+                  {t('chat.queue')}
+                </Button>
+              )}
+              <Button
+                size="sm"
+                className="chat-send-btn chat-send-btn--stop"
+                disabled={stopping || stop === 'requested' || interactionDisabled}
+                onClick={event => void requestStop(event.currentTarget)}
                 title={t('chat.stopGenerating')}
                 aria-label={t('chat.stopGenerating')}
               >
-                <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-                  <rect x="3" y="3" width="8" height="8" rx="1.5" fill="currentColor" />
-                </svg>
-              </button>
+                {t('chat.queue.stop')}
+              </Button>
             </>) : (
               <button
                 onMouseDown={event => { if (isMobileWebViewport()) event.preventDefault(); }}

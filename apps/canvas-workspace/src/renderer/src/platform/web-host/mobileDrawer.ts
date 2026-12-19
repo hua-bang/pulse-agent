@@ -12,6 +12,7 @@ import {
 
 import { renderMobileTodaySheetHtml, renderMobileTodayTriggerHtml } from './mobile/dutyCenter';
 import { armTwoTapConfirm, showH5ActionToast } from './mobile/h5SafeDelete';
+import { h5Copy, isEnglishUi } from './mobile/h5Copy';
 
 const DRAWER_ID = 'pulse-h5-drawer-backdrop';
 const NODE_SHEET_ID = 'pulse-h5-node-sheet-backdrop';
@@ -163,6 +164,7 @@ export interface MobileDrawerOptions extends RecentOptions {
 /** Open the left slide-out drawer for switching Global Agent / workspaces / connection menu. */
 export function openMobileDrawer(opts: MobileDrawerOptions): () => void {
   document.getElementById(DRAWER_ID)?.remove();
+  const en = isEnglishUi();
   const backdrop = document.createElement('div');
   backdrop.id = DRAWER_ID;
   backdrop.className = 'pulse-h5-drawer-backdrop';
@@ -176,12 +178,12 @@ export function openMobileDrawer(opts: MobileDrawerOptions): () => void {
     savedWorkspaces: opts.savedWorkspaces,
   });
   backdrop.innerHTML = `
-    <div class="pulse-h5-drawer" role="dialog" aria-label="会话与工作区">
+    <div class="pulse-h5-drawer" role="dialog" aria-label="${en ? 'Chats and workspaces' : '会话与工作区'}">
       <div class="pulse-h5-drawer-head">
-        <span class="pulse-h5-sheet-title">会话与工作区</span>
-        <button type="button" class="pulse-h5-sheet-close" data-drawer-close aria-label="关闭">${H5_ICONS.close}</button>
+        <span class="pulse-h5-sheet-title">${en ? 'Chats and workspaces' : '会话与工作区'}</span>
+        <button type="button" class="pulse-h5-sheet-close" data-drawer-close aria-label="${en ? 'Close' : '关闭'}">${H5_ICONS.close}</button>
       </div>
-      <input type="search" class="pulse-h5-drawer-search" aria-label="搜索会话或工作区" placeholder="${opts.usesGlobalChat ? '搜索最近会话或工作区' : '搜索工作区'}" autocomplete="off" />
+      <input type="search" class="pulse-h5-drawer-search" aria-label="${en ? 'Search chats or workspaces' : '搜索会话或工作区'}" placeholder="${opts.usesGlobalChat ? en ? 'Search recent chats or workspaces' : '搜索最近会话或工作区' : en ? 'Search workspaces' : '搜索工作区'}" autocomplete="off" />
       <div class="pulse-h5-drawer-section">
         <div class="pulse-h5-recent"></div>
         ${
@@ -189,19 +191,19 @@ export function openMobileDrawer(opts: MobileDrawerOptions): () => void {
             ? `<button type="button" class="pulse-h5-drawer-item pulse-h5-drawer-item--global${opts.isGlobalActive ? ' is-active' : ''}" data-drawer-action="global"><span>${escapeHtml(opts.globalLabel ?? '◎ Pulse Agent')}</span></button>`
             : ''
         }
-        ${opts.onToday ? '<button type="button" class="pulse-h5-drawer-item" data-drawer-action="today">今日与任务动态</button>' : ''}
-        <div class="pulse-h5-drawer-label">工作区</div>
+        ${opts.onToday ? `<button type="button" class="pulse-h5-drawer-item" data-drawer-action="today">${en ? 'Today and tasks' : '今日与任务动态'}</button>` : ''}
+        <div class="pulse-h5-drawer-label">${en ? 'Workspaces' : '工作区'}</div>
         <div class="pulse-h5-drawer-list">${wsRows}</div>
         ${opts.primaryHostHtml ?? ''}
       </div>
       <div class="pulse-h5-drawer-foot">
         <div class="pulse-h5-drawer-actions">
-          ${opts.canCreateWorkspace ? '<button type="button" class="pulse-h5-menu-btn" data-drawer-action="new-ws">+ 新建工作区</button>' : ''}
-          <button type="button" class="pulse-h5-menu-btn" data-drawer-action="join-ws">加入分享</button>
+          ${opts.canCreateWorkspace ? `<button type="button" class="pulse-h5-menu-btn" data-drawer-action="new-ws">${en ? '+ New workspace' : '+ 新建工作区'}</button>` : ''}
+          <button type="button" class="pulse-h5-menu-btn" data-drawer-action="join-ws">${en ? 'Join shared' : '加入分享'}</button>
         </div>
         <div class="pulse-h5-drawer-meta">
-          <span>${opts.peerCount} 人在线</span>
-          <button type="button" class="pulse-h5-ws-action" data-drawer-action="more">连接与设置</button>
+          <span>${en ? `${opts.peerCount} online` : `${opts.peerCount} 人在线`}</span>
+          <button type="button" class="pulse-h5-ws-action" data-drawer-action="more">${en ? 'Connection and settings' : '连接与设置'}</button>
         </div>
       </div>
     </div>
@@ -232,7 +234,7 @@ export function openMobileDrawer(opts: MobileDrawerOptions): () => void {
   backdrop.querySelectorAll<HTMLButtonElement>('[data-drawer-remove-ws]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (!armTwoTapConfirm(btn)) return;
+      if (!armTwoTapConfirm(btn, h5Copy().removeConfirm)) return;
       const id = btn.dataset.drawerRemoveWs;
       btn.disabled = true;
       close();

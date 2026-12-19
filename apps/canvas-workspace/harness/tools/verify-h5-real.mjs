@@ -737,6 +737,7 @@ async function mockDrawerSend(context, appUrl, reply) {
 
 async function verifyDrawerTaps(browser, appUrl, width, browserName, outDir) {
   const context = await browser.newContext({
+    locale: 'zh-CN',
     viewport: { width, height: width === 320 ? 640 : 844 },
     isMobile: true, hasTouch: true, deviceScaleFactor: 2, serviceWorkers: 'block',
   });
@@ -1223,6 +1224,7 @@ async function verifyPreviewGestures(page, browserName, outDir) {
 
 async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs) {
   const context = await browser.newContext({
+    locale: 'zh-CN',
     viewport: { width: 390, height: 844 },
     isMobile: true,
     hasTouch: true,
@@ -1317,6 +1319,20 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
     if (savedScrollTop !== 240) throw new Error(`[${browserName}] Long chat fixture cannot scroll to 240px.`);
     await selectSession('Short H5 Chat');
     await chatScroller.getByText(shortConversationText).waitFor();
+    const toolbar = chatScroller.locator('.chat-message-toolbar:visible').last();
+    const trigger = toolbar.locator('.chat-message-toolbar-trigger');
+    await trigger.tap({ timeout: 5000 });
+    const controls = toolbar.locator('button:visible');
+    assert.ok(await controls.count() > 1, 'Message actions did not expand');
+    for (const button of await controls.all()) {
+      const usable = await button.evaluate(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.width >= 44 && rect.height >= 44 && rect.left >= 0 && rect.right <= innerWidth
+          && el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+      });
+      assert.ok(usable, `Unreachable message action: ${await button.getAttribute('aria-label')}`);
+    }
+    await trigger.tap({ timeout: 5000 });
     await selectSession('H5 Verification Chat');
     const firstChatFrame = await (await page.waitForFunction(() => {
       const scroller = document.querySelector('.chat-page .chat-messages');
@@ -1581,6 +1597,7 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
 
 async function verifyDesktopWebRegression(browser, browserName, appUrl, timeoutMs, outDir) {
   const context = await browser.newContext({
+    locale: 'zh-CN',
     viewport: { width: 1280, height: 800 },
     isMobile: false,
     hasTouch: false,

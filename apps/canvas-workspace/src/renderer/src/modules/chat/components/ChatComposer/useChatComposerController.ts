@@ -75,21 +75,6 @@ export function useChatComposerController({
     );
   }, [agentScope]);
 
-  const chatStream = useConversationRuntimeStream({
-    agentScope,
-    allWorkspaces,
-    conversationKey,
-    visible: conversationVisible,
-    onSessionChanged: recoverChangedSession,
-    onTurnComplete: () => {
-      if (sessionListRefreshTimerRef.current) window.clearTimeout(sessionListRefreshTimerRef.current);
-      sessionListRefreshTimerRef.current = window.setTimeout(() => {
-        sessionListRefreshTimerRef.current = undefined;
-        loadSessionsRef.current?.();
-      }, 150);
-    },
-  });
-
   const handleConversationLoaded = useCallback((loaded: LoadedConversation) => {
     hydrateConversationMessages(
       conversationKeyFromScope(loaded.scope, loaded.sessionId),
@@ -129,6 +114,24 @@ export function useChatComposerController({
       setConversationSessionId(chatSessions.activeSessionId);
     }
   }, [chatSessions.activeSessionId, conversationKeyOverride]);
+
+  const chatStream = useConversationRuntimeStream({
+    agentScope,
+    allWorkspaces,
+    conversationKey,
+    visible: conversationVisible,
+    queueDisabled: conversationVisible === false || chatSessions.sessionLoading || Boolean(chatSessions.sessionError)
+      || (conversationKeyOverride === undefined && (conversationSessionId !== chatSessions.activeSessionId
+        || conversationKey?.storeId !== chatSessions.sessionsStoreId)),
+    onSessionChanged: recoverChangedSession,
+    onTurnComplete: () => {
+      if (sessionListRefreshTimerRef.current) window.clearTimeout(sessionListRefreshTimerRef.current);
+      sessionListRefreshTimerRef.current = window.setTimeout(() => {
+        sessionListRefreshTimerRef.current = undefined;
+        loadSessionsRef.current?.();
+      }, 150);
+    },
+  });
 
   const sessionLoadingRef = useRef(false);
   sessionLoadingRef.current = chatSessions.sessionLoading;

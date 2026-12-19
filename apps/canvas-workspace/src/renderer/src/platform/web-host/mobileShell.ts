@@ -33,7 +33,7 @@ import {
   renderMobileShellHtml,
   showH5Toast,
 } from './mobileDrawer';
-import { deleteMobileNodeWithUndo } from './mobile/h5SafeDelete';
+import { deleteMobileNodeWithUndo, showH5ActionToast } from './mobile/h5SafeDelete';
 import {
   bindReaderEdgeSwipe,
   openConnectionMenuSheet,
@@ -178,7 +178,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
   let manifestKnown = false;
   const localProjects = () => manifestKnown ? workspaces.filter((entry) => !api.requiresSignIn?.(entry.id)) : null;
   const dutyCenter = mountAttention({
-    api, host, session, toast: showH5Toast, workspaces: localProjects,
+    api, host, session, toast: showH5ActionToast, workspaces: localProjects,
     retryManifest: refreshWorkspaces,
     current: journey.target,
     open: (target) => {
@@ -427,14 +427,12 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
       chatScope = 'global';
       switchTab('chat', true, page);
     },
+    sessionState: (workspaceId, sessionId) => dutyCenter.sessionState(workspaceId, sessionId),
   });
 
   host.querySelectorAll<HTMLButtonElement>('[data-h5-action="more"]').forEach((btn) => {
     btn.addEventListener('click', openMenu);
   });
-  const notifyDraft = () => showH5Toast(document.documentElement.lang === 'en'
-    ? 'Draft kept in the previous chat' : '草稿已保留在原对话');
-  window.addEventListener('pulse-h5-draft-retained', notifyDraft);
   const chatHeader = bindChatTopbarActions(host, () => activeWorkspaceId, workspaceName, () => cancelMention?.());
 
   const unbindCanvasNodeClick = bindCanvasNodeClick({
@@ -488,7 +486,6 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
     unbindCanvasNodeClick();
     canvasChatDrawer.destroy();
     unbindViewport();
-    window.removeEventListener('pulse-h5-draft-retained', notifyDraft);
     chatHeader.destroy();
     unbindChatUx();
     window.removeEventListener(H5_WORKSPACE_CREATED_EVENT, onWorkspaceCreated);

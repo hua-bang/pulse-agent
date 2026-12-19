@@ -1,10 +1,26 @@
 import { useCallback, useEffect, useRef } from 'react';
-import { scopeSessionStoreId } from '../../../../../../../shared/agent-chat';
+import {
+  GLOBAL_CHAT_STORE_ID,
+  scheduledTaskIdFromStoreId,
+  scopeSessionStoreId,
+} from '../../../../../../../shared/agent-chat';
+import { H5_DRAFT_RESUME_EVENT, type H5DraftResume } from '../../../../../platform/web-host/mobile/chatDraftBridge';
 import type { AgentNewSessionResult, AgentScope } from '../../../../../types';
+import {
+  cancelChatComposerDraftAdoption,
+  requestChatComposerDraftAdoption,
+} from '../../../composer/chatComposerDraftStore';
 import { restoreComposerFocusAfterRender } from '../../utils/focusRecovery';
 
 const isH5Chat = () => typeof __PULSE_WEB_HOST__ !== 'undefined' && __PULSE_WEB_HOST__
   && window.innerWidth <= 768 && document.documentElement.dataset.pulseH5Tab === 'chat';
+
+/** Scheduled-task stores have no user-started conversations, so their drafts cannot resume there. */
+function resumableScope(storeId: string): AgentScope | undefined {
+  if (storeId === GLOBAL_CHAT_STORE_ID) return { kind: 'global' };
+  if (!storeId || scheduledTaskIdFromStoreId(storeId)) return undefined;
+  return { kind: 'workspace', workspaceId: storeId };
+}
 
 interface Options {
   agentScope: AgentScope;
@@ -87,6 +103,29 @@ export const useChatPageNewSession = ({
 
   const handleNewSessionInWorkspace = useCallback((workspaceId: string, trigger: Element | null) => {
     void startNewSessionInScope({ kind: 'workspace', workspaceId }, trigger);
+  }, [startNewSessionInScope]);
+
+  // H5 recovery of a draft typed before its conversation had an ID.
+  useEffect(() => {
+    if (typeof __PULSE_WEB_HOST__ === 'undefined' || !__PULSE_WEB_HOST__) return;
+    const onResume = (event: Event) => {
+      const detail = (event as CustomEvent<H5DraftResume>).detail;
+      if (!detail || detail.accepted || !isH5Chat()) return;
+      const targetScope = resumableScope(detail.storeId);
+      if (!targetScope) return;
+      detail.accepted = true;
+      if (!requestChatComposerDraftAdoption(detail.storeId)) {
+        detail.done = Promise.resolve(false);
+        return;
+      }
+      const failed = () => {
+        cancelChatComposerDraftAdoption(detail.storeId);
+        return false;
+      };
+      detail.done = startNewSessionInScope(targetScope, null).then(ok => ok || failed(), failed);
+    };
+    window.addEventListener(H5_DRAFT_RESUME_EVENT, onResume);
+    return () => window.removeEventListener(H5_DRAFT_RESUME_EVENT, onResume);
   }, [startNewSessionInScope]);
 
   useEffect(() => {

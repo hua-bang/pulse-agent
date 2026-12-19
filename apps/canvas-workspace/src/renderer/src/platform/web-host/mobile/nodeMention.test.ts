@@ -108,6 +108,7 @@ describe('H5 workspace mentions', () => {
     }, { once: true });
     cancel = requestNodeMention('a', 'n', vi.fn());
     expect(get('.pulse-h5-reference').dataset.state).toBe('ready');
+    expect(get('.pulse-h5-reference strong').hidden).toBe(true);
     journey.begin({ workspaceId: 'b', sessionId: 's', title: 'B' });
     cancel();
     editor.textContent = '保留这段正文';
@@ -142,4 +143,22 @@ describe('H5 workspace mentions', () => {
     expect(get('[contenteditable]').textContent).toBe('保留这段正文');
     journey.destroy();
   });
+});
+
+it('keeps English recovery actions separate from sending', () => {
+  const language = document.documentElement.lang;
+  document.documentElement.lang = 'en-US';
+  const send = vi.fn();
+  get('.chat-send-btn').onclick = send;
+  try {
+    cancel = requestNodeMention('a', 'n', vi.fn());
+    vi.advanceTimersByTime(4100);
+    expect(get('.pulse-h5-reference span').textContent).toBe('Card not added');
+    expect(get('.pulse-h5-reference button').textContent).toBe('Retry');
+    get('[aria-label="Remove reference"]').click();
+    expect(get('[contenteditable]').textContent).toBe('保留这段正文');
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    document.documentElement.lang = language;
+  }
 });

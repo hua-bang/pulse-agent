@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../../../../../i18n';
 import { ChatInput } from '..';
+import { loadMessages } from '../../../../../i18n/messages';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -284,7 +285,47 @@ describe('ChatInput execution and attachment states', () => {
     host.remove();
   });
 
-  it('uses the send arrow to queue during generation and puts Steer on the queued row', async () => {
+  it.each([
+    ['zh', '排队', '停止', '停止未确认', '刷新状态', '已停止'],
+    ['en', 'Queue', 'Stop', 'Stop unconfirmed', 'Check status', 'Stopped'],
+  ] as const)('localizes queue and Stop, checks without repeating abort, and expires feedback (%s)',
+    async (language, queue, stop, unknown, check, stopped) => {
+      await loadMessages(language);
+      const prior = localStorage.getItem('pulse-canvas.language');
+      localStorage.setItem('pulse-canvas.language', language);
+      vi.useFakeTimers();
+      const host = document.createElement('div');
+      const root = createRoot(host);
+      const onAbort = vi.fn(async (action?: 'check') => action === 'check');
+      const render = (loading: boolean) => (
+        <I18nProvider>
+          <ChatInput {...baseProps} loading={loading} onAbort={onAbort} onQueue={vi.fn()} />
+        </I18nProvider>
+      );
+      try {
+        act(() => root.render(render(true)));
+        expect(host.querySelector('.chat-queue-btn')?.textContent).toBe(queue);
+        const button = host.querySelector<HTMLButtonElement>('.chat-send-btn--stop')!;
+        expect(button.textContent).toBe(stop);
+        await act(async () => button.click());
+        expect(host.textContent).toContain(unknown);
+        const refresh = host.querySelector<HTMLButtonElement>('[data-stop-state] button')!;
+        expect(refresh.textContent).toBe(check);
+        await act(async () => refresh.click());
+        expect(onAbort.mock.calls).toEqual([[], ['check']]);
+        act(() => root.render(render(false)));
+        expect(host.textContent).toContain(stopped);
+        act(() => { vi.advanceTimersByTime(5100); });
+        expect(host.querySelector('[data-stop-state]')).toBeNull();
+      } finally {
+        act(() => root.unmount());
+        vi.useRealTimers();
+        if (prior === null) localStorage.removeItem('pulse-canvas.language');
+        else localStorage.setItem('pulse-canvas.language', prior);
+      }
+    });
+
+  it('uses the queue button to queue during generation and puts Steer on the queued row', async () => {
     const host = document.createElement('div');
     const root = createRoot(host);
     const onQueue = vi.fn(async () => true);

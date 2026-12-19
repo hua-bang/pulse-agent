@@ -20,10 +20,10 @@ import {
   useConversationSnapshot,
 } from './conversationStore';
 import { extractMentionedWorkspaceIds } from '../mentions/extractMentionedWorkspaceIds';
-import { useChatRunQueue } from './useChatRunQueue';
+import { type QueueOutcome, useChatRunQueue } from './useChatRunQueue';
 import { clearConversationCompletion, useConversationVisibility } from './conversationCompletionStore';
 import { useConversationRecovery } from './useConversationRecovery';
-import { attachConversationTurn, observeConversationTurn, type TurnObserverHooks } from './conversationTurnObserver';
+import { attachConversationTurn, detachVerifiedTurn, observeConversationTurn, type TurnObserverHooks } from './conversationTurnObserver';
 import { onConversationAttachRequest } from './conversationAttachRequest';
 import { randomUuid } from '../../../utils/randomUuid';
 
@@ -42,6 +42,7 @@ export interface UseConversationRuntimeStreamOptions {
    */
   conversationKey?: ConversationKey;
   visible?: boolean;
+  queueDisabled?: boolean;
 }
 
 const toPending = (c: PendingClarification | null): PendingClarification | null => c;
@@ -70,6 +71,7 @@ export function useConversationRuntimeStream({
   onSessionChanged,
   conversationKey,
   visible = true,
+  queueDisabled = false,
 }: UseConversationRuntimeStreamOptions) {
   const key = conversationKey ?? EMPTY_KEY;
   const keyed = conversationKey !== undefined;
@@ -226,16 +228,18 @@ export function useConversationRuntimeStream({
     });
   }, [messageCount, sectionOwner]);
 
-  const sendMessage = useCallback(async (
+  const startMessage = useCallback(async (
     text: string,
     requestContext?: AgentRequestContext,
     attachments: ChatImageAttachment[] = [],
     truncateAt?: number,
-  ): Promise<boolean> => {
+    queued = false,
+  ): Promise<QueueOutcome> => {
     const trimmed = text.trim();
-    if (!trimmed && attachments.length === 0) return false;
-    if (!keyed) return false;
-    if (readConversationSnapshot(key).status === 'running') return false;
+    if (!trimmed && attachments.length === 0) return 'failed';
+    if (!keyed || !key.sessionId) return 'failed';
+    if (queued && (queueDisabled || requestContext?.expectedConversationSessionId !== key.sessionId)) return 'failed';
+    if (readConversationSnapshot(key).status === 'running') return 'failed';
 
     const runId = randomUuid();
     const userMessage: AgentChatMessage = {
@@ -248,7 +252,7 @@ export function useConversationRuntimeStream({
     const beforeRecovery = truncateAt === undefined ? null : readConversationSnapshot(key).messages;
     const restoreRecovery = () => { if (beforeRecovery) setConversationMessages(key, beforeRecovery); };
     if (beforeRecovery) setConversationMessages(key, beforeRecovery.slice(0, truncateAt));
-    startConversationTurn(key, userMessage);
+    startConversationTurn(key, userMessage, runId);
     clearConversationCompletion(key);
 
     const mentionedWorkspaceIds = workspaceId
@@ -276,28 +280,51 @@ export function useConversationRuntimeStream({
         truncateAt,
         { runId, submittedAt: userMessage.timestamp },
       );
-      if (!started.ok) {
-        restoreRecovery();
-        setConversationError(key, started.error ?? 'Chat turn failed to start');
-        setConversationLoading(key, false);
-        observer.dispose();
-        return false;
+      if (started.ok) return 'accepted';
+      // A disconnected Web stream can publish a synthetic failure before the
+      // start promise resolves. That event does not prove the POST was refused.
+      const current = readConversationSnapshot(key);
+      if (current.runId !== runId) return { unknown: runId };
+      const uncertain = /timeout|timed out|network|fetch failed|failed to fetch|disconnected|lost the connection|HTTP 50[234]/i;
+      if (queued && uncertain.test(started.error ?? '')) {
+        rejectStart(started.error ?? '');
+        return { unknown: runId };
       }
-      return true;
+      rejectStart(started.error ?? 'Chat turn failed to start');
+      return 'failed';
     } catch (error) {
-      restoreRecovery();
-      observer.dispose();
-      setConversationError(key, error instanceof Error ? error.message : String(error));
-      setConversationLoading(key, false);
-      return false;
+      if (readConversationSnapshot(key).runId === runId) {
+        rejectStart(error instanceof Error ? error.message : String(error));
+      }
+      return { unknown: runId };
     }
-  }, [agentScope, allWorkspaces, key, keyed, observerHooks, snapshot.status, workspaceId]);
+
+    function rejectStart(error: string) {
+      observer.dispose();
+      restoreRecovery();
+      if (queued) {
+        const messages = readConversationSnapshot(key).messages;
+        if (messages.at(-1) === userMessage) setConversationMessages(key, messages.slice(0, -1));
+      } else {
+        setConversationError(key, error);
+      }
+      setConversationLoading(key, false);
+    }
+  }, [agentScope, allWorkspaces, key, keyed, observerHooks, queueDisabled, workspaceId]);
+
+  const sendMessage = useCallback(async (
+    text: string,
+    context?: AgentRequestContext,
+    attachments?: ChatImageAttachment[],
+    truncateAt?: number,
+  ) => (await startMessage(text, context, attachments, truncateAt)) === 'accepted', [startMessage]);
 
   const abort = useCallback(async (): Promise<boolean> => {
-    if (!keyed || snapshot.status !== 'running') return false;
+    const current = readConversationSnapshot(key);
+    if (!keyed || current.status !== 'running' || current.runId !== snapshot.runId) return false;
     const result = await window.canvasWorkspace.agent.conversationAbort(agentScope, key.sessionId);
     return result.ok;
-  }, [agentScope, key, keyed, snapshot.status]);
+  }, [agentScope, key, keyed, snapshot.runId]);
 
   const answerClarification = useCallback(async (answerOverride?: string): Promise<void> => {
     const pending = snapshot.clarification;
@@ -376,22 +403,59 @@ export function useConversationRuntimeStream({
 
   const { editUserMessage, regenerateAssistantMessage } = useConversationRecovery(key, sendMessage);
 
-  const sendQueuedMessage = useCallback(async (
-    text: string,
-    context?: AgentRequestContext,
-  ): Promise<'accepted' | 'blocked' | 'failed'> => {
-    const accepted = await sendMessage(text, context);
-    return accepted ? 'accepted' : 'failed';
-  }, [sendMessage]);
+  const sendQueuedMessage = useCallback((text: string, context?: AgentRequestContext) => (
+    startMessage(text, context, [], undefined, true)
+  ), [startMessage]);
+
+  const verifyDelivery = useCallback(async (runId: string) => {
+    const agent = window.canvasWorkspace.agent;
+    const scope = { scope: agentScope };
+    const status = await agent.getScopeRunStatus(scope, key.sessionId).catch(() => null);
+    if (status?.ok && status.active && status.sessionId === runId && status.conversationSessionId === key.sessionId) {
+      await attachConversationTurn(agentScope, key, observerHooks);
+      return true;
+    }
+    // loadSession changes the active pointer. Only read history, and never
+    // infer non-delivery from a missing run or a matching prompt.
+    const previous = readConversationSnapshot(key);
+    const history = await agent.getHistory(scope);
+    if (!history.ok || history.activeSessionId !== key.sessionId) return false;
+    const messages = history.messages;
+    if (!messages?.some(message => message.runId === runId)) return false;
+    const current = readConversationSnapshot(key);
+    if (current === previous && current.status === 'idle' && messages.length >= current.messages.length) {
+      setConversationMessages(key, messages);
+    }
+    return true;
+  }, [agentScope, key, observerHooks]);
+
+  const checkStop = useCallback(async () => {
+    const runId = snapshot.runId;
+    if (!runId) return false;
+    const history = await window.canvasWorkspace.agent.getHistory({ scope: agentScope });
+    const current = readConversationSnapshot(key);
+    if (!history.ok || history.activeSessionId !== key.sessionId || current.runId !== runId) return false;
+    const last = history.messages?.at(-1);
+    if (!last || last.role !== 'assistant' || last.runId !== runId || last.turnStatus !== 'stopped') return false;
+    detachVerifiedTurn(key);
+    setConversationMessages(key, history.messages ?? []);
+    setConversationClarification(key, null);
+    setConversationLoading(key, false);
+    return true;
+  }, [agentScope, key, snapshot.runId]);
 
   const runQueue = useChatRunQueue({
-    scopeKey: `${key.storeId}\u0000${key.sessionId}`,
+    scopeKey: key.storeId,
     loading: snapshot.status === 'running',
-    busyElsewhere: false,
+    busyElsewhere: !keyed || queueDisabled,
     abort,
     getConversationSessionId: () => key.sessionId,
     sendMessage: sendQueuedMessage,
+    verifyDelivery,
   });
+  const stopOrCheck = useCallback((action?: 'check') => (
+    action === 'check' ? checkStop() : runQueue.abortAndHoldQueue()
+  ), [checkStop, runQueue.abortAndHoldQueue]);
 
   const disposeCurrentTurn = useCallback(() => undefined, []);
   const retireCurrentTurn = useCallback(() => undefined, []);
@@ -419,7 +483,7 @@ export function useConversationRuntimeStream({
     relay,
     replaceMessages: (messages: AgentChatMessage[]) => setConversationMessages(key, messages),
     retireCurrentTurn,
-    runQueue,
+    runQueue: { ...runQueue, stopOrCheck },
     sendMessage,
     setClarifyInput,
     stopRelay,
