@@ -1,10 +1,89 @@
 @media (max-width: 768px) {
   .pulse-h5-drawer-backdrop .pulse-h5-drawer {
-    width: min(360px, 88vw);
-    max-width: 88vw;
+    width: min(360px, 92vw);
+    max-width: 92vw;
     height: var(--h5-vv-height, 100%);
     margin-top: var(--h5-vv-offset-top, 0);
     gap: 10px;
+  }
+
+  html[data-pulse-web='true'] #chat-page-session-rail,
+  html[data-pulse-web='true'] [data-chat-surface] [data-chat-action='history'],
+  .pulse-h5-shell:not(.is-task) [data-h5-chat-topbar] .pulse-h5-pill-group:not(:has([data-h5-action='chat-new'])) {
+    display: none;
+  }
+
+  .pulse-h5-shell:not(.is-task) [data-h5-chat-topbar] .pulse-h5-context-pill {
+    max-width: 100%;
+    min-height: 44px;
+    justify-content: flex-start;
+  }
+
+  .pulse-h5-shell:not(.is-task) [data-h5-chat-topbar] .pulse-h5-pill-group {
+    height: 44px;
+    padding: 0;
+    color: var(--accent);
+  }
+
+  [data-h5-chat-topbar] [data-h5-action='chat-new'] {
+    color: inherit;
+  }
+
+  .pulse-h5-drawer .pulse-h5-drawer-head {
+    gap: 8px;
+    padding: 0;
+    flex: none;
+  }
+
+  .pulse-h5-project-picker {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex: 1;
+    min-width: 0;
+    min-height: 44px;
+    padding-inline: 12px;
+    border: 0;
+    border-radius: var(--radius-lg);
+    color: var(--accent);
+    background: var(--surface-alt);
+    font-size: 16px;
+    font-weight: 550;
+    gap: 8px;
+  }
+
+  .pulse-h5-project-picker span:first-child {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .pulse-h5-project-picker[aria-expanded='true'] span:last-child {
+    transform: rotate(180deg);
+  }
+
+  .pulse-h5-drawer .pulse-h5-drawer-foot {
+    padding-top: 6px;
+    gap: 4px;
+    max-height: 38%;
+    overflow-y: auto;
+    flex: none;
+  }
+
+  .pulse-h5-drawer-foot > * {
+    flex: none;
+  }
+
+  .pulse-h5-drawer .pulse-h5-drawer-actions {
+    flex-direction: row;
+  }
+
+  .pulse-h5-drawer-actions .pulse-h5-menu-btn {
+    flex: 1;
+    min-width: 0;
+    font-size: 13px;
+    text-align: center;
+    padding-inline: 4px;
   }
 
   .pulse-h5-drawer .pulse-h5-drawer-section {
@@ -30,7 +109,7 @@
   }
 
   .pulse-h5-drawer-section [hidden],
-  .pulse-h5-drawer-section.is-searching > [data-drawer-action],
+  .pulse-h5-drawer .pulse-h5-drawer-section[hidden],
   .pulse-h5-recent-status:empty,
   .pulse-h5-recent:empty {
     display: none;
@@ -76,7 +155,63 @@
     text-align: left;
   }
 
+  .pulse-h5-session-item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 44px;
+    align-items: center;
+  }
+
+  .pulse-h5-recent [data-session-more] {
+    text-align: center;
+    color: var(--text-secondary);
+    padding: 0;
+  }
+
+  .pulse-h5-session-controls:not([hidden]) {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    background: var(--surface-alt);
+    border-radius: var(--radius-lg);
+    padding-inline: 4px;
+  }
+
+  .pulse-h5-session-controls input {
+    flex: 1;
+    min-width: 0;
+    font-size: 16px;
+    height: 44px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    color: var(--text);
+    padding-inline: 8px;
+  }
+
+  .pulse-h5-session-controls [role='alert'] {
+    flex-basis: 100%;
+    padding: 6px;
+  }
+
+  .pulse-h5-session-controls [role='alert'],
+  .pulse-h5-session-controls [data-session-delete] {
+    color: var(--danger);
+  }
+
+  .pulse-h5-recent-row[data-pinned] span::before {
+    content: '置顶 · ';
+    color: var(--accent);
+    font-size: 12px;
+  }
+
+  :lang(en) .pulse-h5-recent-row[data-pinned] span::before {
+    content: 'Pinned · ';
+  }
+
   .pulse-h5-recent-row {
+    min-width: 0;
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 4px 8px;
@@ -151,5 +286,35 @@
 
   html[data-pulse-h5-keyboard='true'] .pulse-h5-drawer-foot {
     display: none;
+  }
+}
+
+
+@media (max-width: 360px) {
+  .pulse-h5-shell.is-task .pulse-h5-return span,
+  .pulse-h5-shell.is-task [data-h5-next] span {
+    display: none;
+  }
+
+  .pulse-h5-shell.is-task .pulse-h5-keyboard-back {
+    padding-inline: 9px;
+  }
+
+  .pulse-h5-shell.is-task :is(.pulse-h5-return, [data-h5-next]):not([hidden]) {
+    font-size: 12px;
+    width: auto;
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .pulse-h5-shell.is-task .pulse-h5-task-info:not([hidden]) {
+    min-width: 0;
+    padding-inline: 8px;
+    box-sizing: border-box;
+  }
+
+  .pulse-h5-shell.is-task .pulse-h5-task-status {
+    font-size: 11px;
+    padding: 3px;
   }
 }

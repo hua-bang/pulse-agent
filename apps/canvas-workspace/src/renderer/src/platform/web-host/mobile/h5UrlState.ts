@@ -1,3 +1,10 @@
+import {
+  H5_EXIT_GLOBAL_CHAT_EVENT,
+  H5_OPEN_GLOBAL_CHAT_EVENT,
+  H5_OPEN_SESSION_EVENT,
+  H5_SELECT_WORKSPACE_EVENT,
+} from '../types';
+import type { PageSession } from './taskReturn';
 import type { MobileTab } from '../mobileChatUx';
 
 export interface H5UrlState {
@@ -29,9 +36,14 @@ export function readH5UrlState(): H5UrlState {
 export function writeH5UrlState(state: H5UrlState): void {
   try {
     if (typeof window === 'undefined' || !window.history?.replaceState) return;
-    if (document.documentElement.dataset.pulseWeb !== 'true') return;
+    if (document.documentElement.dataset.pulseWeb !== 'true' || window.innerWidth > 768) return;
     const url = new URL(window.location.href);
     if (state.tab) url.searchParams.set('h5_tab', state.tab);
+    // Seed the React route before its first render, including reloads with
+    // a stale hash left by an older version of the shell.
+    if (state.tab && (!url.hash || url.hash === '#/' || url.hash === '#/chat')) {
+      url.hash = state.tab === 'chat' && state.chatScope === 'global' ? '/chat' : '/';
+    }
     if (state.chatScope) url.searchParams.set('h5_scope', state.chatScope);
     if (state.workspaceId) url.searchParams.set('h5_ws', state.workspaceId);
     const next = `${url.pathname}${url.search}${url.hash}`;
@@ -55,4 +67,27 @@ export function resolveInitialH5NavState(
     chatScope: pendingNav?.chatScope ?? urlState.chatScope ?? (usesGlobalChat ? 'global' : 'workspace'),
     workspaceId: pendingNav?.workspaceId || urlState.workspaceId || fallbackWorkspaceId || '',
   };
+}
+
+export function projectH5Route(
+  next: MobileTab,
+  chatScope: 'workspace' | 'global',
+  activeWorkspaceId: string,
+  ensureDockChatOpen: () => void,
+  page?: PageSession,
+) {
+  if (page) {
+    window.dispatchEvent(new CustomEvent(H5_OPEN_SESSION_EVENT, {
+      detail: { workspaceId: page.workspaceId, sessionId: page.sessionId },
+    }));
+  } else if (next === 'chat' && chatScope === 'global') {
+    window.dispatchEvent(new CustomEvent(H5_OPEN_GLOBAL_CHAT_EVENT));
+  } else if (next === 'chat') {
+    ensureDockChatOpen();
+  } else {
+    window.dispatchEvent(new CustomEvent(H5_EXIT_GLOBAL_CHAT_EVENT));
+  }
+  if ((next === 'canvas' || (next === 'chat' && chatScope === 'workspace')) && activeWorkspaceId && !document.querySelector('.right-dock')) {
+    window.dispatchEvent(new CustomEvent(H5_SELECT_WORKSPACE_EVENT, { detail: { id: activeWorkspaceId } }));
+  }
 }

@@ -1,18 +1,14 @@
+import { bindH5History, type Visit } from './mobile/navigation/history';
+import { bindCardGrid } from './mobile/navigation/cards';
 import type { CanvasNode, CanvasSaveData } from '../../../../shared/canvas';
 import { createWorkspaceSwitch, type MobileApi } from './mobile/workspaceSwitch';
 import { isMobileH5Viewport, nodeTerminalTarget, requestOpenWorkerTerminal } from '../../shared/workerTerminalEvents';
 import { createWebPtyClient } from './webPtyClient';
 import {
-  type CardFilter,
   cleanupMobileShellDom,
-  filterContentNodes,
   loadMobileWorkspaces,
-  renderCardHtml,
-  renderCardsEmptyHtml,
-  renderFilterChipsHtml,
   renderReaderEditorHtml,
   renderReaderHtml,
-  resolveCardFilterClick,
 } from './mobileCardsRender';
 import { createMobileArtifactCache, resolveArtifactPreviewForNode } from './mobile/artifactPreview';
 import { createCanvasChatDrawer } from './mobile/canvasChatDrawer';
@@ -20,8 +16,8 @@ import { bindCanvasNodeClick } from './mobile/canvasNodeClick';
 import { installTabShortcuts } from './mobile/tabShortcuts';
 import { mountAttention } from './mobile/attention';
 import { createTaskReturn, type PageSession } from './mobile/taskReturn';
-import { resolveInitialH5NavState } from './mobile/h5UrlState';
-import { bindMobileCardSearch, bindMobileReaderBodyActions } from './mobile/readerActions';
+import { projectH5Route, resolveInitialH5NavState } from './mobile/h5UrlState';
+import { bindMobileReaderBodyActions } from './mobile/readerActions';
 import { createReaderDrafts } from './mobile/readerDrafts';
 import {
   bindChatTopbarActions,
@@ -44,11 +40,8 @@ import {
 import { bindSessionDrawer } from './mobile/sessionDrawer';
 import { consumePendingWebNav } from './webWorkspaceList';
 import {
-  H5_EXIT_GLOBAL_CHAT_EVENT,
   H5_FOCUS_NODE_EVENT,
   H5_OPEN_GLOBAL_CHAT_EVENT,
-  H5_OPEN_SESSION_EVENT,
-  H5_SELECT_WORKSPACE_EVENT,
   H5_WORKSPACE_CREATED_EVENT,
   type WebHostAuthSession,
 } from './types';
@@ -76,9 +69,6 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
   const readerOverlay = host.querySelector<HTMLElement>('[data-h5-view="reader"]')!;
   const readerBodyEl = host.querySelector<HTMLElement>('[data-h5-reader-body]')!;
   const editToggleBtn = host.querySelector<HTMLButtonElement>('[data-h5-action="toggle-edit"]');
-  const searchInput = host.querySelector<HTMLInputElement>('#pulse-h5-search')!;
-  const filtersEl = host.querySelector<HTMLElement>('[data-h5-filters]')!;
-  const cardsEl = host.querySelector<HTMLElement>('[data-h5-cards]')!;
 
   const initialNav = resolveInitialH5NavState(consumePendingWebNav(), usesGlobalChat, session.workspaceId);
   let activeTab: MobileTab = initialNav.tab;
@@ -87,7 +77,6 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
   let workspaceFolders: Array<{ id: string; name: string; icon?: unknown; parentId?: string }> = [];
   let activeWorkspaceId = initialNav.workspaceId;
   let canvasData: CanvasSaveData | null = null;
-  let activeFilter: CardFilter = { kind: 'all' };
   let selectedNodeId: string | null = null;
   let editingReader = false;
   let terminalOutput = '';
@@ -104,31 +93,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
     chatHeader.refresh();
   }
 
-  function renderCardsGrid(rebuildFilters = true): void {
-    const nodes = canvasData?.nodes ?? [];
-    const frames = nodes.filter((n) => n.type === 'frame');
-    const contentNodes = nodes.filter((n) => n.type !== 'frame');
-    const hasNoCards = contentNodes.length === 0;
-    cardsOverlay.classList.toggle('is-empty-workspace', hasNoCards);
-    filtersEl.hidden = hasNoCards;
-    if (rebuildFilters && !hasNoCards) {
-      const prevScrollLeft = filtersEl.scrollLeft;
-      filtersEl.innerHTML = renderFilterChipsHtml(contentNodes, frames, activeFilter);
-      filtersEl.scrollLeft = prevScrollLeft;
-    }
-
-    const searchQuery = searchInput.value;
-    const filtered = filterContentNodes(contentNodes, frames, activeFilter, searchQuery);
-
-    if (filtered.length === 0) {
-      cardsEl.className = 'pulse-h5-masonry is-empty';
-      cardsEl.innerHTML = renderCardsEmptyHtml(Boolean(searchQuery.trim()), canEdit);
-      return;
-    }
-    cardsEl.className = 'pulse-h5-masonry';
-    cardsEl.innerHTML = filtered.map((n) => renderCardHtml(n, frames)).join('');
-  }
-
+  const grid = bindCardGrid(host, canEdit, () => canvasData);
   async function loadTerminalOutput(nodeId: string): Promise<void> {
     const res = await api.pty.getScrollback?.(nodeId, 8000).catch(() => null);
     if (selectedNodeId !== nodeId) return;
@@ -172,6 +137,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
 
   const journey = createTaskReturn(host, () => ({ tab: activeTab, scope: chatScope, project: workspaceName() }), (origin, page) => {
     chatScope = origin.scope;
+    browser.consume();
     switchTab(origin.tab, true, page);
     void dutyCenter.refresh();
   }, (mode) => canvasChatDrawer.open(mode));
@@ -216,29 +182,17 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
       if (next === 'chat' && !preserveScope) chatScope = 'workspace';
     }
     activeTab = next;
+    browser.record(page);
     syncTabVisibility();
     renderWorkspaceOptions();
-    if (page) {
-      window.dispatchEvent(new CustomEvent(H5_OPEN_SESSION_EVENT, {
-        detail: { workspaceId: page.workspaceId, sessionId: page.sessionId },
-      }));
-    } else if (next === 'chat' && chatScope === 'global') {
-      window.dispatchEvent(new CustomEvent(H5_OPEN_GLOBAL_CHAT_EVENT));
-    } else if (next === 'chat') {
-      canvasChatDrawer.ensureDockChatOpen();
-    } else {
-      window.dispatchEvent(new CustomEvent(H5_EXIT_GLOBAL_CHAT_EVENT));
-    }
-    if ((next === 'canvas' || (next === 'chat' && chatScope === 'workspace')) && activeWorkspaceId && !document.querySelector('.right-dock')) {
-      window.dispatchEvent(new CustomEvent(H5_SELECT_WORKSPACE_EVENT, { detail: { id: activeWorkspaceId } }));
-    }
+    projectH5Route(next, chatScope, activeWorkspaceId, canvasChatDrawer.ensureDockChatOpen, page);
     syncModeDataset();
   }
 
   let canvasLoadSeq = 0;
   async function refreshCanvas(): Promise<void> {
     const targetWs = activeWorkspaceId;
-    if (!targetWs) { renderCardsGrid(); return; }
+    if (!targetWs) { grid.renderCardsGrid(); return; }
     const seq = ++canvasLoadSeq;
     void api.remoteVps.getPresence?.(targetWs).then((presence) => {
       if (presence.ok && seq === canvasLoadSeq) peerCount = Math.max(1, presence.peers.length);
@@ -250,7 +204,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
       return;
     }
     canvasData = loaded.data ?? null;
-    renderCardsGrid();
+    grid.renderCardsGrid();
     if (selectedNodeId && !editingReader) renderReader();
   }
 
@@ -271,6 +225,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
       initialSelection = false;
       const requested = activeWorkspaceId;
       activeWorkspaceId = fallback;
+      browser.record(activeTab === 'chat' && chatScope === 'global' ? chatHeader.page() : undefined, true);
       syncModeDataset();
       if (requested && requested !== fallback && list.some((item) => item.id === requested)
         && !api.requiresSignIn?.(requested)) {
@@ -290,13 +245,6 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
     await refreshCanvas();
   }
 
-  filtersEl.addEventListener('click', (event) => {
-    const next = resolveCardFilterClick(event.target as Element | null);
-    if (!next) return;
-    activeFilter = next;
-    renderCardsGrid();
-  });
-
   function setReader(node: CanvasNode | null): void {
     selectedNodeId = node?.id ?? null;
     editingReader = Boolean(canEdit && node && drafts.read(activeWorkspaceId, node.id));
@@ -308,7 +256,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
   }
 
   const { subscribe } = createWebPtyClient(session, () => activeWorkspaceId);
-  cardsEl.addEventListener('click', (event) => {
+  grid.cardsEl.addEventListener('click', (event) => {
     const target = event.target as Element | null;
     if (target?.closest('[data-h5-action="quick-create"]')) {
       triggerQuickCreate();
@@ -320,10 +268,16 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
     if (!node) return;
     const terminal = node.type === 'agent' && canEdit && isMobileH5Viewport() && nodeTerminalTarget(node, activeWorkspaceId);
     if (terminal) requestOpenWorkerTerminal({ ...terminal, subscribe });
-    else setReader(node);
+    else {
+      setReader(node);
+      browser.record();
+    }
   });
 
-  const closeReader = () => setReader(null);
+  const closeReader = () => {
+    setReader(null);
+    browser.consume();
+  };
   host.querySelector<HTMLButtonElement>('[data-h5-action="back"]')?.addEventListener('click', closeReader);
   bindReaderEdgeSwipe(readerOverlay, () => activeTab === 'cards' && Boolean(selectedNodeId), closeReader);
 
@@ -346,7 +300,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
   host.querySelector<HTMLButtonElement>('[data-h5-action="locate-node"]')?.addEventListener('click', () => {
     if (!selectedNodeId || !activeWorkspaceId) return;
     const nodeId = selectedNodeId;
-    closeReader();
+    setReader(null);
     switchTab('canvas');
     window.dispatchEvent(new CustomEvent(H5_FOCUS_NODE_EVENT, { detail: { workspaceId: activeWorkspaceId, nodeId } }));
   });
@@ -374,10 +328,10 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
     if (!restoring) chatScope = 'workspace';
     selectedNodeId = null;
     editingReader = false;
-    activeFilter = { kind: 'all' };
-    searchInput.value = '';
     readerBodyEl.replaceChildren();
-    renderCardsGrid();
+    grid.restore();
+    if (browser.commit(id)) return;
+    if (restoring) browser.record(undefined, true);
     switchTab(activeTab);
   });
 
@@ -434,14 +388,55 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
   });
   const chatHeader = bindChatTopbarActions(host, () => activeWorkspaceId, workspaceName, () => cancelMention?.());
 
+  const browser = bindH5History({
+    host,
+    read: () => ({
+      tab: activeTab, chatScope, workspaceId: activeWorkspaceId,
+      reader: activeTab === 'cards' ? selectedNodeId ?? undefined : undefined,
+      task: journey.target(), ...grid.state(),
+      page: activeTab === 'chat' && chatScope === 'global' ? chatHeader.page() : undefined,
+    }),
+    restore: restoreVisit,
+    openToday: dutyCenter.openToday,
+    closeCanvasChat: canvasChatDrawer.close,
+    openCanvasChat: canvasChatDrawer.open,
+    cancelSwitch: navigation.close,
+  });
+
+  function restoreVisit(visit: Visit) {
+    if (visit.workspaceId && activeWorkspaceId !== visit.workspaceId) {
+      if (localProjects()?.some(item => item.id === visit.workspaceId)) {
+        browser.defer(visit);
+        void navigation.select(visit.workspaceId, true);
+        return;
+      }
+      showH5Toast('项目已不可用');
+      syncModeDataset();
+      return;
+    }
+    if (journey.target() && !visit.task) return journey.resumeSource();
+    if (visit.task) journey.begin(visit.task);
+    chatScope = visit.chatScope;
+    if (visit.tab === 'cards') {
+      grid.restore(visit);
+      const node = canvasData?.nodes.find(item => item.id === visit.reader);
+      if (visit.reader && !node) showH5Toast('卡片已不可用');
+      setReader(node ?? null);
+    }
+    if (visit.page && visit.threadTop !== undefined) journey.restorePagePosition(visit.page, visit.threadTop);
+    switchTab(visit.tab, true, visit.page);
+  }
+
   const unbindCanvasNodeClick = bindCanvasNodeClick({
     isCanvasTab: () => activeTab === 'canvas',
     getActiveWorkspaceId: () => activeWorkspaceId,
     findNode: (id) => (canvasData?.nodes ?? []).find((n) => n.id === id),
     canEdit,
     onOpenReader: (node) => {
+      setReader(null);
       switchTab('cards');
       setReader(node);
+      browser.record();
     },
     onAskAgent: canUseRuntime ? askNode : undefined,
     onDelete: (node) => {
@@ -449,11 +444,12 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
     },
   });
 
-  bindMobileCardSearch(searchInput, cardsEl, () => renderCardsGrid(false));
-
   const unbindViewport = bindMobileViewport();
   const unbindTabShortcuts = installTabShortcuts(host);
-  const unbindChatUx = bindMobileChatUx(host, () => activeTab, switchTab);
+  const unbindChatUx = bindMobileChatUx(host, () => activeTab, tab => {
+    const page = tab === 'chat' && chatScope === 'global' && !canvasChatDrawer.isOpen() ? journey.lastPage() : undefined;
+    switchTab(tab, false, page);
+  });
 
   const onWorkspaceCreated = (event: Event) => {
     const id = (event as CustomEvent<{ id?: string }>).detail?.id;
@@ -478,6 +474,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
   void refreshWorkspaces();
 
   return () => {
+    browser.destroy();
     dutyCenter.destroy();
     journey.destroy();
     drawer.destroy();

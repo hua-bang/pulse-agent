@@ -50,6 +50,11 @@ const zh = {
   hostCannotOpen: '当前主机无法打开该工作区',
   pending: '待处理',
   today: '今日',
+  navigation: '移动端导航',
+  chat: '对话',
+  cards: '卡片',
+  canvas: '画布',
+  statusUnknown: '状态未知',
   pillLabel: (title: string, scope: string) => `${title ? `${title}，` : ''}${scope}，打开会话与工作区`,
 };
 
@@ -100,7 +105,12 @@ const en: H5Copy = {
   hostCannotOpen: 'This host cannot open that workspace',
   pending: 'To do',
   today: 'Today',
+  navigation: 'Mobile navigation',
+  chat: 'Chat',
+  cards: 'Cards',
+  canvas: 'Canvas',
+  statusUnknown: 'Status unknown',
   pillLabel: (title: string, scope: string) => `${title ? `${title}, ` : ''}${scope}, open chats and workspaces`,
 };
 
-export const h5Copy = (): H5Copy => isEnglishUi() ? en : zh;
+export const h5Copy = (english = isEnglishUi()): H5Copy => english ? en : zh;

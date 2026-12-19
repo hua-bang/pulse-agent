@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { Router, type AroundNavHandler } from "wouter";
 import { useHashLocation } from "wouter/use-hash-location";
+import { isMobileWebViewport } from "./shared/canvasMotion";
 import App from "./app/App";
 import "./styles.css";
 import {
@@ -42,6 +43,12 @@ void import("../../plugins/renderer/federation")
 
 // Every route change cross-fades the old page into the new one.
 const aroundNav: AroundNavHandler = (navigate, to, options) => {
+  // The mobile shell owns each history entry. Project its route synchronously
+  // so a queued transition cannot overwrite a subsequent browser traversal.
+  if (__PULSE_WEB_HOST__ && isMobileWebViewport() && (to === "/" || to === "/chat")) {
+    navigate(to, { ...options, replace: true, state: history.state });
+    return;
+  }
   runViewTransition(() => navigate(to, options));
 };
 

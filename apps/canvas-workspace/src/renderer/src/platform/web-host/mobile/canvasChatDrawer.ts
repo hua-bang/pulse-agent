@@ -1,5 +1,4 @@
 import { H5_EXIT_GLOBAL_CHAT_EVENT, H5_SELECT_WORKSPACE_EVENT } from '../types';
-import { wasRecentCanvasGesture } from '../touchBridge';
 
 export type CanvasChatDrawerMode = 'half' | 'full';
 
@@ -141,44 +140,57 @@ export function createCanvasChatDrawer(
     syncHandleLabel();
   };
 
+  const findDock = () => document.querySelector<HTMLElement>('.right-dock');
+
   const activateDockChat = () => {
     window.dispatchEvent(new CustomEvent(H5_EXIT_GLOBAL_CHAT_EVENT, { detail: { keepDockOpen: true } }));
-    const dock = document.querySelector<HTMLElement>('.right-dock');
+    const dock = findDock();
     if (!dock) {
       const wsId = getActiveWorkspaceId();
       if (wsId) window.dispatchEvent(new CustomEvent(H5_SELECT_WORKSPACE_EVENT, { detail: { id: wsId } }));
-      return null;
+      return findDock();
     }
     return dock;
   };
 
+  let pendingDock: MutationObserver | undefined;
+  let pendingOpen: number | undefined;
+
   const open = (nextMode: CanvasChatDrawerMode = 'half') => {
+    pendingDock?.disconnect();
     mode = nextMode;
     document.documentElement.dataset.pulseH5CanvasChat = nextMode;
     const dock = activateDockChat();
     if (dock) {
       ensureHandle(dock);
     } else {
-      window.setTimeout(() => {
-        if (!mode) return;
-        const retryDock = activateDockChat();
-        if (retryDock) ensureHandle(retryDock);
-      }, 120);
+      pendingDock = new MutationObserver(() => {
+        const mounted = findDock();
+        if (!mounted) return;
+        pendingDock?.disconnect();
+        activateDockChat();
+        ensureHandle(mounted);
+      });
+      pendingDock.observe(document.body, { childList: true, subtree: true });
     }
   };
 
   const close = () => {
+    pendingDock?.disconnect();
+    if (pendingOpen !== undefined) window.cancelAnimationFrame(pendingOpen);
     options?.onClose();
     mode = null;
     delete document.documentElement.dataset.pulseH5CanvasChat;
   };
 
   const scheduleOpen = () => {
-    window.setTimeout(() => {
+    if (pendingOpen !== undefined) window.cancelAnimationFrame(pendingOpen);
+    pendingOpen = window.requestAnimationFrame(() => {
+      pendingOpen = undefined;
       if (isCanvasTabActive() && window.innerWidth <= 768) {
         open(mode ?? 'half');
       }
-    }, 60);
+    });
   };
 
   // Capture phase ensures `.node-add-to-chat` clicks open the drawer even though
@@ -190,7 +202,7 @@ export function createCanvasChatDrawer(
     const nodeId = button.closest<HTMLElement>('.canvas-node[data-node-id]')?.dataset.nodeId;
     if (!nodeId || !options) return scheduleOpen();
     event.stopPropagation();
-    if (!wasRecentCanvasGesture()) options.askNode(nodeId);
+    options.askNode(nodeId);
   };
 
   const onNodeAskSubmit = (event: Event) => {

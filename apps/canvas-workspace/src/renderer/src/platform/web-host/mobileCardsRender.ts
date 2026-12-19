@@ -303,6 +303,11 @@ export function filterContentNodes(
   searchQuery: string,
 ): CanvasNode[] {
   const q = searchQuery.trim().toLowerCase();
+  // Keep search and chip results in canvas order. Sort a copy so the canvas
+  // keeps its stacking order and legacy cards with no timestamp stay stable.
+  if (!q && activeFilter.kind === 'all') {
+    return [...contentNodes].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  }
   return contentNodes.filter((n) => {
     if (activeFilter.kind === 'type' && n.type !== activeFilter.type) return false;
     if (activeFilter.kind === 'frame' && findParentFrame(n, frames)?.id !== activeFilter.frameId) return false;

@@ -4,7 +4,7 @@ import type { MobileApi } from './workspaceSwitch';
 import { createMobileDutyCenter, type DutyChatTarget } from './dutyCenter';
 import { hideH5Toast } from './chatContinuity';
 import type { H5ToastAction } from './h5SafeDelete';
-import { h5Copy, isEnglishUi } from './h5Copy';
+import { h5Copy } from './h5Copy';
 
 /** Live state of one conversation, as reported by the host's attention feed. */
 export type H5SessionState = 'reply' | 'approval' | 'running';
@@ -80,6 +80,7 @@ export function mountAttention(options: {
       const copy = h5Copy();
       return toast(copy.openChatFailed, { label: copy.retry, onAction: () => void open(target) });
     }
+    if (center.isOpen()) center.setVisible(false);
     options.open({ ...target, workspaceId, sessionId });
   }
   const overlay = host.querySelector<HTMLElement>('[data-h5-view="duty"]');
@@ -133,7 +134,7 @@ export function mountAttention(options: {
     if (badge && today) {
       badge.hidden = count === 0;
       badge.textContent = count > 99 ? '99+' : count ? String(count) : '';
-      const description = !runs ? (isEnglishUi() ? 'Status unknown' : '状态未知')
+      const description = !runs ? copy.statusUnknown
         : count ? `${copy.pending} ${count}` : '';
       today.setAttribute('aria-label', [copy.today, description].filter(Boolean).join(' · '));
     }
@@ -238,7 +239,6 @@ export function mountAttention(options: {
       center.setVisible(true);
       return;
     }
-    center.setVisible(false);
     void open(current);
   }
 
@@ -262,6 +262,19 @@ export function mountAttention(options: {
       options.returnToTab(tab);
     });
   }
+  function onSessionFailed(event: Event) {
+    const failed = (event as CustomEvent<DutyChatTarget>).detail;
+    const task = options.current();
+    if (!task || task.workspaceId !== failed?.workspaceId || task.sessionId !== failed.sessionId) return;
+    const copy = h5Copy();
+    toast(copy.openChatFailed, {
+      label: copy.retry,
+      onAction: () => {
+        if (!disposed && task === options.current()) void open(task);
+      },
+    });
+  }
+  window.addEventListener('pulse-h5-session-failed', onSessionFailed);
   const resume = () => {
     if (!document.hidden && window.innerWidth <= 768) void center.refresh();
     if (!document.hidden && !workspaces()) void options.retryManifest();
@@ -291,6 +304,7 @@ export function mountAttention(options: {
       request?.abort();
       document.removeEventListener('visibilitychange', resume);
       media?.removeEventListener('change', resume);
+      window.removeEventListener('pulse-h5-session-failed', onSessionFailed);
       center.destroy();
     },
   };

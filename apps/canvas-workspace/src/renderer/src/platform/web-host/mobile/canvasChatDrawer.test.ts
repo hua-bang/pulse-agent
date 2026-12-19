@@ -70,6 +70,28 @@ describe('createCanvasChatDrawer', () => {
     drawer.destroy();
   });
 
+  it('attaches the handle when the dock mounts and cancels pending work on close', async () => {
+    const drawer = createCanvasChatDrawer(() => 'ws-1', () => true);
+    const dock = document.createElement('aside');
+    dock.className = 'right-dock';
+    try {
+      drawer.open();
+      document.body.append(dock);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(dock.querySelectorAll('.pulse-h5-canvas-chat-handle')).toHaveLength(1);
+      dock.remove();
+      drawer.open();
+      drawer.close();
+      const replacement = document.createElement('aside');
+      replacement.className = 'right-dock';
+      document.body.append(replacement);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(replacement.childElementCount).toBe(0);
+    } finally {
+      drawer.destroy();
+    }
+  });
+
   it('dismisses the keyboard without discarding the draft or closing the drawer', () => {
     const dock = document.createElement('aside');
     dock.className = 'right-dock';

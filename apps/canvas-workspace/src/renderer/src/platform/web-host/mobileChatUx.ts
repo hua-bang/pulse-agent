@@ -97,6 +97,14 @@ export function bindMobileChatUx(
   };
 }
 
+export function setMobileChatTitle(host: HTMLElement, value: string) {
+  const title = host.querySelector<HTMLElement>('[data-h5-chat-title]')!;
+  const label = host.querySelector<HTMLElement>('[data-h5-chat-scope-label]')!;
+  title.textContent = value;
+  const pill = title.closest<HTMLElement>('[data-h5-action="open-drawer"]');
+  pill?.setAttribute('aria-label', h5Copy().pillLabel(value, label.textContent ?? ''));
+}
+
 /** Wires single-bar mobile Chat header actions to the active ChatPageTopbar or RightDock controls. */
 export function bindChatTopbarActions(
   host: HTMLElement,
@@ -106,11 +114,9 @@ export function bindChatTopbarActions(
 ) {
   const title = host.querySelector<HTMLElement>('[data-h5-chat-title]')!;
   const label = host.querySelector<HTMLElement>('[data-h5-chat-scope-label]')!;
-  const pill = title.closest<HTMLElement>('[data-h5-action="open-drawer"]');
   // The page can show any project selected from history, independently of the canvas.
   const isPage = () => document.documentElement.dataset.pulseH5Global === 'true';
   function currentHeader() {
-    // The page rail can recover a pending or failed session before its store resolves.
     if (isPage()) return document.querySelector<HTMLElement>('[data-chat-surface="page"]');
     const workspace = activeWorkspace();
     if (!workspace) return undefined;
@@ -123,9 +129,8 @@ export function bindChatTopbarActions(
     const store = data?.chatStore;
     const project = store && store !== GLOBAL_CHAT_STORE_ID && !scheduledTaskIdFromStoreId(store);
     label.toggleAttribute('data-project', Boolean(project));
-    if (create) create.disabled = isPage() && !store;
+    if (create) create.disabled = isPage() && (!store || Boolean(scheduledTaskIdFromStoreId(store)));
     title.hidden = !store;
-    title.textContent = store ? data.chatTitle ?? '' : '';
     const copy = h5Copy();
     if (!store) label.textContent = isPage() ? 'Pulse Agent' : workspaceName(activeWorkspace());
     else if (store === GLOBAL_CHAT_STORE_ID) label.textContent = copy.global;
@@ -133,18 +138,9 @@ export function bindChatTopbarActions(
     else label.textContent = data.chatWorkspace || workspaceName(store);
     label.title = label.textContent ?? '';
     // Narrow screens truncate the title; assistive tech still hears the full title and owner.
-    pill?.setAttribute('aria-label', copy.pillLabel(title.textContent ?? '', label.textContent ?? ''));
+    setMobileChatTitle(host, store ? data.chatTitle ?? '' : '');
   }
 
-  // The session rail and dock menu also expose session management actions.
-  const history = host.querySelector<HTMLButtonElement>('[data-h5-action="chat-history"]');
-  history?.addEventListener('mousedown', event => event.stopPropagation());
-  history?.addEventListener('pointerdown', event => event.stopPropagation());
-  history?.addEventListener('click', event => {
-    event.stopPropagation();
-    cancelMention();
-    currentHeader()?.querySelector<HTMLButtonElement>('[data-chat-action="history"]')?.click();
-  });
   const create = host.querySelector<HTMLButtonElement>('[data-h5-action="chat-new"]');
   create?.addEventListener('click', () => {
     cancelMention();

@@ -24,7 +24,7 @@ interface H5WorkspaceActions {
   globalChatLabel?: string;
   exitGlobalChat?: () => void;
   focusNode?: (workspaceId: string, nodeId: string) => void;
-  openSession?: (workspaceId: string, sessionId: string) => void;
+  workspaceName?: (id: string) => string | undefined;
 }
 
 /**
@@ -38,7 +38,10 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
 
   useEffect(() => {
     if (typeof __PULSE_WEB_HOST__ === 'undefined' || !__PULSE_WEB_HOST__) return undefined;
+    // Only the latest navigation may publish a lazily loaded chat target.
+    let navigationId = 0;
     const onCreate = (event: Event) => {
+      navigationId++;
       const name = (event as CustomEvent<{ name?: string }>).detail?.name ?? '';
       const id = latest.current.create(name);
       latest.current.select(id);
@@ -47,12 +50,14 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
     const onSelect = (event: Event) => {
       const request = (event as CustomEvent<H5WorkspaceSelection>).detail;
       if (!request?.id) return;
+      navigationId++;
       if (request.confirmed === undefined) return latest.current.select(request.id);
       if (window.innerWidth > 768) return;
       flushSync(() => latest.current.select(request.id));
       request.confirmed = latest.current.activeWorkspaceId === request.id;
     };
     const openGlobal = () => {
+      navigationId++;
       latest.current.collapseDock?.();
       latest.current.enterChatTarget?.({
         surface: 'page',
@@ -70,14 +75,29 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
       pageSession = undefined;
       openGlobal();
     };
+    const openPage = (storeId: string, sessionId: string) => {
+      const ticket = ++navigationId;
+      const current = () => ticket === navigationId && window.innerWidth <= 768;
+      void import('../../modules/chat/session').then(({ createChatPageSessionTarget, scopeFromSessionStoreId }) => {
+        if (!current()) return;
+        const scope = scopeFromSessionStoreId(storeId === '__global__' ? '__global_chat__' : storeId);
+        const label = scope.kind === 'global' ? latest.current.globalChatLabel : latest.current.workspaceName?.(storeId);
+        latest.current.enterChatTarget?.(createChatPageSessionTarget(scope, sessionId, label ?? 'Pulse Agent'));
+      }, () => {
+        if (!current()) return;
+        const detail = { workspaceId: storeId, sessionId };
+        window.dispatchEvent(new CustomEvent('pulse-h5-session-failed', { detail }));
+      });
+    };
     const onOpenSession = (event: Event) => {
       const detail = (event as CustomEvent<{ workspaceId?: string; sessionId?: string }>).detail;
       if (detail?.workspaceId && detail?.sessionId) {
         pageSession = { workspaceId: detail.workspaceId, sessionId: detail.sessionId };
-        latest.current.openSession?.(detail.workspaceId, detail.sessionId);
+        openPage(detail.workspaceId, detail.sessionId);
       }
     };
     const onExitGlobalChat = (event: Event) => {
+      navigationId++;
       pageSession = undefined;
       const keepDockOpen = Boolean((event as CustomEvent<{ keepDockOpen?: boolean }>).detail?.keepDockOpen);
       if (keepDockOpen) {
@@ -90,13 +110,14 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
     const onFocusNode = (event: Event) => {
       const detail = (event as CustomEvent<{ workspaceId?: string; nodeId?: string }>).detail;
       if (detail?.workspaceId && detail?.nodeId) {
+        navigationId++;
         latest.current.focusNode?.(detail.workspaceId, detail.nodeId);
       }
     };
     const syncMobileChatSurface = () => {
       if (document.documentElement.dataset.pulseH5Tab !== 'chat') return;
       if (pageSession && document.documentElement.dataset.pulseH5Global === 'true') {
-        latest.current.openSession?.(pageSession.workspaceId, pageSession.sessionId);
+        openPage(pageSession.workspaceId, pageSession.sessionId);
       } else if (document.documentElement.dataset.pulseH5Global === 'true') {
         openGlobal();
       } else {
@@ -108,6 +129,7 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
     const onViewportChange = () => {
       const isMobile = window.innerWidth <= 768;
       const enteredMobile = isMobile && !wasMobile;
+      if (wasMobile && !isMobile) navigationId++;
       wasMobile = isMobile;
       if (enteredMobile) syncMobileChatSurface();
     };
@@ -121,8 +143,17 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
     const mobileQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 768px)') : null;
     mobileQuery?.addEventListener?.('change', onViewportChange);
     window.addEventListener('resize', onViewportChange);
-    if (wasMobile) syncMobileChatSurface();
+    // enterChatTarget flushes the page target before routing. Run it after
+    // React commits, unless a newer navigation already chose the surface.
+    if (wasMobile && document.documentElement.dataset.pulseH5Global === 'true') {
+      queueMicrotask(() => {
+        if (navigationId === 0 && wasMobile) syncMobileChatSurface();
+      });
+    } else if (wasMobile) {
+      syncMobileChatSurface();
+    }
     return () => {
+      navigationId++;
       window.removeEventListener(H5_CREATE_WORKSPACE_EVENT, onCreate);
       window.removeEventListener(H5_SELECT_WORKSPACE_EVENT, onSelect);
       window.removeEventListener(H5_JOIN_SHARED_EVENT, onJoin);

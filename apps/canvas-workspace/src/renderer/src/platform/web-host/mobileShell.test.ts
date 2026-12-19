@@ -592,7 +592,10 @@ describe('mountMobileWebShell', () => {
     expect(search.value).toBe('Architecture');
   });
 
-  it('orders requests before runs, rechecks expired targets and reports unknown coverage', async () => {
+  it('orders requests before runs, rechecks expired targets and reports unknown coverage', async ({ onTestFinished }) => {
+    const lang = document.documentElement.lang;
+    document.documentElement.lang = 'zh-CN';
+    onTestFinished(() => { document.documentElement.lang = lang; });
     vi.stubGlobal('innerWidth', 390);
     const running = { workspaceId: 'ws-1', sessionId: 'same', runId: 'a', title: 'Working' };
     const waiting = { ...running, workspaceId: '__global_chat__', runId: 'b', requestId: 'ask', title: 'Review' };
@@ -739,7 +742,7 @@ describe('mountMobileWebShell', () => {
       'back', 'locate-node', ...(role === 'viewer' ? [] : ['toggle-edit']), ...(canUseToday ? ['ask-node'] : []),
     ]);
     const expected = {
-      chat: ['chat-history', ...(role === 'viewer' ? [] : ['chat-new'])],
+      chat: role === 'viewer' ? [] : ['chat-new'],
       cards: ['more'],
       canvas: ['more', ...(role === 'viewer' ? [] : ['quick-create'])],
     };
@@ -748,7 +751,8 @@ describe('mountMobileWebShell', () => {
       expect(bar.classList.contains('pulse-h5-float-topbar')).toBe(true);
       const menu = bar.querySelector('[data-h5-action="open-drawer"]');
       expect(menu?.querySelector('.pulse-h5-context-label')).toBeTruthy();
-      expect(menu?.nextElementSibling?.classList.contains('pulse-h5-pill-group')).toBe(true);
+      if (actions.length) expect(menu?.nextElementSibling?.classList.contains('pulse-h5-pill-group')).toBe(true);
+      expect(bar.querySelector('[data-h5-action="chat-history"]')).toBeNull();
       const buttons = bar.querySelectorAll<HTMLButtonElement>('.pulse-h5-pill-group button');
       expect(Array.from(buttons, button => button.dataset.h5Action)).toEqual(actions);
       expect(Array.from(buttons).every(button => button.hasAttribute('aria-label'))).toBe(true);
@@ -786,6 +790,11 @@ describe('mountMobileWebShell', () => {
       expect(triggers[0].querySelector('[data-h5-chat-scope-label]')).not.toBeNull();
       triggers[0].click();
       expect(document.querySelector('.pulse-h5-drawer[role="dialog"]')).not.toBeNull();
+      const picker = document.querySelector<HTMLButtonElement>('[data-drawer-projects]')!;
+      expect(picker.getAttribute('aria-expanded')).toBe('false');
+      picker.click();
+      expect(picker.getAttribute('aria-expanded')).toBe('true');
+      expect(document.querySelector<HTMLElement>('#pulse-h5-projects')!.hidden).toBe(false);
       document.querySelector<HTMLButtonElement>('[data-drawer-ws="ws-2"]')!.click();
       await vi.waitFor(() => expect(selectedIds).toContain('ws-2'));
 
@@ -848,7 +857,7 @@ describe('mountMobileWebShell', () => {
     }
   });
 
-  it.each(['open-drawer', 'chat-history', 'chat-new'])('drops undelivered mentions before %s', async action => {
+  it.each(['open-drawer', 'chat-new'])('drops undelivered mentions before %s', async action => {
     vi.stubGlobal('innerWidth', 390);
     unmount = mountMobileWebShell(createMockApi(), session);
     const click = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!.click();
@@ -856,10 +865,17 @@ describe('mountMobileWebShell', () => {
     await vi.waitFor(() => expect(document.querySelector('[data-h5-node="n1"]')).toBeTruthy());
     click('[data-h5-node="n1"]');
     const request = vi.fn();
+    const page = document.createElement('div');
+    page.dataset.chatSurface = 'page';
+    page.dataset.chatStore = 'ws-1';
+    document.body.append(page);
     window.addEventListener(H5_ASK_NODE_EVENT, request);
     try {
       click('[data-h5-action="ask-node"]');
-      click(`[data-h5-action="${action}"]`);
+      window.dispatchEvent(new Event(H5_CHAT_HEADER_CHANGE));
+      const button = document.querySelector<HTMLButtonElement>(`[data-h5-chat-topbar] [data-h5-action="${action}"]`)!;
+      expect(button.disabled).toBe(false);
+      button.click();
       window.dispatchEvent(new Event(H5_COMPOSER_READY_EVENT));
       expect(request).toHaveBeenCalledTimes(1);
     } finally {

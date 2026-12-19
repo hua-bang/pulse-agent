@@ -27,10 +27,88 @@
     align-items: center;
   }
 
-  html[data-pulse-web='true'][data-pulse-h5-canvas-chat='half'] .chat-panel-header {
-    min-height: 36px;
-    padding-block: 2px;
-    border-bottom-color: transparent;
+  html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] {
+    /* The separate Frame title layer spans the whole Frame. Only its header
+       should receive taps, including while the lazy Frame styles are loading. */
+    .canvas-node.canvas-node--frame-title-overlay {
+      pointer-events: none;
+    }
+
+    .canvas-node--frame-title-overlay > .node-header {
+      pointer-events: auto;
+    }
+
+    /* Let the next touch hit the node while camera motion settles. Keep embedded
+       guests shielded. Direct drag and resize use the separate fixed shield. */
+    .canvas-interaction-shield--canvas-motion,
+    .canvas-container[data-moving='on'] :is(iframe, webview, .iframe-frame) {
+      pointer-events: none;
+    }
+
+    .canvas-empty-hint {
+      padding: calc(64px + env(safe-area-inset-top)) 16px calc(184px + env(safe-area-inset-bottom));
+    }
+
+    .canvas-empty-card {
+      max-height: 100%;
+      overflow-y: auto;
+      padding: 16px;
+    }
+
+    .canvas-empty-card .hint-text {
+      text-wrap: balance;
+    }
+
+    .canvas-empty-action {
+      flex-direction: row;
+      align-items: center;
+      gap: 10px;
+      min-height: 48px;
+      padding: 10px;
+    }
+
+    .canvas-empty-action__icon {
+      flex-shrink: 0;
+      margin: 0;
+    }
+
+    .canvas-empty-footer {
+      margin-top: 6px;
+    }
+
+    .canvas-empty-link {
+      min-height: 44px;
+    }
+
+    .canvas-empty-card .hint-icon,
+    .canvas-empty-card .hint-sub,
+    .canvas-empty-eyebrow,
+    .canvas-empty-action__step,
+    [data-canvas-action='shortcuts'],
+    [data-canvas-action='project'],
+    .canvas-next-steps:not(:has([data-canvas-action='agent'], [data-canvas-action='brief'])),
+    .terminal-tool-split,
+    .right-dock__resize-handle,
+    .right-dock__split-divider,
+    .zoom-indicator-group,
+    .node-focus,
+    .node-fullscreen {
+      display: none;
+    }
+
+    /* The handle owns the half-screen header. Session controls live in full view. */
+    &[data-pulse-h5-canvas-chat='half'] .right-dock .chat-panel-header {
+      display: none;
+    }
+
+    &[data-pulse-h5-canvas-chat] .chat-panel-actions .chat-panel-action-btn:not([data-chat-action]) {
+      display: none;
+    }
+
+    &[data-pulse-h5-canvas-chat] .pulse-h5-canvas-chat-handle {
+      touch-action: none;
+      padding-block: 4px 0;
+    }
   }
 
   html[data-pulse-web='true'] .pulse-h5-reader-overlay .pulse-h5-topbar button,
