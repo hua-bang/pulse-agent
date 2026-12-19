@@ -98,6 +98,7 @@ export interface VpsTriggerController {
     >,
   ) => Promise<VpsTrigger | null>;
   removeTrigger: (id: string) => Promise<boolean>;
+  cancelSessionFollowups: (workspaceId: string, sessionId: string) => Promise<number>;
   runTriggerNow: (id: string) => Promise<{
     ok: boolean;
     triggered: boolean;
@@ -116,6 +117,7 @@ export interface VpsTriggerController {
 }
 
 const TICK_MS = 30_000;
+const BUSY_DEFER_MS = 60_000;
 const MIN_INTERVAL_MINUTES = 1;
 const MAX_INTERVAL_MINUTES = 7 * 24 * 60;
 const MAX_EXCERPT_CHARS = 2000;
@@ -320,6 +322,7 @@ export function createVpsTriggerController(options: {
     trigger: VpsTrigger,
     probeResult: VpsTriggerProbeResult,
   ) => Promise<{ ok: boolean; sessionId?: string; error?: string }>;
+  isSessionBusy?: (workspaceId: string, sessionId: string) => boolean;
   onQuietSkip?: (trigger: VpsTrigger, detail: string) => Promise<void>;
   fetchImpl?: typeof fetch;
   now?: () => number;
@@ -382,13 +385,15 @@ export function createVpsTriggerController(options: {
             ? 0
             : 120;
 
+      const workspaceId = input.workspaceId?.trim() || '__global__';
+      const sessionId = input.sessionId?.trim() || undefined;
       const trigger: VpsTrigger = {
         id: `trg-${randomUUID().slice(0, 10)}`,
         kind: input.kind,
         title: input.title.trim().slice(0, 120) || (isFollowup ? '延迟回访' : '心跳巡检'),
         prompt: input.prompt.trim().slice(0, 4000),
-        workspaceId: input.workspaceId?.trim() || '__global__',
-        ...(input.sessionId?.trim() ? { sessionId: input.sessionId.trim() } : {}),
+        workspaceId,
+        ...(sessionId ? { sessionId } : {}),
         intervalMinutes,
         ...(input.probe ? { probe: input.probe } : {}),
         enabled: input.enabled ?? true,
@@ -403,7 +408,22 @@ export function createVpsTriggerController(options: {
         quietSkipCount: 0,
         status: 'idle',
       };
-      state.triggers = [trigger, ...state.triggers];
+      // Keep at most one pending follow-up per session so repeated registrations
+      // supersede earlier ones instead of piling up in the session queue.
+      const remaining =
+        isFollowup && sessionId
+          ? state.triggers.filter(
+              (t) =>
+                !(
+                  t.kind === 'followup' &&
+                  t.enabled &&
+                  !activeIds.has(t.id) &&
+                  t.workspaceId === workspaceId &&
+                  t.sessionId === sessionId
+                ),
+            )
+          : state.triggers;
+      state.triggers = [trigger, ...remaining];
       await writeState(state);
       return trigger;
     });
@@ -454,6 +474,31 @@ export function createVpsTriggerController(options: {
       return true;
     });
 
+  const cancelSessionFollowups: VpsTriggerController['cancelSessionFollowups'] = (
+    workspaceId,
+    sessionId,
+  ) =>
+    enqueue(async () => {
+      const normalizedWs = workspaceId.trim() || '__global__';
+      const normalizedSession = sessionId.trim();
+      if (!normalizedSession) return 0;
+      const state = await readState();
+      const before = state.triggers.length;
+      state.triggers = state.triggers.filter(
+        (t) =>
+          !(
+            t.kind === 'followup' &&
+            t.enabled &&
+            !activeIds.has(t.id) &&
+            t.workspaceId === normalizedWs &&
+            t.sessionId === normalizedSession
+          ),
+      );
+      const removed = before - state.triggers.length;
+      if (removed > 0) await writeState(state);
+      return removed;
+    });
+
   const evaluateAndExecute = async (
     id: string,
     forceBypassCooldown: boolean,
@@ -498,6 +543,31 @@ export function createVpsTriggerController(options: {
       }
 
       const trigger = snapshot.trigger;
+      if (
+        !forceBypassCooldown &&
+        trigger.kind === 'followup' &&
+        trigger.sessionId &&
+        options.isSessionBusy?.(trigger.workspaceId, trigger.sessionId)
+      ) {
+        const tsBusy = now();
+        const detail = 'Deferred: target session busy';
+        const updated = await enqueue(async () => {
+          const state = await readState();
+          const idx = state.triggers.findIndex((t) => t.id === id);
+          if (idx < 0) return undefined;
+          const cur = state.triggers[idx];
+          state.triggers[idx] = {
+            ...cur,
+            status: 'idle',
+            lastDetail: detail,
+            nextCheckAt: tsBusy + BUSY_DEFER_MS,
+            updatedAt: tsBusy,
+          };
+          await writeState(state);
+          return state.triggers[idx];
+        });
+        return { ok: true, triggered: false, detail, trigger: updated };
+      }
       let probeResult: VpsTriggerProbeResult;
       if (trigger.probe?.kind === 'http') {
         probeResult = await runHttpProbe(
@@ -689,6 +759,7 @@ export function createVpsTriggerController(options: {
     createTrigger,
     updateTrigger,
     removeTrigger,
+    cancelSessionFollowups,
     runTriggerNow,
     runDueTriggers,
     handleRequest,

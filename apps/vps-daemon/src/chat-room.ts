@@ -179,6 +179,8 @@ export class ChatRoomHub {
   private eventSeq = 0;
   /** Cancels a daemon-queued run; set by the agent controller. */
   cancelRun?: (workspaceId: string, runId: string) => boolean;
+  /** Called when a client starts or queues a user turn in a shared conversation. */
+  onUserTurnActivity?: (workspaceId: string, conversationId: string) => void;
 
   private key(workspaceId: string, conversationId: string): string {
     return `${workspaceId}::${conversationId}`;
@@ -240,6 +242,7 @@ export class ChatRoomHub {
     input: { clientId: string; senderName: string; message: string },
     now = Date.now(),
   ): { claimed: boolean; leaseEpoch?: number; queuedItem?: ChatRoomQueuedItem; snapshot: ChatRoomSnapshot } {
+    this.onUserTurnActivity?.(workspaceId, conversationId);
     const room = this.getOrCreate(workspaceId, conversationId, now);
     if (!room.activeTurn && room.queue.length === 0) {
       const leaseEpoch = ++room.epochSeq;
@@ -308,9 +311,15 @@ export class ChatRoomHub {
       startedAt: sameHolder && !nextItem ? room.activeTurn!.startedAt : now,
       updatedAt: now,
     };
+    this.onUserTurnActivity?.(workspaceId, conversationId);
     const snap = this.snapshot(workspaceId, conversationId, room);
     this.broadcast(snap);
     return { claimed: true, leaseEpoch, ...(nextItem ? { nextItem } : {}), snapshot: snap };
+  }
+
+  isBusy(workspaceId: string, conversationId: string, now = Date.now()): boolean {
+    const room = this.getOrCreate(workspaceId, conversationId, now);
+    return Boolean(room.activeTurn || room.queue.length > 0);
   }
 
   hasExternalLease(workspaceId: string, conversationId: string, excludeClientId?: string, now = Date.now()): boolean {

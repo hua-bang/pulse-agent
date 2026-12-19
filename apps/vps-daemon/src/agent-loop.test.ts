@@ -941,4 +941,145 @@ describe('vps-daemon lightweight agent loop', () => {
 
     expect(observedToolResults.some((item) => item.includes('Live content from Mac browser'))).toBe(true);
   });
+
+  it('supersedes duplicate session follow-ups and cancels pending session follow-ups when the user sends a new message', async () => {
+    const tempRoot = await mkdtemp(join(tmpdir(), 'vps-agent-followup-test-'));
+    cleanups.push(() => rm(tempRoot, { recursive: true, force: true }));
+    const dataDir = join(tempRoot, 'data');
+    const workDir = join(tempRoot, 'work');
+    await mkdir(workDir, { recursive: true });
+
+    const llmServer = createServer(async (_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
+      res.write(
+        `data: ${JSON.stringify({
+          id: 'chatcmpl-fu',
+          object: 'chat.completion.chunk',
+          choices: [{ index: 0, delta: { role: 'assistant', content: 'Merged and deployed.' }, finish_reason: null }],
+        })}\n\n`,
+      );
+      res.write(
+        `data: ${JSON.stringify({
+          id: 'chatcmpl-fu',
+          object: 'chat.completion.chunk',
+          choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+        })}\n\n`,
+      );
+      res.write('data: [DONE]\n\n');
+      res.end();
+    });
+    await new Promise<void>((resolve) => llmServer.listen(0, '127.0.0.1', () => resolve()));
+    cleanups.push(() => new Promise<void>((resolve) => llmServer.close(() => resolve())));
+    const llmAddr = llmServer.address();
+    const llmPort = typeof llmAddr === 'object' && llmAddr ? llmAddr.port : 0;
+
+    process.env.PULSE_AGENT_PROVIDER = 'openai';
+    process.env.PULSE_AGENT_API_KEY = 'test-key';
+    process.env.PULSE_AGENT_BASE_URL = `http://127.0.0.1:${llmPort}/v1`;
+    process.env.PULSE_AGENT_MODEL = 'mock-model';
+
+    const daemon = await startVpsDaemon({
+      host: '127.0.0.1',
+      port: 0,
+      token: 'admin-token',
+      dataDir,
+      workDir,
+    });
+    cleanups.push(() => daemon.close());
+
+    const headers = {
+      Authorization: 'Bearer admin-token',
+      'Content-Type': 'application/json',
+    };
+
+    const firstRes = await fetch(`${daemon.url}/v1/triggers`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        kind: 'followup',
+        title: 'Check H5 build',
+        prompt: 'Check H5 build',
+        workspaceId: 'ws-fu',
+        sessionId: 'sess-fu',
+        delayMinutes: 10,
+      }),
+    });
+    expect(firstRes.status).toBe(200);
+    const first = ((await firstRes.json()) as { trigger: { id: string } }).trigger;
+
+    const secondRes = await fetch(`${daemon.url}/v1/triggers`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        kind: 'followup',
+        title: 'Confirm MR #1443',
+        prompt: 'Confirm MR #1443',
+        workspaceId: 'ws-fu',
+        sessionId: 'sess-fu',
+        delayMinutes: 10,
+      }),
+    });
+    expect(secondRes.status).toBe(200);
+    const second = ((await secondRes.json()) as { trigger: { id: string } }).trigger;
+
+    const otherRes = await fetch(`${daemon.url}/v1/triggers`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        kind: 'followup',
+        title: 'Other session check',
+        prompt: 'Check other session',
+        workspaceId: 'ws-fu',
+        sessionId: 'sess-other',
+        delayMinutes: 10,
+      }),
+    });
+    expect(otherRes.status).toBe(200);
+    const other = ((await otherRes.json()) as { trigger: { id: string } }).trigger;
+
+    const listBefore = (await (await fetch(`${daemon.url}/v1/triggers`, { headers })).json()) as {
+      triggers: Array<{ id: string }>;
+    };
+    expect(listBefore.triggers.map((t) => t.id)).not.toContain(first.id);
+    expect(listBefore.triggers.map((t) => t.id)).toContain(second.id);
+    expect(listBefore.triggers.map((t) => t.id)).toContain(other.id);
+
+    const chatRes = await fetch(`${daemon.url}/v1/agent/chat`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        workspaceId: 'ws-fu',
+        sessionId: 'sess-fu',
+        runId: 'run-fu-1',
+        message: '合并发布吧',
+      }),
+    });
+    expect(chatRes.status).toBe(200);
+    await chatRes.text();
+
+    const listAfter = (await (await fetch(`${daemon.url}/v1/triggers`, { headers })).json()) as {
+      triggers: Array<{ id: string }>;
+    };
+    expect(listAfter.triggers.map((t) => t.id)).not.toContain(second.id);
+    expect(listAfter.triggers.map((t) => t.id)).toContain(other.id);
+
+    // An external desktop peer claiming the chat-room lease also cancels stale follow-ups for its session
+    const peerClaim = await fetch(`${daemon.url}/v1/chat-room/claim`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        workspaceId: 'ws-fu',
+        conversationId: 'sess-other',
+        clientId: 'peer-mac-client',
+        senderName: 'Peer Mac',
+      }),
+    });
+    expect(peerClaim.status).toBe(200);
+    // cancelSessionFollowups runs asynchronously on the trigger queue; wait a tick and verify
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    const listAfterPeerClaim = (await (await fetch(`${daemon.url}/v1/triggers`, { headers })).json()) as {
+      triggers: Array<{ id: string }>;
+    };
+    expect(listAfterPeerClaim.triggers.map((t) => t.id)).not.toContain(other.id);
+  });
 });
