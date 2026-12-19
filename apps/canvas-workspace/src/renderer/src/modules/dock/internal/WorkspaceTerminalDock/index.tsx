@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { decodeStructuredWorkerSnapshot } from '@pulse-coder/canvas-agent-tools/worker-dispatch';
+import { bindDockPty } from './bindDockPty';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
@@ -36,6 +36,7 @@ interface WorkspaceTerminalDockProps {
   workspaceId: string;
   terminalId?: string;
   externalPtySessionId?: string;
+  subscribeWorker?: import('../../../../shared/workerTerminalEvents').WorkerTerminalTarget['subscribe'];
   terminalTitle?: string;
   workspaceName?: string;
   rootFolder?: string;
@@ -68,6 +69,7 @@ export const WorkspaceTerminalDock = ({
   workspaceId,
   terminalId = TERMINAL_TAB_ID,
   externalPtySessionId,
+  subscribeWorker,
   terminalTitle,
   workspaceName,
   rootFolder,
@@ -277,40 +279,40 @@ export const WorkspaceTerminalDock = ({
       return;
     }
 
-    const spawnCwd = resolveSpawnCwd();
-    // Global terminals belong to no Canvas workspace, so they get no
-    // PULSE_CANVAS_WORKSPACE_ID for the canvas CLI to target.
-    const spawnWorkspaceId = workspaceId === GLOBAL_CHAT_STORE_ID ? undefined : workspaceId;
-    const result = await api.spawn(sessionId, term.cols, term.rows, spawnCwd, spawnWorkspaceId);
-    if (!result.ok) {
-      dismissBooting(true);
-      term.writeln(`\x1b[31mFailed to spawn shell: ${result.error}\x1b[0m`);
-      return;
-    }
-    if (externalPtySessionId && result.reused) {
-      dismissBooting(true);
-      if (document.documentElement.dataset.pulseWeb !== 'true') {
-        void api.getScrollback?.(sessionId).then((snap) => {
-          if (!snap?.ok || !snap.text) return;
-          const decoded = decodeStructuredWorkerSnapshot(snap.text);
-          const replay = decoded ? decoded.logLines.join('\r\n') : snap.text;
-          if (replay) term.write(replay);
-        }).catch(() => {});
-      }
-    }
-
-    const removeData = api.onData(sessionId, (data) => {
-      // First output means the shell is alive. Preserve a short minimum
-      // display window so fast shells don't flash the loading state away.
+    const showOutput = (data: string) => {
       if (!bootDismissTimerRef.current) dismissBooting();
       term.write(data);
       captureTerminalOutput(data);
       noteOutput();
-    });
-    const removeExit = api.onExit(sessionId, (code) => {
+    };
+    const showExit = (code: number) => {
       dismissBooting(true);
+      term.options.disableStdin = true;
       term.writeln(`\r\n\x1b[2m[Process exited with code ${code}]\x1b[0m`);
-    });
+    };
+    let detach: () => void;
+    if (subscribeWorker) {
+      // The backend owns this PTY. A view must never create or kill it.
+      detach = subscribeWorker(sessionId, showOutput, showExit);
+      api.resize(sessionId, term.cols, term.rows);
+      dismissBooting(true);
+    } else {
+      const result = await api.spawn(sessionId, term.cols, term.rows, resolveSpawnCwd(),
+        workspaceId === GLOBAL_CHAT_STORE_ID ? undefined : workspaceId);
+      if (termRef.current !== term) {
+        if (result.ok && result.leaseId) api.kill(sessionId, result.leaseId);
+        return;
+      }
+      if (!result.ok) {
+        dismissBooting(true);
+        term.writeln(`\x1b[31mFailed to spawn shell: ${result.error}\x1b[0m`);
+        return;
+      }
+      if (externalPtySessionId && result.reused) dismissBooting(true);
+      detach = bindDockPty(api, sessionId, Boolean(externalPtySessionId), result, showOutput, showExit, (text) => {
+        if (termRef.current === term) term.write(text);
+      });
+    }
 
     const inputDisposable = term.onData((data) => {
       api.write(sessionId, data);
@@ -324,13 +326,11 @@ export const WorkspaceTerminalDock = ({
     });
 
     cleanupRef.current = () => {
-      removeData();
-      removeExit();
+      detach();
       inputDisposable.dispose();
       resizeDisposable.dispose();
-      api.kill(sessionId, externalPtySessionId ? result.leaseId : undefined);
     };
-  }, [applyFontSize, captureTerminalInput, captureTerminalOutput, dismissBooting, externalPtySessionId, focusOpenedTerminal, noteOutput, refreshCwd, resolveSpawnCwd, scheduleFit, sessionId, workspaceId]);
+  }, [applyFontSize, captureTerminalInput, captureTerminalOutput, dismissBooting, externalPtySessionId, focusOpenedTerminal, noteOutput, refreshCwd, resolveSpawnCwd, scheduleFit, sessionId, subscribeWorker, workspaceId]);
 
   useEffect(() => {
     if (!open) return;

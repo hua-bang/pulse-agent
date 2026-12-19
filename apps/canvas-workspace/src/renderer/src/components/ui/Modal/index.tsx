@@ -18,6 +18,8 @@ interface Props {
   /** Optional route-local portal target. Scoped dialogs leave parallel app
    * regions interactive, so they omit global aria-modal and focus trapping. */
   scopeTarget?: HTMLElement | null;
+  /** Let a focused child such as a terminal own Escape. */
+  ignoreEscape?: (event: KeyboardEvent) => boolean;
 }
 
 /**
@@ -38,8 +40,9 @@ export const Modal = ({
   labelledBy,
   className,
   scopeTarget,
+  ignoreEscape,
 }: Props) => {
-  useEscapeClose(open, onClose);
+  useEscapeClose(open, onClose, { shouldIgnore: ignoreEscape });
   const cardRef = useRef<HTMLDivElement>(null);
   const scoped = Boolean(scopeTarget);
   useFocusTrap(open, cardRef, { trap: !scoped });

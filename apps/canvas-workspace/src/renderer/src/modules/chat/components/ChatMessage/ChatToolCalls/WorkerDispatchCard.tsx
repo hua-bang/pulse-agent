@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import { useWorkerLayout } from '../../ChatWorkerOverview/useWorkerLayout';
+import { hasWorkerViews, useWorkerLayout } from '../../ChatWorkerOverview/useWorkerLayout';
 import { useI18n } from '../../../../../i18n';
 import { SpinnerIcon } from '../../../../../components/icons';
 import { Button } from '../../../../../components/ui';
@@ -358,11 +358,11 @@ export const WorkerDispatchCard = ({
             className="chat-worker-card__attn-cta"
             onClick={(event) => {
               event.stopPropagation();
-              if (deniedActions?.length && layout !== 'agent') handleTerminalClick();
+              if (deniedActions?.length && !hasWorkerViews()) handleTerminalClick();
               else handleHeaderClick();
             }}
           >
-            {deniedActions?.length && layout !== 'agent'
+            {deniedActions?.length && !hasWorkerViews()
               ? zh
                 ? '切入终端'
                 : 'Open terminal'
@@ -372,7 +372,7 @@ export const WorkerDispatchCard = ({
           </Button>
         )}
 
-        {useDetailSheet && layout !== 'agent' && isActivelyRunning && liveState !== 'needs_attention' && canInteract && (
+        {useDetailSheet && !hasWorkerViews() && isActivelyRunning && liveState !== 'needs_attention' && canInteract && (
           <Button
             variant="secondary"
             size="xs"

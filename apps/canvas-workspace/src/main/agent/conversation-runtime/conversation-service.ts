@@ -26,7 +26,6 @@ import {
   formatWorkerCompletionPrompt,
   sharedStructuredWorkerManager,
 } from '@pulse-coder/canvas-agent-tools';
-import { setActiveWorkerDispatchSession } from '../tools/workers';
 import type { VpsRunHandlers } from '../../../shared/vps-agent/run-stream';
 import { resolveRemoteWorkspaceSenderName } from '../../remote/config';
 
@@ -233,7 +232,6 @@ export class ConversationRuntimeService {
     input?: Omit<ConversationSendInput, 'message'>,
   ): Promise<ChatResponse> {
     this.scopeBySessionId.set(sessionId, scope);
-    setActiveWorkerDispatchSession(scope.kind === 'workspace' ? scope.workspaceId : '__global__', sessionId);
     if (!message.startsWith('[Worker Event]')) {
       sharedStructuredWorkerManager.resetAutoRelayCount(sessionId);
     }

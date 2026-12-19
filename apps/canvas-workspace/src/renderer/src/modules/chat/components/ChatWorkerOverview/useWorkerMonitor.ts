@@ -5,7 +5,8 @@ import {
   summarizeWorkerTerminalOutput,
   type StructuredWorkerSnapshot,
 } from '@pulse-coder/canvas-agent-tools/worker-dispatch';
-import { isH5AgentTab } from '../../../../shared/canvasMotion';
+import { GLOBAL_CHAT_STORE_ID } from '../../../../../../shared/agent-chat';
+import { canControlWorker, hasWorkerViews } from './useWorkerLayout';
 import { isWebWorkerPty } from '../../../../shared/workerTerminalEvents';
 import { useI18n } from '../../../../i18n';
 import type { WorkerDispatchCardData } from '../ChatMessage/ChatToolCalls/DelegationCards';
@@ -64,25 +65,24 @@ function readOutput(
 }
 
 /** Reject stale controls before writing, attaching, or changing execution mode. */
-export async function verifyH5Worker(
+export async function verifyWorkerIdentity(
   expected: Pick<WorkerOverviewEntry,
     'dispatchId' | 'ptySessionId' | 'agentType' | 'mode' | 'state' | 'startedAt' | 'finishedAt'
     | 'cliSessionId' | 'codexSessionId' | 'sessionId' | 'workspaceId'>,
 ) {
   const { ptySessionId, workspaceId } = expected;
   const pty = window.canvasWorkspace?.pty;
-  if (!pty || !expected.sessionId || !isH5AgentTab() ||
-      document.documentElement.dataset.pulseH5Runtime !== 'true') return false;
+  if (!pty || !expected.sessionId || !canControlWorker()) return false;
   const result = await pty.getScrollback(ptySessionId, 8000, workspaceId);
   const current = result.ok ? decodeStructuredWorkerSnapshot(result.text) : null;
   if (!current || current.ptySessionId !== ptySessionId || current.dispatchId !== expected.dispatchId ||
       current.agentType !== expected.agentType || current.sessionId !== expected.sessionId ||
-      current.workspaceId !== workspaceId || current.mode !== expected.mode || current.state !== expected.state ||
+      (current.workspaceId ?? GLOBAL_CHAT_STORE_ID) !== (workspaceId ?? GLOBAL_CHAT_STORE_ID) || current.mode !== expected.mode || current.state !== expected.state ||
       current.startedAt !== expected.startedAt || current.finishedAt !== expected.finishedAt ||
       current.cliSessionId !== expected.cliSessionId || current.codexSessionId !== expected.codexSessionId) return false;
   if (current.mode === 'terminal' &&
       (current.finishedAt !== undefined || !(await pty.getCwd(ptySessionId, workspaceId)).ok)) return false;
-  return isH5AgentTab() && document.documentElement.dataset.pulseH5Runtime === 'true';
+  return canControlWorker();
 }
 
 export function useWorkerMonitor(
@@ -293,10 +293,10 @@ export function useWorkerMonitor(
 
   async function sendInput(text: string, submit = true) {
     const pty = window.canvasWorkspace?.pty;
-    if (isH5AgentTab()) {
+    if (hasWorkerViews()) {
       const control = controls.current;
       if (!isWebWorkerPty(pty) || !control || !snapshot?.sessionId || snapshot.sessionId !== conversationKey ||
-          snapshot.dispatchId !== card.dispatchId || !(await verifyH5Worker(snapshot)) ||
+          snapshot.dispatchId !== card.dispatchId || !(await verifyWorkerIdentity(snapshot)) ||
           control !== controls.current) throw new Error('Worker unavailable');
       const terminal = snapshot.mode === 'terminal';
       const outcome = await pty.submitWorkerInput(ptySessionId, terminal && submit ? text + '\r' : text, {

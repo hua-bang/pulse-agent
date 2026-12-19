@@ -246,12 +246,34 @@ export const MobileWorkerTerminal = lazy(() =>
   import('../MobileWorkerTerminal').then((m) => ({ default: m.MobileWorkerTerminal })),
 );
 
+const DesktopTerminal = lazy(() =>
+  import('../WorkspaceTerminalDock').then((m) => ({ default: m.WorkspaceTerminalDock })),
+);
+
+function WorkerTerminal({ desktop, visible, ...props }: import('../../../../shared/dockPort').WorkerTerminalProps) {
+  if (!desktop) return <MobileWorkerTerminal {...props} />;
+  const { target } = props;
+  return (
+    <DesktopTerminal
+      workspaceId={target.workspaceId || '__global_chat__'}
+      externalPtySessionId={target.ptySessionId}
+      subscribeWorker={target.subscribe}
+      initialCwd={target.cwd}
+      terminalTitle={target.title}
+      placement="pane"
+      open={Boolean(visible)}
+      nodes={[]}
+      onClose={props.onClose}
+    />
+  );
+}
+
 const DockPortBridge = ({ children }: { children: ReactNode }) => {
   const context = useDockContext();
   const actions = useRightDock();
   const value = useMemo(() => ({
     actions,
-    workerTerminal: MobileWorkerTerminal,
+    workerTerminal: WorkerTerminal,
     stateStore: context.store,
     chatHost: context.chatHost,
     terminalHost: context.terminalHost,

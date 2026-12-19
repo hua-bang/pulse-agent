@@ -1,10 +1,11 @@
 import './H5WorkerDetail.css';
 import { Suspense, useEffect, useId, useRef, useState } from 'react';
-import { verifyH5Worker } from './useWorkerMonitor';
+import { verifyWorkerIdentity } from './useWorkerMonitor';
 import { H5WorkerHeader } from './H5WorkerHeader';
 import { Button, Modal, TextField } from '../../../../components/ui';
 import { useI18n } from '../../../../i18n';
-import { isH5AgentTab } from '../../../../shared/canvasMotion';
+import { canControlWorker, hasWorkerViews, useWorkerLayout } from './useWorkerLayout';
+import './desktopWorker.css';
 import { useDockWorkerTerminal } from '../../../../shared/dockPort';
 import { isWebWorkerPty, type WorkerTerminalTarget } from '../../../../shared/workerTerminalEvents';
 import { useChatWorkerOverview, type WorkerOverviewEntry } from './context';
@@ -33,7 +34,10 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
   const Terminal = useDockWorkerTerminal();
   const [actionsHost, setActionsHost] = useState<HTMLDivElement | null>(null);
   const [target, setTarget] = useState<WorkerTerminalTarget>();
-  const [terminal, setTerminal] = useState(false);
+  const desktop = useWorkerLayout() !== 'agent';
+  const [view, setView] = useState('chat');
+  const terminal = view === 'terminal';
+  const split = desktop && view === 'split';
   const intent = useRef(false);
   const [confirm, setConfirm] = useState<'stop' | 'takeover' | null>(null);
   const [notice, setNotice] = useState('');
@@ -53,7 +57,7 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
   const known = Boolean(entry.sessionId && mode && state !== 'unknown' && state !== 'unavailable');
   const bound = Boolean(entry.agentType === 'codex' ? entry.codexSessionId : entry.cliSessionId);
   const writable =
-    document.documentElement.dataset.pulseH5Runtime === 'true' &&
+    canControlWorker() &&
     isWebWorkerPty(window.canvasWorkspace?.pty);
   const canSend = writable && known && (live || (mode === 'structured' && (active || bound)));
   const canTakeOver = writable && known && mode === 'structured' && bound;
@@ -61,9 +65,10 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
   const review = draft.delivery === 'accepted' || draft.delivery === 'unknown';
   useEffect(() => {
     mounted.current = true;
+    if (desktop) return () => { mounted.current = false; };
     document.documentElement.dataset.pulseH5WorkerSheet = 'true';
     const syncTab = () => {
-      if (!isH5AgentTab()) close?.();
+      if (!hasWorkerViews()) close?.();
     };
     window.addEventListener('pulse-h5-tab-change', syncTab);
     return () => {
@@ -71,7 +76,7 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
       delete document.documentElement.dataset.pulseH5WorkerSheet;
       window.removeEventListener('pulse-h5-tab-change', syncTab);
     };
-  }, [close]);
+  }, [close, desktop]);
 
   useEffect(() => {
     setConfirm(null);
@@ -113,7 +118,7 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
     setNotice('');
     setOpening(true);
     try {
-      if (!(await verifyH5Worker(entry))) throw new Error('Worker changed');
+      if (!(await verifyWorkerIdentity(entry))) throw new Error('Worker changed');
       if (mounted.current) ctx?.stopWorker(dispatchId);
     } catch {
       setNotice(
@@ -126,12 +131,12 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
   }
 
   function selectView(view: string) {
-    intent.current = view === 'terminal';
-    setTerminal(intent.current);
+    intent.current = view !== 'chat';
+    setView(view);
     setConfirm(null);
     setNotice('');
-    if (!intent.current) void refresh?.(dispatchId);
-    else if (!target && live && Terminal) void openTerminal();
+    if (view !== 'terminal') void refresh?.(dispatchId);
+    if (intent.current && !target && live && Terminal) void openTerminal();
   }
 
   async function openTerminal() {
@@ -146,8 +151,8 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
     setConfirm(null);
     setNotice('');
     try {
-      if (!(await verifyH5Worker(entry))) throw new Error('Worker changed');
-      if (!mounted.current || !intent.current || !isH5AgentTab()) return;
+      if (!(await verifyWorkerIdentity(entry))) throw new Error('Worker changed');
+      if (!mounted.current || !intent.current || !hasWorkerViews()) return;
       setTarget({
         dispatchId,
         ptySessionId,
@@ -176,6 +181,15 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
 
   const cursor = entry.steps?.findIndex((step) => step.id === draft.afterStep) ?? -1;
   const recent = entry.steps?.slice(cursor + 1) ?? [];
+  // Provider hooks can update the dialogue while the terminal has focus.
+  useEffect(() => {
+    if (!desktop || !target || !live) return;
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void refresh?.(dispatchId);
+    }, 900);
+    return () => window.clearInterval(timer);
+  }, [desktop, target, live, dispatchId, refresh]);
+
   const submittedAt = recent.findIndex(
     (step) => step.speaker === 'user' && step.detail === draft.text,
   );
@@ -202,13 +216,21 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
 
   if (!close) return null;
   return (
-    <Modal open labelledBy={titleId} onClose={close} className="h5-worker-modal">
-      <section className="h5-worker" data-worker-detail-id={dispatchId}>
+    <Modal
+      open
+      labelledBy={titleId}
+      onClose={close}
+      className={desktop ? 'desktop-worker-modal' : 'h5-worker-modal'}
+      ignoreEscape={(event) => desktop && event.target instanceof Element &&
+        Boolean(event.target.closest('.h5-worker-terminal .xterm'))}
+    >
+      <section className="h5-worker" data-view={view} data-worker-detail-id={dispatchId}>
         <H5WorkerHeader
           entry={entry}
           titleId={titleId}
           onActionsHost={setActionsHost}
-          terminal={terminal}
+          desktop={desktop}
+          view={view}
           selectView={selectView}
           canStop={
             known &&
@@ -221,212 +243,223 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
           onStop={() => setConfirm('stop')}
           onDismissConfirm={() => setConfirm(null)}
         />
-        <div
-          hidden={terminal}
-          className="h5-worker-scroll"
-          ref={(node) => {
-            if (node && !terminal) node.scrollTop = activityScroll.current;
-          }}
-          onScroll={(event) => {
-            if (terminal) return;
-            const { scrollHeight, clientHeight, scrollTop } = event.currentTarget;
-            activityScroll.current =
-              scrollHeight - clientHeight - scrollTop < 20 ? Number.MAX_SAFE_INTEGER : scrollTop;
-          }}
-        >
-          <H5WorkerChat entry={entry} sent={draft.sent ?? []} zh={zh} />
-        </div>
-        <div hidden={!terminal} className="h5-worker-terminal">
-          {target && Terminal ? (
-            <Suspense fallback={<p>{zh ? '加载终端…' : 'Loading terminal…'}</p>}>
-              <Terminal
-                embedded
-                actionsHost={actionsHost}
-                target={target}
-                onClose={() => {
-                  setTarget(undefined);
-                  selectView('chat');
-                }}
-              />
-            </Suspense>
-          ) : (
-            <div className="h5-worker-scroll">
-              <strong>
-                {entry.agentLabel} · {dispatchId}
-              </strong>
-              <p>
-                {opening
-                  ? zh
-                    ? '正在核对终端…'
-                    : 'Checking terminal…'
-                  : !writable
-                    ? zh
-                      ? '只读'
-                      : 'Read only'
-                    : !known || !Terminal
-                      ? zh
-                        ? '无法确认终端，请刷新后重试。'
-                        : 'Terminal unavailable. Refresh to check.'
-                      : mode === 'structured'
-                        ? zh
-                          ? '当前为结构化执行，没有交互终端。查看此页不会中断任务。'
-                          : 'Structured execution has no live terminal. Viewing this page will not interrupt it.'
-                        : live
-                          ? zh
-                            ? '等待连接现有终端。'
-                            : 'Waiting for the existing terminal.'
-                          : zh
-                            ? '终端已结束，无法连接原进程。'
-                            : 'The original terminal has exited.'}
-              </p>
-              {entry.error && <p role="alert">{entry.error}</p>}
-              {mode === 'structured' && !bound && (
-                <small>{zh ? '等待会话绑定' : 'Waiting for session binding'}</small>
-              )}
-              {Terminal && known && writable && !opening && !confirm && (live || canTakeOver) && (
-                <Button variant="secondary" disabled={pending} onClick={() => void openTerminal()}>
-                  {live
-                    ? zh
-                      ? '连接现有终端'
-                      : 'Attach terminal'
-                    : zh
-                      ? '接管到终端…'
-                      : 'Take over…'}
-                </Button>
-              )}
-            </div>
-          )}
-        </div>
-        <footer hidden={terminal && !notice && !confirm}>
-          {notice && <div role="status">{notice}</div>}
-          {confirm ? (
-            <>
-              <p>
-                {confirm === 'stop'
-                  ? zh
-                    ? '停止此 Worker？正在进行的工作会中断。'
-                    : 'Stop this Worker and interrupt its work?'
-                  : zh
-                    ? '接管会停止结构化执行，待发追问可能丢失。终端恢复可能失败。'
-                    : 'Takeover stops structured execution. Queued input may be lost and resume can fail.'}
-              </p>
-              <div className="h5-worker-row">
-                <Button variant="secondary" onClick={() => setConfirm(null)}>
-                  {zh ? '取消' : 'Cancel'}
-                </Button>
-                <Button
-                  variant="danger"
-                  onClick={() => {
-                    if (confirm === 'takeover') void openTerminal();
-                    else void stopWorker();
+        <div className="worker-panes">
+          <div
+            hidden={terminal}
+            className="h5-worker-scroll"
+            ref={(node) => {
+              if (node && !terminal) node.scrollTop = activityScroll.current;
+            }}
+            onScroll={(event) => {
+              if (terminal) return;
+              const { scrollHeight, clientHeight, scrollTop } = event.currentTarget;
+              activityScroll.current =
+                scrollHeight - clientHeight - scrollTop < 20 ? Number.MAX_SAFE_INTEGER : scrollTop;
+            }}
+          >
+            <H5WorkerChat entry={entry} sent={draft.sent ?? []} zh={zh} />
+          </div>
+          <div hidden={!terminal && !split} className="h5-worker-terminal">
+            {target && Terminal ? (
+              <Suspense fallback={<p>{zh ? '加载终端…' : 'Loading terminal…'}</p>}>
+                <Terminal
+                  embedded
+                  desktop={desktop}
+                  visible={terminal || split}
+                  actionsHost={actionsHost}
+                  target={target}
+                  onClose={() => {
+                    setTarget(undefined);
+                    selectView('chat');
                   }}
-                >
+                />
+              </Suspense>
+            ) : (
+              <div className="h5-worker-scroll">
+                <strong>
+                  {entry.agentLabel} · {dispatchId}
+                </strong>
+                <p>
+                  {opening
+                    ? zh
+                      ? '正在核对终端…'
+                      : 'Checking terminal…'
+                    : !writable
+                      ? zh
+                        ? '只读'
+                        : 'Read only'
+                      : !known || !Terminal
+                        ? zh
+                          ? '无法确认终端，请刷新后重试。'
+                          : 'Terminal unavailable. Refresh to check.'
+                        : mode === 'structured'
+                          ? zh
+                            ? '当前为结构化执行，没有交互终端。查看此页不会中断任务。'
+                            : 'Structured execution has no live terminal. Viewing this page will not interrupt it.'
+                          : live
+                            ? zh
+                              ? '等待连接现有终端。'
+                              : 'Waiting for the existing terminal.'
+                            : zh
+                              ? '终端已结束，无法连接原进程。'
+                              : 'The original terminal has exited.'}
+                </p>
+                {entry.error && <p role="alert">{entry.error}</p>}
+                {mode === 'structured' && !bound && (
+                  <small>{zh ? '等待会话绑定' : 'Waiting for session binding'}</small>
+                )}
+                {Terminal && known && writable && !opening && !confirm && (live || canTakeOver) && (
+                  <Button variant="secondary" disabled={pending} onClick={() => void openTerminal()}>
+                    {live
+                      ? zh
+                        ? '连接现有终端'
+                        : 'Attach terminal'
+                      : zh
+                        ? '接管到终端…'
+                        : 'Take over…'}
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+          <footer hidden={terminal && !notice && !confirm}>
+            {notice && <div role="status">{notice}</div>}
+            {confirm ? (
+              <>
+                <p>
                   {confirm === 'stop'
                     ? zh
-                      ? '确认停止'
-                      : 'Stop Worker'
+                      ? '停止此 Worker？正在进行的工作会中断。'
+                      : 'Stop this Worker and interrupt its work?'
                     : zh
-                      ? '确认接管'
-                      : 'Take over'}
-                </Button>
-              </div>
-            </>
-          ) : (
-            !terminal && (
-              <>
-                {!writable ? (
-                  <small>{zh ? '只读' : 'Read only'}</small>
-                ) : !known ? (
-                  <small>{zh ? '无法确认 Worker 状态' : 'Worker status unavailable'}</small>
-                ) : mode === 'structured' && !bound && active ? (
-                  <small>{zh ? '等待会话绑定' : 'Waiting for session binding'}</small>
-                ) : null}
-                {draft.delivery && !canContinue && (
-                  <div role="status">{delivery[draft.delivery]}</div>
-                )}
-                {canSend && !blocked && state === 'needs_attention' && !review && live && (
-                  <div className="h5-worker-row">
-                    {['y', 'n', 'Enter'].map((key) => (
-                      <Button
-                        key={key}
-                        variant="secondary"
-                        disabled={pending || opening || Boolean(draft.text)}
-                        onClick={() => void submit(key === 'Enter' ? '\r' : key, key !== 'Enter')}
-                      >
-                        {key}
-                      </Button>
-                    ))}
-                  </div>
-                )}
-                {(canSend || draft.text) && !blocked && (
-                  <div className="h5-worker-row h5-worker-composer">
-                    <TextField
-                      aria-label={zh ? '追问此 Worker' : 'Worker follow-up'}
-                      value={inputValue}
-                      readOnly={pending || (review && !canContinue)}
-                      placeholder={zh ? `追问 ${entry.agentLabel}…` : `Ask ${entry.agentLabel}…`}
-                      onChange={(event) => update({ text: event.target.value, sent: draft.sent })}
-                    />
-                    {review && !canContinue ? (
-                      <Button
-                        variant="secondary"
-                        onClick={() => update({ text: '', sent: draft.sent })}
-                      >
-                        {review && draft.delivery === 'accepted'
-                          ? zh
-                            ? '继续追问'
-                            : 'New follow-up'
-                          : zh
-                            ? '清除原文'
-                            : 'Clear'}
-                      </Button>
-                    ) : (
-                      <Button
-                        className={mode === 'structured' && !active ? undefined : 'h5-worker-send'}
-                        aria-label={
-                          mode === 'structured' && !active
-                            ? zh
-                              ? '续跑'
-                              : 'Resume'
-                            : zh
-                              ? '发送'
-                              : 'Send'
-                        }
-                        disabled={!canSend || opening || pending || !inputValue.trim()}
-                        variant="primary"
-                        onClick={() => void submit(inputValue.trim())}
-                      >
-                        {mode === 'structured' && !active ? (
-                          zh ? (
-                            '续跑'
-                          ) : (
-                            'Resume'
-                          )
-                        ) : (
-                          <svg
-                            width="16"
-                            height="16"
-                            viewBox="0 0 16 16"
-                            fill="none"
-                            aria-hidden="true"
-                          >
-                            <path
-                              d="M8 13V3m-4 4 4-4 4 4"
-                              stroke="currentColor"
-                              strokeWidth="1.6"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                            />
-                          </svg>
-                        )}
-                      </Button>
-                    )}
-                  </div>
-                )}
+                      ? '接管会停止结构化执行，待发追问可能丢失。终端恢复可能失败。'
+                      : 'Takeover stops structured execution. Queued input may be lost and resume can fail.'}
+                </p>
+                <div className="h5-worker-row">
+                  <Button variant="secondary" onClick={() => setConfirm(null)}>
+                    {zh ? '取消' : 'Cancel'}
+                  </Button>
+                  <Button
+                    variant="danger"
+                    onClick={() => {
+                      if (confirm === 'takeover') void openTerminal();
+                      else void stopWorker();
+                    }}
+                  >
+                    {confirm === 'stop'
+                      ? zh
+                        ? '确认停止'
+                        : 'Stop Worker'
+                      : zh
+                        ? '确认接管'
+                        : 'Take over'}
+                  </Button>
+                </div>
               </>
-            )
-          )}
-        </footer>
+            ) : (
+              (!terminal || (desktop && !notice)) && (
+                <>
+                  {!writable ? (
+                    <small>{zh ? '只读' : 'Read only'}</small>
+                  ) : !known ? (
+                    <small>{zh ? '无法确认 Worker 状态' : 'Worker status unavailable'}</small>
+                  ) : mode === 'structured' && !bound && active ? (
+                    <small>{zh ? '等待会话绑定' : 'Waiting for session binding'}</small>
+                  ) : null}
+                  {draft.delivery && !canContinue && (
+                    <div role="status">{delivery[draft.delivery]}</div>
+                  )}
+                  {canSend && !blocked && state === 'needs_attention' && !review && live && (
+                    <div className="h5-worker-row">
+                      {['y', 'n', 'Enter'].map((key) => (
+                        <Button
+                          key={key}
+                          variant="secondary"
+                          disabled={pending || opening || Boolean(draft.text)}
+                          onClick={() => void submit(key === 'Enter' ? '\r' : key, key !== 'Enter')}
+                        >
+                          {key}
+                        </Button>
+                      ))}
+                    </div>
+                  )}
+                  {(canSend || draft.text) && !blocked && (
+                    <form
+                      className="h5-worker-row h5-worker-composer"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        if (desktop && canSend && (!review || canContinue)) void submit(inputValue.trim());
+                      }}
+                    >
+                      <TextField
+                        aria-label={zh ? '追问此 Worker' : 'Worker follow-up'}
+                        value={inputValue}
+                        readOnly={pending || (review && !canContinue)}
+                        placeholder={zh ? `追问 ${entry.agentLabel}…` : `Ask ${entry.agentLabel}…`}
+                        onChange={(event) => update({ text: event.target.value, sent: draft.sent })}
+                      />
+                      {review && !canContinue ? (
+                        <Button
+                          variant="secondary"
+                          onClick={() => update({ text: '', sent: draft.sent })}
+                        >
+                          {review && draft.delivery === 'accepted'
+                            ? zh
+                              ? '继续追问'
+                              : 'New follow-up'
+                            : zh
+                              ? '清除原文'
+                              : 'Clear'}
+                        </Button>
+                      ) : (
+                        <Button
+                          className={mode === 'structured' && !active ? undefined : 'h5-worker-send'}
+                          aria-label={
+                            mode === 'structured' && !active
+                              ? zh
+                                ? '续跑'
+                                : 'Resume'
+                              : zh
+                                ? '发送'
+                                : 'Send'
+                          }
+                          disabled={!canSend || opening || pending || !inputValue.trim()}
+                          variant="primary"
+                          type={desktop ? 'submit' : 'button'}
+                          onClick={desktop ? undefined : () => void submit(inputValue.trim())}
+                        >
+                          {mode === 'structured' && !active ? (
+                            zh ? (
+                              '续跑'
+                            ) : (
+                              'Resume'
+                            )
+                          ) : (
+                            <svg
+                              width="16"
+                              height="16"
+                              viewBox="0 0 16 16"
+                              fill="none"
+                              aria-hidden="true"
+                            >
+                              <path
+                                d="M8 13V3m-4 4 4-4 4 4"
+                                stroke="currentColor"
+                                strokeWidth="1.6"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                            </svg>
+                          )}
+                        </Button>
+                      )}
+                    </form>
+                  )}
+                </>
+              )
+            )}
+          </footer>
+        </div>
       </section>
     </Modal>
   );

@@ -1,13 +1,65 @@
 /**
  * IPC for the in-memory session output (see session-output.ts). Loaded
  * lazily from bootstrap to keep the handlers out of the main bundle.
+ * Worker views: pty:attachWorker and pty:detachWorker use pty:workerData:{id}
+ * and pty:workerExit:{id}. pty:submitWorker acknowledges host receipt only.
  * Channels: `pty:snapshot` (send, renderer → main), `pty:getScrollback` (invoke).
  */
 import { ipcMain } from 'electron';
-import { sharedStructuredWorkerManager } from '@pulse-coder/canvas-agent-tools';
-import { getSessionScrollback, publishSessionSnapshot } from './session-output';
+import type { WorkerInputIdentity } from '../../shared/api/workspace-api';
+import { hasSession, registerPtyObserver, writeToSession } from './pty-manager';
+import { formatWorkerSubmission, sharedStructuredWorkerManager } from '@pulse-coder/canvas-agent-tools';
+import { getSessionScrollback, publishSessionSnapshot, readRawTerminalOutput } from './session-output';
 
 export function setupScrollbackIpc(): void {
+  // Subscribers do not claim a dock lease. Closing a view only detaches its observer.
+  const listeners = new Map<string, () => void>();
+  ipcMain.on('pty:attachWorker', ({ sender }, id: string) => {
+    const snapshot = sharedStructuredWorkerManager.getSnapshot(id);
+    if (!snapshot?.sessionId || snapshot.mode !== 'terminal' || snapshot.finishedAt !== undefined || !hasSession(id)) {
+      sender.send(`pty:workerExit:${id}`, -1);
+      return;
+    }
+    const key = `${sender.id}:${id}`;
+    listeners.get(key)?.();
+    const detach = () => {
+      unsubscribe();
+      sender.off('destroyed', detach);
+      listeners.delete(key);
+    };
+    const unsubscribe = registerPtyObserver({
+      onData: (info, data) => {
+        if (info.id === id && !sender.isDestroyed()) sender.send(`pty:workerData:${id}`, data);
+      },
+      onExit: (info, code) => {
+        if (info.id !== id) return;
+        detach();
+        if (!sender.isDestroyed()) sender.send(`pty:workerExit:${id}`, code);
+      },
+    });
+    listeners.set(key, detach);
+    sender.once('destroyed', detach);
+    sender.send(`pty:workerData:${id}`, readRawTerminalOutput(id));
+  });
+  ipcMain.on('pty:detachWorker', ({ sender }, id: string) => listeners.get(`${sender.id}:${id}`)?.());
+  ipcMain.handle('pty:submitWorker', (_event, id: string, data: string, owner: WorkerInputIdentity) => {
+    const worker = sharedStructuredWorkerManager.getSnapshot(id);
+    if (!worker || !owner?.sessionId || typeof data !== 'string' || !data ||
+        worker.sessionId !== owner.sessionId || worker.dispatchId !== owner.dispatchId ||
+        worker.startedAt !== owner.startedAt || worker.mode !== owner.mode) return 'rejected';
+    if (worker.mode === 'structured') {
+      if (hasSession(id)) return 'rejected';
+      return sharedStructuredWorkerManager.sendFollowUp(id, data).ok ? 'accepted' : 'rejected';
+    }
+    if (worker.finishedAt !== undefined || !hasSession(id)) return 'rejected';
+    const frame = worker.interactive && data.endsWith('\r')
+      ? formatWorkerSubmission(worker.agentType, data.slice(0, -1), worker.state)
+      : data;
+    if (!writeToSession(id, frame)) return 'rejected';
+    sharedStructuredWorkerManager.markTerminalInput(id, data);
+    if (worker.interactive) sharedStructuredWorkerManager.recordTerminalFollowUp(id, data);
+    return 'accepted';
+  });
   sharedStructuredWorkerManager.enablePersistence();
   sharedStructuredWorkerManager.ensureHookWatcher();
   ipcMain.on('pty:snapshot', (_event, payload: { id?: unknown; text?: unknown }) => {

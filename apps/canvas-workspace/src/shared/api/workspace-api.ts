@@ -47,6 +47,13 @@ export interface PluginBridge {
   ): Promise<T>;
 }
 
+export interface WorkerInputIdentity {
+  dispatchId: string;
+  sessionId: string;
+  startedAt: number;
+  mode: 'terminal' | 'structured';
+}
+
 export interface CanvasWorkspaceApi {
   version: string;
   runtimeConfig: {
@@ -57,6 +64,11 @@ export interface CanvasWorkspaceApi {
   appInfo: AppInfoApi;
   pluginFlags: Record<string, boolean>;
   pty: {
+    workerRuntime?: boolean;
+    subscribe?: (id: string, onData: (data: string) => void, onExit: (code: number) => void) => () => void;
+    submitWorkerInput?: (
+      id: string, data: string, worker: WorkerInputIdentity,
+    ) => Promise<'accepted' | 'rejected' | 'unknown'>;
     spawn: (
       id: string,
       cols?: number,

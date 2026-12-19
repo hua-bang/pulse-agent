@@ -3,6 +3,25 @@ import type { CanvasWorkspaceApi } from "../../shared/api/workspace-api";
 import { subscribe } from "./ipc";
 
 export const createPtyApi = (ipcRenderer: IpcRenderer): CanvasWorkspaceApi["pty"] => ({
+  workerRuntime: true,
+  submitWorkerInput: async (id, data, owner) => {
+    try {
+      return await ipcRenderer.invoke('pty:submitWorker', id, data, owner);
+    } catch {
+      return 'unknown';
+    }
+  },
+  subscribe: (id, onData, onExit) => {
+    const removeData = subscribe<string>(ipcRenderer, `pty:workerData:${id}`, onData);
+    const removeExit = subscribe<number>(ipcRenderer, `pty:workerExit:${id}`, onExit);
+    ipcRenderer.send('pty:attachWorker', id);
+    return () => {
+      removeData();
+      removeExit();
+      ipcRenderer.send('pty:detachWorker', id);
+    };
+  },
+
   spawn: (id, cols, rows, cwd, workspaceId, env) =>
     ipcRenderer.invoke("pty:spawn", { id, cols, rows, cwd, workspaceId, env }),
 

@@ -2,10 +2,10 @@ import { ipcMain } from "electron";
 import * as pty from "node-pty";
 import { createRequire } from "module";
 import { platform, homedir } from "os";
-import { execFile, execFileSync } from "child_process";
+import { execFile } from "child_process";
 import { chmodSync, existsSync } from "fs";
 import { readlink } from "fs/promises";
-import { delimiter, dirname, join, resolve } from "path";
+import { dirname, join, resolve } from "path";
 import { PtySessionLeaseRegistry } from "./session-lease";
 import {
   addSessionSubscriber,
@@ -16,9 +16,8 @@ import {
   sendSessionData,
   sendSessionExit,
 } from "./session-subscribers";
-import { commonPosixBinDirs, mergePath } from "../shell-path";
+import { buildPtyEnv, checkCommand, defaultShell } from "./pty-environment";
 import { sharedStructuredWorkerManager } from "@pulse-coder/canvas-agent-tools";
-import { withUtf8Locale } from "./pty-locale";
 import type { RemotePtyAdapter } from "../remote/pty-bridge";
 
 /** Session output held in memory; readers of terminal nodes prefer it to saved text. */
@@ -71,25 +70,6 @@ const notifyObservers = (
   }
 };
 
-const defaultShell = () => {
-  if (platform() === "win32") return "powershell.exe";
-  // process.env.SHELL may be unset when launched from macOS GUI / Finder
-  const candidates = [
-    process.env.SHELL,
-    "/bin/zsh",
-    "/bin/bash",
-    "/usr/bin/zsh",
-    "/usr/bin/bash",
-  ];
-  for (const s of candidates) {
-    if (s && existsSync(s)) return s;
-  }
-  return "/bin/sh";
-};
-
-const shellQuote = (value: string): string =>
-  `'${value.replace(/'/g, "'\\''")}'`;
-
 let nodePtyHelperChecked = false;
 
 const ensureNodePtySpawnHelperExecutable = (): void => {
@@ -116,85 +96,6 @@ const ensureNodePtySpawnHelperExecutable = (): void => {
   } catch {
     // If resolution fails, keep the PTY startup path unchanged.
   }
-};
-
-const toStringEnv = (): Record<string, string> => {
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (typeof value === "string") env[key] = value;
-  }
-  return env;
-};
-
-const buildPtyEnv = (): Record<string, string> => {
-  const env = toStringEnv();
-  if (platform() === "win32") return env;
-  // Shares one bin-dir list with the startup PATH repair, so a command the
-  // agent's bash can find is also findable in a terminal node, and vice versa.
-  env.PATH = mergePath(env.PATH, commonPosixBinDirs());
-  return withUtf8Locale(env, platform());
-};
-
-const COMMAND_LOOKUP_MARKER = "__PULSE_CANVAS_COMMAND_PATH__:";
-
-const parseLookupPath = (output: string): string | undefined => {
-  for (const line of output.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed.startsWith(COMMAND_LOOKUP_MARKER)) continue;
-    const path = trimmed.slice(COMMAND_LOOKUP_MARKER.length).trim();
-    if (path) return path;
-  }
-  return undefined;
-};
-
-const commandLookupScript = (command: string): string => [
-  `__pulse_canvas_cmd=${shellQuote(command)}`,
-  `__pulse_canvas_path=$(command -v "$__pulse_canvas_cmd" 2>/dev/null || true)`,
-  `printf '${COMMAND_LOOKUP_MARKER}%s\\n' "$__pulse_canvas_path"`,
-].join("; ");
-
-const checkCommand = (command: string): { ok: boolean; available: boolean; path?: string; error?: string } => {
-  const trimmed = command.trim();
-  if (!trimmed) return { ok: false, available: false, error: "command is required" };
-  const env = buildPtyEnv();
-  const errors: string[] = [];
-  try {
-    if (platform() === "win32") {
-      const output = execFileSync("where", [trimmed], { encoding: "utf8", timeout: 3000, env });
-      const path = output.split(/\r?\n/).map((line) => line.trim()).find(Boolean);
-      return { ok: true, available: Boolean(path), path };
-    }
-
-    const shell = defaultShell();
-    const script = commandLookupScript(trimmed);
-    const attempts = [
-      ["-lc", script],
-      ["-ic", script],
-    ];
-
-    for (const args of attempts) {
-      try {
-        const output = execFileSync(shell, args, {
-          encoding: "utf8",
-          timeout: 3000,
-          env,
-        });
-        const path = parseLookupPath(output);
-        if (path) return { ok: true, available: true, path };
-      } catch (err) {
-        errors.push(err instanceof Error ? err.message : String(err));
-      }
-    }
-
-    return { ok: true, available: false };
-  } catch (err) {
-    errors.push(err instanceof Error ? err.message : String(err));
-  }
-  return {
-    ok: true,
-    available: false,
-    error: errors.find(Boolean),
-  };
 };
 
 // Must stay async: this runs every couple of seconds per terminal node on
@@ -237,6 +138,7 @@ async function spawnPtyInternal(
   payload: SpawnPtyOptions,
   sender?: Electron.WebContents,
   backendOwned = false,
+  launch?: { command: string; args: string[] },
 ): Promise<{ ok: true; pid?: number; reused: boolean; leaseId?: string } | { ok: false; error: string }> {
   const { id, cols = 80, rows = 24, cwd, workspaceId } = payload;
   const leaseId = sender ? sessionLeases.claim(id) : undefined;
@@ -261,7 +163,13 @@ async function spawnPtyInternal(
     }
     const hasRemoteCfg = existsSync(process.env.PULSE_CANVAS_REMOTE_CONFIG?.trim() || join(homedir(), ".pulse-coder", "canvas", "remote-workspaces.json"));
     const hasLocalHost = !hasRemoteCfg && existsSync(join(homedir(), ".pulse-coder", "local-host.json"));
-    const remoteSpawn = workspaceId && (hasRemoteCfg || hasLocalHost)
+    if (launch && workspaceId && hasRemoteCfg) {
+      const { resolveRemoteWorkspaceTarget } = await import("../remote/client");
+      if (await resolveRemoteWorkspaceTarget(workspaceId, "runtime")) {
+        return { ok: false, error: "Interactive launch requires the workspace runtime on its host" };
+      }
+    }
+    const remoteSpawn = !launch && workspaceId && (hasRemoteCfg || hasLocalHost)
       ? await (await import("../remote/pty-bridge")).trySpawnRemotePty({ id, cols, rows, cwd, workspaceId, env: canvasEnv })
       : null;
     let proc: pty.IPty | RemotePtyAdapter;
@@ -275,7 +183,7 @@ async function spawnPtyInternal(
       reusedRemote = remoteSpawn.reused;
     } else {
       ensureNodePtySpawnHelperExecutable();
-      proc = pty.spawn(defaultShell(), [], {
+      proc = pty.spawn(launch?.command ?? defaultShell(), launch?.args ?? [], {
         name: "xterm-256color",
         cols,
         rows,
@@ -312,12 +220,16 @@ async function spawnPtyInternal(
   }
 }
 
-export const spawnBackendSession = (payload: SpawnPtyOptions) =>
-  spawnPtyInternal(payload, undefined, true);
+export const spawnBackendSession = (payload: SpawnPtyOptions, launch?: { command: string; args: string[] }) =>
+  spawnPtyInternal(payload, undefined, true, launch);
 
 export const setupPtyIpc = () => {
   ipcMain.handle("pty:spawn", async (_event, payload: SpawnPtyOptions) => {
-    const isWorker = sharedStructuredWorkerManager.has(payload.id);
+    const worker = sharedStructuredWorkerManager.getSnapshot(payload.id);
+    if (worker?.interactive && !sessions.has(payload.id)) {
+      return { ok: false, error: 'The interactive Worker has exited' };
+    }
+    const isWorker = Boolean(worker);
     const takeoverCmd = !sessions.has(payload.id) ? sharedStructuredWorkerManager.prepareTakeover(payload.id) : null;
     const res = await spawnPtyInternal(payload, _event.sender, Boolean(takeoverCmd || isWorker));
     if (res.ok && takeoverCmd) {

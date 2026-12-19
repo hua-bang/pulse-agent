@@ -1,0 +1,112 @@
+.worker-panes {
+  display: contents;
+}
+
+.ui-modal.desktop-worker-modal {
+  width: min(980px, 94vw);
+  height: min(800px, 87dvh);
+  overflow: hidden;
+  border-radius: var(--radius-xl);
+}
+
+.ui-modal.desktop-worker-modal:has([data-view="split"]) {
+  width: min(1480px, 96vw);
+  height: min(960px, 92dvh);
+}
+
+.desktop-worker-modal .h5-worker > header {
+  padding: 6px 12px;
+  gap: 8px;
+  background: var(--bg);
+}
+
+.desktop-worker-modal .h5-worker .h5-worker-title {
+  gap: 8px;
+  min-width: 0;
+}
+
+.desktop-worker-modal .h5-worker-title > span:first-of-type {
+  flex: none;
+}
+
+.worker-desktop-task,
+.worker-desktop-status {
+  color: var(--text-secondary);
+  font-weight: 400;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.worker-desktop-task {
+  margin-left: 8px;
+  border-left: 1px solid var(--border);
+  padding-left: 16px;
+}
+
+.worker-desktop-status {
+  margin-left: 12px;
+  font-size: 12px;
+}
+
+.desktop-worker-modal .h5-worker-options {
+  flex: none;
+}
+
+.desktop-worker-modal .worker-panes {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.desktop-worker-modal .worker-panes > .h5-worker-scroll {
+  padding: 26px max(24px, (100% - 740px) / 2);
+}
+
+.desktop-worker-modal .h5-worker-terminal {
+  position: relative;
+  overflow: hidden;
+  grid-area: 1 / 1 / 2 / 2;
+}
+
+.desktop-worker-modal [data-view="split"] .worker-panes {
+  grid-template-columns: minmax(300px, 42%) minmax(0, 1fr);
+}
+
+.desktop-worker-modal [data-view="split"] .h5-worker-terminal {
+  grid-area: 1 / 2 / 3 / 3;
+  border-left: 1px solid var(--border);
+}
+
+.desktop-worker-modal .worker-panes > footer {
+  grid-area: 2 / 1;
+  padding: 12px max(20px, (100% - 748px) / 2) 18px;
+  max-height: 28vh;
+  border-top: 1px solid var(--border-light);
+}
+
+.desktop-worker-modal .h5-worker-composer {
+  gap: 8px;
+}
+
+.desktop-worker-modal .h5-worker .h5-worker-composer input {
+  font-size: 14px;
+}
+
+@media (max-width: 790px) {
+  .desktop-worker-modal .worker-desktop-status,
+  .desktop-worker-modal .worker-desktop-task {
+    display: none;
+  }
+
+  .desktop-worker-modal [data-view="split"] .worker-panes {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+
+  .desktop-worker-modal [data-view="split"] .h5-worker-terminal {
+    grid-area: 3 / 1;
+    border-top: 1px solid var(--border);
+  }
+}

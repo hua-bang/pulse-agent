@@ -8,7 +8,7 @@ import {
   buildWorkerDispatchIds,
   cleanupWorkerHookFiles,
   formatWorkerSubmission,
-  getWorkerCliCommand,
+  prepareInteractiveWorker,
   isWorkerAgentType,
   planWorkerLaunchCommand,
   prepareWorkerPtyHooks,
@@ -145,24 +145,13 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
           if (typeof input.agentArgs === 'string' && input.agentArgs.trim()) {
             return JSON.stringify({ ok: false, error: 'Extra CLI flags are unavailable in interactive Worker chat' });
           }
-          const hooks = prepareWorkerPtyHooks(agentType, ids.dispatchId, ids.ptySessionId, undefined, true);
-          const args: string[] = [];
-          if (agentType === 'claude-code' && ids.cliSessionId && hooks.claudeSettingsFile) {
-            args.push('--session-id', ids.cliSessionId, '--settings', hooks.claudeSettingsFile);
-          }
-          if (agentType === 'codex' && hooks.codexNotifyCommand) {
-            args.push('-c', `notify=${JSON.stringify(hooks.codexNotifyCommand)}`);
-            if (effectiveWorkspaceId) {
-              args.push('-c', `shell_environment_policy.set.PULSE_CANVAS_WORKSPACE_ID=${JSON.stringify(effectiveWorkspaceId)}`);
-            }
-          }
-          args.push('--', prompt);
+          const launch = prepareInteractiveWorker(agentType, ids, prompt, effectiveWorkspaceId);
           const spawned = await ptyHub.spawnOrReuse({
             id: ids.ptySessionId,
             workspaceId: effectiveWorkspaceId,
             cwd,
             env: effectiveWorkspaceId ? { PULSE_CANVAS_WORKSPACE_ID: effectiveWorkspaceId } : undefined,
-          }, principal, { command: getWorkerCliCommand(agentType), args });
+          }, principal, launch);
           if (!spawned.ok) {
             cleanupWorkerHookFiles(ids.dispatchId);
             return JSON.stringify({ ok: false, error: spawned.error });

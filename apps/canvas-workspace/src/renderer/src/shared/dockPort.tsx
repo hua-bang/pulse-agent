@@ -73,8 +73,17 @@ export interface DockCanvasHost {
   keyboardActive: boolean;
 }
 
+export interface WorkerTerminalProps {
+  target: WorkerTerminalTarget;
+  embedded: true;
+  actionsHost: HTMLElement | null;
+  onClose: () => void;
+  desktop?: boolean;
+  visible?: boolean;
+}
+
 interface DockPortValue {
-  workerTerminal?: ComponentType<{ target: WorkerTerminalTarget; embedded: true; actionsHost: HTMLElement | null; onClose: () => void }>;
+  workerTerminal?: ComponentType<WorkerTerminalProps>;
   actions: DockActions;
   stateStore: DockStateStore;
   chatHost: HTMLDivElement | null;
