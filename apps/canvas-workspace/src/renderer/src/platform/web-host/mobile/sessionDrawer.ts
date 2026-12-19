@@ -1,5 +1,7 @@
+import { openRemoteStorage } from '@pulse-coder/storage/remote';
 import { GLOBAL_CHAT_STORE_ID } from '../../../../../shared/agent-chat';
 import type { MobileWorkspaceFolder, MobileWorkspaceItem } from '../mobileCardsRender';
+import { setMobileChatTitle } from '../mobileChatUx';
 import { openMobileDrawer, type MobileDrawerOptions } from '../mobileDrawer';
 import { openCreateWorkspaceSheet } from '../mobileQuickActions';
 import { handlePrimaryHostDrawerAction, renderPrimaryHostDrawerHtml } from '../primaryHost';
@@ -68,20 +70,28 @@ export function bindSessionDrawer(host: HTMLElement, api: MobileApi, session: We
     const workspaces = (manifest?.workspaces ?? []).filter(item =>
       !session.workspaceId || item.id === session.workspaceId || api.requiresSignIn?.(item.id));
     const current = opts.current();
+    const inChat = document.documentElement.dataset.pulseH5Tab === 'chat';
+    const storeId = inChat ? current.storeId : current.activeWorkspaceId;
     const canManage = session.role === 'admin' && !session.workspaceId;
     const usesGlobalChat = session.role !== 'viewer';
     const copy = h5Copy();
     const globalLabel = document.documentElement.lang.startsWith('zh') ? '全局会话' : undefined;
     const local = (id: string) => !api.requiresSignIn?.(id) && (!session.workspaceId || session.workspaceId === id);
+    const available = (id: string) => id === GLOBAL_CHAT_STORE_ID ||
+      (local(id) && opts.manifest()?.workspaces.some(item => item.id === id));
+    const scopeFor = (workspaceId: string) => workspaceId === GLOBAL_CHAT_STORE_ID
+      ? { kind: 'global' as const }
+      : { kind: 'workspace' as const, workspaceId };
     dismiss = openMobileDrawer({
       ...current,
+      storeId,
       query,
       workspaces,
       folders: manifest?.folders,
       usesGlobalChat,
       globalLabel,
-      isGlobalActive: current.storeId === GLOBAL_CHAT_STORE_ID,
-      activeWorkspaceId: current.storeId ?? current.activeWorkspaceId,
+      isGlobalActive: storeId === GLOBAL_CHAT_STORE_ID,
+      activeWorkspaceId: storeId ?? '',
       canCreateWorkspace: canManage,
       currentEndpoint: session.endpoint,
       savedWorkspaces: readSavedWebWorkspaces(),
@@ -107,18 +117,46 @@ export function bindSessionDrawer(host: HTMLElement, api: MobileApi, session: We
         ...workspaces.filter(item => local(item.id)),
       ] : [],
       listSessions: async workspaceId => {
-        const scope = workspaceId === GLOBAL_CHAT_STORE_ID
-          ? { kind: 'global' as const }
-          : { kind: 'workspace' as const, workspaceId };
-        const result = await api.agent.listSessions({ scope });
+        const result = await api.agent.listSessions({ scope: scopeFor(workspaceId) });
         if (!result.ok) throw new Error('读取会话失败');
         return result.sessions ?? [];
       },
-      openSession: target => {
-        if (target.workspaceId !== GLOBAL_CHAT_STORE_ID &&
-          (!local(target.workspaceId) || !opts.manifest()?.workspaces.some(item => item.id === target.workspaceId))) {
-          return false;
+      onCurrentRenamed: title => setMobileChatTitle(host, title),
+      changeSession: async (target, change) => {
+        const { workspaceId, sessionId } = target;
+        if (!usesGlobalChat || !available(workspaceId)) return { ok: false };
+        const ref = { scope: scopeFor(workspaceId) };
+        if (change.kind === 'pin') return api.agent.setSessionPinned(ref, sessionId, change.pinned);
+        if (change.kind === 'rename') return api.agent.renameSession(ref, sessionId, change.title);
+        if (change.nextSessionId === undefined) return api.agent.deleteSession(ref, sessionId);
+
+        // The web deleteSession adapter removes before moving the pointer. SQLite
+        // restricts that order for the current session. Move and remove atomically.
+        const storage = await openRemoteStorage({ endpoint: session.endpoint, token: session.token });
+        try {
+          const [scope, conversation] = await Promise.all([
+            storage.conversationScopes.read(workspaceId),
+            storage.conversations.read(workspaceId, sessionId),
+          ]);
+          if (!conversation) return { ok: false };
+          const activeSessionId = scope?.currentSessionId && scope.currentSessionId !== sessionId
+            ? scope.currentSessionId : change.nextSessionId;
+          await storage.conversationScopes.commit({
+            scopeId: workspaceId,
+            expectedGeneration: conversation.generation,
+            expectedRevision: scope?.revision ?? null,
+            currentSessionId: activeSessionId,
+            removeConversations: [{ sessionId, expectedRevision: conversation.revision }],
+          });
+          if (activeSessionId) return { ok: true, activeSessionId };
+          const draft = await api.agent.getCurrentSession(ref);
+          return { ok: true, activeSessionId: draft.sessionId };
+        } finally {
+          await storage.close();
         }
+      },
+      openSession: target => {
+        if (!available(target.workspaceId)) return false;
         opts.openChat(target);
         return true;
       },

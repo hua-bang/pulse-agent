@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { act, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { H5_EXIT_GLOBAL_CHAT_EVENT, H5_SELECT_WORKSPACE_EVENT } from '../../platform/web-host/types';
+import { H5_EXIT_GLOBAL_CHAT_EVENT, H5_OPEN_SESSION_EVENT, H5_SELECT_WORKSPACE_EVENT } from '../../platform/web-host/types';
 import { useH5WorkspaceEvents } from './useH5WorkspaceEvents';
 
 describe('useH5WorkspaceEvents', () => {
@@ -12,6 +13,7 @@ describe('useH5WorkspaceEvents', () => {
   const origWidth = window.innerWidth;
 
   beforeEach(() => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     (globalThis as Record<string, unknown>).__PULSE_WEB_HOST__ = true;
     Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
     delete document.documentElement.dataset.pulseH5Tab;
@@ -26,10 +28,74 @@ describe('useH5WorkspaceEvents', () => {
       root.unmount();
     });
     container.remove();
+    vi.unstubAllGlobals();
     (globalThis as Record<string, unknown>).__PULSE_WEB_HOST__ = origWebHost;
     Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
     delete document.documentElement.dataset.pulseH5Tab;
     delete document.documentElement.dataset.pulseH5Global;
+  });
+
+  it('opens initial page chat after the React commit and cancels a stale mount', async () => {
+    document.documentElement.dataset.pulseH5Tab = 'chat';
+    document.documentElement.dataset.pulseH5Global = 'true';
+    const enter = vi.fn();
+    function Harness() {
+      useH5WorkspaceEvents({
+        create: () => 'new',
+        select: vi.fn(),
+        enterChatTarget: target => flushSync(() => enter(target)),
+      });
+      return null;
+    }
+
+    act(() => root.render(<Harness />));
+    expect(enter).not.toHaveBeenCalled();
+    act(() => root.render(null));
+    await Promise.resolve();
+    expect(enter).not.toHaveBeenCalled();
+
+    act(() => root.render(<Harness />));
+    const detail = { workspaceId: 'ws-2', sessionId: 'release' };
+    window.dispatchEvent(new CustomEvent(H5_OPEN_SESSION_EVENT, { detail }));
+    await vi.dynamicImportSettled();
+    expect(enter).toHaveBeenCalledOnce();
+    expect(enter).toHaveBeenCalledWith(expect.objectContaining({ scopeId: 'ws-2', sessionId: 'release' }));
+
+    act(() => root.render(null));
+    enter.mockClear();
+    act(() => root.render(<Harness />));
+    await Promise.resolve();
+    expect(enter).toHaveBeenCalledOnce();
+    expect(enter).toHaveBeenCalledWith(expect.objectContaining({ scopeId: '__global_chat__' }));
+  });
+
+  it('discards lazy session loads superseded by another session, canvas or unmount', async () => {
+    const enter = vi.fn();
+    function Harness() {
+      useH5WorkspaceEvents({ create: () => 'new', select: vi.fn(), enterChatTarget: enter });
+      return null;
+    }
+    const open = (sessionId: string) => {
+      const detail = { workspaceId: 'ws-2', sessionId };
+      window.dispatchEvent(new CustomEvent(H5_OPEN_SESSION_EVENT, { detail }));
+    };
+    act(() => root.render(<Harness />));
+    open('first');
+    open('second');
+    await vi.dynamicImportSettled();
+    expect(enter).toHaveBeenCalledOnce();
+    expect(enter).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'second' }));
+
+    enter.mockClear();
+    open('cancelled');
+    window.dispatchEvent(new CustomEvent(H5_EXIT_GLOBAL_CHAT_EVENT));
+    await vi.dynamicImportSettled();
+    expect(enter).not.toHaveBeenCalled();
+
+    open('unmounted');
+    act(() => root.render(null));
+    await vi.dynamicImportSettled();
+    expect(enter).not.toHaveBeenCalled();
   });
 
   it('confirms only a workspace that React actually activated', () => {

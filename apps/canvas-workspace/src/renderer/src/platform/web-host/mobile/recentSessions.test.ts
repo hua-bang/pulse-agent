@@ -84,4 +84,125 @@ describe('recent sessions: drafts the host did not list', () => {
     });
     expect(row(panel, 'local-1')).toBeNull();
   });
+
+  it('includes authorized project sessions in global search only', async () => {
+    const listSessions = vi.fn(async () => []);
+    const { panel, controller } = mount({
+      storeId: '__global_chat__',
+      scopes: [{ id: '__global_chat__', name: 'Global' }, { id: 'ws-a', name: 'Alpha' }],
+      drafts: () => [draft('ws-a', 'release', 'Release review'), draft('other', 'hidden', 'Release private')],
+      listSessions,
+    });
+    const search = panel.querySelector<HTMLInputElement>('.pulse-h5-drawer-search')!;
+    search.value = 'Release';
+    search.dispatchEvent(new Event('input'));
+    await vi.waitFor(() => expect(row(panel, 'release')?.textContent).toContain('Alpha'));
+    expect(row(panel, 'hidden')).toBeNull();
+    expect(listSessions.mock.calls).toEqual([['__global_chat__'], ['ws-a']]);
+    controller.abort();
+  });
+
+  it('queries only the active project and distinguishes assigned and unassigned drafts', async () => {
+    const listSessions = vi.fn(async () => []);
+    const resumeDraft = vi.fn();
+    const { panel, controller } = mount({
+      storeId: 'ws-b',
+      scopes: [{ id: 'ws-a', name: 'Alpha' }, { id: 'ws-b', name: 'Beta' }],
+      drafts: () => [
+        draft('ws-a', 'same', 'private'),
+        draft('ws-b', 'same', 'assigned'),
+        draft('ws-b', undefined, 'fresh'),
+      ],
+      listSessions,
+      resumeDraft,
+    });
+    await vi.waitFor(() => expect(row(panel, 'same')?.textContent).toContain('assigned'));
+    expect(panel.textContent).not.toContain('private');
+    expect(listSessions.mock.calls).toEqual([['ws-b']]);
+    expect(row(panel, 'same')?.hasAttribute('data-resume-draft')).toBe(false);
+    panel.querySelector<HTMLButtonElement>('[data-resume-draft]')!.click();
+    expect(resumeDraft).toHaveBeenCalledWith('ws-b');
+    controller.abort();
+  });
+
+  it('pins, renames and confirms deletion for the exact session without opening it', async () => {
+    const changeSession = vi.fn(async () => ({ ok: true }));
+    const openSession = vi.fn(() => true);
+    const { panel, controller } = mount({
+      changeSession,
+      openSession,
+      listSessions: async () => ['newer', 'older'].map((sessionId, index) => ({
+        sessionId,
+        title: sessionId,
+        isCurrent: false,
+        messageCount: 2,
+        date: '2026-12-19',
+        updatedAt: 10 - index,
+      })),
+    });
+    await vi.waitFor(() => expect(row(panel, 'older')).toBeTruthy());
+    const item = () => row(panel, 'older')!.parentElement!;
+    const more = () => item().querySelector<HTMLButtonElement>('[data-session-more]')!.click();
+    const button = (label: string) => Array.from(item().querySelectorAll('button'))
+      .find(button => button.textContent === label)!;
+    const target = { workspaceId: 'ws-a', sessionId: 'older' };
+    more();
+    button('置顶').click();
+    await vi.waitFor(() => expect(panel.querySelector('[data-select-session]')).toBe(row(panel, 'older')));
+    expect(changeSession).toHaveBeenCalledWith(target, { kind: 'pin', pinned: true });
+    more();
+    button('重命名').click();
+    item().querySelector('input')!.value = '  复核  ';
+    button('保存').click();
+    await vi.waitFor(() => expect(row(panel, 'older')?.textContent).toContain('复核'));
+    expect(changeSession).toHaveBeenCalledWith(target, { kind: 'rename', title: '复核' });
+    more();
+    button('删除').click();
+    expect(changeSession).toHaveBeenCalledTimes(2);
+    button('确认删除').click();
+    await vi.waitFor(() => expect(row(panel, 'older')).toBeNull());
+    expect(changeSession).toHaveBeenCalledWith(target, { kind: 'delete' });
+    expect(row(panel, 'newer')).toBeTruthy();
+    expect(openSession).not.toHaveBeenCalled();
+    controller.abort();
+  });
+
+  it('keeps the current session on failure and opens its successor only after confirmed deletion', async () => {
+    const openSession = vi.fn(() => true);
+    const changeSession = vi.fn()
+      .mockResolvedValueOnce({ ok: false })
+      .mockResolvedValueOnce({ ok: true, activeSessionId: 'next' });
+    const { panel, controller } = mount({
+      storeId: 'ws-a',
+      page: { workspaceId: 'ws-a', sessionId: 'current' },
+      listSessions: async () => ['current', 'next'].map(sessionId => ({
+        sessionId,
+        title: sessionId,
+        date: '2026-12-19',
+        messageCount: 1,
+        isCurrent: sessionId === 'current',
+      })),
+      changeSession,
+      openSession,
+    });
+    await vi.waitFor(() => expect(row(panel, 'current')).toBeTruthy());
+    panel.querySelector<HTMLButtonElement>('[data-session-more]')!.click();
+    const remove = panel.querySelector<HTMLButtonElement>('[data-session-delete]')!;
+    remove.click();
+    remove.click();
+    await vi.waitFor(() => expect(panel.querySelector('[role="alert"]')).toBeTruthy());
+    expect(row(panel, 'current')?.getAttribute('aria-current')).toBe('true');
+    expect(openSession).not.toHaveBeenCalled();
+    expect(changeSession).toHaveBeenCalledWith(
+      { workspaceId: 'ws-a', sessionId: 'current' },
+      { kind: 'delete', nextSessionId: 'next' },
+    );
+    const retry = panel.querySelector<HTMLButtonElement>('[data-session-delete]')!;
+    retry.click();
+    expect(changeSession).toHaveBeenCalledTimes(1);
+    retry.click();
+    await vi.waitFor(() => expect(row(panel, 'current')).toBeNull());
+    expect(openSession).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'ws-a', sessionId: 'next' });
+    controller.abort();
+  });
 });

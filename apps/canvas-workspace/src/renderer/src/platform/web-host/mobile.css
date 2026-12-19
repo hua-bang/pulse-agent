@@ -1242,17 +1242,17 @@ html[data-pulse-web='true'] .canvas-container {
   .pulse-h5-sheet-backdrop {
     position: fixed;
     inset: 0;
-    background: var(--overlay-backdrop);
+    background-color: transparent;
     z-index: calc(var(--layer-search) + 10);
     display: flex;
     align-items: flex-end;
     justify-content: center;
-    opacity: 0;
-    transition: opacity 200ms ease;
+    /* Fade the scrim only. The sliding sheet must cover the tab bar immediately. */
+    transition: background-color 200ms ease;
   }
 
   .pulse-h5-sheet-backdrop.is-open {
-    opacity: 1;
+    background-color: var(--overlay-backdrop);
   }
 
   .pulse-h5-sheet {

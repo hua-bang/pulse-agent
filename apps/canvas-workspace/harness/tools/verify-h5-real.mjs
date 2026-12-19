@@ -677,8 +677,7 @@ async function openCanvasAsk(page, tap, capture) {
     await title.tap();
   } else {
     await note.tap();
-    await capture('selected');
-    await note.locator('.node-header').tap({ position: { x: 10, y: 6 } });
+    await capture('node-tapped');
   }
   await page.locator('[data-ns-action="ask"]').waitFor({ timeout: 4000 });
   await page.waitForTimeout(320);
@@ -954,10 +953,8 @@ async function verifyNodeAsk(page, appUrl, width, outDir, browserName) {
   const secondNote = page.locator('.canvas-node[data-node-id="note-2"]');
   await secondNote.waitFor();
   await page.waitForTimeout(350);
-  const snippet = secondNote.locator('.canvas-node-mobile-lite__snippet');
-  await (await snippet.isVisible() ? snippet : secondNote).tap();
-  assert.equal(await page.locator('[data-ns-close]').count(), 0);
-  await tap('.canvas-node[data-node-id="note-2"] .node-add-to-chat');
+  await secondNote.tap({ position: { x: 20, y: 10 } });
+  await tap('[data-ns-action="ask"]');
   await editor.locator('[data-node-id="note-2"]').waitFor({ timeout: 5000 });
   await page.waitForTimeout(350);
   for (const [height, stage] of [[0, 'drawer-long'], [260, 'drawer-long-keyboard'], [210, 'drawer-short-keyboard']]) {
@@ -1091,6 +1088,7 @@ async function verifyWorkspaceTopbars(page, appUrl, width, outDir, browserName) 
   const measurements = [];
   let chatReference;
   let workspaceTitle;
+  let workspaceReference;
   for (const tab of ['chat', 'cards', 'canvas', 'chat']) {
     await page.locator(`[data-h5-tab="${tab}"]`).tap({ timeout: 6000 });
     const bar = page.locator(`[data-h5-${tab}-topbar]`);
@@ -1149,13 +1147,19 @@ async function verifyWorkspaceTopbars(page, appUrl, width, outDir, browserName) 
     }
     const { action, ...primary } = controls.at(-1);
     const reference = JSON.stringify({ ...appearance, menu: controls[0], primary });
-    chatReference ??= reference;
-    const invalid = controls.some((item, index) => !item.hit || item.top + item.height / 2 !== 29
+    // The two-line chat header uses a single 44px action. Cards and canvas share the compact layout.
+    const isChat = tab === 'chat';
+    if (isChat) {
+      assert.deepEqual(controls.map(button => button.action), ['open-drawer', 'chat-new']);
+      chatReference ??= reference;
+    } else workspaceReference ??= reference;
+    const expectedHeight = isChat ? 44 : 38;
+    const invalid = controls.some((item, index) => !item.hit || item.top + item.height / 2 !== 10 + expectedHeight / 2
       || (index && controls[index - 1].left + controls[index - 1].width > item.left));
     if (invalid || !layout.clipped || font[1] !== '500'
-      || controls[0].left !== 14 || controls[0].height !== 38 || primary.width !== 44 || primary.height !== 44
-      || action !== { chat: 'chat-new', cards: 'more', canvas: 'quick-create' }[tab] || reference !== chatReference) {
-      throw new Error(`[${browserName}/${width}/${tab}] Topbar differs from chat: ${JSON.stringify(layout)}`);
+      || controls[0].left !== 14 || controls[0].height !== expectedHeight || primary.width !== 44 || primary.height !== 44
+      || action !== { chat: 'chat-new', cards: 'more', canvas: 'quick-create' }[tab] || reference !== (isChat ? chatReference : workspaceReference)) {
+      throw new Error(`[${browserName}/${width}/${tab}] Unexpected topbar geometry or actions: ${JSON.stringify(layout)}`);
     }
     measurements.push({ tab, ...layout });
     if (measurements.length <= 3) {
@@ -1231,8 +1235,11 @@ async function verifyPreviewGestures(page, browserName, outDir) {
   assert.equal(await page.locator('[data-ns-close]').count(), 0);
   await page.screenshot({ path: path.join(outDir, `${browserName}-preview-after.png`), scale: 'css' });
   await note.locator('.canvas-node-mobile-lite__snippet').tap({ timeout: 5000 });
-  await note.waitFor({ state: 'detached', timeout: 4000 });
-  assert.equal(await page.locator('[data-ns-close]').count(), 0);
+  const sheet = page.locator('#pulse-h5-node-sheet-backdrop');
+  assert.match(await sheet.locator('.pulse-h5-sheet-title').innerText({ timeout: 4000 }), /H5 Gesture Guard/);
+  await sheet.locator('[data-ns-close]').tap();
+  await sheet.waitFor({ state: 'detached', timeout: 4000 });
+  assert.ok(await note.isVisible(), 'Dismissing the sheet should preserve the zoomed preview');
   await tap(more);
   await tap('[data-canvas-zoom="reset-100"]');
   await page.waitForFunction(() => {
@@ -1365,7 +1372,12 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
     // --- 2. Mobile Drawer + Bind Primary Host bottom sheet ---
     await page.locator('[data-h5-chat-topbar] [data-h5-action="open-drawer"]').first().click();
     await page.waitForSelector('.pulse-h5-drawer', { state: 'visible', timeout: 5_000 });
-    const drawerText = await page.locator('.pulse-h5-drawer').innerText();
+    const picker = drawer.locator('[data-drawer-projects]');
+    assert.equal(await picker.getAttribute('aria-expanded'), 'false');
+    await picker.tap();
+    await drawer.locator('#pulse-h5-projects').waitFor({ state: 'visible' });
+    assert.equal(await picker.getAttribute('aria-expanded'), 'true');
+    const drawerText = await drawer.innerText();
     if (!drawerText.includes(WORKSPACE_NAME) || !drawerText.includes(FOLDER_NAME)) {
       throw new Error(
         `[${browserName}] Drawer missing real workspace/folder names ("${WORKSPACE_NAME}", "${FOLDER_NAME}"). Got: ${drawerText.slice(0, 240)}`,
@@ -1457,12 +1469,11 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
       throw new Error(`[${browserName}] Frame child node-1 occluded in hit-test: ${JSON.stringify(hitCheck)}`);
     }
 
-    // Select the child node inside the Frame, then tap Add-to-Chat to open the half-screen Pulse Agent drawer.
-    await page.locator('[data-node-id="note-1"]').click();
-    await page.waitForTimeout(250);
-    const addToChatBtn = page.locator('[data-node-id="note-1"] .node-add-to-chat').first();
-    await addToChatBtn.waitFor({ state: 'visible', timeout: 5_000 });
-    await addToChatBtn.click();
+    // Tap the Frame child and use the mobile action sheet. Check the actual mention below.
+    await page.locator('.canvas-node[data-node-id="note-1"]').tap();
+    const sheet = page.locator('#pulse-h5-node-sheet-backdrop');
+    assert.match(await sheet.locator('.pulse-h5-sheet-title').innerText({ timeout: 5000 }), /H5 Gesture Guard/);
+    await sheet.locator('[data-ns-action="ask"]').tap();
     await page.locator('.right-dock .chat-input [data-mention-kind="node"][data-node-id="note-1"]').waitFor({ timeout: 5000 });
     await page.waitForFunction(() => document.documentElement.dataset.pulseH5CanvasChat === 'half', { timeout: 5_000 });
     await page.waitForTimeout(300);

@@ -1,8 +1,9 @@
-import type { AgentSessionInfo } from '../../../../../shared/agent-chat';
+import { type AgentSessionInfo, GLOBAL_CHAT_STORE_ID } from '../../../../../shared/agent-chat';
 import type { H5SessionState } from './attention';
 import type { H5DraftSummary } from './chatDraftBridge';
 import { h5Copy } from './h5Copy';
 import type { PageSession } from './taskReturn';
+import { action, addSessionActions, type SessionChange } from './drawer/sessionActions';
 import './recentSessions.css';
 
 type RowState = H5SessionState | 'draft';
@@ -16,6 +17,11 @@ export interface RecentOptions {
   currentChat?: { title: string; scope: string };
   listSessions: (id: string) => Promise<AgentSessionInfo[]>;
   openSession: (target: PageSession) => boolean;
+  changeSession?: (
+    target: PageSession,
+    change: SessionChange,
+  ) => Promise<{ ok: boolean; activeSessionId?: string | null }>;
+  onCurrentRenamed?: (title: string) => void;
   retryManifest?: (search: HTMLInputElement, signal: AbortSignal) => Promise<void>;
   sessionState?: (workspaceId: string, sessionId: string) => H5SessionState | undefined;
   drafts?: () => H5DraftSummary[];
@@ -35,14 +41,7 @@ interface RecentRow {
   current?: boolean;
   /** Known only from a local draft: the host list has not returned this conversation. */
   local?: boolean;
-}
-
-function action(label: string, click: () => void) {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.textContent = label;
-  button.onclick = click;
-  return button;
+  pinned?: boolean;
 }
 
 export function bindRecentSessions(panel: HTMLElement, opts: RecentOptions, close: () => void, signal: AbortSignal) {
@@ -56,8 +55,11 @@ export function bindRecentSessions(panel: HTMLElement, opts: RecentOptions, clos
   status.className = 'pulse-h5-recent-status';
   results.before(status);
   search.value = opts.query;
+  let chatQuery = opts.query;
   let pending: PageSession | undefined;
   let activePage = opts.page;
+  let currentChat = opts.currentChat;
+  let changing = false;
   let timer = 0;
   let frame = 0;
   let limit = 8;
@@ -85,7 +87,10 @@ export function bindRecentSessions(panel: HTMLElement, opts: RecentOptions, clos
       haystack: [title, preview].join(' ').toLowerCase(),
     };
   }
-  const groups = opts.scopes.map(scope => ({
+  // The global drawer can open sessions across the authorized manifest without switching the canvas.
+  const scopes = opts.storeId && opts.storeId !== GLOBAL_CHAT_STORE_ID
+    ? opts.scopes.filter(scope => scope.id === opts.storeId) : opts.scopes;
+  const groups = scopes.map(scope => ({
     ...scope,
     sessions: [] as ReturnType<typeof formatSession>[],
     loading: true,
@@ -119,7 +124,7 @@ export function bindRecentSessions(panel: HTMLElement, opts: RecentOptions, clos
   }
 
   function select(target: PageSession) {
-    if (signal.aborted || sameSession(pending, target)) return;
+    if (signal.aborted || changing || sameSession(pending, target)) return;
     if (sameSession(activePage, target)) {
       close();
       return;
@@ -158,26 +163,27 @@ export function bindRecentSessions(panel: HTMLElement, opts: RecentOptions, clos
     window.removeEventListener('pulse-h5-session-failed', onResult);
   });
 
-  function render() {
-    const query = search.value.trim().toLowerCase();
+  function filterProjects(value: string) {
+    const query = value.trim().toLowerCase();
     for (const row of rows) row.hidden = !row.textContent?.toLowerCase().includes(query);
     for (const label of list.querySelectorAll<HTMLElement>('.pulse-h5-drawer-folder, .pulse-h5-drawer-label')) {
       label.hidden = Boolean(query);
     }
-    const hasWorkspace = rows.some(row => !row.hidden);
-    const hideWorkspaces = Boolean(query) && !hasWorkspace;
-    list.hidden = hideWorkspaces;
+    list.hidden = Boolean(query) && rows.every(row => row.hidden);
     const workspaceLabel = list.previousElementSibling;
-    if (workspaceLabel instanceof HTMLElement) workspaceLabel.hidden = hideWorkspaces;
-    section.classList.toggle('is-searching', Boolean(query));
+    if (workspaceLabel instanceof HTMLElement) workspaceLabel.hidden = list.hidden;
+  }
+
+  function render() {
+    const query = chatQuery.trim().toLowerCase();
     const matches = collectRows()
       .filter(row => !query || row.name.toLowerCase().includes(query) || row.haystack.includes(query))
-      .sort((a, b) => b.time - a.time);
+      .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.time - a.time);
     results.replaceChildren();
-    if (opts.currentChat?.title && !query) {
+    if (currentChat?.title && !query) {
       const current = document.createElement('div');
       current.className = 'pulse-h5-recent-current';
-      current.textContent = copy.current(opts.currentChat.title, opts.currentChat.scope);
+      current.textContent = copy.current(currentChat.title, currentChat.scope);
       results.append(current);
     }
     if (opts.retryManifest) {
@@ -202,7 +208,7 @@ export function bindRecentSessions(panel: HTMLElement, opts: RecentOptions, clos
     }
     if (groups.some(group => group.loading)) results.append(copy.loading);
     else if (!matches.length && !failed.length) {
-      if (hideWorkspaces) results.append(copy.noMatch);
+      if (query) results.append(copy.noMatch);
       else if (!query && groups.length) results.append(copy.noRecent);
     }
   }
@@ -224,6 +230,7 @@ export function bindRecentSessions(panel: HTMLElement, opts: RecentOptions, clos
           name: group.name,
           sessionId,
           title: session.messageCount ? title : copy.newChat,
+          pinned: session.pinned,
           meta: shown ? `${group.name} · ${shown}` : group.name,
           time: Math.max(time, draft?.updatedAt ?? 0),
           haystack: draft ? `${haystack} ${draft.text.toLowerCase()}` : haystack,
@@ -277,14 +284,51 @@ export function bindRecentSessions(panel: HTMLElement, opts: RecentOptions, clos
     row.className = 'pulse-h5-recent-row';
     if (sessionId) row.dataset.selectSession = sessionId;
     if (item.local) row.dataset.localDraft = '';
-    else row.dataset.resumeDraft = workspaceId;
+    if (!sessionId) row.dataset.resumeDraft = workspaceId;
     if (item.current && opts.storeId === workspaceId) row.setAttribute('aria-current', 'true');
     const text = document.createElement('span');
     text.textContent = item.title;
     const meta = document.createElement('small');
     meta.textContent = item.meta;
     row.append(text, item.state ? renderState(item.state) : renderDate(item.time), meta);
-    return row;
+    if (item.pinned) row.dataset.pinned = '';
+    const change = opts.changeSession;
+    if (!change || !sessionId || item.local) return row;
+    return addSessionActions(row, item.title, Boolean(item.pinned), async request => {
+      if (signal.aborted || pending || changing) return false;
+      const group = groups.find(group => group.id === workspaceId);
+      if (!group) return false;
+      const index = group.sessions.findIndex(entry => entry.session.sessionId === sessionId);
+      if (index < 0) return false;
+      changing = true;
+      const target = { workspaceId, sessionId };
+      const current = item.current && opts.storeId === workspaceId;
+      if (request.kind === 'delete' && current) {
+        request.nextSessionId = group.sessions.find(entry => entry.session.sessionId !== sessionId)?.session.sessionId ?? null;
+      }
+      const result = await change(target, request).catch(() => undefined);
+      changing = false;
+      if (!result?.ok || signal.aborted) return false;
+      if (request.kind === 'delete') {
+        group.sessions.splice(index, 1);
+        if (current) {
+          currentChat = undefined;
+          activePage = undefined;
+          if (result.activeSessionId) select({ workspaceId, sessionId: result.activeSessionId });
+        }
+      } else {
+        if (current && currentChat && request.kind === 'rename') {
+          currentChat = { ...currentChat, title: request.title };
+          opts.onCurrentRenamed?.(request.title);
+        }
+        const { session } = group.sessions[index];
+        group.sessions[index] = formatSession(request.kind === 'pin'
+          ? { ...session, pinned: request.pinned }
+          : { ...session, title: request.title });
+      }
+      render();
+      return true;
+    });
   }
 
   function renderState(state: RowState) {
@@ -332,10 +376,14 @@ export function bindRecentSessions(panel: HTMLElement, opts: RecentOptions, clos
   }
 
   search.oninput = () => {
+    filterProjects(search.value);
+    if (section.hidden) return;
+    chatQuery = search.value;
     stopWaiting();
     limit = 8;
     section.scrollTop = 0;
     render();
   };
   void load(groups);
+  return { filterProjects };
 }

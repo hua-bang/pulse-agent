@@ -265,12 +265,7 @@ const AppContent = () => {
     create: workspaceActions.create, select: workspaceActions.select, openJoinShared,
     enterChatTarget, collapseDock: dock.collapse, openDockChat: dock.openChat, activeWorkspaceId: activeId,
     globalChatLabel: t('chat.scope.global'), exitGlobalChat: exitChatView, focusNode: focusNodeOnCanvas,
-    openSession: (wsId, sid) => {
-      const scope = wsId === '__global_chat__' || wsId === '__global__'
-        ? { kind: 'global' as const }
-        : { kind: 'workspace' as const, workspaceId: wsId };
-      void openSessionInOwningScope(scope, sid, wsId);
-    },
+    workspaceName: id => workspaces.find(workspace => workspace.id === id)?.name,
   });
 
   const openNodePage = useCallback((workspaceId: string, nodeId: string) => {

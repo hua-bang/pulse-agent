@@ -25,7 +25,7 @@ export function createTaskReturn(
   compactBack.textContent = '‹ 返回';
   header.prepend(compactBack);
   let page: PageSession | undefined;
-  let target: DutyChatTarget | undefined;
+  let target: (DutyChatTarget & PageSession) | undefined;
   let resume: (() => void) | undefined;
   let originTab: MobileTab | undefined;
   let restoreFrame = 0;
@@ -62,14 +62,15 @@ export function createTaskReturn(
     host.classList.remove('is-task');
   }
 
-  back.onclick = () => {
+  function resumeSource() {
     const action = resume;
     // Keep the dock reference paused through switchTab and its close callbacks.
     mention = undefined;
     clear();
     action?.();
-  };
-  compactBack.onclick = back.onclick;
+  }
+  back.onclick = resumeSource;
+  compactBack.onclick = resumeSource;
 
   function currentPage() {
     const current = document.querySelector<HTMLElement>('[data-chat-surface="page"]')?.dataset;
@@ -78,7 +79,7 @@ export function createTaskReturn(
     return { workspaceId: current.chatStore, sessionId: current.chatSession };
   }
 
-  function begin(next: DutyChatTarget) {
+  function begin(next: DutyChatTarget & PageSession) {
     target = next;
     if (resume) return;
     window.cancelAnimationFrame(restoreFrame);
@@ -133,7 +134,16 @@ export function createTaskReturn(
   }
 
   return {
-    begin, clear, target: () => target,
+    begin, clear, resumeSource,
+    restorePagePosition(session: PageSession, top: number) {
+      pendingScroll = { ...session, top };
+      const current = currentPage();
+      if (current?.workspaceId === session.workspaceId && current.sessionId === session.sessionId) {
+        restoreThread('.chat-page-body .chat-messages', top);
+      }
+    },
+    lastPage: () => page,
+    target: () => target,
     returnToTab(tab: MobileTab) {
       if (tab === originTab) back.click();
     },

@@ -1,0 +1,246 @@
+import type { CardFilter } from '../../mobileCardsRender';
+import type { DutyChatTarget } from '../dutyCenterTypes';
+import type { H5UrlState } from '../h5UrlState';
+import type { PageSession } from '../taskReturn';
+
+export interface Visit extends Required<H5UrlState> {
+  page?: PageSession;
+  task?: DutyChatTarget & PageSession;
+  reader?: string;
+  filter: CardFilter;
+  search: string;
+  cardsTop?: number;
+  readerTop?: number;
+  threadTop?: number;
+}
+
+type Entry = { visit: Visit; layer?: string };
+
+interface Options {
+  host: HTMLElement;
+  read: () => Visit;
+  restore: (visit: Visit) => void;
+  closeCanvasChat: () => void;
+  openCanvasChat: (mode: 'half' | 'full') => void;
+  openToday: () => void;
+  cancelSwitch: () => void;
+}
+
+const animated = '#pulse-h5-drawer-backdrop, #pulse-h5-sheet-backdrop, #pulse-h5-node-sheet-backdrop';
+const sheets = '#pulse-h5-device-switcher-sheet, #pulse-h5-bind-primary-sheet, #pulse-web-model-modal';
+
+function samePage(a?: PageSession, b?: PageSession) {
+  return a?.workspaceId === b?.workspaceId && a?.sessionId === b?.sessionId;
+}
+
+/** Only opaque indices go into browser history. Conversation data stays in this mount. */
+export function bindH5History(options: Options) {
+  const { host } = options;
+  const today = host.querySelector<HTMLElement>('[data-h5-view="duty"]');
+  const dialog = host.querySelector<HTMLDialogElement>('.pulse-h5-switch')!;
+  const root = document.documentElement;
+  const enabled = () => root.dataset.pulseWeb === 'true' && window.innerWidth <= 768;
+  const owner = Date.now();
+  const exiting = new WeakSet<Element>();
+  const entries: Entry[] = [];
+  let index = -1;
+  let restoring = false;
+  let closing = false;
+  let pending: Visit | undefined;
+  let frame = 0;
+
+  function write(entry: Entry, replace = false) {
+    const next = replace && index >= 0 ? index : index + 1;
+    const state = { ...history.state, pulseH5: { owner, index: next } };
+    try {
+      if (next === index || !entries.length) history.replaceState(state, '');
+      else history.pushState(state, '');
+    } catch {
+      // A browser may throttle history writes. Keep in-app navigation usable.
+      return;
+    }
+    if (next > index) entries.length = next;
+    entries[next] = entry;
+    index = next;
+  }
+
+  function remember() {
+    const visit = entries[index]?.visit;
+    if (!visit || pending || restoring || closing || !enabled()) return;
+    const live = options.read();
+    visit.search = live.search;
+    visit.filter = live.filter;
+    if (visit.tab === 'cards') {
+      visit.cardsTop = host.querySelector<HTMLElement>('.pulse-h5-card-scroll')?.scrollTop;
+      visit.readerTop = host.querySelector<HTMLElement>('[data-h5-reader-body]')?.scrollTop;
+    }
+    if (visit.tab === 'chat') {
+      const surface = visit.chatScope === 'global' ? '.chat-page-body' : '.right-dock .chat-panel';
+      visit.threadTop = document.querySelector<HTMLElement>(surface + ' .chat-messages')?.scrollTop;
+    }
+  }
+
+  function resolved(event: Event) {
+    const visit = entries[index]?.visit;
+    if (!visit || pending || closing || !enabled() || visit.tab !== 'chat' || visit.chatScope !== 'global') return;
+    const page = (event as CustomEvent<PageSession>).detail;
+    if (visit.task && !samePage(visit.task, page)) return;
+    visit.page = page;
+  }
+
+  function record(page?: PageSession, replace = false) {
+    if (!enabled() || restoring || pending || closing) return;
+    const visit = options.read();
+    visit.page = page;
+    const current = entries[index];
+    if (!current) return write({ visit });
+    const prior = current.visit;
+    const same = prior.tab === visit.tab && prior.chatScope === visit.chatScope
+      && prior.workspaceId === visit.workspaceId && prior.reader === visit.reader
+      && samePage(prior.page, visit.page) && Boolean(prior.task) === Boolean(visit.task);
+    if (same && !replace) return;
+    // Replace a provisional entry when the first workspace manifest arrives.
+    if (replace && !prior.workspaceId) {
+      for (const entry of entries) entry.visit.workspaceId ||= visit.workspaceId;
+      Object.assign(prior, visit, { page: page ?? prior.page });
+      return;
+    }
+    write({ visit }, replace || Boolean(current.layer || prior.task));
+  }
+
+  function consume() {
+    if (!enabled() || restoring || closing || index <= 0) return;
+    closing = true;
+    history.back();
+  }
+
+  function topLayer() {
+    if (dialog.open) return dialog;
+    const active = Array.from(document.body.children).reverse().find(child =>
+      child.matches(sheets) || (child.matches(animated) && !exiting.has(child)));
+    if (active instanceof HTMLElement) return active;
+    if (today && !today.hidden) return today;
+    return undefined;
+  }
+
+  function syncLayers() {
+    if (!enabled() || closing || restoring || pending) return;
+    const current = entries[index];
+    if (!current) return;
+    const top = topLayer();
+    const layer = top === dialog ? 'switch' : top === today && today ? 'today'
+      : top?.id || root.dataset.pulseH5CanvasChat;
+    if (current.layer === layer) return;
+    if (!layer) return consume();
+    remember();
+    write({ visit: current.visit, layer }, Boolean(current.layer));
+  }
+
+  function dismiss() {
+    const top = topLayer();
+    if (top === dialog) options.cancelSwitch();
+    else if (top === today && today) today.querySelector<HTMLButtonElement>('[data-h5-action="close-today"]')?.click();
+    else if (top) {
+      const expanded = top.querySelector<HTMLButtonElement>('[data-session-more][aria-expanded="true"]');
+      if (expanded) expanded.click();
+      else top.click();
+    } else if (root.dataset.pulseH5CanvasChat) options.closeCanvasChat();
+  }
+
+  function reopen(layer: string) {
+    if (layer === 'today') options.openToday();
+    else if (layer === 'half' || layer === 'full') options.openCanvasChat(layer);
+    else if (layer === 'pulse-h5-drawer-backdrop') {
+      host.querySelector<HTMLButtonElement>('[data-h5-action="open-drawer"]')?.click();
+    } else consume();
+  }
+
+  function apply(visit: Visit) {
+    restoring = true;
+    try {
+      options.restore(visit);
+    } finally {
+      restoring = false;
+    }
+    window.cancelAnimationFrame(frame);
+    frame = window.requestAnimationFrame(() => {
+      if (visit !== entries[index]?.visit) return;
+      if (visit.cardsTop !== undefined) host.querySelector<HTMLElement>('.pulse-h5-card-scroll')!.scrollTop = visit.cardsTop;
+      if (visit.readerTop !== undefined) host.querySelector<HTMLElement>('[data-h5-reader-body]')!.scrollTop = visit.readerTop;
+      if (visit.chatScope === 'workspace' && visit.threadTop !== undefined) {
+        const thread = document.querySelector<HTMLElement>('.right-dock .chat-panel .chat-messages');
+        if (thread) thread.scrollTop = visit.threadTop;
+      }
+    });
+  }
+
+  function pop(event: PopStateEvent) {
+    const marker = event.state?.pulseH5;
+    if (!enabled() || marker?.owner !== owner || !entries[marker.index]) return;
+    const old = entries[index];
+    const next = entries[marker.index];
+    index = marker.index;
+    if (closing) {
+      closing = false;
+      syncLayers();
+      return;
+    }
+    if (pending) {
+      pending = undefined;
+      options.cancelSwitch();
+    }
+    if (old?.layer) dismiss();
+    if (old?.visit !== next.visit) apply(next.visit);
+    if (next.layer) reopen(next.layer);
+  }
+
+  const observer = new MutationObserver(records => {
+    for (const record of records) {
+      // Animated panels remain in the DOM during exit. A newly inserted
+      // panel is already interactive before its first animation frame.
+      if (record.attributeName === 'class' && record.target instanceof HTMLElement) {
+        if (record.target.classList.contains('is-open')) exiting.delete(record.target);
+        else exiting.add(record.target);
+      }
+      for (const node of record.addedNodes) {
+        if (node instanceof HTMLElement && node.matches(animated)) {
+          observer.observe(node, { attributeFilter: ['class'] });
+        }
+      }
+    }
+    if (pending && !dialog.open) {
+      pending = undefined;
+      record(options.read().page, true);
+      apply(entries[index].visit);
+    }
+    syncLayers();
+  });
+  observer.observe(document.body, { childList: true });
+  observer.observe(root, { attributeFilter: ['data-pulse-h5-canvas-chat'] });
+  observer.observe(dialog, { attributeFilter: ['open'] });
+  if (today) observer.observe(today, { attributeFilter: ['hidden'] });
+  window.addEventListener('popstate', pop);
+  window.addEventListener('pulse-h5-session-resolved', resolved);
+  document.addEventListener('scroll', remember, true);
+  document.addEventListener('pointerdown', remember, true);
+  record();
+  return {
+    record, consume,
+    defer(visit: Visit) { pending = visit; },
+    commit(id: string) {
+      if (!pending || pending.workspaceId !== id) return false;
+      const visit = pending;
+      pending = undefined;
+      apply(visit);
+      return true;
+    },
+    destroy() {
+      observer.disconnect();
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener('popstate', pop);
+      window.removeEventListener('pulse-h5-session-resolved', resolved);
+      document.removeEventListener('scroll', remember, true);
+      document.removeEventListener('pointerdown', remember, true);
+    },
+  };
+}

@@ -54,7 +54,13 @@ export const CanvasEmptyHint = ({
       <div className="canvas-next-steps">
         {actions.filter((action) => !(action.key === 'brief' && completedTypes.includes('file'))
           && !(action.key === 'agent' && completedTypes.includes('agent'))).map((action) => (
-          <Button key={action.key} size="sm" variant="secondary" onClick={action.onClick}>
+          <Button
+            key={action.key}
+            data-canvas-action={action.key}
+            size="sm"
+            variant="secondary"
+            onClick={action.onClick}
+          >
             {action.label}
           </Button>
         ))}
@@ -79,6 +85,7 @@ export const CanvasEmptyHint = ({
           {actions.map((action, index) => (
             <button
               key={action.key}
+              data-canvas-action={action.key}
               type="button"
               className="canvas-empty-action"
               onClick={action.onClick}
@@ -101,7 +108,12 @@ export const CanvasEmptyHint = ({
               {t('canvas.empty.demoCanvas')}
             </button>
           )}
-          <button type="button" className="canvas-empty-link" onClick={onOpenShortcuts}>
+          <button
+            type="button"
+            className="canvas-empty-link"
+            data-canvas-action="shortcuts"
+            onClick={onOpenShortcuts}
+          >
             {t('canvas.empty.showShortcuts')}
           </button>
         </div>
