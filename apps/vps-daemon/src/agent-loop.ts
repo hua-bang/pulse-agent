@@ -268,6 +268,12 @@ export function createVpsAgentController(options: {
   const triggers = createVpsTriggerController({
     dataDir,
     defaultCwd: workDir,
+    isSessionBusy: (workspaceId, sessionId) =>
+      Boolean(
+        runs.activeRun(workspaceId, sessionId) ||
+        runs.queued(workspaceId, sessionId).length > 0 ||
+        chatRoomHub.isBusy(workspaceId, sessionId),
+      ),
     onQuietSkip: async (trigger, detail) => {
       await inbox.recordQuietSkip({
         triggerId: trigger.id,
@@ -352,6 +358,9 @@ export function createVpsAgentController(options: {
   chatRoomHub.cancelRun = (workspaceId, runId) => (
     runs.get(runId)?.workspaceId === workspaceId && runs.abort(runId)
   );
+  chatRoomHub.onUserTurnActivity = (workspaceId, conversationId) => {
+    void triggers.cancelSessionFollowups(workspaceId, conversationId).catch(() => undefined);
+  };
 
   const tokenWorkspace = (principal: AuthPrincipal) => (
     principal.kind === 'share' ? principal.share.workspaceId : ''
@@ -521,7 +530,7 @@ export function createVpsAgentController(options: {
         '- Verify your changes before reporting completion, and surface any important risks or 1-2 high-value next steps concisely.',
         ...(isAdmin
           ? [
-              '- For asynchronous waits (e.g. after opening a PR, starting a build, or waiting on a check), proactively call `trigger_create_followup` to schedule a one-shot follow-up instead of making the user come back and ask.',
+              '- For asynchronous waits (e.g. after opening a PR, starting a build, or waiting on a check), call `trigger_create_followup` only when ending the current turn to wait asynchronously—do not schedule a follow-up if you will keep polling in the same turn, and at most one pending follow-up is kept per session (a newer one replaces the older one).',
               '- For recurring intranet/status monitoring, prefer `trigger_create_heartbeat` with a zero-token HTTP or read-only command probe so normal checks stay silent.',
             ]
           : []),
@@ -970,6 +979,9 @@ export function createVpsAgentController(options: {
     const runDir = await workspaceDirs.resolve(wantsGlobal && tokenWs ? tokenWs : workspaceId, body.cwd, principal);
     const sessionKey = `${storageScopeId}:${sessionId}`;
     sharedStructuredWorkerManager.resetAutoRelayCount(sessionKey);
+    if (principal.kind === 'admin') {
+      await triggers.cancelSessionFollowups(storageScopeId, sessionId).catch(() => undefined);
+    }
     lastWorkerSessionContext.set(sessionKey, {
       llmConfig,
       runDir,

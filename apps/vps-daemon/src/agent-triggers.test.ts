@@ -312,4 +312,122 @@ describe('createVpsTriggerController', () => {
     );
     expect(p2.triggered).toBe(true);
   });
+
+  it('replaces earlier pending follow-ups in the same session and cancels them when the user resumes', async () => {
+    const dataDir = await makeTempDir();
+    const nowMs = 1_700_000_000_000;
+    const ctrl = createVpsTriggerController({
+      dataDir,
+      defaultCwd: dataDir,
+      now: () => nowMs,
+      tickMs: 0,
+      executeTrigger: async () => ({ ok: true }),
+    });
+
+    const first = await ctrl.createTrigger({
+      kind: 'followup',
+      title: 'Check H5 build',
+      prompt: 'Check H5 build status',
+      workspaceId: 'ws-1',
+      sessionId: 'sess-1',
+      delayMinutes: 5,
+    });
+    const otherSession = await ctrl.createTrigger({
+      kind: 'followup',
+      title: 'Check other session',
+      prompt: 'Check other session status',
+      workspaceId: 'ws-1',
+      sessionId: 'sess-2',
+      delayMinutes: 5,
+    });
+    const heartbeat = await ctrl.createTrigger({
+      kind: 'heartbeat',
+      title: 'Service health',
+      prompt: 'Inspect service',
+      workspaceId: 'ws-1',
+      sessionId: 'sess-1',
+      intervalMinutes: 10,
+      probe: { kind: 'http', url: 'https://intranet.test/health', mode: 'on_error' },
+    });
+
+    // Registering a second follow-up for (ws-1, sess-1) supersedes the first one only
+    const second = await ctrl.createTrigger({
+      kind: 'followup',
+      title: 'Confirm MR #1443 deploy',
+      prompt: 'Check Cloudflare deploy',
+      workspaceId: 'ws-1',
+      sessionId: 'sess-1',
+      delayMinutes: 5,
+    });
+
+    const afterReplace = await ctrl.listTriggers();
+    const idsAfterReplace = afterReplace.map((t) => t.id);
+    expect(idsAfterReplace).not.toContain(first.id);
+    expect(idsAfterReplace).toContain(second.id);
+    expect(idsAfterReplace).toContain(otherSession.id);
+    expect(idsAfterReplace).toContain(heartbeat.id);
+
+    // Cancelling session follow-ups removes only pending follow-ups for (ws-1, sess-1)
+    const cancelled = await ctrl.cancelSessionFollowups('ws-1', 'sess-1');
+    expect(cancelled).toBe(1);
+
+    const afterCancel = await ctrl.listTriggers();
+    const idsAfterCancel = afterCancel.map((t) => t.id);
+    expect(idsAfterCancel).not.toContain(second.id);
+    expect(idsAfterCancel).toContain(otherSession.id);
+    expect(idsAfterCancel).toContain(heartbeat.id);
+
+    ctrl.close();
+  });
+
+  it('defers due follow-ups while the target session is busy and fires once idle', async () => {
+    const dataDir = await makeTempDir();
+    let nowMs = 1_700_000_000_000;
+    let busy = true;
+    const fired: string[] = [];
+
+    const ctrl = createVpsTriggerController({
+      dataDir,
+      defaultCwd: dataDir,
+      now: () => nowMs,
+      tickMs: 0,
+      isSessionBusy: (ws, sid) => busy && ws === 'ws-1' && sid === 'sess-1',
+      executeTrigger: async (trigger) => {
+        fired.push(trigger.id);
+        return { ok: true, sessionId: trigger.sessionId };
+      },
+    });
+
+    const fu = await ctrl.createTrigger({
+      kind: 'followup',
+      title: 'Recheck deploy',
+      prompt: 'Verify deploy',
+      workspaceId: 'ws-1',
+      sessionId: 'sess-1',
+      delayMinutes: 2,
+    });
+
+    // Due at +2 min, but session is still busy -> deferred by 60s instead of queueing
+    nowMs += 2 * 60_000;
+    await ctrl.runDueTriggers();
+    expect(fired).toHaveLength(0);
+    const deferred = (await ctrl.listTriggers()).find((t) => t.id === fu.id);
+    expect(deferred?.status).toBe('idle');
+    expect(deferred?.enabled).toBe(true);
+    expect(deferred?.runCount).toBe(0);
+    expect(deferred?.lastDetail).toBe('Deferred: target session busy');
+    expect(deferred?.nextCheckAt).toBe(nowMs + 60_000);
+
+    // Session becomes idle and 60s passes -> fires once and completes
+    busy = false;
+    nowMs += 60_000;
+    await ctrl.runDueTriggers();
+    expect(fired).toEqual([fu.id]);
+    const done = (await ctrl.listTriggers()).find((t) => t.id === fu.id);
+    expect(done?.status).toBe('completed');
+    expect(done?.enabled).toBe(false);
+    expect(done?.runCount).toBe(1);
+
+    ctrl.close();
+  });
 });

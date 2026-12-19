@@ -355,6 +355,33 @@ async function main() {
         waitForText(pageH5, 'Initial H5 global prompt'),
       ]);
 
+      // Seed two follow-ups for the same workspace conversation: the second must supersede the first,
+      // and peer-mac-client claiming the chat-room lease must cancel the remaining pending follow-up
+      // so no stale "自动回访" item piles into the shared chat-room queue.
+      const fu1 = await postJson(endpoint, '/v1/triggers', {
+        kind: 'followup',
+        title: 'Check H5 build',
+        prompt: 'Check H5 build',
+        workspaceId: WORKSPACE_ID,
+        sessionId: CONVERSATION_ID,
+        delayMinutes: 5,
+      });
+      const fu2 = await postJson(endpoint, '/v1/triggers', {
+        kind: 'followup',
+        title: 'Confirm MR deploy',
+        prompt: 'Confirm MR deploy',
+        workspaceId: WORKSPACE_ID,
+        sessionId: CONVERSATION_ID,
+        delayMinutes: 5,
+      });
+      const triggersBeforeClaim = await (
+        await fetch(`${endpoint}/v1/triggers`, { headers: { Authorization: `Bearer ${TOKEN}` } })
+      ).json();
+      const beforeIds = (triggersBeforeClaim.triggers || []).map((t) => t.id);
+      if (beforeIds.includes(fu1.trigger.id) || !beforeIds.includes(fu2.trigger.id)) {
+        throw new Error(`Expected follow-up deduplication (${fu1.trigger.id} -> ${fu2.trigger.id}), got ${JSON.stringify(beforeIds)}`);
+      }
+
       // Workspace chat-room streaming sync across PC Web A & PC Web B.
       const wsClaim = await postJson(endpoint, '/v1/chat-room/claim', {
         workspaceId: WORKSPACE_ID,
@@ -362,6 +389,14 @@ async function main() {
         clientId: 'peer-mac-client',
         senderName: 'Peer Mac',
       });
+      await new Promise((r) => setTimeout(r, 80));
+      const triggersAfterClaim = await (
+        await fetch(`${endpoint}/v1/triggers`, { headers: { Authorization: `Bearer ${TOKEN}` } })
+      ).json();
+      const afterIds = (triggersAfterClaim.triggers || []).map((t) => t.id);
+      if (afterIds.includes(fu2.trigger.id)) {
+        throw new Error(`Expected peer chat-room claim to cancel pending follow-up ${fu2.trigger.id}, still present in ${JSON.stringify(afterIds)}`);
+      }
       await postJson(endpoint, '/v1/chat-room/stream', {
         workspaceId: WORKSPACE_ID,
         conversationId: CONVERSATION_ID,
@@ -378,6 +413,12 @@ async function main() {
         waitForText(pageA, 'Workspace streaming reply synced live'),
         waitForText(pageB, 'Workspace streaming reply synced live'),
       ]);
+      for (const [label, page] of [['Client A', pageA], ['Client B', pageB]]) {
+        const bodyText = await page.evaluate(() => document.body.innerText || '');
+        if (bodyText.includes('自动回访') || bodyText.includes('[Follow-up Event]')) {
+          throw new Error(`Unexpected stale follow-up item visible in ${label} UI during multi-client sync.`);
+        }
+      }
       await postJson(endpoint, '/v1/chat-room/release', {
         workspaceId: WORKSPACE_ID,
         conversationId: CONVERSATION_ID,

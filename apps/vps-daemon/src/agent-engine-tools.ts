@@ -522,7 +522,7 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
             trigger_create_followup: {
               name: 'trigger_create_followup',
               description:
-                'Schedule a one-shot delayed or conditional follow-up wakeup (e.g. recheck a PR CI in 5 minutes) without waiting for the user to ask again.',
+                'Schedule a one-shot delayed or conditional follow-up wakeup (e.g. recheck a PR CI in 5 minutes) when ending the current turn to wait asynchronously. Replaces any earlier pending follow-up in the same session; do not call this if you are already polling in the current turn.',
               inputSchema: z.object({
                 title: z.string().min(1).describe('Short follow-up title.'),
                 prompt: z.string().min(1).describe('Self-contained check/action prompt to run when woken up.'),
