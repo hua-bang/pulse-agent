@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useState } from 'react';
+import { useWorkerLayout } from '../../ChatWorkerOverview/useWorkerLayout';
 import { useI18n } from '../../../../../i18n';
 import { SpinnerIcon } from '../../../../../components/icons';
 import { Button } from '../../../../../components/ui';
@@ -12,6 +13,7 @@ import { useWorkerMonitor } from '../../ChatWorkerOverview/useWorkerMonitor';
 import {
   formatWorkerDuration,
   getWorkerStatusLabel,
+  workerInlineSummary,
   getWorkerStopNotice,
   WORKER_ACTIVE_STATES,
 } from '../../ChatWorkerOverview/workerStatusFormat';
@@ -84,10 +86,8 @@ export const WorkerDispatchCard = ({
   const [sending, setSending] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
 
-  const isMobileViewport =
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(max-width: 640px)').matches;
+  const layout = useWorkerLayout();
+  const isMobileViewport = layout !== 'desktop';
 
   useEffect(() => {
     if (card.dispatchId) onStateChange?.(card.dispatchId, liveState);
@@ -206,43 +206,15 @@ export const WorkerDispatchCard = ({
     liveState === 'error' ? card.error || structuredSnap?.error || summaryLine : undefined;
 
   const latestStep = timelineItems.at(-1);
-  const inlineSummary = useMemo(() => {
-    if (failure) return failure;
-    if (liveState === 'needs_attention') {
-      return deniedActions?.length
-        ? zh
-          ? `权限受限：${deniedActions.slice(0, 2).join(', ')}`
-          : `Blocked: ${deniedActions.slice(0, 2).join(', ')}`
-        : zh
-          ? '等待你的确认后继续'
-          : 'Waiting for your confirmation';
-    }
-    if (isActivelyRunning) {
-      if (latestStep) {
-        return latestStep.detail ? `${latestStep.label} ${latestStep.detail}` : latestStep.label;
-      }
-      const fallback = progressLines.at(-1)?.replace(/^▶\s*/, '').trim();
-      return fallback || (zh ? '执行中…' : 'Running…');
-    }
-    if (structuredSnap?.finalResult) {
-      const compact = structuredSnap.finalResult
-        .replace(/[#*_`>\-\[\]()]+/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-      return compact.length > 96 ? `${compact.slice(0, 96)}…` : compact;
-    }
-    if (liveState === 'stopped') return zh ? '已手动停止' : 'Stopped';
-    return undefined;
-  }, [
-    deniedActions,
+  const inlineSummary = workerInlineSummary({
     failure,
-    isActivelyRunning,
-    latestStep,
     liveState,
+    latestStep,
     progressLines,
-    structuredSnap?.finalResult,
+    deniedActions,
+    finalResult: structuredSnap?.finalResult,
     zh,
-  ]);
+  });
 
   useReportWorkerCard(
     local.entry,
@@ -261,7 +233,9 @@ export const WorkerDispatchCard = ({
   );
 
   const Header = canInteract ? Button : 'div';
-  const statusText = getWorkerStatusLabel(liveState, zh, 0);
+  const statusText = layout === 'agent' && entry.interactive && liveState === 'running'
+    ? (zh ? '终端进程在线' : 'Terminal process live')
+    : getWorkerStatusLabel(liveState, zh, 0);
   const hasCompletedResult =
     (liveState === 'completed' || liveState === 'exited') && Boolean(structuredSnap?.finalResult);
   const showInlineBody = !useDetailSheet || liveState === 'error';
@@ -309,6 +283,9 @@ export const WorkerDispatchCard = ({
 
           {useDetailSheet ? (
             <span className="chat-worker-card__main">
+              {layout === 'agent' && (
+                <span className="chat-worker-card__identity">{agentLabel} · {entry.dispatchId} · {statusText}</span>
+              )}
               <span className="chat-worker-card__line-top">
                 <span
                   className={`chat-worker-card__title${isFailed ? ' chat-worker-card__title--error' : ''}`}
@@ -329,7 +306,7 @@ export const WorkerDispatchCard = ({
                   )}
                 </span>
               </span>
-              {inlineSummary && (
+              {inlineSummary && !(layout === 'agent' && failure) && (
                 <span className="chat-worker-card__line-sub">
                   <span
                     className={`chat-worker-card__inline-summary${liveState === 'needs_attention' ? ' chat-worker-card__inline-summary--attention' : ''}`}
@@ -381,11 +358,11 @@ export const WorkerDispatchCard = ({
             className="chat-worker-card__attn-cta"
             onClick={(event) => {
               event.stopPropagation();
-              if (deniedActions?.length) handleTerminalClick();
+              if (deniedActions?.length && layout !== 'agent') handleTerminalClick();
               else handleHeaderClick();
             }}
           >
-            {deniedActions?.length
+            {deniedActions?.length && layout !== 'agent'
               ? zh
                 ? '切入终端'
                 : 'Open terminal'
@@ -395,7 +372,7 @@ export const WorkerDispatchCard = ({
           </Button>
         )}
 
-        {useDetailSheet && isActivelyRunning && liveState !== 'needs_attention' && canInteract && (
+        {useDetailSheet && layout !== 'agent' && isActivelyRunning && liveState !== 'needs_attention' && canInteract && (
           <Button
             variant="secondary"
             size="xs"

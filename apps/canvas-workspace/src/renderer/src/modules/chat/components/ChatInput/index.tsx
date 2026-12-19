@@ -1,4 +1,4 @@
-import { isMobileWebViewport } from '../../../../shared/canvasMotion';
+import { isH5AgentTab, isMobileWebViewport } from '../../../../shared/canvasMotion';
 import { useRef, useEffect, useState, useMemo, type ClipboardEventHandler, type KeyboardEventHandler, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
 import './index.css';
 import type { CanvasModelStatus, ChatImageAttachment } from '../../../../types';
@@ -370,7 +370,16 @@ export const ChatInput = ({
                   input.click();
                 }}
               >
-                <NodeTypeIcon type="file" size={18} />
+                {isH5AgentTab() ? (
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path
+                      d="M20 11 11 20a5.6 5.6 0 0 1-8-8l10-10a4.24 4.24 0 0 1 6 6L9 18a2.12 2.12 0 0 1-3-3l9-9"
+                      stroke="currentColor"
+                      strokeWidth="1.7"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                ) : <NodeTypeIcon type="file" size={18} />}
               </button>}
               </>
             ) : loading ? (

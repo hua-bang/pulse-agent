@@ -633,3 +633,54 @@ it('preserves AGY dangerousMode and structured steps across persistence restart 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it('ignores a replayed hook without suppressing a later identical Worker reply', () => {
+  const manager = createStructuredWorkerManager();
+  const ptySessionId = 'worker:hook-replay';
+  const dispatchId = 'hook-replay';
+  manager.registerTerminalWorker({
+    dispatchId,
+    ptySessionId,
+    agentType: 'codex',
+    title: 'Check the totals',
+    cwd: '/example',
+  });
+  const event = { dispatchId, ptySessionId, ts: 10, state: 'idle', summaryLine: 'Done' } as const;
+  manager.applyHookEvent(event);
+  manager.markTerminalInput(ptySessionId, '\r');
+  manager.applyHookEvent({ ...event });
+  manager.applyHookEvent({ ...event, ts: 11, dispatchId: 'other' });
+  expect(manager.getSnapshot(ptySessionId)?.state).toBe('running');
+  manager.applyHookEvent({ ...event, ts: 12 });
+  manager.applyHookEvent({ ...event, ts: 11, summaryLine: 'stale' });
+  expect(manager.getSnapshot(ptySessionId)?.steps?.map(step => step.detail)).toEqual(['Done', 'Done']);
+});
+
+it('records provider-reported dialogue once per turn without logging PTY keystrokes', () => {
+  const manager = createStructuredWorkerManager();
+  const id = { dispatchId: 'w-dialog', ptySessionId: 'worker:w-dialog' };
+  const results: string[] = [];
+  manager.onDidFinish(snapshot => results.push(snapshot.finalResult ?? ''));
+  manager.registerTerminalWorker({
+    ...id, agentType: 'codex', title: 'Review', cwd: '/example', interactive: true,
+    sessionId: 'main', prompt: 'review', notifyOnComplete: true,
+  });
+  const turn = { ...id, state: 'idle', ts: 1, turnId: 'turn-1', reply: 'done', prompt: 'review' } as const;
+  manager.applyHookEvent(turn);
+  manager.applyHookEvent({ ...turn, ts: 2 });
+  manager.recordTerminalFollowUp(id.ptySessionId, 'retry');
+  manager.applyHookEvent({ ...turn, prompt: 'retry', turnId: 'turn-2', ts: 3 });
+  manager.markTerminalInput(id.ptySessionId, 'raw keys\\r');
+  manager.applyHookEvent({ ...turn, prompt: 'from terminal', turnId: 'turn-3', ts: 4 });
+  expect(results).toEqual(['done', 'done', 'done']);
+  expect(manager.getSnapshot(id.ptySessionId)?.steps?.map(step => [step.speaker, step.detail])).toEqual([
+    ['assistant', 'done'],
+    ['user', 'retry'],
+    ['assistant', 'done'],
+    ['user', 'from terminal'],
+    ['assistant', 'done'],
+  ]);
+  manager.markTerminalExited(id.ptySessionId, 0);
+  expect(manager.prepareTakeover(id.ptySessionId)).toBeNull();
+  expect(manager.sendFollowUp(id.ptySessionId, 'restart').ok).toBe(false);
+});

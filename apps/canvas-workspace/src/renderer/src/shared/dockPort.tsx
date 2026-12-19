@@ -2,9 +2,11 @@ import {
   createContext,
   useContext,
   useSyncExternalStore,
+  type ComponentType,
   type ReactNode,
 } from 'react';
 import type { ChatDeliveryReceipt } from './chatTarget';
+import type { WorkerTerminalTarget } from './workerTerminalEvents';
 import type { DockState } from './dockTypes';
 import type {
   AgentContextDomReviewComment,
@@ -72,6 +74,7 @@ export interface DockCanvasHost {
 }
 
 interface DockPortValue {
+  workerTerminal?: ComponentType<{ target: WorkerTerminalTarget; embedded: true; actionsHost: HTMLElement | null; onClose: () => void }>;
   actions: DockActions;
   stateStore: DockStateStore;
   chatHost: HTMLDivElement | null;
@@ -91,6 +94,8 @@ const useDockPort = (): DockPortValue => {
   if (!value) throw new Error('Dock port must be used within RightDockProvider');
   return value;
 };
+
+export const useDockWorkerTerminal = () => useContext(DockPortContext)?.workerTerminal;
 
 export const useRightDock = (): DockActions => useDockPort().actions;
 export const useRightDockState = (): DockState => {

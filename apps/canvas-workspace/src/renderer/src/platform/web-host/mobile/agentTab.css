@@ -1,0 +1,350 @@
+/* Keep mobile hit targets independent of the visible glyph and background. */
+@media (max-width: 768px) {
+  html[data-pulse-web="true"][data-pulse-h5-tab="chat"] {
+    [data-h5-chat-topbar] :is(.pulse-h5-context-pill, .pulse-h5-pill-group) {
+      background: transparent;
+      box-shadow: none;
+      border: none;
+      backdrop-filter: none;
+    }
+
+    .pulse-h5-drawer .pulse-h5-project-picker {
+      color: var(--text);
+      font-size: 14px;
+      gap: 8px;
+    }
+
+    .pulse-h5-project-picker span:last-child {
+      display: inline-flex;
+      flex: none;
+    }
+
+    .pulse-h5-drawer-tools {
+      order: 1;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .pulse-h5-drawer-tools button {
+      background: transparent;
+      border: none;
+      color: var(--text);
+      height: 44px;
+      width: 44px;
+      flex: none;
+    }
+
+    .pulse-h5-drawer-tools .pulse-h5-drawer-search {
+      min-width: 0;
+      flex: 1;
+      padding-inline: 14px;
+      border-color: transparent;
+      background-clip: padding-box;
+      border-block-width: 4px;
+      border-radius: var(--radius-pill);
+    }
+
+    .pulse-h5-drawer .pulse-h5-recent-row[data-pinned] span::before {
+      content: none;
+    }
+
+    .pulse-h5-recent .pulse-h5-drawer-label {
+      margin-block: 12px 4px;
+    }
+
+    .pulse-h5-session-item:has([aria-current="true"]) {
+      background: var(--accent-light);
+      border-radius: var(--radius-lg);
+    }
+
+    .pulse-h5-recent-row span {
+      font-size: 14px;
+    }
+
+    .chat-messages {
+      padding-inline: 14px;
+    }
+
+    .chat-message-content {
+      font-size: 15px;
+      line-height: 1.65;
+      overflow-wrap: anywhere;
+    }
+
+    .chat-tool-calls {
+      font-size: 13px;
+      scrollbar-gutter: auto;
+    }
+
+    .chat-worker-card__title,
+    .chat-worker-overview__row-title,
+    .chat-worker-overview__row-sub-text {
+      white-space: normal;
+      overflow-wrap: anywhere;
+      overflow: visible;
+      display: block;
+      min-width: 0;
+      line-height: 1.45;
+    }
+
+    .chat-worker-card__line-top {
+      align-items: flex-start;
+      gap: 5px;
+    }
+
+    .chat-worker-card__identity {
+      color: var(--text-secondary);
+      font: 12px / 1.4 var(--font);
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+
+    .chat-tool-calls-section-header,
+    .chat-tool-call-header--expandable,
+    .chat-tool-calls--collapsed {
+      min-height: 44px;
+      line-height: 1.4;
+    }
+
+    .chat-tool-call--done :is(.chat-tool-call-sig, .chat-tool-call-name) {
+      color: var(--text-secondary);
+    }
+
+    .chat-worker-card__inline-summary {
+      color: var(--text-secondary);
+      font-size: 12px;
+    }
+
+    .chat-worker-overview__row-main {
+      flex-wrap: wrap;
+      row-gap: 3px;
+    }
+
+    .chat-worker-card .chat-worker-card__header {
+      min-height: 44px;
+      padding: 10px;
+      font-size: 13px;
+    }
+
+    .chat-worker-overview__trigger,
+    .chat-worker-overview__row,
+    .chat-mention-item {
+      min-height: 44px;
+      color: var(--text);
+    }
+
+    .chat-mention-chip[data-mention-kind="worker"] {
+      color: var(--text);
+      max-width: 100%;
+      font-size: 14px;
+    }
+
+    .chat-mention-chip[data-mention-kind="worker"] .chat-mention-chip-label {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+
+    .chat-mention-popup {
+      margin-inline: 10px;
+      max-height: min(320px, calc(var(--h5-vv-height, 100dvh) - 180px));
+      overscroll-behavior: contain;
+    }
+
+    .chat-mention-group-header {
+      color: var(--text-secondary);
+      font-size: 12px;
+      letter-spacing: normal;
+      text-transform: none;
+    }
+
+    .chat-mention-item[data-worker-mention] {
+      display: grid;
+      grid-template-columns: 20px minmax(0, 1fr);
+      gap: 2px 8px;
+    }
+
+    .chat-mention-item[data-worker-mention]
+      :is(.chat-mention-item-label, .chat-mention-item-description) {
+      grid-column: 2;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      max-width: 100%;
+      text-align: left;
+      color: var(--text);
+    }
+
+    .chat-mention-item[data-worker-mention] .chat-mention-item-description {
+      color: var(--text-secondary);
+      margin-left: 0;
+    }
+
+    .chat-input-container {
+      padding: 6px 10px;
+    }
+
+    .chat-input-box {
+      border-radius: var(--radius-xl);
+    }
+
+    .chat-input-footer,
+    .chat-input-footer-left,
+    .chat-input-footer-right {
+      gap: 2px;
+    }
+
+    .chat-input-footer {
+      padding: 0 4px 3px;
+    }
+
+    .chat-input-footer .chat-input-icon-btn {
+      padding: 0;
+      color: var(--text-secondary);
+    }
+
+    .chat-input-footer .chat-input-icon-btn svg {
+      width: 18px;
+      height: 18px;
+    }
+
+    .chat-input-footer-right .chat-model-switcher-btn {
+      background: transparent;
+      border: 0;
+      padding: 0 6px;
+      gap: 5px;
+      min-width: 44px;
+      justify-content: center;
+    }
+
+    .chat-model-switcher-btn svg {
+      flex: none;
+    }
+
+    .chat-input-footer-right .chat-send-btn {
+      box-sizing: border-box;
+      border: 6px solid transparent;
+      background-clip: padding-box;
+      border-radius: var(--radius-xl);
+      padding: 0 6px;
+    }
+
+    .chat-input-footer-right .chat-send-btn:not(.ui-btn) {
+      width: 44px;
+      height: 44px;
+      border-width: 7px;
+      padding: 0;
+      border-radius: var(--radius-xl);
+    }
+
+    .chat-input-footer-right:has(.chat-queue-btn) .chat-model-switcher-label {
+      display: none;
+    }
+
+    .orca-term__topbar {
+      padding: calc(4px + env(safe-area-inset-top)) 8px 4px;
+      gap: 4px;
+    }
+
+    .orca-term__top-actions {
+      gap: 2px;
+    }
+
+    .orca-term__circle-btn {
+      width: 44px;
+      height: 44px;
+      border: 5px solid transparent;
+      background-clip: padding-box;
+    }
+
+    .orca-term__title {
+      white-space: normal;
+      line-height: 1.35;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow-wrap: anywhere;
+    }
+
+    .orca-term__dock {
+      padding-inline: 8px;
+    }
+
+    .orca-term__pill,
+    .orca-term__subbar {
+      overflow-x: auto;
+      scrollbar-width: none;
+      padding-inline: 4px;
+      gap: 1px;
+    }
+
+    .orca-term__pill-btn,
+    .orca-term__subbar-key {
+      min-width: 44px;
+      min-height: 44px;
+      flex: none;
+      padding-inline: 4px;
+    }
+
+    @media (max-width: 386px) {
+      .orca-term__pill {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        height: auto;
+        border-radius: var(--radius-xl);
+      }
+    }
+
+    .pulse-web-model-backdrop {
+      top: var(--h5-vv-offset-top, 0px);
+      height: var(--h5-vv-height, 100dvh);
+      min-height: 0;
+      padding: env(safe-area-inset-top) 0 0;
+      background: var(--overlay-backdrop);
+      align-items: flex-end;
+    }
+
+    #pulse-web-model-form {
+      max-height: 100%;
+      overflow: auto;
+      border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+      overscroll-behavior: contain;
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+
+    #pulse-web-model-form :is(input:not([type="checkbox"]), select, button) {
+      min-height: 44px;
+      margin: 0;
+    }
+
+    #pulse-web-model-form :is(input:not([type="checkbox"]), select) {
+      font-size: 16px;
+    }
+
+    .pulse-web-model-select {
+      appearance: none;
+      padding-right: 34px;
+      background:
+        linear-gradient(45deg, transparent 44%, var(--text-secondary) 45% 60%, transparent 61%)
+        right 17px center / 6px 6px no-repeat,
+        linear-gradient(-45deg, transparent 44%, var(--text-secondary) 45% 60%, transparent 61%)
+        right 12px center / 6px 6px no-repeat,
+        var(--bg);
+    }
+
+    .pulse-web-model-actions {
+      display: grid;
+      grid-template-columns: 1fr 1.5fr;
+      gap: 8px;
+    }
+
+    .pulse-web-model-actions button {
+      font: 500 13px var(--font);
+      padding-inline: 8px;
+      border-radius: var(--radius);
+    }
+
+    .pulse-web-model-check {
+      min-height: 44px;
+    }
+  }
+}

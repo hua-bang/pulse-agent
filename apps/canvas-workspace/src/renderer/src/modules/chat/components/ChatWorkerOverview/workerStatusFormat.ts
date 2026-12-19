@@ -65,3 +65,48 @@ export function getWorkerStatusLabel(
       return zh ? '异常' : 'Error';
   }
 }
+
+export function workerInlineSummary({
+  failure,
+  liveState,
+  latestStep,
+  progressLines,
+  deniedActions,
+  finalResult,
+  zh,
+}: {
+  failure?: string;
+  liveState: WorkerOverviewState;
+  latestStep?: { label: string; detail: string };
+  progressLines: string[];
+  deniedActions?: string[];
+  finalResult?: string;
+  zh: boolean;
+}) {
+  if (failure) return failure;
+  if (liveState === 'needs_attention') {
+    return deniedActions?.length
+      ? zh
+        ? `权限受限：${deniedActions.slice(0, 2).join(', ')}`
+        : `Blocked: ${deniedActions.slice(0, 2).join(', ')}`
+      : zh
+        ? '等待你的确认后继续'
+        : 'Waiting for your confirmation';
+  }
+  if (WORKER_ACTIVE_STATES.has(liveState)) {
+    if (latestStep) {
+      return latestStep.detail ? `${latestStep.label} ${latestStep.detail}` : latestStep.label;
+    }
+    const fallback = progressLines.at(-1)?.replace(/^▶\s*/, '').trim();
+    return fallback || (zh ? '执行中…' : 'Running…');
+  }
+  if (finalResult) {
+    const compact = finalResult
+      .replace(/[#*_`>\-\[\]()]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return compact.length > 96 ? `${compact.slice(0, 96)}…` : compact;
+  }
+  if (liveState === 'stopped') return zh ? '已手动停止' : 'Stopped';
+  return undefined;
+}

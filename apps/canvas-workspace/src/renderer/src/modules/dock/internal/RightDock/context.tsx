@@ -1,5 +1,6 @@
 import {
   createContext,
+  lazy,
   useCallback,
   useContext,
   useMemo,
@@ -241,11 +242,16 @@ export function useRightDock(): DockActions {
   }), [store, pinUrlReference, registerPinUrlReference, addDomSelectionToChat, registerAddDomSelectionToChat, submitDomReviewComments, registerSubmitDomReviewComments, addTabToChat, registerAddTabToChat, startSkillChat, registerStartSkillChat]);
 }
 
+export const MobileWorkerTerminal = lazy(() =>
+  import('../MobileWorkerTerminal').then((m) => ({ default: m.MobileWorkerTerminal })),
+);
+
 const DockPortBridge = ({ children }: { children: ReactNode }) => {
   const context = useDockContext();
   const actions = useRightDock();
   const value = useMemo(() => ({
     actions,
+    workerTerminal: MobileWorkerTerminal,
     stateStore: context.store,
     chatHost: context.chatHost,
     terminalHost: context.terminalHost,

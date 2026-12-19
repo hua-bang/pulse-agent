@@ -50,6 +50,8 @@ export interface VpsRunResult {
 }
 
 export interface VpsRunStartBody {
+  /** Prefer one persistent interactive process for new Worker dispatches. */
+  interactiveWorkers?: boolean;
   workspaceId: string;
   sessionId: string;
   /** Client-chosen id, so a stream that drops before its first event can still resume. */

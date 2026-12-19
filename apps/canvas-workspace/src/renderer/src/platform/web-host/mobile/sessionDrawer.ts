@@ -71,6 +71,9 @@ export function bindSessionDrawer(host: HTMLElement, api: MobileApi, session: We
       !session.workspaceId || item.id === session.workspaceId || api.requiresSignIn?.(item.id));
     const current = opts.current();
     const inChat = document.documentElement.dataset.pulseH5Tab === 'chat';
+    const createChat = inChat && session.role !== 'viewer'
+      ? host.querySelector<HTMLButtonElement>('[data-h5-action="chat-new"]')
+      : null;
     const storeId = inChat ? current.storeId : current.activeWorkspaceId;
     const canManage = session.role === 'admin' && !session.workspaceId;
     const usesGlobalChat = session.role !== 'viewer';
@@ -97,6 +100,7 @@ export function bindSessionDrawer(host: HTMLElement, api: MobileApi, session: We
       savedWorkspaces: readSavedWebWorkspaces(),
       primaryHostHtml: renderPrimaryHostDrawerHtml(session),
       onPrimaryHostAction: action => handlePrimaryHostDrawerAction(action, message => showH5ActionToast(message), session),
+      onNewChat: createChat && !createChat.disabled ? () => createChat.click() : undefined,
       onToday: opts.onToday,
       onOpenMenu: opts.onOpenMenu,
       onSelectGlobal: () => opts.openChat(),

@@ -3,10 +3,15 @@ import { bindRecentSessions, type RecentOptions } from '../recentSessions';
 
 export function bindProjectPicker(
   panel: HTMLElement,
-  opts: RecentOptions & { usesGlobalChat: boolean },
+  opts: RecentOptions & { usesGlobalChat: boolean; onNewChat?: () => void },
   close: () => void,
   signal: AbortSignal,
 ) {
+  const newChat = panel.querySelector<HTMLButtonElement>('[data-drawer-new]');
+  newChat?.addEventListener('click', () => {
+    close();
+    opts.onNewChat?.();
+  });
   const picker = panel.querySelector<HTMLButtonElement>('[data-drawer-projects]')!;
   const projects = panel.querySelector<HTMLElement>('#pulse-h5-projects')!;
   const history = panel.querySelector<HTMLElement>('.pulse-h5-drawer-section')!;
@@ -22,6 +27,7 @@ export function bindProjectPicker(
     picker.setAttribute('aria-expanded', String(expanded));
     projects.hidden = !expanded;
     history.hidden = expanded;
+    if (newChat) newChat.hidden = expanded;
     search.placeholder = expanded ? projectSearch : searchLabel;
     search.setAttribute('aria-label', search.placeholder);
     search.value = expanded ? projectQuery : chatQuery;

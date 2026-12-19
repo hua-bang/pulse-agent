@@ -60,6 +60,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
 
   host.innerHTML = renderMobileShellHtml({ canCreateWorkspace, canEdit, showDuty: canUseRuntime });
   document.body.appendChild(host);
+  if (canUseRuntime) document.documentElement.dataset.pulseH5Runtime = 'true';
 
   const chatTopbar = host.querySelector<HTMLElement>('[data-h5-chat-topbar]')!;
   const canvasTopbar = host.querySelector<HTMLElement>('[data-h5-canvas-topbar]')!;
@@ -488,6 +489,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
     unbindChatUx();
     window.removeEventListener(H5_WORKSPACE_CREATED_EVENT, onWorkspaceCreated);
     unsubscribe();
+    delete document.documentElement.dataset.pulseH5Runtime;
     cleanupMobileShellDom(host);
   };
 }

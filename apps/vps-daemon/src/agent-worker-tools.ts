@@ -6,6 +6,9 @@ import {
   WORKER_AGENT_TYPES,
   WORKER_INLINE_PROMPT_THRESHOLD,
   buildWorkerDispatchIds,
+  cleanupWorkerHookFiles,
+  getWorkerCliCommand,
+  isWorkerAgentType,
   planWorkerLaunchCommand,
   prepareWorkerPtyHooks,
   sharedStructuredWorkerManager,
@@ -17,10 +20,11 @@ import {
 import type { Tool } from 'pulse-coder-engine';
 import { z } from 'zod';
 import { resolveSpawnCwd, type PtyHub } from './pty-hub.js';
-import { GLOBAL_CHAT_SCOPE_ID, type AuthPrincipal } from './shares.js';
+import { GLOBAL_CHAT_SCOPE_ID, resolveStorageScopeId, type AuthPrincipal } from './shares.js';
 
 export interface VpsWorkerToolsContext {
   ptyHub: PtyHub;
+  interactiveWorkers?: boolean;
   workspaceId: string;
   sessionId?: string;
   workDir: string;
@@ -59,7 +63,9 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
         mode: z
           .enum(['structured', 'terminal'])
           .optional()
-          .describe('Execution mode: "structured" (default, headless JSON stream) or "terminal" (interactive PTY).'),
+          .describe(ctx.interactiveWorkers
+            ? 'Default terminal: keep one live CLI for chat and terminal. Only request structured for explicit headless work.'
+            : 'Execution mode: "structured" (default, headless JSON stream) or "terminal" (interactive PTY).'),
         notifyOnComplete: z
           .boolean()
           .optional()
@@ -80,7 +86,7 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
         const agentType = (input.agentType as WorkerAgentType | undefined) ?? 'claude-code';
         const title = String(input.title ?? '').trim() || `${agentType} task`;
         const prompt = String(input.prompt ?? '').trim();
-        const mode = input.mode === 'terminal' ? 'terminal' : 'structured';
+        const mode = input.mode ?? (ctx.interactiveWorkers ? 'terminal' : 'structured');
         const notifyOnComplete = input.notifyOnComplete !== false;
         if (!prompt) {
           return JSON.stringify({ ok: false, error: 'prompt is required' });
@@ -127,6 +133,57 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
             ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
           };
           return JSON.stringify(result);
+        }
+
+        if (ctx.interactiveWorkers) {
+          if (!isWorkerAgentType(agentType) || !sessionId || sharedStructuredWorkerManager.has(ids.ptySessionId)) {
+            return JSON.stringify({ ok: false, error: 'Invalid or duplicate Worker identity' });
+          }
+          // Launch the CLI directly. A failed/finished CLI must never leave a bare shell
+          // receiving later chat prompts. H5 uses the CLI's standard permission prompts.
+          if (typeof input.agentArgs === 'string' && input.agentArgs.trim()) {
+            return JSON.stringify({ ok: false, error: 'Extra CLI flags are unavailable in interactive Worker chat' });
+          }
+          const hooks = prepareWorkerPtyHooks(agentType, ids.dispatchId, ids.ptySessionId, undefined, true);
+          const args: string[] = [];
+          if (agentType === 'claude-code' && ids.cliSessionId && hooks.claudeSettingsFile) {
+            args.push('--session-id', ids.cliSessionId, '--settings', hooks.claudeSettingsFile);
+          }
+          if (agentType === 'codex' && hooks.codexNotifyCommand) {
+            args.push('-c', `notify=${JSON.stringify(hooks.codexNotifyCommand)}`);
+            if (effectiveWorkspaceId) {
+              args.push('-c', `shell_environment_policy.set.PULSE_CANVAS_WORKSPACE_ID=${JSON.stringify(effectiveWorkspaceId)}`);
+            }
+          }
+          args.push('--', prompt);
+          const spawned = await ptyHub.spawnOrReuse({
+            id: ids.ptySessionId,
+            workspaceId: effectiveWorkspaceId,
+            cwd,
+            env: effectiveWorkspaceId ? { PULSE_CANVAS_WORKSPACE_ID: effectiveWorkspaceId } : undefined,
+          }, principal, { command: getWorkerCliCommand(agentType), args });
+          if (!spawned.ok) {
+            cleanupWorkerHookFiles(ids.dispatchId);
+            return JSON.stringify({ ok: false, error: spawned.error });
+          }
+          sharedStructuredWorkerManager.registerTerminalWorker({
+            dispatchId: ids.dispatchId,
+            ptySessionId: ids.ptySessionId,
+            agentType,
+            title,
+            cwd,
+            workspaceId: effectiveWorkspaceId ?? GLOBAL_CHAT_SCOPE_ID,
+            sessionId,
+            notifyOnComplete,
+            cliSessionId: ids.cliSessionId,
+            interactive: true,
+            ownerScopeId: resolveStorageScopeId(principal ?? { kind: 'admin' }, workspaceId),
+            prompt,
+          });
+          return JSON.stringify({
+            ok: true, mode: 'terminal', dispatchId: ids.dispatchId, ptySessionId: ids.ptySessionId,
+            cliSessionId: ids.cliSessionId, agentType, title, cwd, workspaceId: effectiveWorkspaceId,
+          });
         }
 
         let promptFile: string | undefined;
@@ -223,6 +280,16 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
         if (!ptySessionId) {
           return JSON.stringify({ ok: false, error: 'ptySessionId is required' });
         }
+        const worker = sharedStructuredWorkerManager.getSnapshot(ptySessionId);
+        if (worker?.interactive) {
+          const scope = resolveStorageScopeId(principal ?? { kind: 'admin' }, workspaceId);
+          if (worker.sessionId !== sessionId || worker.ownerScopeId !== scope ||
+              !ptyHub.write(ptySessionId, text + '\r')) {
+            return JSON.stringify({ ok: false, error: 'Worker is not attached to this conversation' });
+          }
+          sharedStructuredWorkerManager.recordTerminalFollowUp(ptySessionId, text);
+          return JSON.stringify({ ok: true, ptySessionId, sent: true, executionConfirmed: false });
+        }
         if (sharedStructuredWorkerManager.has(ptySessionId) && ptyHub.getScrollback(ptySessionId, 16) === null) {
           const res = sharedStructuredWorkerManager.sendFollowUp(ptySessionId, text);
           return JSON.stringify({ ...res, ptySessionId, sent: res.ok });
@@ -258,11 +325,15 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
         const ptySessionId = String(input.ptySessionId ?? '').trim();
         const maxChars = typeof input.maxChars === 'number' ? input.maxChars : 6000;
         const structured = sharedStructuredWorkerManager.getSnapshot(ptySessionId);
+        if (structured?.interactive && (structured.sessionId !== sessionId ||
+            structured.ownerScopeId !== resolveStorageScopeId(principal ?? { kind: 'admin' }, workspaceId))) {
+          return JSON.stringify({ ok: false, error: 'Worker belongs to another conversation' });
+        }
         if (structured && ptyHub.getScrollback(ptySessionId, 16) === null) {
           const text = structured.finalResult || structured.logLines.join('\n');
           return JSON.stringify({
             ok: true,
-            mode: 'structured',
+            mode: structured.mode,
             alive: sharedStructuredWorkerManager.isRunning(ptySessionId),
             state: structured.state,
             stepCount: structured.stepCount,

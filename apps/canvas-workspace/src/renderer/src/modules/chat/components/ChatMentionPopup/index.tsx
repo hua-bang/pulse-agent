@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import './index.css';
+import { isH5AgentTab } from '../../../../shared/canvasMotion';
 import '../../mentions/mentionChip.css';
 import { MENTION_GROUP_LABEL_KEY, getMentionGroupKey } from './constants';
 import type { MentionItem } from '../../../../types';
@@ -31,7 +32,7 @@ export const ChatMentionPopup = ({
   onSelectMention,
   onMentionIndexChange,
 }: ChatMentionPopupProps) => {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const popupRef = useRef<HTMLDivElement>(null);
 
   // Keep the keyboard-highlighted row visible — the popup scrolls at
@@ -67,7 +68,13 @@ export const ChatMentionPopup = ({
           : '';
         const groupKey = getMentionGroupKey(item);
         const previousGroupKey = index > 0 ? getMentionGroupKey(mentionItems[index - 1]) : null;
-        const showHeader = previousGroupKey !== groupKey;
+        const worker = item.type === 'worker' && isH5AgentTab();
+        const followUp = Boolean(item.workerPtySessionId);
+        const showHeader = previousGroupKey !== groupKey ||
+          (worker && followUp !== Boolean(mentionItems[index - 1]?.workerPtySessionId));
+        const workerHeading = language === 'zh'
+          ? (followUp ? '追问已有 Worker' : '指派新 Worker')
+          : (followUp ? 'Follow up with a Worker' : 'Assign a new Worker');
         const nodeType = item.type === 'role'
           ? 'role'
           : item.type === 'workspace'
@@ -93,13 +100,14 @@ export const ChatMentionPopup = ({
           >
             {showHeader && (
               <div className="chat-mention-group-header" role="presentation">
-                {t(MENTION_GROUP_LABEL_KEY[groupKey])}
+                {worker ? workerHeading : t(MENTION_GROUP_LABEL_KEY[groupKey])}
               </div>
             )}
             <button
               type="button"
               id={chatMentionOptionId(index)}
               role="option"
+              data-worker-mention={worker || undefined}
               aria-selected={index === mentionIndex}
               tabIndex={-1}
               className={`chat-mention-item${item.type === 'session' ? ' chat-mention-item--session' : ''}${index === mentionIndex ? ' chat-mention-item--active' : ''}`}
@@ -131,7 +139,7 @@ export const ChatMentionPopup = ({
               <span className="chat-mention-item-label">
                 {item.type === 'session' ? <SessionTitle value={item.label} /> : item.label}
               </span>
-              {item.description && (
+              {item.description && (!worker || followUp) && (
                 <span className="chat-mention-item-description">{item.description}</span>
               )}
             </button>

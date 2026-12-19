@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { sharedStructuredWorkerManager } from '@pulse-coder/canvas-agent-tools';
 import { createVpsWorkerTools } from './agent-worker-tools.js';
 import { PtyHub, type ManagedPtyProcess } from './pty-hub.js';
 
@@ -7,7 +8,9 @@ function createFakePtyHub() {
   const dataListeners: Array<(data: string) => void> = [];
   let pidSeq = 4000;
 
-  const ptyHub = new PtyHub(process.cwd(), async () => {
+  const launches: { shell: string; args?: string[] }[] = [];
+  const ptyHub = new PtyHub(process.cwd(), async ({ shell, args }) => {
+    launches.push({ shell, args });
     const proc: ManagedPtyProcess = {
       pid: ++pidSeq,
       write: (data) => {
@@ -26,10 +29,45 @@ function createFakePtyHub() {
     return proc;
   });
 
-  return { ptyHub, writes };
+  return { ptyHub, writes, launches };
 }
 
 describe('createVpsWorkerTools', () => {
+  it.each([['codex', 'codex'], ['claude-code', 'claude'], ['agy', 'agy']])(
+    'keeps a single %s PTY for interactive chat and terminal input',
+    async (agentType, command) => {
+      const { ptyHub, launches, writes } = createFakePtyHub();
+      const context = {
+        ptyHub, sessionId: 'chat', workspaceId: 'ws', workDir: process.cwd(), interactiveWorkers: true,
+      };
+      const tools = createVpsWorkerTools(context);
+      const prompt = 'inspect "checkout" & report';
+      const result = JSON.parse(String(await tools.worker_dispatch.execute({ agentType, title: 'Demo', prompt })));
+      expect(result).toMatchObject({ ok: true, mode: 'terminal' });
+      const { ptySessionId } = result;
+      expect(launches[0].shell).toBe(command);
+      expect(launches[0].args?.at(-1)).toBe(prompt);
+      expect(launches[0].args?.some(arg => arg.includes('dangerously'))).toBe(false);
+      const worker = sharedStructuredWorkerManager.getSnapshot(ptySessionId);
+      expect(worker).toMatchObject({ sessionId: 'chat', interactive: true, promptPreview: prompt });
+      const other = createVpsWorkerTools({ ...context, sessionId: 'other' });
+      const sent = async (target: typeof tools) => JSON.parse(String(await target.worker_send.execute({
+        ptySessionId, input: 'check again',
+      })));
+      expect((await sent(other)).ok).toBe(false);
+      expect(await sent(tools)).toMatchObject({ ok: true, executionConfirmed: false });
+      expect(ptyHub.write(ptySessionId, 'from terminal\r')).toBe(true);
+      expect(writes).toEqual(['check again\r', 'from terminal\r']);
+      expect(await ptyHub.spawnOrReuse({ id: ptySessionId })).toMatchObject({ ok: true, reused: true });
+      expect(launches).toHaveLength(1);
+      ptyHub.kill(ptySessionId);
+      sharedStructuredWorkerManager.markTerminalExited(ptySessionId, 0);
+      expect((await sent(tools)).ok).toBe(false);
+      expect((await ptyHub.spawnOrReuse({ id: ptySessionId })).ok).toBe(false);
+      expect(launches).toHaveLength(1);
+    },
+  );
+
   it('dispatches a worker asynchronously in PtyHub, supports follow-up sends, and reads clean output', async () => {
     const { ptyHub, writes } = createFakePtyHub();
     const tools = createVpsWorkerTools({

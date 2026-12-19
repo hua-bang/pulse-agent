@@ -17,6 +17,8 @@ import './index.css';
 
 interface MobileWorkerTerminalProps {
   target: WorkerTerminalTarget;
+  embedded?: boolean;
+  actionsHost?: HTMLElement | null;
   sessions?: readonly WorkerTerminalTarget[];
   onSelectSession?: (target: WorkerTerminalTarget) => void;
   onClose: () => void;
@@ -72,6 +74,8 @@ function toControlChar(data: string): string | null {
 
 export const MobileWorkerTerminal = ({
   target,
+  embedded = false,
+  actionsHost,
   sessions = [],
   onSelectSession,
   onClose,
@@ -94,11 +98,12 @@ export const MobileWorkerTerminal = ({
 
   // Hide underlying H5 chrome while full-screen mobile terminal is active.
   useEffect(() => {
+    if (embedded) return;
     document.documentElement.dataset.pulseMobileTerminal = 'true';
     return () => {
       delete document.documentElement.dataset.pulseMobileTerminal;
     };
-  }, []);
+  }, [embedded]);
 
   // Sync visualViewport height/offset so soft keyboard pushes the floating pill up cleanly.
   useEffect(() => {
@@ -107,8 +112,10 @@ export const MobileWorkerTerminal = ({
     if (!root || !vv) return;
 
     const syncViewport = () => {
-      root.style.top = `${Math.max(0, Math.round(vv.offsetTop))}px`;
-      root.style.height = `${Math.round(vv.height)}px`;
+      if (!embedded) {
+        root.style.top = `${Math.max(0, Math.round(vv.offsetTop))}px`;
+        root.style.height = `${Math.round(vv.height)}px`;
+      }
       const term = termRef.current;
       const fit = fitRef.current;
       if (term && fit && fitTerminalIfSane(term, fit)) {
@@ -129,7 +136,7 @@ export const MobileWorkerTerminal = ({
       vv.removeEventListener('resize', syncViewport);
       vv.removeEventListener('scroll', syncViewport);
     };
-  }, [target.ptySessionId]);
+  }, [embedded, target.ptySessionId]);
 
   useEffect(() => {
     setExited(false);
@@ -183,7 +190,10 @@ export const MobileWorkerTerminal = ({
         removeData = target.subscribe(target.ptySessionId, onData, onExit);
       } else {
         const res = await api.spawn(target.ptySessionId, term.cols, term.rows, target.cwd, target.workspaceId);
-        if (disposed) return;
+        if (disposed) {
+          if (res.ok && res.leaseId) api.kill(target.ptySessionId, res.leaseId);
+          return;
+        }
         if (!res.ok) {
           term.writeln(`\x1b[31mFailed to attach terminal: ${res.error ?? 'unknown error'}\x1b[0m`);
           setExited(true);
@@ -299,8 +309,7 @@ export const MobileWorkerTerminal = ({
     setExited(true);
   }, [target.ptySessionId]);
 
-  return (
-    <Portal>
+  const terminal = (
       <div
         ref={rootRef}
         className="pulse-h5-worker-term orca-term"
@@ -309,6 +318,8 @@ export const MobileWorkerTerminal = ({
         data-h5-worker-terminal={target.ptySessionId}
       >
         <TerminalTopBar
+          embedded={embedded}
+          actionsHost={actionsHost}
           target={target}
           sessions={sessions}
           exited={exited}
@@ -335,6 +346,6 @@ export const MobileWorkerTerminal = ({
           onToggleKeyboard={handleToggleKeyboard}
         />
       </div>
-    </Portal>
   );
+  return embedded ? terminal : <Portal>{terminal}</Portal>;
 };

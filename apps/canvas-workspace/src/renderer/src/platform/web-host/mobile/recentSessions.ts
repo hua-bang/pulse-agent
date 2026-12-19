@@ -1,7 +1,7 @@
 import { type AgentSessionInfo, GLOBAL_CHAT_STORE_ID } from '../../../../../shared/agent-chat';
 import type { H5SessionState } from './attention';
 import type { H5DraftSummary } from './chatDraftBridge';
-import { h5Copy } from './h5Copy';
+import { h5Copy, isEnglishUi } from './h5Copy';
 import type { PageSession } from './taskReturn';
 import { action, addSessionActions, type SessionChange } from './drawer/sessionActions';
 import './recentSessions.css';
@@ -189,7 +189,7 @@ export function bindRecentSessions(panel: HTMLElement, opts: RecentOptions, clos
     if (opts.retryManifest) {
       results.append(action(copy.manifestRetry, () => void opts.retryManifest?.(search, signal)));
     }
-    if (groups.length) {
+    if (groups.length && (query || document.documentElement.dataset.pulseH5Tab !== 'chat')) {
       const heading = document.createElement('div');
       heading.className = 'pulse-h5-drawer-label';
       heading.textContent = copy.recentHeading;
@@ -199,7 +199,23 @@ export function bindRecentSessions(panel: HTMLElement, opts: RecentOptions, clos
     if (failed.length) {
       results.append(action(copy.partialFailed, () => void load(failed)));
     }
-    for (const item of matches.slice(0, limit)) results.append(renderRow(item));
+    const grouped = document.documentElement.dataset.pulseH5Tab === 'chat' && !query;
+    const today = new Date().setHours(0, 0, 0, 0);
+    let previous = '';
+    for (const item of matches.slice(0, limit)) {
+      const section = item.pinned ? 'pinned' : item.time >= today ? 'today' : 'earlier';
+      if (grouped && section !== previous) {
+        const label = document.createElement('div');
+        label.className = 'pulse-h5-drawer-label';
+        const names = isEnglishUi()
+          ? { pinned: 'Pinned', today: 'Today', earlier: 'Earlier' }
+          : { pinned: '置顶', today: '今天', earlier: '更早' };
+        label.textContent = names[section];
+        results.append(label);
+        previous = section;
+      }
+      results.append(renderRow(item));
+    }
     if (matches.length > limit) {
       results.append(action(copy.showMore, () => {
         limit += 30;

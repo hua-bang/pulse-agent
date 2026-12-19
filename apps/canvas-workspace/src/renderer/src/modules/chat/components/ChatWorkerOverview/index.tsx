@@ -11,6 +11,8 @@ import {
 } from './context';
 import { WorkerDetailSheet } from './WorkerDetailSheet';
 import { getWorkerStatusLabel, getWorkerStopNotice } from './workerStatusFormat';
+import { useWorkerLayout } from './useWorkerLayout';
+import { H5WorkerDetail, type WorkerDraft } from './H5WorkerDetail';
 import './index.css';
 
 const ACTIVE_STATES = new Set<WorkerOverviewState>(['needs_attention', 'running', 'starting']);
@@ -47,10 +49,10 @@ export const ChatWorkerOverview = () => {
   const [open, setOpen] = useState(false);
   const [confirmTakeoverId, setConfirmTakeoverId] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
-  const isMobileSheet =
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(max-width: 640px)').matches;
+  const [drafts, setDrafts] = useState(() => new Map<string, WorkerDraft>());
+  const layout = useWorkerLayout();
+  const agentTab = layout === 'agent';
+  const isMobileSheet = layout !== 'desktop';
 
   const entries = ctx?.entries ?? [];
 
@@ -316,7 +318,7 @@ export const ChatWorkerOverview = () => {
                         )}
                       </button>
                       {detailsButton(entry)}
-                      <button
+                      {!agentTab && <button
                         type="button"
                         className="chat-worker-overview__row-stop"
                         disabled={entry.stopStatus === 'pending'}
@@ -327,7 +329,7 @@ export const ChatWorkerOverview = () => {
                         }}
                       >
                         {zh ? '停止' : 'Stop'}
-                      </button>
+                      </button>}
                     </div>
                     {confirmingTakeover && (
                       <div className="chat-worker-overview__takeover-confirm">
@@ -473,7 +475,14 @@ export const ChatWorkerOverview = () => {
       {overlayContent &&
         (isMobileSheet ? createPortal(overlayContent, document.body) : overlayContent)}
 
-      {activeDetailEntry && (
+      {activeDetailEntry && (agentTab ? (
+        <H5WorkerDetail
+          key={activeDetailEntry.ptySessionId}
+          entry={activeDetailEntry}
+          draft={drafts.get(activeDetailEntry.ptySessionId)}
+          update={next => setDrafts(prev => new Map(prev).set(activeDetailEntry.ptySessionId, next))}
+        />
+      ) : (
         <WorkerDetailSheet
           entry={activeDetailEntry}
           onClose={ctx.closeWorkerDetail}
@@ -485,7 +494,7 @@ export const ChatWorkerOverview = () => {
           }
           onRefresh={() => ctx.refreshWorker(activeDetailEntry.dispatchId)}
         />
-      )}
+      ))}
     </div>
   );
 };

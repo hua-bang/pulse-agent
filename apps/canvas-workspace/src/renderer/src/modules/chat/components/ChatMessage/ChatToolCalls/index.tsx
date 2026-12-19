@@ -5,7 +5,8 @@ import { SpinnerIcon } from '../../../../../components/icons';
 import { Button } from '../../../../../components/ui';
 import type { ToolCallStatus } from '../../../../../types';
 import { ChatToolCallDetails } from './ChatToolCallDetails';
-import { DelegationCards } from './DelegationCards';
+import { isH5AgentTab } from '../../../../../shared/canvasMotion';
+import { DelegationCards, parseWorkerDispatchCard } from './DelegationCards';
 import './index.css';
 
 interface ChatToolCallsProps {
@@ -131,7 +132,8 @@ export const ChatToolCalls = ({
   onToggleToolExpand,
   onSessionJump,
 }: ChatToolCallsProps) => {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const [inspectDispatch, setInspectDispatch] = useState(false);
   const displayTools = useMemo(() => tools.map(tool => ({
     tool,
     status: displayToolStatus(tool),
@@ -204,7 +206,23 @@ export const ChatToolCalls = ({
     [displayTools],
   );
 
-  if (collapsed) {
+  // Successful dispatch rows already have actionable cards. Keep raw payloads
+  // available without repeating every dispatch above the same set of Workers.
+  const compactDispatch = isH5AgentTab() && showSectionHeader && !isStreaming &&
+    !thinkingCount && tools.length > 0 && displayTools.every(({ tool, status }) => {
+      if (status !== 'succeeded' || tool.name !== 'worker_dispatch') return false;
+      const worker = parseWorkerDispatchCard(tool, status);
+      return worker?.ptySessionId && !worker.error;
+    });
+  const sectionLabel = compactDispatch
+    ? (language === 'zh' ? 'Worker 派发详情' : 'Worker dispatch details')
+    : summaryLabel;
+  const toggle = () => {
+    if (compactDispatch) setInspectDispatch(collapsed || !inspectDispatch);
+    if (!compactDispatch || collapsed) onToggleSection();
+  };
+
+  if (collapsed || (compactDispatch && !inspectDispatch)) {
     return (
       <>
         <button
@@ -212,7 +230,7 @@ export const ChatToolCalls = ({
           className="chat-tool-calls chat-tool-calls--collapsed"
           aria-expanded="false"
           aria-label={t('chat.toolCalls.expandSection', { count: tools.length || thinkingCount })}
-          onClick={onToggleSection}
+          onClick={toggle}
         >
           <span className="chat-tool-call-icon">
             {hasLiveTools ? (
@@ -223,7 +241,7 @@ export const ChatToolCalls = ({
               <span aria-hidden="true">×</span>
             ) : CHECK_SVG}
           </span>
-          <span className="chat-tool-calls-summary" title={summaryLabel}>{summaryLabel}</span>
+          <span className="chat-tool-calls-summary" title={sectionLabel}>{sectionLabel}</span>
           <span className="chat-tool-call-chevron">{CHEVRON_SVG}</span>
         </button>
         <DelegationCards items={delegationTools} />
@@ -310,9 +328,9 @@ export const ChatToolCalls = ({
           className="chat-tool-calls-section-header"
           aria-expanded="true"
           aria-label={t('chat.toolCalls.collapseSection', { count: tools.length || thinkingCount })}
-          onClick={onToggleSection}
+          onClick={toggle}
         >
-          <span className="chat-tool-calls-summary" title={summaryLabel}>{summaryLabel}</span>
+          <span className="chat-tool-calls-summary" title={sectionLabel}>{sectionLabel}</span>
           <span className="chat-tool-call-chevron chat-tool-call-chevron--open">
             {CHEVRON_SVG}
           </span>

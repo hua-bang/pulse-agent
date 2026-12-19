@@ -154,6 +154,7 @@ export interface MobileDrawerOptions extends RecentOptions {
   savedWorkspaces?: ReadonlyArray<{ workspaceId: string; endpoint: string; shareLabel?: string }>;
   primaryHostHtml?: string;
   onPrimaryHostAction?: (action: 'bind' | 'return' | 'unbind' | 'switch') => void;
+  onNewChat?: () => void;
   onSelectGlobal: () => void;
   onToday?: () => void;
   onSelectWorkspace: (id: string) => void;
@@ -184,16 +185,20 @@ export function openMobileDrawer(opts: MobileDrawerOptions): () => void {
     : opts.workspaces.find(item => item.id === opts.activeWorkspaceId)?.name;
   const switchLabel = en ? 'Switch project' : '切换项目';
   const searchLabel = en ? 'Search chats' : '搜索会话';
+  const search = `<input type="search" class="pulse-h5-drawer-search" aria-label="${searchLabel}" placeholder="${searchLabel}" autocomplete="off" />`;
   backdrop.innerHTML = `
     <div class="pulse-h5-drawer" role="dialog" aria-label="${en ? 'Chats and workspaces' : '会话与工作区'}">
       <div class="pulse-h5-drawer-head">
         <button type="button" class="pulse-h5-project-picker" data-drawer-projects aria-expanded="false"
           aria-controls="pulse-h5-projects" aria-label="${switchLabel} · ${escapeHtml(project || switchLabel)}">
-          <span>${escapeHtml(project || switchLabel)}</span><span aria-hidden="true">⌄</span>
+          <span>${escapeHtml(project || switchLabel)}</span><span aria-hidden="true">${document.documentElement.dataset.pulseH5Tab === 'chat' ? H5_ICONS.chevronDown : '⌄'}</span>
         </button>
         <button type="button" class="pulse-h5-sheet-close" data-drawer-close aria-label="${en ? 'Close' : '关闭'}">${H5_ICONS.close}</button>
       </div>
-      <input type="search" class="pulse-h5-drawer-search" aria-label="${searchLabel}" placeholder="${searchLabel}" autocomplete="off" />
+      ${opts.onNewChat ? `
+        <div class="pulse-h5-drawer-tools">${search}
+          <button type="button" data-drawer-new aria-label="${h5Copy().newChat}">${H5_ICONS.plus}</button>
+        </div>` : search}
       <div class="pulse-h5-drawer-section">
         <div class="pulse-h5-recent"></div>
       </div>

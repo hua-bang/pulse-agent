@@ -186,6 +186,8 @@ export type WorkerLiveState =
 export interface StructuredWorkerStep {
   id: string;
   kind: 'tool' | 'note' | 'error' | 'followup';
+  /** Only explicitly submitted messages and provider-reported replies have a speaker. */
+  speaker?: 'user' | 'assistant';
   toolName?: string;
   detail?: string;
   status: 'running' | 'done' | 'error';
@@ -195,6 +197,9 @@ export interface StructuredWorkerStep {
 }
 
 export interface StructuredWorkerSnapshot {
+  /** Direct CLI tied to a single PTY lifetime. Never restart via a write. */
+  interactive?: boolean;
+  ownerScopeId?: string;
   dispatchId: string;
   ptySessionId: string;
   agentType: WorkerAgentType;

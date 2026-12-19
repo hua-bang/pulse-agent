@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { CanvasModelStatus, ModelSelection } from '../../../../types';
-import { CheckIcon } from '../../../../components/icons';
+import { isH5AgentTab } from '../../../../shared/canvasMotion';
+import { CheckIcon, SettingsIcon } from '../../../../components/icons';
 import { matchesModelQuery, providerLabel } from '../../../../utils/modelCatalog';
 import { useI18n } from '../../../../i18n';
 import { isImeComposing } from '../../../../utils/ime';
@@ -39,6 +40,7 @@ export const ModelSwitcher = ({
   const [query, setQuery] = useState('');
   const [providerFilter, setProviderFilter] = useState(ALL_PROVIDERS);
   const [selectionError, setSelectionError] = useState<string>();
+  const mobileSettings = settingsOnly && isH5AgentTab();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const searchBoxRef = useRef<HTMLDivElement>(null);
   const activeItemRef = useRef<HTMLButtonElement>(null);
@@ -171,13 +173,13 @@ export const ModelSwitcher = ({
           setOpen((value) => !value);
         }}
         onKeyDown={openMenuFromKeyboard}
-        title={notConfigured ? t('chat.model.notConfiguredTitle') : t('chat.model.chooseTitle')}
-        aria-label={notConfigured ? t('chat.model.configureProviderAria') : t('chat.model.chooseModelAria')}
-        aria-haspopup={!notConfigured && !settingsOnly ? 'menu' : undefined}
+        title={mobileSettings ? t('chat.modelSettings') : notConfigured ? t('chat.model.notConfiguredTitle') : t('chat.model.chooseTitle')}
+        aria-label={mobileSettings ? [t('chat.modelSettings'), label].join(' · ') : notConfigured ? t('chat.model.configureProviderAria') : t('chat.model.chooseModelAria')}
+        aria-haspopup={mobileSettings ? 'dialog' : !notConfigured && !settingsOnly ? 'menu' : undefined}
         aria-expanded={!notConfigured && !settingsOnly ? open : undefined}
         aria-controls={!notConfigured && open ? menuId : undefined}
       >
-        <span className="chat-model-switcher-dot" />
+        {mobileSettings ? <SettingsIcon size={16} /> : <span className="chat-model-switcher-dot" />}
         <span className="chat-model-switcher-label">
           {notConfigured ? t('chat.model.configure') : (
             <>
@@ -188,7 +190,7 @@ export const ModelSwitcher = ({
             </>
           )}
         </span>
-        {!notConfigured && (
+        {!notConfigured && !mobileSettings && (
           <span className="chat-model-switcher-chevron" aria-hidden="true">
             <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
               <path d="M2.75 4L5 6.25L7.25 4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />

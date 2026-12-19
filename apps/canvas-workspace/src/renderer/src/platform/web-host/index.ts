@@ -1,6 +1,7 @@
 import './mobile.css';
 import './mobile/h5Enhancements.css';
 import './iosStability.css';
+import './mobile/agentTab.css';
 import { resolveWebHostSession } from './authGate';
 import { createWebWorkspaceApi } from './createWebWorkspaceApi';
 import { mountMobileWebShell } from './mobileShell';
