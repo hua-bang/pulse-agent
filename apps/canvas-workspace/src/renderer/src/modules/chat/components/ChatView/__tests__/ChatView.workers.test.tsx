@@ -440,6 +440,7 @@ describe('ChatView worker history', () => {
       delete document.documentElement.dataset.pulseH5Tab;
       delete document.documentElement.dataset.pulseH5Runtime;
       submitWorkerInput.mockReset();
+      subscribe.mockReset();
     });
 
     const click = async (selector: string) => {
@@ -486,12 +487,19 @@ describe('ChatView worker history', () => {
       expect(input.value).toBe('check');
     });
 
-    it('does not write or attach in a read-only context', async () => {
+    it.each([390, 1280])('does not write or attach in a read-only context at %i px', async width => {
+      vi.stubGlobal('innerWidth', width);
+      if (width > 768) {
+        delete document.documentElement.dataset.pulseH5Tab;
+        Object.assign(window.canvasWorkspace.pty, { workerRuntime: false });
+      }
       delete document.documentElement.dataset.pulseH5Runtime;
       await render([message(dispatch)]);
       await click('.chat-worker-card__header');
       expect(detail()?.textContent).toContain('Read only');
       expect(detail()?.querySelector('input')).toBeNull();
+      await click('.h5-worker [role=tab]:last-child');
+      expect(subscribe).not.toHaveBeenCalled();
       expect(submitWorkerInput).not.toHaveBeenCalled();
     });
 
@@ -535,6 +543,31 @@ describe('ChatView worker history', () => {
       expect(submitWorkerInput).not.toHaveBeenCalled();
       expect(input.value).toBe('check');
       expect(detail()?.textContent).toContain('Could not send');
+    });
+
+    it.each(['native', 'web'])('shares one terminal across all three %s desktop views', async hostType => {
+      vi.stubGlobal('innerWidth', 1280);
+      if (hostType === 'native') delete document.documentElement.dataset.pulseWeb;
+      delete document.documentElement.dataset.pulseH5Tab;
+      delete document.documentElement.dataset.pulseH5Runtime;
+      const detach = vi.fn();
+      const spawn = vi.fn();
+      Object.assign(window.canvasWorkspace.pty, { workerRuntime: true, spawn });
+      subscribe.mockClear().mockReturnValue(detach);
+      const input = await compose();
+      expect(detail()?.querySelectorAll('[role=tab]')).toHaveLength(3);
+      for (const index of [3, 1, 2, 3, 1]) {
+        await click(`.h5-worker [role=tab]:nth-child(${index})`);
+        expect(detail()?.getAttribute('data-view')).toBe(['chat', 'terminal', 'split'][index - 1]);
+        expect(detail()?.querySelector<HTMLInputElement>('input')).toBe(input);
+        expect(input.value).toBe('check');
+      }
+      expect(subscribe).toHaveBeenCalledTimes(1);
+      expect(spawn).not.toHaveBeenCalled();
+      expect(detach).not.toHaveBeenCalled();
+      await click('.h5-worker header button');
+      expect(detach).toHaveBeenCalledTimes(1);
+      expect(kill).not.toHaveBeenCalled();
     });
 
     it('switches views of one live Worker without starting another terminal or losing the draft', async () => {

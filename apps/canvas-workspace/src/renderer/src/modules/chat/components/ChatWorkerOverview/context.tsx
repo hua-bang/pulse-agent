@@ -9,7 +9,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { isH5AgentTab } from '../../../../shared/canvasMotion';
+import { hasWorkerViews } from './useWorkerLayout';
 import type {
   StructuredWorkerStep,
   WorkerLiveState,
@@ -246,7 +246,7 @@ export const ChatWorkerOverviewProvider = ({
 
   const sendWorkerInput = useCallback(async (dispatchId: string, text: string, submit = true) => {
     const send = callbacksRef.current.get(dispatchId)?.onSendInput;
-    if (!send && isH5AgentTab()) throw new Error('Worker unavailable');
+    if (!send && hasWorkerViews()) throw new Error('Worker unavailable');
     await send?.(text, submit);
   }, []);
 
@@ -342,7 +342,7 @@ export function useReportWorkerCard(
       onSendInput: async (text: string, submit = true) => {
         const cb = callbacksRef.current;
         const send = typeof cb === 'function' ? undefined : cb?.onSendInput;
-        if (!send && isH5AgentTab()) throw new Error('Worker unavailable');
+        if (!send && hasWorkerViews()) throw new Error('Worker unavailable');
         await send?.(text, submit);
       },
       onStop: () => {

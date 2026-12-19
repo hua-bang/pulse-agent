@@ -16,6 +16,7 @@ import {
 import type { CanvasAgentPerformanceTiming } from '../observability/debug-trace';
 import { markConversationLaneEntered, observeConversationPersistence } from '../observability/host-run';
 import { ClarificationRegistry } from '../run/clarification-registry';
+import { workerTurn } from '../tools/workers/turn';
 import { TurnToolTracker } from './turn-tools';
 
 /** How often an in-flight reply is saved, so a crash keeps the partial text. */
@@ -336,7 +337,7 @@ export class ConversationRuntime {
     };
     let result: TurnRunnerResult = { response: '' };
     try {
-      result = await this.deps.runTurn({
+      result = await workerTurn.run(this.key, () => this.deps.runTurn({
         performanceTiming: external?.performanceTiming,
         message: senderName ? `[${senderName}]: ${input.message}` : input.message,
         history: this.messages.slice(0, -1),
@@ -396,7 +397,7 @@ export class ConversationRuntime {
         },
         onRoleTurnStart: external?.onRoleTurnStart,
         onRoleTurnEnd: external?.onRoleTurnEnd,
-      });
+      }));
       assistant.contentBlocks = finishContentBlocks(assistant.contentBlocks!, result.response);
       assistant.content = contentText(assistant.contentBlocks);
       assistant.runId = result.runId;

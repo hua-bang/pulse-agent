@@ -472,6 +472,7 @@ export function createWebPtyClient(
 
   return {
     ...client,
+    workerRuntime: session.role === 'admin' || session.role === 'collaborator',
     submitWorkerInput: (id, data, worker) => submitWorkerInput(session, id, data, worker),
     subscribe(id, onData, onExit) {
       if (session.role === 'viewer') return () => {};

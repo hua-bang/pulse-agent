@@ -11,7 +11,7 @@ import {
 } from './context';
 import { WorkerDetailSheet } from './WorkerDetailSheet';
 import { getWorkerStatusLabel, getWorkerStopNotice } from './workerStatusFormat';
-import { useWorkerLayout } from './useWorkerLayout';
+import { hasWorkerViews, useWorkerLayout } from './useWorkerLayout';
 import { H5WorkerDetail, type WorkerDraft } from './H5WorkerDetail';
 import './index.css';
 
@@ -51,7 +51,7 @@ export const ChatWorkerOverview = () => {
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [drafts, setDrafts] = useState(() => new Map<string, WorkerDraft>());
   const layout = useWorkerLayout();
-  const agentTab = layout === 'agent';
+  const unified = hasWorkerViews();
   const isMobileSheet = layout !== 'desktop';
 
   const entries = ctx?.entries ?? [];
@@ -163,7 +163,7 @@ export const ChatWorkerOverview = () => {
   };
 
   const detailsButton = (entry: WorkerOverviewEntry) =>
-    !isMobileSheet && (
+    !isMobileSheet && !unified && (
       <Button
         variant="secondary"
         size="xs"
@@ -176,7 +176,7 @@ export const ChatWorkerOverview = () => {
     );
 
   const handleInspect = (entry: WorkerOverviewEntry) => {
-    if (isMobileSheet || entry.state === 'unavailable' || entry.state === 'unknown') {
+    if (unified || isMobileSheet || entry.state === 'unavailable' || entry.state === 'unknown') {
       return showDetails(entry);
     }
     if (isActiveState(entry.state) && entry.mode !== 'terminal') {
@@ -318,7 +318,7 @@ export const ChatWorkerOverview = () => {
                         )}
                       </button>
                       {detailsButton(entry)}
-                      {!agentTab && <button
+                      {!unified && <button
                         type="button"
                         className="chat-worker-overview__row-stop"
                         disabled={entry.stopStatus === 'pending'}
@@ -475,7 +475,7 @@ export const ChatWorkerOverview = () => {
       {overlayContent &&
         (isMobileSheet ? createPortal(overlayContent, document.body) : overlayContent)}
 
-      {activeDetailEntry && (agentTab ? (
+      {activeDetailEntry && (unified ? (
         <H5WorkerDetail
           key={activeDetailEntry.ptySessionId}
           entry={activeDetailEntry}

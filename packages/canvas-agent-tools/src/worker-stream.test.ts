@@ -725,3 +725,33 @@ it('preserves Claude terminal input when the watcher only sees Stop', async () =
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it('ignores auxiliary Codex title turns before and after the interactive thread binds', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { existsSync, mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { prepareWorkerPtyHooks } = await import('./worker-hooks.js');
+  const dir = mkdtempSync(join(tmpdir(), 'codex-views-'));
+  try {
+    const hooks = prepareWorkerPtyHooks('codex', 'w-test', 'worker:w-test', dir, true, 'review');
+    const notify = (thread: string, prompt: string) => execFileSync(process.execPath, [
+      hooks.codexNotifyCommand!.at(-1)!,
+      JSON.stringify({
+        type: 'agent-turn-complete', 'thread-id': thread, 'turn-id': prompt,
+        'input-messages': [prompt], 'last-assistant-message': 'done',
+      }),
+    ]);
+    notify('other', 'generate title');
+    expect(existsSync(hooks.stateFile)).toBe(false);
+    notify('main', 'review');
+    notify('other', 'generate title');
+    expect(JSON.parse(readFileSync(hooks.stateFile, 'utf8'))).toMatchObject({
+      codexSessionId: 'main', prompt: 'review',
+    });
+    notify('main', 'check again');
+    expect(JSON.parse(readFileSync(hooks.stateFile, 'utf8')).prompt).toBe('check again');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

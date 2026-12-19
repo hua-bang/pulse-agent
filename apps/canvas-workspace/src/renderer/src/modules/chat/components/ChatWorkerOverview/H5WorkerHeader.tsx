@@ -10,7 +10,8 @@ interface Props {
   entry: WorkerOverviewEntry;
   titleId: string;
   onActionsHost: (host: HTMLDivElement | null) => void;
-  terminal: boolean;
+  view: string;
+  desktop: boolean;
   selectView: (view: string) => void;
   canStop: boolean;
   onStop: () => void;
@@ -21,7 +22,8 @@ export function H5WorkerHeader({
   entry,
   titleId,
   onActionsHost,
-  terminal,
+  view,
+  desktop,
   selectView,
   canStop,
   onStop,
@@ -59,6 +61,7 @@ export function H5WorkerHeader({
           <AgentIcon id={entry.agentType} size={18} />
           <span>{entry.agentType === 'agy' ? 'Antigravity' : entry.agentLabel}</span>
           <i className="h5-worker-state" data-state={state} aria-hidden="true" />
+          {desktop && <span className="worker-desktop-task">{entry.title}</span>}
         </Button>
         <nav>
           <SegmentedControl
@@ -67,14 +70,16 @@ export function H5WorkerHeader({
             options={[
               { id: 'chat', label: zh ? '对话' : 'Chat' },
               { id: 'terminal', label: zh ? '终端' : 'Terminal' },
+              ...(desktop ? [{ id: 'split', label: zh ? '并排' : 'Split' }] : []),
             ]}
-            value={terminal ? 'terminal' : 'chat'}
+            value={view}
             onChange={(view) => {
               setMore(false);
               selectView(view);
             }}
           />
         </nav>
+        {desktop && <span className="worker-desktop-status">{status}</span>}
         <Button
           variant="icon"
           aria-label={zh ? '任务信息与操作' : 'Worker information and actions'}
@@ -128,7 +133,7 @@ export function H5WorkerHeader({
             {zh ? '停止' : 'Stop'}
           </Button>
         </div>
-        <div ref={onActionsHost} hidden={!terminal} className="h5-terminal-actions" />
+        <div ref={onActionsHost} hidden={view === 'chat'} className="h5-terminal-actions" />
         {entry.logLines?.length ? (
           <details className="h5-worker-steps">
             <summary>{zh ? '最近输出（只读）' : 'Recent output (read only)'}</summary>

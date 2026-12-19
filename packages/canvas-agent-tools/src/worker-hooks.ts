@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { WorkerAgentType, WorkerLiveState } from './worker-dispatch.js';
+import { getWorkerCliCommand, type WorkerAgentType, type WorkerLiveState } from './worker-dispatch.js';
 
 export interface WorkerHookStatusEvent {
   dispatchId: string;
@@ -68,6 +69,7 @@ export function prepareWorkerPtyHooks(
   ptySessionId: string,
   hookDir = DEFAULT_HOOK_DIR,
   includeReply = false,
+  initialPrompt?: string,
 ): PreparedWorkerPtyHooks {
   const dir = ensureHookDir(hookDir);
   const safeId = sanitizeId(dispatchId);
@@ -147,13 +149,28 @@ export function prepareWorkerPtyHooks(
 
   // Codex invokes `notify` with one JSON argument on `agent-turn-complete`.
   const notifyScript = join(dir, `${safeId}.codex-notify.mjs`);
+  const expectedPrompt = initialPrompt && createHash('sha256').update(initialPrompt.trim()).digest('hex');
   const scriptBody = [
     "import { renameSync, writeFileSync } from 'node:fs';",
+    // Codex may send auxiliary title-generation events via the same notify
+    // command. Filter before writing so they cannot overwrite a real turn.
+    ...(expectedPrompt ? [
+      "import { createHash } from 'node:crypto';",
+      "import { readFileSync } from 'node:fs';",
+    ] : []),
     'const raw = process.argv[2] || "{}";',
     'let payload = {};',
     'try { payload = JSON.parse(raw); } catch {}',
     'const msg = typeof payload["last-assistant-message"] === "string" ? payload["last-assistant-message"].split("\\n")[0].trim().slice(0, 120) : "";',
     'const threadId = typeof payload["thread-id"] === "string" ? payload["thread-id"] : undefined;',
+    ...(expectedPrompt ? [
+      'const first = payload["input-messages"]?.[0];',
+      'let bound;',
+      `try { bound = JSON.parse(readFileSync(${JSON.stringify(stateFile)}, 'utf8')).codexSessionId; } catch {}`,
+      'if (!threadId || payload.type !== "agent-turn-complete") process.exit(0);',
+      'if (bound ? bound !== threadId : typeof first !== "string" ||',
+      `    createHash("sha256").update(first.trim()).digest("hex") !== "${expectedPrompt}") process.exit(0);`,
+    ] : []),
     `const out = { dispatchId: ${JSON.stringify(dispatchId)}, ptySessionId: ${JSON.stringify(ptySessionId)}, state: 'idle', ts: Date.now(), ...(threadId ? { codexSessionId: threadId } : {}), ...(msg ? { summaryLine: msg } : {}) };`,
     ...(includeReply ? [
       'const prompts = payload["input-messages"];',
@@ -171,6 +188,29 @@ export function prepareWorkerPtyHooks(
     codexNotifyCommand: ['env', 'ELECTRON_RUN_AS_NODE=1', process.execPath, notifyScript],
     stateFile,
   };
+}
+
+// Direct PTY launch is shared by the desktop host and daemon. Never leave an
+// interactive login shell behind after the CLI exits.
+export function prepareInteractiveWorker(
+  agentType: WorkerAgentType,
+  ids: { dispatchId: string; ptySessionId: string; cliSessionId?: string },
+  prompt: string,
+  workspaceId?: string,
+) {
+  const hooks = prepareWorkerPtyHooks(agentType, ids.dispatchId, ids.ptySessionId, undefined, true, prompt);
+  const args: string[] = [];
+  if (agentType === 'claude-code' && ids.cliSessionId && hooks.claudeSettingsFile) {
+    args.push('--session-id', ids.cliSessionId, '--settings', hooks.claudeSettingsFile);
+  }
+  if (agentType === 'codex' && hooks.codexNotifyCommand) {
+    args.push('-c', `notify=${JSON.stringify(hooks.codexNotifyCommand)}`);
+    if (workspaceId) {
+      args.push('-c', `shell_environment_policy.set.PULSE_CANVAS_WORKSPACE_ID=${JSON.stringify(workspaceId)}`);
+    }
+  }
+  args.push('--', prompt);
+  return { command: getWorkerCliCommand(agentType), args };
 }
 
 export function cleanupWorkerHookFiles(dispatchId: string, hookDir = DEFAULT_HOOK_DIR): void {

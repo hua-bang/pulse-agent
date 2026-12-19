@@ -1,9 +1,15 @@
+import { workerSession } from './turn';
+import { GLOBAL_CHAT_STORE_ID } from '../../../../shared/agent-chat';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import {
   WORKER_AGENT_TYPES,
   WORKER_INLINE_PROMPT_THRESHOLD,
   buildWorkerDispatchIds,
+  cleanupWorkerHookFiles,
+  formatWorkerSubmission,
+  isWorkerAgentType,
+  prepareInteractiveWorker,
   planWorkerLaunchCommand,
   prepareWorkerPtyHooks,
   sharedStructuredWorkerManager,
@@ -19,14 +25,6 @@ import { readWorkspaceMeta } from '../../workspace/workspace-meta';
 import type { CanvasTool } from '../types';
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
-const activeDispatchSessionByWorkspace = new Map<string, string>();
-
-/** Record the active conversation sessionId for a scope so async workers know which Router session to wake on completion. */
-export function setActiveWorkerDispatchSession(workspaceId: string, sessionId: string): void {
-  const key = workspaceId || '__global__';
-  if (sessionId) activeDispatchSessionByWorkspace.set(key, sessionId);
-}
 
 export function createWorkerTools(workspaceId: string): Record<string, CanvasTool> {
   return {
@@ -45,7 +43,7 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
         mode: z
           .enum(['structured', 'terminal'])
           .optional()
-          .describe('Execution mode: "structured" (default, headless JSON stream) or "terminal" (interactive PTY).'),
+          .describe('Conversation Workers default to an interactive terminal. Choose structured for headless execution.'),
         notifyOnComplete: z
           .boolean()
           .optional()
@@ -66,7 +64,12 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
         const agentType = (input.agentType as WorkerAgentType | undefined) ?? 'claude-code';
         const title = String(input.title ?? '').trim() || `${agentType} task`;
         const prompt = String(input.prompt ?? '').trim();
-        const mode = input.mode === 'terminal' ? 'terminal' : 'structured';
+        const sessionId = workerSession(workspaceId);
+        if (input.mode !== undefined && input.mode !== 'structured' && input.mode !== 'terminal') {
+          return JSON.stringify({ ok: false, error: 'Invalid Worker mode' });
+        }
+        const mode = input.mode ?? (sessionId ? 'terminal' : 'structured');
+        if (!isWorkerAgentType(agentType)) return JSON.stringify({ ok: false, error: 'Invalid Worker type' });
         const notifyOnComplete = input.notifyOnComplete !== false;
         if (!prompt) return JSON.stringify({ ok: false, error: 'prompt is required' });
 
@@ -80,7 +83,6 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
         const wsRoot = workspaceId ? (await readWorkspaceMeta(workspaceId)).rootFolder : '';
         const cwd = explicitCwd || (wsRoot && existsSync(wsRoot) ? wsRoot : homedir());
         const ids = buildWorkerDispatchIds(agentType);
-        const sessionId = activeDispatchSessionByWorkspace.get(workspaceId || '__global__');
 
         if (mode === 'structured') {
           sharedStructuredWorkerManager.start({
@@ -111,6 +113,28 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
             ...(workspaceId ? { workspaceId } : {}),
           };
           return JSON.stringify(result);
+        }
+
+        if (sessionId) {
+          if (typeof input.agentArgs === 'string' && input.agentArgs.trim()) {
+            return JSON.stringify({ ok: false, error: 'Extra CLI flags are unavailable in interactive Worker chat' });
+          }
+          if (hasSession(ids.ptySessionId) || sharedStructuredWorkerManager.has(ids.ptySessionId)) {
+            return JSON.stringify({ ok: false, error: 'Duplicate Worker' });
+          }
+          const owner = workspaceId || GLOBAL_CHAT_STORE_ID;
+          const launch = prepareInteractiveWorker(agentType, ids, prompt, workspaceId);
+          const res = await spawnBackendSession({
+            id: ids.ptySessionId, workspaceId: workspaceId || undefined, cwd, cols: 120, rows: 32,
+          }, launch);
+          if (!res.ok || res.reused) {
+            cleanupWorkerHookFiles(ids.dispatchId);
+            return JSON.stringify({ ok: false, error: res.ok ? 'Duplicate Worker' : res.error });
+          }
+          sharedStructuredWorkerManager.registerTerminalWorker({
+            ...ids, agentType, title, cwd, workspaceId: owner, sessionId, notifyOnComplete, interactive: true, prompt,
+          });
+          return JSON.stringify({ ok: true, mode: 'terminal', ...ids, agentType, title, cwd, workspaceId: owner });
         }
 
         let promptFile: string | undefined;
@@ -200,6 +224,17 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
         const ptySessionId = String(input.ptySessionId ?? '').trim();
         const text = String(input.input ?? '');
         if (!ptySessionId) return JSON.stringify({ ok: false, error: 'ptySessionId is required' });
+        const current = sharedStructuredWorkerManager.getSnapshot(ptySessionId);
+        if (current?.interactive) {
+          if (!current.sessionId || current.sessionId !== workerSession(workspaceId) ||
+              current.workspaceId !== (workspaceId || GLOBAL_CHAT_STORE_ID) || current.finishedAt !== undefined ||
+              !writeToSession(ptySessionId, formatWorkerSubmission(current.agentType, text, current.state))) {
+            return JSON.stringify({ ok: false, error: 'Worker is not attached to this conversation' });
+          }
+          sharedStructuredWorkerManager.markTerminalInput(ptySessionId, '\r');
+          sharedStructuredWorkerManager.recordTerminalFollowUp(ptySessionId, text);
+          return JSON.stringify({ ok: true, ptySessionId, sent: true, executionConfirmed: false });
+        }
         if (sharedStructuredWorkerManager.has(ptySessionId) && !hasSession(ptySessionId)) {
           const res = sharedStructuredWorkerManager.sendFollowUp(ptySessionId, text);
           return JSON.stringify({ ...res, ptySessionId, sent: res.ok });

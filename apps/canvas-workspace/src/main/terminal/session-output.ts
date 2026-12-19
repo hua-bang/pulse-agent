@@ -9,6 +9,10 @@ const MAX_RETAINED_SNAPSHOTS = 64;
 const scrollback = new Map<string, string>();
 const snapshots = new Map<string, string>();
 
+export function readRawTerminalOutput(id: string): string {
+  return scrollback.get(id) ?? '';
+}
+
 export function appendScrollback(id: string, data: string): void {
   const next = (scrollback.get(id) ?? '') + data;
   scrollback.set(

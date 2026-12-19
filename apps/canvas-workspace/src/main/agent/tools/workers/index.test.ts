@@ -21,6 +21,8 @@ vi.mock('../../workspace/workspace-meta', () => ({
 }));
 
 import { createWorkerTools } from './index';
+import { workerTurn } from './turn';
+import { sharedStructuredWorkerManager, cleanupWorkerHookFiles } from '@pulse-coder/canvas-agent-tools';
 
 describe('main createWorkerTools', () => {
   beforeEach(() => {
@@ -28,6 +30,41 @@ describe('main createWorkerTools', () => {
     writeToSessionMock.mockReset();
     hasSessionMock.mockReset();
     getSessionScrollbackMock.mockReset();
+  });
+
+  it('binds concurrent interactive Workers to the dispatching conversation and rejects cross-session writes', async () => {
+    spawnBackendSessionMock.mockResolvedValue({ ok: true, pid: 1234, reused: false });
+    hasSessionMock.mockReturnValue(false);
+    writeToSessionMock.mockReturnValue(true);
+    const tools = createWorkerTools('ws-1');
+    const dispatch = (sessionId: string) => workerTurn.run({ storeId: 'ws-1', sessionId }, async () => {
+      await Promise.resolve();
+      const response = await tools.worker_dispatch.execute({
+        agentType: 'codex', title: 'Review', prompt: 'check the total',
+      });
+      return JSON.parse(String(response));
+    });
+    const workers = await Promise.all(['first', 'second'].map(dispatch));
+    try {
+      expect(spawnBackendSessionMock).toHaveBeenCalledTimes(2);
+      expect(spawnBackendSessionMock.mock.calls[0][1]).toMatchObject({ command: 'codex' });
+      expect(spawnBackendSessionMock.mock.calls[0][1].args.slice(-2)).toEqual(['--', 'check the total']);
+      expect(writeToSessionMock).not.toHaveBeenCalled();
+      expect(workers.map(worker => sharedStructuredWorkerManager.getSnapshot(worker.ptySessionId)?.sessionId))
+        .toEqual(['first', 'second']);
+      const ptySessionId = workers[0].ptySessionId;
+      const send = (sessionId: string) => workerTurn.run({ storeId: 'ws-1', sessionId },
+        () => tools.worker_send.execute({ ptySessionId, input: 'check again' }));
+      expect(JSON.parse(String(await send('second'))).ok).toBe(false);
+      expect(writeToSessionMock).not.toHaveBeenCalled();
+      expect(JSON.parse(String(await send('first')))).toMatchObject({ ok: true, executionConfirmed: false });
+      expect(writeToSessionMock).toHaveBeenCalledExactlyOnceWith(ptySessionId, '\x1b[200~check again\x1b[201~\r');
+    } finally {
+      for (const worker of workers) {
+        sharedStructuredWorkerManager.markTerminalExited(worker.ptySessionId, 0);
+        cleanupWorkerHookFiles(worker.dispatchId);
+      }
+    }
   });
 
   it('dispatches a worker PTY asynchronously, sends follow-up input, and reads output', async () => {

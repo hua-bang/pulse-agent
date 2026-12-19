@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { isH5AgentTab } from '../../../../shared/canvasMotion';
+import { isH5AgentTab, isMobileWebViewport } from '../../../../shared/canvasMotion';
 
 function subscribe(listener: () => void) {
   window.addEventListener('pulse-h5-tab-change', listener);
@@ -8,6 +8,16 @@ function subscribe(listener: () => void) {
     window.removeEventListener('pulse-h5-tab-change', listener);
     window.removeEventListener('resize', listener);
   };
+}
+
+export function hasWorkerViews() {
+  return isH5AgentTab() || (!isMobileWebViewport() && window.canvasWorkspace?.pty?.workerRuntime !== undefined);
+}
+
+export function canControlWorker() {
+  return isH5AgentTab()
+    ? document.documentElement.dataset.pulseH5Runtime === 'true'
+    : !isMobileWebViewport() && window.canvasWorkspace?.pty?.workerRuntime === true;
 }
 
 function layout() {

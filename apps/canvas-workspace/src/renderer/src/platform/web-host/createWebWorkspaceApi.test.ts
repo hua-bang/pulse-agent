@@ -257,10 +257,15 @@ describe('createWebWorkspaceApi', () => {
     expect(completed).toMatchObject({ ok: true, response: 'Hello world' });
   });
 
-  it.each(['chat', 'canvas', 'cards'])('only requests interactive Workers on the H5 Agent page (%s)', async tab => {
+  it.each([
+    [390, 'chat', true],
+    [390, 'canvas', undefined],
+    [390, 'cards', undefined],
+    [1280, '', true],
+  ] as const)('requests interactive Workers for desktop and H5 Agent (%s, %s)', async (width, tab, interactive) => {
     const data = document.documentElement.dataset;
     const bodies: { interactiveWorkers?: boolean }[] = [];
-    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('innerWidth', width);
     data.pulseWeb = 'true';
     data.pulseH5Tab = tab;
     try {
@@ -273,7 +278,7 @@ describe('createWebWorkspaceApi', () => {
       const api = createWebWorkspaceApi(createSession());
       await api.agent.conversationChat({ kind: 'workspace', workspaceId: 'ws' }, 'example', 'hello', []);
       expect(bodies).toHaveLength(1);
-      expect(bodies[0].interactiveWorkers).toBe(tab === 'chat' ? true : undefined);
+      expect(bodies[0].interactiveWorkers).toBe(interactive);
     } finally {
       delete data.pulseH5Tab;
       delete data.pulseWeb;

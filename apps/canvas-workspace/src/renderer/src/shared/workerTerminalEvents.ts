@@ -1,3 +1,5 @@
+import type { WorkerInputIdentity } from '../../../shared/api/workspace-api';
+export type { WorkerInputIdentity };
 import type { AgentNodeData, CanvasNode } from '../../../shared/canvas';
 
 export interface WorkerTerminalTarget {
@@ -51,15 +53,9 @@ export function onOpenWorkerTerminal(handler: (target: WorkerTerminalTarget) => 
   return () => window.removeEventListener(OPEN_WORKER_TERMINAL_EVENT, listener);
 }
 
-export interface WorkerInputIdentity {
-  dispatchId: string;
-  sessionId: string;
-  startedAt: number;
-  mode: 'terminal' | 'structured';
-}
-
-/** Only the Web host can attach without spawning and report HTTP write acceptance. */
+// Both native IPC and Web can attach without spawning and acknowledge writes.
 export interface WebWorkerPty {
+  workerRuntime?: boolean;
   subscribe: NonNullable<WorkerTerminalTarget['subscribe']>;
   submitWorkerInput: (id: string, data: string, worker: WorkerInputIdentity) => Promise<'accepted' | 'rejected' | 'unknown'>;
 }
