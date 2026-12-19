@@ -1,3 +1,4 @@
+import { pauseConversationQueue } from './useChatRunQueue';
 import { contentText, finishContentBlocks } from '../../../../../shared/chat-content-blocks';
 import type { MutableRefObject, SetStateAction } from 'react';
 import type {
@@ -62,7 +63,11 @@ export interface TurnObserver {
 }
 
 /** Conversations whose current turn already has a stream observer in this renderer. */
-const observed = new Set<string>();
+const observed = new Map<string, () => void>();
+
+export function detachVerifiedTurn(key: ConversationKey) {
+  observed.get(conversationKeyId(key))?.();
+}
 
 /**
  * Apply one turn's stream events to the conversation store, from the first
@@ -74,7 +79,6 @@ export function observeConversationTurn(options: TurnObserverOptions, hooks: Tur
   const sessionId = key.sessionId;
   const id = conversationKeyId(key);
   const agent = window.canvasWorkspace.agent;
-  observed.add(id);
 
   let paused = options.paused ?? false;
   let assistantIndex = -1;
@@ -100,9 +104,10 @@ export function observeConversationTurn(options: TurnObserverOptions, hooks: Tur
     const active = unsubs;
     unsubs = [];
     active.forEach(unsubscribe => unsubscribe());
-    observed.delete(id);
+    if (observed.get(id) === dispose) observed.delete(id);
     setConversationCompacting(sessionId, false);
   };
+  observed.set(id, dispose);
   // A compaction that ends without its own event ends at the next activity.
   const endCompaction = () => setConversationCompacting(sessionId, false);
 
@@ -170,6 +175,9 @@ export function observeConversationTurn(options: TurnObserverOptions, hooks: Tur
   const complete = (completeResult: Parameters<Parameters<typeof agent.onChatComplete>[1]>[0]) => {
     if (settled) return;
     settled = true;
+    if (completeResult.stopped || !completeResult.ok) {
+      pauseConversationQueue(id, Boolean(completeResult.stopped));
+    }
     if (completeResult.code === CHAT_RECOVERY_REJECTED) options.restoreRecovery?.();
     if (completeResult.code === CHAT_RECOVERY_REJECTED || completeResult.code === 'CHAT_SESSION_CHANGED') {
       const error = completeResult.error ?? 'Conversation changed';
@@ -410,7 +418,7 @@ export async function attachConversationTurn(
     setConversationStreamingTools(key, snapshot.streamingTools);
     setConversationClarification(key, snapshot.clarification);
     setConversationError(key, null);
-    setConversationLoading(key, true);
+    setConversationLoading(key, true, snapshot.runId);
     observer.resume({
       assistantIndex: draft ? snapshot.messages.length : -1,
       assistantText: draft?.content ?? '',

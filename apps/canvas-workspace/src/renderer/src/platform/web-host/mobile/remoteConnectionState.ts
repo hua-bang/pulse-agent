@@ -1,3 +1,5 @@
+import { h5Copy } from './h5Copy';
+
 export type RemoteConnectionStatus = 'connected' | 'reconnecting' | 'offline' | 'auth-expired';
 
 const BANNER_ID = 'pulse-remote-connection-banner';
@@ -72,12 +74,14 @@ export function mountRemoteConnectionBanner(): () => void {
       return;
     }
     banner.dataset.status = status;
+    const copy = h5Copy();
     const message = status === 'auth-expired'
-      ? '连接凭证已过期，请重新配对'
+      ? copy.authExpired
       : status === 'offline'
-        ? '网络已断开，正在等待恢复…'
-        : '远程同步已断开，正在重连…';
-    const actionLabel = status === 'auth-expired' ? '重新配对' : '立即刷新';
+        ? copy.offline
+        : copy.reconnecting;
+    // Reloading is safe for unsent chat text: the draft store flushes on pagehide.
+    const actionLabel = status === 'auth-expired' ? copy.pairAgain : copy.refreshNow;
     banner.replaceChildren();
 
     const dot = document.createElement('span');

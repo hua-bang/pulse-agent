@@ -7,6 +7,7 @@ import {
 import type { AgentScope, ChatImageAttachment } from '../../../../types';
 import { scopeSessionStoreId } from '../../../../../../shared/agent-chat';
 import {
+  chatComposerDraftKey,
   getChatComposerDraft,
   subscribeChatComposerDraft,
   updateChatComposerDraft,
@@ -15,7 +16,7 @@ import { useChatAttachments } from '../../attachments/useChatAttachments';
 
 export const useChatComposerDraft = (agentScope: AgentScope, sessionId?: string) => {
   const scopeId = scopeSessionStoreId(agentScope);
-  const draftKey = sessionId ? `${scopeId}::${sessionId}` : scopeId;
+  const draftKey = chatComposerDraftKey(scopeId, sessionId);
   const editableRef = useRef<HTMLDivElement>(null);
   const subscribeDraft = useCallback(
     (listener: () => void) => subscribeChatComposerDraft(draftKey, listener),

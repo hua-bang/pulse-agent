@@ -1,7 +1,9 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { bindChatTopbarActions } from '../mobileChatUx';
-import { H5_EXIT_GLOBAL_CHAT_EVENT } from '../types';
+import { mountMobileWebShell } from '../mobileShell';
+import { H5_CHAT_HEADER_CHANGE, H5_EXIT_GLOBAL_CHAT_EVENT, H5_SELECT_WORKSPACE_EVENT, type H5WorkspaceSelection } from '../types';
+import { writePendingWebNav } from '../webWorkspaceList';
+import type { MobileApi } from './workspaceSwitch';
 import { createCanvasChatDrawer } from './canvasChatDrawer';
 
 describe('createCanvasChatDrawer', () => {
@@ -139,29 +141,131 @@ describe('createCanvasChatDrawer', () => {
     expect(document.querySelector('[data-h5-action="open-canvas-agent"]')).toBeNull();
   });
 
-  it('toggles workspace chat session menu from H5 topbar history button without outside-click race', () => {
-    delete document.documentElement.dataset.pulseH5Global;
-    const outsideMouseDown = vi.fn();
-    document.addEventListener('mousedown', outsideMouseDown);
+  function mountChatMenu(chatScope: 'workspace' | 'global') {
+    const workspaces = [{ id: 'A', name: 'Alpha' }, { id: 'B', name: 'Beta' }];
+    const api = {
+      store: {
+        load: async (id: string) => ({
+          ok: true,
+          data: id === '__workspaces__' ? { workspaces, activeId: 'A' } : { nodes: [], edges: [] },
+        }),
+        save: async () => ({ ok: true }),
+        onExternalUpdate: () => () => {},
+      },
+      agent: { listSessions: async () => ({ ok: true, sessions: [] }) },
+      remoteVps: {},
+    } as unknown as MobileApi;
+    if (chatScope === 'workspace') writePendingWebNav({ workspaceId: 'A', chatScope, tab: 'chat' });
+    const unmount = mountMobileWebShell(api, {
+      role: 'editor',
+      endpoint: 'https://example.test',
+      clientId: 'mobile',
+      senderName: 'Test',
+      token: 'test',
+    });
+    const bar = document.querySelector<HTMLElement>('[data-h5-chat-topbar]')!;
+    return {
+      bar,
+      menu: bar.querySelector<HTMLButtonElement>('[data-h5-action="open-drawer"]')!,
+      plus: bar.querySelector<HTMLButtonElement>('[data-h5-action="chat-new"]')!,
+      unmount,
+    };
+  }
 
-    const titleClick = vi.fn();
-    const dock = document.createElement('aside');
-    dock.className = 'right-dock';
-    dock.innerHTML = '<div class="chat-panel-header"><button class="chat-panel-title-btn" aria-expanded="false">Chat</button></div>';
-    dock.querySelector('.chat-panel-title-btn')!.addEventListener('click', titleClick);
-    document.body.appendChild(dock);
+  it('opens on the first tap, dismisses outside and routes + to the workspace selected in the drawer', async () => {
+    document.body.innerHTML = `<aside class="right-dock">
+      <div data-chat-surface="dock" data-chat-store="B" data-chat-title="Other">
+        <button data-chat-action="new"></button>
+      </div>
+      <div data-chat-surface="dock" data-chat-store="A" data-chat-title="Release">
+        <button data-chat-action="new"></button>
+      </div>
+    </aside>`;
+    const createA = vi.fn();
+    const createB = vi.fn();
+    document.querySelector('[data-chat-store="A"] button')!.addEventListener('click', createA);
+    document.querySelector('[data-chat-store="B"] button')!.addEventListener('click', createB);
+    const confirm = (event: Event) => {
+      (event as CustomEvent<H5WorkspaceSelection>).detail.confirmed = true;
+    };
+    window.addEventListener(H5_SELECT_WORKSPACE_EVENT, confirm);
+    const { bar, menu, plus, unmount } = mountChatMenu('workspace');
+    try {
+      await vi.advanceTimersByTimeAsync(40);
+      expect(bar.querySelector('[data-h5-chat-title]')?.textContent).toBe('Release');
+      expect(document.querySelector('.pulse-h5-drawer')).toBeNull();
+      menu.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      menu.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      menu.click();
+      await vi.advanceTimersByTimeAsync(40);
+      const backdrop = document.querySelector<HTMLElement>('.pulse-h5-drawer-backdrop.is-open')!;
+      expect(backdrop.querySelector('[data-drawer-ws="A"].is-active')).toBeTruthy();
+      backdrop.querySelector<HTMLInputElement>('.pulse-h5-drawer-search')!.click();
+      expect(backdrop.classList.contains('is-open')).toBe(true);
+      backdrop.click();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(backdrop.isConnected).toBe(false);
+      expect(document.documentElement.dataset.pulseH5Modal).toBeUndefined();
+      plus.click();
+      expect(createA).toHaveBeenCalledOnce();
+      expect(createB).not.toHaveBeenCalled();
 
-    const host = document.createElement('div');
-    host.innerHTML = '<button data-h5-action="chat-history"></button>';
-    document.body.appendChild(host);
+      menu.click();
+      await vi.advanceTimersByTimeAsync(40);
+      document.querySelector<HTMLButtonElement>('[data-drawer-ws="B"]')!.click();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(document.querySelector('.pulse-h5-drawer')).toBeNull();
+      expect(bar.querySelector('[data-h5-chat-scope-label]')?.textContent).toBe('Beta');
+      plus.click();
+      expect(createB).toHaveBeenCalledOnce();
+      expect(createA).toHaveBeenCalledOnce();
+      document.querySelector('[data-chat-store="B"]')!.remove();
+      plus.click();
+      expect(createA).toHaveBeenCalledOnce();
+    } finally {
+      window.removeEventListener(H5_SELECT_WORKSPACE_EVENT, confirm);
+      unmount();
+    }
+  });
 
-    bindChatTopbarActions(host);
-    const historyBtn = host.querySelector<HTMLButtonElement>('[data-h5-action="chat-history"]')!;
-    historyBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    historyBtn.click();
-
-    expect(outsideMouseDown).not.toHaveBeenCalled();
-    expect(titleClick).toHaveBeenCalledTimes(1);
-    document.removeEventListener('mousedown', outsideMouseDown);
+  it('opens the menu on an unresolved page without forwarding + to a mounted dock', async () => {
+    document.body.innerHTML = `<div data-chat-surface="dock" data-chat-store="A">
+      <button data-chat-action="new"></button>
+    </div>
+    <div data-chat-surface="page" data-chat-title="Previous">
+      <button data-chat-action="new"></button>
+    </div>`;
+    const page = document.querySelector<HTMLElement>('[data-chat-surface="page"]')!;
+    const dockClick = vi.fn();
+    const create = vi.fn();
+    document.querySelector('[data-chat-surface="dock"]')!.addEventListener('click', dockClick);
+    page.querySelector('button')!.addEventListener('click', create);
+    const { bar, menu, plus, unmount } = mountChatMenu('global');
+    try {
+      await vi.advanceTimersByTimeAsync(40);
+      expect(bar.querySelector('[data-h5-chat-title]')?.textContent).toBe('');
+      menu.click();
+      await vi.advanceTimersByTimeAsync(40);
+      const backdrop = document.querySelector<HTMLElement>('.pulse-h5-drawer-backdrop.is-open')!;
+      expect(backdrop.querySelector('[data-drawer-ws="B"]')).toBeTruthy();
+      backdrop.click();
+      await vi.advanceTimersByTimeAsync(300);
+      plus.click();
+      page.dataset.chatStore = '';
+      plus.click();
+      expect(create).not.toHaveBeenCalled();
+      expect(plus.disabled).toBe(true);
+      page.dataset.chatStore = 'B';
+      window.dispatchEvent(new Event(H5_CHAT_HEADER_CHANGE));
+      expect(plus.disabled).toBe(false);
+      expect(bar.querySelector('[data-h5-chat-scope-label][data-project]')).toBeTruthy();
+      plus.click();
+      expect(create).toHaveBeenCalledOnce();
+      page.remove();
+      plus.click();
+      expect(dockClick).not.toHaveBeenCalled();
+    } finally {
+      unmount();
+    }
   });
 });

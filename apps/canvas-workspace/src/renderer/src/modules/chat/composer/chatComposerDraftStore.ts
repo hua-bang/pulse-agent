@@ -1,4 +1,9 @@
 import type { ChatImageAttachment } from '../../../types';
+import {
+  H5_DRAFT_QUERY_EVENT,
+  type H5DraftQuery,
+  type H5DraftSummary,
+} from '../../../platform/web-host/mobile/chatDraftBridge';
 
 export interface ChatComposerDraft {
   input: string;
@@ -20,10 +25,26 @@ interface PersistedDraftEntry {
   updatedAt: number;
 }
 
+const SESSION_SEPARATOR = '::';
+
 const drafts = new Map<string, ChatComposerDraft>();
+const updatedAt = new Map<string, number>();
 const listeners = new Map<string, Set<() => void>>();
 let persistTimer: number | null = null;
 let hydratedFromStorage = false;
+let flushOnPageHide = false;
+
+/** Draft key of one conversation, or of a store's draft that has no conversation yet. */
+export const chatComposerDraftKey = (storeId: string, sessionId?: string): string =>
+  sessionId ? `${storeId}${SESSION_SEPARATOR}${sessionId}` : storeId;
+
+function parseDraftKey(key: string): { storeId: string; sessionId?: string } {
+  const index = key.indexOf(SESSION_SEPARATOR);
+  if (index < 0) return { storeId: key };
+  return { storeId: key.slice(0, index), sessionId: key.slice(index + SESSION_SEPARATOR.length) };
+}
+
+const hasContent = (draft: ChatComposerDraft) => Boolean(draft.input.trim() || draft.attachments.length);
 
 const emptyDraft = (): ChatComposerDraft => ({
   input: '',
@@ -55,16 +76,17 @@ function hydrateOnce(): void {
         html: typeof entry.html === 'string' ? entry.html : '',
         attachments: [],
       });
+      updatedAt.set(key, Number.isFinite(entry.updatedAt) ? entry.updatedAt : 0);
     }
   }
 }
 
 function flushPersistedDrafts(): void {
+  if (persistTimer !== null && typeof window !== 'undefined') window.clearTimeout(persistTimer);
   persistTimer = null;
   try {
     if (typeof window === 'undefined' || !window.localStorage) return;
     const entries: Array<[string, PersistedDraftEntry]> = [];
-    const now = Date.now();
     for (const [key, draft] of drafts.entries()) {
       if (!draft.input.trim()) continue;
       if (draft.input.length > MAX_DRAFT_CHARS) continue;
@@ -73,11 +95,14 @@ function flushPersistedDrafts(): void {
         {
           input: draft.input,
           html: draft.html.length <= MAX_DRAFT_CHARS * 2 ? draft.html : '',
-          updatedAt: now,
+          updatedAt: updatedAt.get(key) ?? 0,
         },
       ]);
     }
-    const trimmed = entries.slice(-MAX_PERSISTED_DRAFTS);
+    // Keep the most recently edited drafts, not the first keys created.
+    const trimmed = entries
+      .sort(([, left], [, right]) => right.updatedAt - left.updatedAt)
+      .slice(0, MAX_PERSISTED_DRAFTS);
     if (trimmed.length === 0) {
       window.localStorage.removeItem(STORAGE_KEY);
       return;
@@ -92,6 +117,13 @@ function schedulePersist(): void {
   if (typeof window === 'undefined') return;
   if (persistTimer !== null) window.clearTimeout(persistTimer);
   persistTimer = window.setTimeout(flushPersistedDrafts, 250);
+  if (!flushOnPageHide) {
+    // A reload or tab close inside the debounce window must not drop the last keystrokes.
+    flushOnPageHide = true;
+    window.addEventListener('pagehide', () => {
+      if (persistTimer !== null) flushPersistedDrafts();
+    });
+  }
 }
 
 export const getChatComposerDraft = (scopeId: string): ChatComposerDraft => {
@@ -111,13 +143,40 @@ export const updateChatComposerDraft = (
   const next = updater(previous);
   if (next === previous) return;
   drafts.set(scopeId, next);
+  updatedAt.set(scopeId, Date.now());
   schedulePersist();
   for (const listener of listeners.get(scopeId) ?? []) listener();
 };
 
-/** Drop an unsent draft when a new conversation is created in this scope. */
-export const clearChatComposerDraft = (scopeId: string): void => {
-  updateChatComposerDraft(scopeId, () => emptyDraft());
+/** Non-empty drafts, newest first, including drafts that have no conversation yet. */
+export const listChatComposerDrafts = (): H5DraftSummary[] => {
+  hydrateOnce();
+  const summaries: H5DraftSummary[] = [];
+  for (const [key, draft] of drafts.entries()) {
+    if (!hasContent(draft)) continue;
+    summaries.push({
+      ...parseDraftKey(key),
+      text: draft.input.replace(/\s+/g, ' ').trim(),
+      updatedAt: updatedAt.get(key) ?? 0,
+    });
+  }
+  return summaries.sort((left, right) => right.updatedAt - left.updatedAt);
+};
+
+/**
+ * Move a store's unassigned draft into one conversation of that store. The
+ * caller names the conversation it created, so the draft cannot land in a
+ * conversation that happened to open at the same time. Text already typed in
+ * the target wins; the unassigned draft then stays where it is.
+ */
+export const moveUnassignedChatComposerDraft = (storeId: string, sessionId: string): boolean => {
+  const source = getChatComposerDraft(storeId);
+  if (!sessionId || !hasContent(source)) return false;
+  const key = chatComposerDraftKey(storeId, sessionId);
+  if (hasContent(getChatComposerDraft(key))) return false;
+  updateChatComposerDraft(key, () => ({ ...source }));
+  updateChatComposerDraft(storeId, () => emptyDraft());
+  return true;
 };
 
 export const subscribeChatComposerDraft = (
@@ -140,6 +199,7 @@ export const resetChatComposerDraftsForTests = (): void => {
     persistTimer = null;
   }
   drafts.clear();
+  updatedAt.clear();
   listeners.clear();
   hydratedFromStorage = false;
   try {
@@ -150,3 +210,10 @@ export const resetChatComposerDraftsForTests = (): void => {
     // Ignore test environments without storage.
   }
 };
+
+// The H5 shell lists drafts through a window event because platform/ never imports modules/.
+if (typeof window !== 'undefined') {
+  window.addEventListener(H5_DRAFT_QUERY_EVENT, (event) => {
+    (event as CustomEvent<H5DraftQuery>).detail.drafts = listChatComposerDrafts();
+  });
+}

@@ -1,3 +1,5 @@
+import { queueControls } from '../utils/queueControls';
+import { isMobileWebViewport } from '../../../../shared/canvasMotion';
 import { useCallback, useEffect, useMemo, useRef, type KeyboardEventHandler } from 'react';
 import { ChatAnchors } from '../ChatAnchors';
 import { ChatHeader } from './ChatHeader';
@@ -176,6 +178,7 @@ export const useChatPanelController = ({
     knowledgeTags,
     dockTabs,
     collectStructuredContext: true,
+    eagerLoad: typeof __PULSE_WEB_HOST__ !== 'undefined' && __PULSE_WEB_HOST__ && chatTargetActive && window.innerWidth <= 768,
     conversationVisible: chatTargetActive,
     getRequestContext: () => requestContextRef.current });
 
@@ -342,7 +345,7 @@ export const useChatPanelController = ({
       && !isExternalOnlyRoleMessage(input)
       && hasDraft
       && !mentionSelecting
-      && event.key === 'Enter'
+      && !isMobileWebViewport() && event.key === 'Enter'
       && !event.shiftKey
       && !isImeComposing(event)
     ) {
@@ -423,6 +426,7 @@ export const useChatPanelController = ({
           scopeLabel={scopeLabel}
           scopeBadge={scopeLabel}
           scopeStoreId={scopeId}
+          mobileTitle={chatTargetActive && draftReady && !sessionLoading ? firstUserMessage || sessionTitle : undefined}
           title={firstUserMessage ? <SessionTitle value={firstUserMessage} /> : sessionTitle}
           onToggleSessionMenu={openSessionMenu}
           onCloseSessionMenu={closeSessionMenu}
@@ -485,11 +489,9 @@ export const useChatPanelController = ({
         onInsertFile: sessionLoading ? undefined : insertFileMention,
         onRetryAttachment: retryAttachment,
         sendDisabled: attachmentSendBlocked || busyElsewhere || Boolean(sessionError),
-        interactionDisabled: busyElsewhere, runInputDisabled: runInputSubmitting,
+        interactionDisabled: busyElsewhere, runInputDisabled: runInputSubmitting || runQueue?.queueBlocked,
         onSubmit: handleSubmit, onQueue: () => submitCurrentInputDuringRun('follow-up'),
-        queuedInputs: runQueue?.queuedInputs, steeringInputId: runQueue?.steeringInputId,
-        onSteerQueued: runQueue?.steerQueuedInput, onRemoveQueued: runQueue?.removeQueuedInput,
-        onAbort: runQueue?.abortAndClearQueue ?? abort, modelStatus: canvasModels.status, modelSelection: canvasModels.selection,
+        ...queueControls(runQueue, abort), modelStatus: canvasModels.status, modelSelection: canvasModels.selection,
         modelLabel: canvasModels.selectedLabel, onSelectModel: canvasModels.selectModel,
         onOpenModelSettings: openModelSettingsFromSwitcher, contextComposer: true,
     },

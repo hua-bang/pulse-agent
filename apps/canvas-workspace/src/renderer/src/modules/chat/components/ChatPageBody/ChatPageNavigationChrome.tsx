@@ -6,6 +6,7 @@ import { ChatAnchors } from '../ChatAnchors';
 import { ChatSessionsRail, type ChatSessionsRailProps } from '../ChatSessionsRail';
 import { RailToggleIcon } from './RailToggleIcon';
 import type { ChatAnchor } from '../utils/anchors';
+import { useMobileChatHeader } from '../utils/useMobileChatHeader';
 import { sessionTitleText } from '../utils/sessionTitle';
 
 export const ChatPageRail = ({
@@ -25,6 +26,9 @@ export const ChatPageRail = ({
 );
 
 interface ChatPageTopbarProps {
+  mobileStoreId?: string;
+  mobileSessionId?: string;
+  mobileTitleSource?: string;
   fixedTitle?: string;
   sessionTitleSource?: string;
   workspaceLabel?: string;
@@ -43,6 +47,9 @@ interface ChatPageTopbarProps {
 }
 
 export const ChatPageTopbar = ({
+  mobileStoreId,
+  mobileSessionId,
+  mobileTitleSource,
   fixedTitle,
   sessionTitleSource,
   workspaceLabel,
@@ -61,8 +68,12 @@ export const ChatPageTopbar = ({
   const dockTabsLabel = dockTabsVisible ? t('chat.hideDockTabs') : t('chat.showDockTabs');
   const sessionTitle = sessionTitleText(sessionTitleSource ?? '') || t('chat.newAiChat');
 
+  const mobile = useMobileChatHeader(
+    'page', mobileStoreId, mobileTitleSource || t('chat.newAiChat'), workspaceLabel,
+  );
+
   return (
-    <div className="chat-page-topbar">
+    <div className="chat-page-topbar" {...mobile} data-chat-session={mobile && mobileSessionId}>
       {fixedTitle ? (
         <strong className="chat-page-topbar-title">{fixedTitle}</strong>
       ) : (
@@ -71,6 +82,7 @@ export const ChatPageTopbar = ({
             variant="icon"
             size="md"
             className="chat-panel-action-btn"
+            data-chat-action="history"
             onClick={onToggleRail}
             aria-expanded={!railCollapsed}
             aria-controls="chat-page-session-rail"
@@ -117,6 +129,7 @@ export const ChatPageTopbar = ({
           variant="icon"
           size="md"
           className="chat-panel-action-btn"
+          data-chat-action="new"
           onClick={onNewSession}
           disabled={newSessionDisabled}
           title={t('chat.newAiChat')}

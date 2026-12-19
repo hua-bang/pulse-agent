@@ -1,3 +1,4 @@
+import { isMobileWebViewport } from '../../../../shared/canvasMotion';
 import { useCallback, useEffect } from 'react';
 import { isImeComposing } from '../../../../utils/ime';
 import { serializeEditable } from '../../mentions/mentions';
@@ -8,6 +9,7 @@ import { useSkillMentionInsertion } from './useSkillMentionInsertion';
 import { useContextMentionInsertions } from './useContextMentionInsertions';
 import { useMentionItems } from './useMentionItems';
 import { useMentionPopup } from './useMentionPopup';
+import { chatComposerDraftKey } from '../../composer/chatComposerDraftStore';
 import { useChatComposerDraft } from './useChatComposerDraft';
 import { useChatComposerSubmission } from './useChatComposerSubmission';
 import { useComposerHistoryRecall } from './useComposerHistoryRecall';
@@ -100,6 +102,7 @@ export function useChatComposerInput({
     attachments,
     attachmentSendBlocked: chatAttachments.sendBlocked,
     clearInput,
+    draftKey: chatComposerDraftKey(scopeId, sessionId),
     collectStructuredContext,
     editableRef,
     getRequestContext,
@@ -118,7 +121,7 @@ export function useChatComposerInput({
     if (handleMentionKeyDown(event)) return;
     if (handleHistoryKeyDown(event)) return;
 
-    if (event.key === 'Enter' && !event.shiftKey) {
+    if (event.key === 'Enter' && !event.shiftKey && !isMobileWebViewport()) {
       event.preventDefault();
       if (!isRunning?.()) {
         void submitCurrentInput();

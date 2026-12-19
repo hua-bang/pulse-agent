@@ -17,6 +17,7 @@ import {
 import { createMobileArtifactCache, resolveArtifactPreviewForNode } from './mobile/artifactPreview';
 import { createCanvasChatDrawer } from './mobile/canvasChatDrawer';
 import { bindCanvasNodeClick } from './mobile/canvasNodeClick';
+import { installTabShortcuts } from './mobile/tabShortcuts';
 import { mountAttention } from './mobile/attention';
 import { createTaskReturn, type PageSession } from './mobile/taskReturn';
 import { resolveInitialH5NavState } from './mobile/h5UrlState';
@@ -30,25 +31,21 @@ import {
 } from './mobileChatUx';
 import {
   bindMobileViewport,
-  openMobileDrawer,
   renderMobileShellHtml,
   showH5Toast,
 } from './mobileDrawer';
-import { deleteMobileNodeWithUndo } from './mobile/h5SafeDelete';
+import { deleteMobileNodeWithUndo, showH5ActionToast } from './mobile/h5SafeDelete';
 import {
   bindReaderEdgeSwipe,
   openConnectionMenuSheet,
-  openCreateWorkspaceSheet,
   openQuickCreateSheet,
   requestNodeMention,
 } from './mobileQuickActions';
-import { handlePrimaryHostDrawerAction, renderPrimaryHostDrawerHtml } from './primaryHost';
-import { consumePendingWebNav, readSavedWebWorkspaces } from './webWorkspaceList';
+import { bindSessionDrawer } from './mobile/sessionDrawer';
+import { consumePendingWebNav } from './webWorkspaceList';
 import {
-  H5_CREATE_WORKSPACE_EVENT,
   H5_EXIT_GLOBAL_CHAT_EVENT,
   H5_FOCUS_NODE_EVENT,
-  H5_JOIN_SHARED_EVENT,
   H5_OPEN_GLOBAL_CHAT_EVENT,
   H5_OPEN_SESSION_EVENT,
   H5_SELECT_WORKSPACE_EVENT,
@@ -72,7 +69,6 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
   document.body.appendChild(host);
 
   const chatTopbar = host.querySelector<HTMLElement>('[data-h5-chat-topbar]')!;
-  const chatScopeLabelEl = host.querySelector<HTMLElement>('[data-h5-chat-scope-label]')!;
   const canvasTopbar = host.querySelector<HTMLElement>('[data-h5-canvas-topbar]')!;
   const canvasWsLabelEl = host.querySelector<HTMLElement>('[data-h5-canvas-ws-label]')!;
   const cardsWsLabelEl = host.querySelector<HTMLElement>('[data-h5-cards-ws-label]')!;
@@ -83,11 +79,10 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
   const searchInput = host.querySelector<HTMLInputElement>('#pulse-h5-search')!;
   const filtersEl = host.querySelector<HTMLElement>('[data-h5-filters]')!;
   const cardsEl = host.querySelector<HTMLElement>('[data-h5-cards]')!;
-  const tabButtons = Array.from(host.querySelectorAll<HTMLButtonElement>('[data-h5-tab]'));
 
   const initialNav = resolveInitialH5NavState(consumePendingWebNav(), usesGlobalChat, session.workspaceId);
   let activeTab: MobileTab = initialNav.tab;
-  let chatScope: 'global' | 'workspace' = initialNav.chatScope;
+  let chatScope: 'global' | 'workspace' = usesGlobalChat ? initialNav.chatScope : 'workspace';
   let workspaces: Array<{ id: string; name: string; folderId?: string; icon?: unknown }> = [];
   let workspaceFolders: Array<{ id: string; name: string; icon?: unknown; parentId?: string }> = [];
   let activeWorkspaceId = initialNav.workspaceId;
@@ -106,7 +101,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
     const activeName = workspaceName();
     canvasWsLabelEl.textContent = activeName;
     cardsWsLabelEl.textContent = activeName;
-    chatScopeLabelEl.textContent = chatScope === 'global' ? 'Pulse Agent' : activeName;
+    chatHeader.refresh();
   }
 
   function renderCardsGrid(rebuildFilters = true): void {
@@ -183,9 +178,11 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
   let manifestKnown = false;
   const localProjects = () => manifestKnown ? workspaces.filter((entry) => !api.requiresSignIn?.(entry.id)) : null;
   const dutyCenter = mountAttention({
-    api, host, session, toast: showH5Toast, workspaces: localProjects,
+    api, host, session, toast: showH5ActionToast, workspaces: localProjects,
     retryManifest: refreshWorkspaces,
     current: journey.target,
+    activeTab: () => activeTab,
+    returnToTab: journey.returnToTab,
     open: (target) => {
       if (navigation.busy()) return;
       journey.begin(target);
@@ -195,9 +192,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
   });
 
   function syncTabVisibility(): void {
-    for (const btn of tabButtons) {
-      btn.classList.toggle('is-active', btn.dataset.h5Tab === activeTab);
-    }
+    dutyCenter.syncActions();
     chatTopbar.hidden = activeTab !== 'chat';
     canvasTopbar.hidden = activeTab !== 'canvas';
     cardsOverlay.hidden = activeTab !== 'cards';
@@ -223,7 +218,6 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
     activeTab = next;
     syncTabVisibility();
     renderWorkspaceOptions();
-    dutyCenter.syncActions();
     if (page) {
       window.dispatchEvent(new CustomEvent(H5_OPEN_SESSION_EVENT, {
         detail: { workspaceId: page.workspaceId, sessionId: page.sessionId },
@@ -371,6 +365,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
   host.querySelector('[data-h5-action="ask-node"]')?.addEventListener('click', () => askNode(selectedNodeId));
 
   const navigation = createWorkspaceSwitch(api, host, workspaceName, () => activeWorkspaceId, (id, data, restoring) => {
+    drawer.close();
     manifestSeq++;
     canvasLoadSeq++;
     canvasData = data;
@@ -413,46 +408,31 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
     btn.addEventListener('click', triggerQuickCreate);
   });
 
-  host.querySelectorAll<HTMLButtonElement>('[data-h5-action="open-drawer"]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      openMobileDrawer({
-        workspaces,
-        folders: workspaceFolders,
-        activeWorkspaceId,
-        usesGlobalChat,
-        onToday: canUseRuntime ? () => dutyCenter.setVisible(true) : undefined,
-        isGlobalActive: activeTab === 'chat' && chatScope === 'global' && !journey.target(),
-        canCreateWorkspace,
-        peerCount,
-        currentEndpoint: session.endpoint,
-        savedWorkspaces: readSavedWebWorkspaces(),
-        primaryHostHtml: renderPrimaryHostDrawerHtml(session),
-        onPrimaryHostAction: (action) => handlePrimaryHostDrawerAction(action, showH5Toast, session),
-        onSelectGlobal: () => {
-          chatScope = 'global';
-          switchTab('chat', true);
-        },
-        onSelectWorkspace: (id) => void navigation.select(id),
-        onRemoveWorkspace: (id) => {
-          void api.remoteVps?.removeConfig?.(id).then(() => {
-            showH5Toast('已移除工作区');
-            void refreshWorkspaces();
-          });
-        },
-        onCreateWorkspace: () =>
-          openCreateWorkspaceSheet({
-            onCreate: (name) => window.dispatchEvent(new CustomEvent(H5_CREATE_WORKSPACE_EVENT, { detail: { name } })),
-          }),
-        onJoinShared: () => window.dispatchEvent(new CustomEvent(H5_JOIN_SHARED_EVENT)),
-        onOpenMenu: openMenu,
-      });
-    });
+  const drawer = bindSessionDrawer(host, api, session, {
+    manifest: () => manifestKnown ? { workspaces, folders: workspaceFolders } : null,
+    refreshWorkspaces,
+    current: () => ({
+      activeWorkspaceId,
+      peerCount,
+      storeId: activeTab === 'chat' ? chatHeader.storeId() : undefined,
+      page: activeTab === 'chat' && chatScope === 'global' ? chatHeader.page() : undefined,
+    }),
+    onSelectWorkspace: navigation.select,
+    onToday: canUseRuntime ? dutyCenter.openToday : undefined,
+    onOpenMenu: openMenu,
+    cancelMention: () => cancelMention?.(),
+    openChat(page) {
+      journey.clear();
+      chatScope = 'global';
+      switchTab('chat', true, page);
+    },
+    sessionState: (workspaceId, sessionId) => dutyCenter.sessionState(workspaceId, sessionId),
   });
 
   host.querySelectorAll<HTMLButtonElement>('[data-h5-action="more"]').forEach((btn) => {
     btn.addEventListener('click', openMenu);
   });
-  bindChatTopbarActions(host, () => cancelMention?.());
+  const chatHeader = bindChatTopbarActions(host, () => activeWorkspaceId, workspaceName, () => cancelMention?.());
 
   const unbindCanvasNodeClick = bindCanvasNodeClick({
     isCanvasTab: () => activeTab === 'canvas',
@@ -472,6 +452,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
   bindMobileCardSearch(searchInput, cardsEl, () => renderCardsGrid(false));
 
   const unbindViewport = bindMobileViewport();
+  const unbindTabShortcuts = installTabShortcuts(host);
   const unbindChatUx = bindMobileChatUx(host, () => activeTab, switchTab);
 
   const onWorkspaceCreated = (event: Event) => {
@@ -499,11 +480,14 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
   return () => {
     dutyCenter.destroy();
     journey.destroy();
+    drawer.destroy();
     navigation.close();
     canvasLoadSeq++;
     unbindCanvasNodeClick();
     canvasChatDrawer.destroy();
     unbindViewport();
+    chatHeader.destroy();
+    unbindTabShortcuts();
     unbindChatUx();
     window.removeEventListener(H5_WORKSPACE_CREATED_EVENT, onWorkspaceCreated);
     unsubscribe();

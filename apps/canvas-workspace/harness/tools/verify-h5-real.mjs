@@ -537,7 +537,27 @@ async function seedRealDaemon(endpoint, token, workDir) {
   }
 }
 
+// WebKit reports a page error if navigation tears down an in-flight presence POST.
+// Let the request finish before changing fixtures, keeping error guards active.
+const presenceRequests = new WeakMap();
+async function navigateFixture(page, url, options) {
+  // CanvasPresenceOverlay debounces selection/viewport updates by 700 ms.
+  if (page.url() !== 'about:blank' && page.context().browser()?.browserType().name() === 'webkit') {
+    await page.waitForTimeout(800);
+  }
+  const pending = presenceRequests.get(page);
+  if (pending?.size) await Promise.all([...pending].map(request => request.response().then(res => res?.finished())));
+  return page.goto(url, options);
+}
+
 function attachNetworkAndErrorGuards(page) {
+  const pending = new Set();
+  presenceRequests.set(page, pending);
+  page.on('request', request => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === '/v1/presence') pending.add(request);
+  });
+  page.on('requestfinished', request => pending.delete(request));
+  page.on('requestfailed', request => pending.delete(request));
   const pageErrors = [];
   const failedRequests = [];
   page.on('pageerror', (err) => {
@@ -611,6 +631,13 @@ async function checkDrawer(editor, nodeId, stage) {
       return rect.left >= 0 && rect.right <= width && rect.top >= offsetTop
         && rect.bottom <= offsetTop + height && element.contains(hit);
     };
+    const reference = dock.querySelector('.pulse-h5-reference');
+    const row = reference?.getBoundingClientRect();
+    const gaps = row?.height
+      ? [row.top - handle.getBoundingClientRect().bottom, box.getBoundingClientRect().top - row.bottom]
+      : [box.getBoundingClientRect().top - handle.getBoundingClientRect().bottom];
+    const referenceAccessible = !row?.height || (visible(reference)
+      && [...reference.querySelectorAll('button')].filter(button => button.offsetWidth).every(visible));
     const controls = [...handle.querySelectorAll('button'), ...box.querySelectorAll('.chat-input-footer button')]
       .filter(button => button.offsetWidth);
     const rect = chip.getBoundingClientRect();
@@ -618,7 +645,7 @@ async function checkDrawer(editor, nodeId, stage) {
     return {
       viewport: [offsetTop, offsetTop + height],
       headerHeight: handle.offsetHeight,
-      gap: Math.round(box.getBoundingClientRect().top - handle.getBoundingClientRect().bottom),
+      gap: Math.round(Math.max(...gaps)), gaps, referenceAccessible,
       editorHeight: input.clientHeight,
       chipBounds: [rect.top, rect.bottom],
       label: label.textContent,
@@ -632,7 +659,7 @@ async function checkDrawer(editor, nodeId, stage) {
   const keyboard = stage.includes('keyboard');
   if (!metrics.hit || !metrics.chipVisible || metrics.controls < 6
     || !metrics.actions.includes('close') || !metrics.actions.includes(keyboard ? 'keyboard' : 'toggle')
-    || (keyboard && (metrics.gap < 0 || metrics.gap > 12))
+    || (keyboard && (!metrics.referenceAccessible || metrics.gaps.some(gap => gap < 0 || gap > 12)))
     || (nodeId === 'note-2' && metrics.label !== LONG_NODE_TITLE)) {
     throw new Error(`${stage}: drawer content clipped or unreachable ${JSON.stringify(metrics)}`);
   }
@@ -710,6 +737,7 @@ async function mockDrawerSend(context, appUrl, reply) {
 
 async function verifyDrawerTaps(browser, appUrl, width, browserName, outDir) {
   const context = await browser.newContext({
+    locale: 'zh-CN',
     viewport: { width, height: width === 320 ? 640 : 844 },
     isMobile: true, hasTouch: true, deviceScaleFactor: 2, serviceWorkers: 'block',
   });
@@ -740,7 +768,7 @@ async function verifyDrawerTaps(browser, appUrl, width, browserName, outDir) {
     checks.push({ action, ...bounds });
   };
   try {
-    await page.goto(appUrl, { waitUntil: 'domcontentloaded' });
+    await navigateFixture(page, appUrl, { waitUntil: 'domcontentloaded' });
     await tap('[data-h5-tab="cards"]');
     await tap('[data-h5-node="note-1"]');
     await tap('[data-h5-action="ask-node"]');
@@ -850,12 +878,12 @@ async function verifyNodeAsk(page, appUrl, width, outDir, browserName) {
     }
   };
   await page.setViewportSize({ width, height: width === 320 ? 640 : 844 });
-  await page.goto(appUrl, { waitUntil: 'domcontentloaded' });
+  await navigateFixture(page, appUrl, { waitUntil: 'domcontentloaded' });
   await tap('[data-h5-tab="cards"]');
   await tap('[data-h5-node="note-1"]');
-  const readerToday = '[data-h5-view="reader"] [data-h5-action="open-today"]';
-  const chatToday = '[data-h5-chat-topbar] [data-h5-action="open-today"]';
-  await page.locator(readerToday).filter({ hasText: '待处理 1' }).waitFor({ timeout: 6000 });
+  const today = '[data-h5-today-tab]';
+  const badge = page.locator('[data-h5-today-badge]');
+  await badge.filter({ hasText: /^1$/ }).waitFor({ timeout: 6000 });
   await capture('reader');
   await ask();
   await capture('ask');
@@ -865,17 +893,18 @@ async function verifyNodeAsk(page, appUrl, width, outDir, browserName) {
     await ask();
   }
   await capture('draft');
-  await tap(chatToday);
+  await tap(today);
+  await tap('.pulse-h5-attention button:has-text("Review")');
   await page.getByText('Review release notes', { exact: true }).first().waitFor({ timeout: 6000 });
   if (await page.locator('.chat-page .chat-input [data-mention-kind="node"]').count()) {
     throw new Error('Workspace mention leaked into another project');
   }
-  await tap('[data-h5-chat-topbar] [data-h5-action="open-today"]');
+  await tap(today);
   await tap('[data-h5-action="close-today"]');
   await capture('task');
   pending = false;
   await tap('.pulse-h5-return');
-  await page.locator(chatToday).filter({ hasText: '待处理' }).waitFor({ state: 'hidden', timeout: 5000 });
+  await badge.waitFor({ state: 'hidden', timeout: 5000 });
   await chip.waitFor({ timeout: 5000 });
   await page.waitForTimeout(400);
   await capture('return');
@@ -968,15 +997,35 @@ async function verifyTaskReturn(page, appUrl, width, outDir, browserName) {
   const tap = async (selector, action) => {
     const button = page.locator(selector);
     await button.waitFor({ timeout: 6000 });
-    const bounds = await button.boundingBox();
+    // The attention list can replace its buttons during a refresh.
+    const centerY = await button.evaluate(element => {
+      const bounds = element.getBoundingClientRect();
+      return Math.round(bounds.y + bounds.height / 2);
+    });
     await button.tap({ timeout: 6000 });
-    taps.push({ action, centerY: Math.round(bounds.y + bounds.height / 2) });
+    taps.push({ action, centerY });
   };
-  await page.goto(appUrl, { waitUntil: 'domcontentloaded' });
-  const priority = '[data-h5-view="reader"] [data-h5-action="open-today"]';
-  await page.locator('[data-h5-chat-topbar] [data-h5-action="open-today"]').filter({ hasText: '待处理 2' }).waitFor({ timeout: 6000 });
+  await navigateFixture(page, appUrl, { waitUntil: 'domcontentloaded' });
+  const priority = '[data-h5-today-tab]';
+  const badge = page.locator('[data-h5-today-badge]');
+  await badge.filter({ hasText: /^2$/ }).waitFor({ timeout: 6000 });
+  const tabs = page.locator('.pulse-h5-tabbar .pulse-h5-tab:visible');
+  assert.deepEqual(await tabs.evaluateAll(items => items.map(el => el.dataset.h5Tab ?? 'today')),
+    ['chat', 'today', 'cards', 'canvas']);
+  for (const tab of await tabs.all()) {
+    const box = await tab.boundingBox();
+    assert.ok(box && box.width >= 44 && box.height >= 44 && box.x >= 0 && box.x + box.width <= width);
+    await tab.tap({ trial: true, timeout: 6000 });
+  }
   await page.locator('.chat-page .chat-input').waitFor({ timeout: 6000 });
   await capture('home');
+  await tap(priority, '今日');
+  await page.locator('.pulse-h5-attention button').first().waitFor({ timeout: 6000 });
+  assert.equal(await page.locator('.pulse-h5-tabbar [aria-current="page"]').count(), 1);
+  assert.equal(await page.locator(priority).getAttribute('aria-current'), 'page');
+  await tap('[data-h5-tab="chat"]', '回到对话');
+  await page.locator('.pulse-h5-attention').waitFor({ state: 'hidden', timeout: 6000 });
+  assert.equal(await page.locator('[data-h5-tab="chat"]').getAttribute('aria-current'), 'page');
   await tap('[data-h5-tab="cards"]', '卡片');
   await tap('#pulse-h5-search', '搜索');
   const search = page.locator('#pulse-h5-search');
@@ -995,6 +1044,7 @@ async function verifyTaskReturn(page, appUrl, width, outDir, browserName) {
   await capture('reader');
   await tap(priority, '待处理');
   await page.locator('.pulse-h5-attention button').first().waitFor({ timeout: 6000 });
+  assert.equal(await page.locator(priority).getAttribute('aria-current'), 'page');
   await capture('list');
   await tap('.pulse-h5-attention button:has-text("Review")', '发布');
   await page.getByText('Review release notes', { exact: true }).first().waitFor({ timeout: 6000 });
@@ -1008,6 +1058,7 @@ async function verifyTaskReturn(page, appUrl, width, outDir, browserName) {
   await capture('second');
   await refresh([background]);
   await page.locator('.pulse-h5-task-status').filter({ hasText: '已更新' }).waitFor({ timeout: 6000 });
+  await badge.waitFor({ state: 'hidden', timeout: 6000 });
   await capture('second-done');
   await tap('.pulse-h5-return', '继续编辑');
   await page.waitForTimeout(320);
@@ -1020,7 +1071,8 @@ async function verifyTaskReturn(page, appUrl, width, outDir, browserName) {
   if (!(await editor.inputValue()).includes('续写')) throw new Error('Restored editor cannot accept input');
   await editor.blur();
   await refresh([background, review]);
-  await page.locator(priority).filter({ hasText: '待处理 1' }).tap({ timeout: 6000 });
+  await badge.filter({ hasText: /^1$/ }).waitFor({ timeout: 6000 });
+  await tap(priority, '待处理');
   await tap('.pulse-h5-attention button:has-text("Review")', '再次打开审批');
   await page.getByText('Review release notes', { exact: true }).first().waitFor({ timeout: 6000 });
   await simulateKeyboard(page, 260);
@@ -1035,9 +1087,10 @@ async function verifyTaskReturn(page, appUrl, width, outDir, browserName) {
 }
 
 async function verifyWorkspaceTopbars(page, appUrl, width, outDir, browserName) {
-  await page.goto(`${appUrl}&h5_scope=workspace&h5_tab=chat&h5_ws=${WORKSPACE_ID}`, { waitUntil: 'domcontentloaded' });
+  await navigateFixture(page, `${appUrl}&h5_scope=workspace&h5_tab=chat&h5_ws=${WORKSPACE_ID}`, { waitUntil: 'domcontentloaded' });
   const measurements = [];
   let chatReference;
+  let workspaceTitle;
   for (const tab of ['chat', 'cards', 'canvas', 'chat']) {
     await page.locator(`[data-h5-tab="${tab}"]`).tap({ timeout: 6000 });
     const bar = page.locator(`[data-h5-${tab}-topbar]`);
@@ -1082,13 +1135,24 @@ async function verifyWorkspaceTopbars(page, appUrl, width, outDir, browserName) 
         controls,
       };
     });
-    const { controls, ...appearance } = layout;
+    const { controls, title, textTop, font, ...appearance } = layout;
+    if (tab === 'chat') {
+      const session = await bar.locator('[data-h5-chat-title]').boundingBox();
+      assert.ok(session && session.width > 0 && session.y >= controls[0].top);
+      assert.ok(session.y + session.height <= title[1], 'Chat title overlaps the workspace name');
+      assert.ok(title[1] + title[3] <= controls[0].top + controls[0].height);
+      assert.equal(font[0], '11px');
+    } else {
+      assert.equal(font[0], '15px');
+      workspaceTitle ??= { title, textTop, font };
+      assert.deepEqual({ title, textTop, font }, workspaceTitle);
+    }
     const { action, ...primary } = controls.at(-1);
     const reference = JSON.stringify({ ...appearance, menu: controls[0], primary });
     chatReference ??= reference;
     const invalid = controls.some((item, index) => !item.hit || item.top + item.height / 2 !== 29
       || (index && controls[index - 1].left + controls[index - 1].width > item.left));
-    if (invalid || !layout.clipped || layout.font[0] !== '15px' || layout.font[1] !== '500'
+    if (invalid || !layout.clipped || font[1] !== '500'
       || controls[0].left !== 14 || controls[0].height !== 38 || primary.width !== 44 || primary.height !== 44
       || action !== { chat: 'chat-new', cards: 'more', canvas: 'quick-create' }[tab] || reference !== chatReference) {
       throw new Error(`[${browserName}/${width}/${tab}] Topbar differs from chat: ${JSON.stringify(layout)}`);
@@ -1098,6 +1162,10 @@ async function verifyWorkspaceTopbars(page, appUrl, width, outDir, browserName) 
       await page.screenshot({ path: path.join(outDir, `${browserName}-${width}-topbar-${tab}.png`), scale: 'css' });
     }
     await bar.locator('[data-h5-action="open-drawer"]').tap({ timeout: 4000 });
+    // The button moves with the drawer. Tap its final position after the slide-in.
+    await page.locator('.pulse-h5-drawer-backdrop.is-open .pulse-h5-drawer').evaluate(async panel => {
+      await Promise.all(panel.getAnimations().map(animation => animation.finished));
+    }, undefined, { timeout: 4000 });
     await page.locator('[data-drawer-close]').tap({ timeout: 4000 });
     await page.locator('.pulse-h5-drawer').waitFor({ state: 'detached', timeout: 4000 });
     await page.evaluate(() => {
@@ -1176,6 +1244,7 @@ async function verifyPreviewGestures(page, browserName, outDir) {
 
 async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs) {
   const context = await browser.newContext({
+    locale: 'zh-CN',
     viewport: { width: 390, height: 844 },
     isMobile: true,
     hasTouch: true,
@@ -1185,7 +1254,7 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
   const { pageErrors, failedRequests } = attachNetworkAndErrorGuards(page);
 
   try {
-    await page.goto(appUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
+    await navigateFixture(page, appUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
     await page.waitForSelector('[data-h5-tab="chat"]', { state: 'visible', timeout: timeoutMs });
     await page.waitForTimeout(900);
 
@@ -1257,13 +1326,11 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
     tabs.push({ tab: 'chat', screenshot: chatShot });
 
     const chatScroller = page.locator('.chat-page .chat-messages');
-    const sessionRail = page.locator('#chat-page-session-rail');
-    const selectSession = async (title) => {
-      const railToggle = page.locator('.chat-page-topbar [aria-controls="chat-page-session-rail"]');
-      if (await railToggle.getAttribute('aria-expanded') !== 'true') {
-        await page.click('[data-h5-action="chat-history"]');
-      }
-      await sessionRail.getByText(title, { exact: true }).click({ timeout: 5_000 });
+    const drawer = page.locator('.pulse-h5-drawer');
+    const selectSession = async title => {
+      await page.locator('[data-h5-chat-topbar] [data-h5-action="open-drawer"]').tap();
+      await drawer.getByText(title, { exact: true }).tap({ timeout: 6000 });
+      await drawer.waitFor({ state: 'hidden', timeout: 6000 });
     };
     const savedScrollTop = await chatScroller.evaluate((el) => {
       el.scrollTop = 240;
@@ -1272,6 +1339,20 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
     if (savedScrollTop !== 240) throw new Error(`[${browserName}] Long chat fixture cannot scroll to 240px.`);
     await selectSession('Short H5 Chat');
     await chatScroller.getByText(shortConversationText).waitFor();
+    const toolbar = chatScroller.locator('.chat-message-toolbar:visible').last();
+    const trigger = toolbar.locator('.chat-message-toolbar-trigger');
+    await trigger.tap({ timeout: 5000 });
+    const controls = toolbar.locator('button:visible');
+    assert.ok(await controls.count() > 1, 'Message actions did not expand');
+    for (const button of await controls.all()) {
+      const usable = await button.evaluate(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.width >= 44 && rect.height >= 44 && rect.left >= 0 && rect.right <= innerWidth
+          && el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+      });
+      assert.ok(usable, `Unreachable message action: ${await button.getAttribute('aria-label')}`);
+    }
+    await trigger.tap({ timeout: 5000 });
     await selectSession('H5 Verification Chat');
     const firstChatFrame = await (await page.waitForFunction(() => {
       const scroller = document.querySelector('.chat-page .chat-messages');
@@ -1281,10 +1362,6 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
     if (Math.abs(firstChatFrame.scrollTop - savedScrollTop) > 1) {
       throw new Error(`[${browserName}] First Chat frame after session switch: expected scrollTop ${savedScrollTop}, got ${firstChatFrame.scrollTop}`);
     }
-    if (await page.locator('.chat-page-topbar [aria-controls="chat-page-session-rail"]').getAttribute('aria-expanded') === 'true') {
-      await page.click('[data-h5-action="chat-history"]');
-    }
-
     // --- 2. Mobile Drawer + Bind Primary Host bottom sheet ---
     await page.locator('[data-h5-chat-topbar] [data-h5-action="open-drawer"]').first().click();
     await page.waitForSelector('.pulse-h5-drawer', { state: 'visible', timeout: 5_000 });
@@ -1508,6 +1585,23 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
     }
     const previewDrag = await verifyPreviewGestures(page, browserName, outDir);
 
+    // The page remains on the global route while history selects a project.
+    await page.setViewportSize({ width: 320, height: 740 });
+    await navigateFixture(page, `${appUrl}&h5_scope=global&h5_tab=chat`, { waitUntil: 'domcontentloaded' });
+    const bar = page.locator('[data-h5-chat-topbar]');
+    const scope = bar.locator('[data-h5-chat-scope-label]');
+    const title = bar.locator('[data-h5-chat-title]');
+    await scope.filter({ hasText: '全局' }).waitFor({ timeout: 6000 });
+    await selectSession('Release');
+    await title.filter({ hasText: /^Release$/ }).waitFor({ timeout: 6000 });
+    assert.equal(await scope.textContent(), 'Review');
+    await page.screenshot({ path: path.join(outDir, `${browserName}-320-project.png`), scale: 'css' });
+    await bar.locator('[data-h5-action="chat-new"]').tap({ timeout: 5000 });
+    await title.filter({ hasText: /^(?:New AI chat|新对话)$/ }).waitFor({ timeout: 6000 });
+    assert.equal(await scope.textContent(), 'Review');
+    await assertNoHorizontalOverflow(page, `${browserName}/project-chat`);
+    await page.screenshot({ path: path.join(outDir, `${browserName}-320-project-new.png`), scale: 'css' });
+
     if (pageErrors.length > 0) {
       throw new Error(`[${browserName}/mobile] Observed ${pageErrors.length} pageerror(s): ${pageErrors.join(' | ')}`);
     }
@@ -1523,6 +1617,7 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
 
 async function verifyDesktopWebRegression(browser, browserName, appUrl, timeoutMs, outDir) {
   const context = await browser.newContext({
+    locale: 'zh-CN',
     viewport: { width: 1280, height: 800 },
     isMobile: false,
     hasTouch: false,
@@ -1531,7 +1626,7 @@ async function verifyDesktopWebRegression(browser, browserName, appUrl, timeoutM
   const { pageErrors, failedRequests } = attachNetworkAndErrorGuards(page);
 
   try {
-    await page.goto(appUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
+    await navigateFixture(page, appUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
     await page.waitForSelector('#root', { state: 'attached', timeout: timeoutMs });
     await page.waitForTimeout(1_000);
 

@@ -1157,8 +1157,8 @@ html[data-pulse-web='true'] .canvas-container {
   /* Floating frosted-glass pill bottom bar */
   .pulse-h5-tabbar {
     position: fixed;
-    left: 20px;
-    right: 20px;
+    left: max(clamp(12px, 5vw, 20px), env(safe-area-inset-left));
+    right: max(clamp(12px, 5vw, 20px), env(safe-area-inset-right));
     bottom: calc(10px + env(safe-area-inset-bottom));
     height: 50px;
     padding: 3px;
@@ -1169,8 +1169,8 @@ html[data-pulse-web='true'] .canvas-container {
     border-radius: var(--radius-pill);
     box-shadow: var(--shadow-float);
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 2px;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
     box-sizing: border-box;
     z-index: var(--layer-search);
     transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
@@ -1185,8 +1185,8 @@ html[data-pulse-web='true'] .canvas-container {
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 2px;
-    font-size: 10px;
+    gap: 1px;
+    font-size: 11px;
     font-weight: 500;
     cursor: pointer;
     height: 100%;
@@ -1198,8 +1198,8 @@ html[data-pulse-web='true'] .canvas-container {
   }
 
   .pulse-h5-tab-icon {
-    width: 18px;
-    height: 18px;
+    width: 21px;
+    height: 21px;
     flex-shrink: 0;
   }
 
@@ -1752,8 +1752,8 @@ html[data-pulse-web='true'] .canvas-container {
     position: fixed;
     right: 16px;
     bottom: calc(168px + env(safe-area-inset-bottom));
-    width: 36px;
-    height: 36px;
+    width: 44px;
+    height: 44px;
     border-radius: var(--radius-pill);
     border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
     background: color-mix(in srgb, var(--surface) 88%, transparent);

@@ -16,7 +16,7 @@ async function mount(run: () => Promise<Response>, offline = false) {
   document.body.innerHTML = renderMobileTodaySheetHtml();
   center = createMobileDutyCenter({ overlayEl: document.body.firstElementChild as HTMLElement,
     session: { role: 'admin', endpoint: 'https://example.test', token: 'test', clientId: 'c', senderName: 'test' },
-    badgeEl: null, onToast: toast, onOpenChat: vi.fn() });
+    onToast: toast, onOpenChat: vi.fn() });
   center.setVisible(true);
   await center.refresh();
   button('sub="tasks"').click();

@@ -659,6 +659,19 @@ describe('useChatSessions — session detail loading', () => {
     expect(latest?.sessionLoading).toBe(false);
   });
 
+  it('does not replace a blank thread with the previous persisted current row on refresh', async () => {
+    await mount();
+    agent.loadSession.mockResolvedValue({ ok: true, activeSessionId: 'blank', messages: [] });
+    await act(async () => { await latest!.handleLoadSession('blank'); });
+    agent.listSessions.mockResolvedValue({
+      ok: true,
+      sessions: [{ sessionId: 'old', date: '2026-07-30', messageCount: 1, isCurrent: true }],
+    });
+    await act(async () => { await latest!.loadSessions(); });
+    expect(latest?.sessions[0]?.sessionId).toBe('old');
+    expect(latest?.activeSessionId).toBe('blank');
+  });
+
   it('invalidates an older session-list response when the thread pointer moves', async () => {
     await mount();
     const staleList = deferred<{ ok: boolean; sessions: AgentSessionInfo[] }>();

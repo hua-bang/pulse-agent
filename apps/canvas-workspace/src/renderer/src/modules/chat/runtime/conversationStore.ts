@@ -203,10 +203,11 @@ export function pushConversationMessage(key: ConversationKey, message: AgentChat
 }
 
 /** Append the user's message and mark the turn running in one published change. */
-export function startConversationTurn(key: ConversationKey, message: AgentChatMessage): void {
+export function startConversationTurn(key: ConversationKey, message: AgentChatMessage, runId?: string): void {
   const state = getState(key);
   state.messages = [...state.messages, message];
   state.loading = true;
+  state.runId = runId ?? null;
   state.error = null;
   publish(key);
 }
@@ -280,10 +281,11 @@ export function appendConversationToolsAt(
   publish(key);
 }
 
-export function setConversationLoading(key: ConversationKey, loading: boolean): void {
+export function setConversationLoading(key: ConversationKey, loading: boolean, runId?: string | null): void {
   const state = getState(key);
   if (state.loading === loading) return;
   state.loading = loading;
+  state.runId = loading ? runId ?? null : null;
   publish(key);
 }
 

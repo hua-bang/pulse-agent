@@ -1,3 +1,5 @@
+import { queueControls } from '../utils/queueControls';
+import { isMobileWebViewport } from '../../../../shared/canvasMotion';
 import { useCallback, useEffect, useMemo, useRef, type KeyboardEventHandler } from 'react';
 import { SessionBackBar } from '../SessionBackBar';
 import { useChatComposerController } from '../ChatComposer/useChatComposerController';
@@ -24,6 +26,7 @@ import type { ChatViewProps } from '../ChatView/types';
 import type { ChatPageBodyProps } from './types';
 import { useAddReplyToCanvas } from '../../runtime/useAddReplyToCanvas';
 import { messageSessionTitleSource } from '../utils/sessionTitle';
+import { announceH5DraftRetained } from '../../../../platform/web-host/mobile/chatDraftBridge';
 export const useChatPageBodyController = ({
   agentScope,
   contextSnapshot,
@@ -166,7 +169,13 @@ export const useChatPageBodyController = ({
     skipInitialHistory: initialPendingSessionId !== null || pendingSessionId !== null,
   });
   const chatDestinationLabel = agentScope.kind === 'workspace' ? workspaceLabel : undefined;
-  const newSession = useChatPageNewSession({ agentScope, sessionStoreId, sessionLoading, busyElsewhere, pendingSessionId, focusInput, clearInput, handleNewSession, onClearBackStack, onCreateNewSessionInScope, onNewSessionCreated });
+  const hasDraft = Boolean(input.trim() || attachments.length);
+  const afterCreate = useCallback((scope: typeof agentScope) => {
+    onNewSessionCreated?.(scope);
+    // H5 names the kept conversation and offers a one-tap return to it.
+    if (hasDraft && activeSessionId) announceH5DraftRetained(sessionStoreId, activeSessionId);
+  }, [activeSessionId, hasDraft, onNewSessionCreated, sessionStoreId]);
+  const newSession = useChatPageNewSession({ agentScope, sessionStoreId, sessionLoading, busyElsewhere, pendingSessionId, focusInput, handleNewSession, onClearBackStack, onCreateNewSessionInScope, onNewSessionCreated: afterCreate });
 
   const handleTargetSkillChat = useCallback(async (skillName: string) => {
     if (loading || sessionLoading || busyElsewhere) throw new Error(t('chat.generating'));
@@ -195,13 +204,20 @@ export const useChatPageBodyController = ({
   useEffect(() => {
     if (!pendingSessionId && !sessionLoading && activeSessionId) {
       onActiveSessionResolved?.(activeSessionId, sessionsStoreId);
-      if (typeof __PULSE_WEB_HOST__ !== 'undefined' && __PULSE_WEB_HOST__ && window.innerWidth <= 768) {
-        window.dispatchEvent(new CustomEvent('pulse-h5-session-resolved', {
-          detail: { sessionId: activeSessionId, workspaceId: sessionsStoreId },
-        }));
-      }
     }
   }, [activeSessionId, onActiveSessionResolved, pendingSessionId, sessionLoading, sessionsStoreId]);
+
+  // History rows can still belong to the previous store while the page changes scope.
+  const mobileStoreId = typeof __PULSE_WEB_HOST__ !== 'undefined' && __PULSE_WEB_HOST__
+    && !fixedChat && !pendingSessionId && !sessionLoading && !sessionError
+    && activeSessionId === conversationSessionId ? scopeId : undefined;
+  useEffect(() => {
+    if (!mobileStoreId || !activeSessionId || window.innerWidth > 768) return;
+    window.dispatchEvent(new CustomEvent('pulse-h5-session-resolved', {
+      detail: { sessionId: activeSessionId, workspaceId: mobileStoreId },
+    }));
+  }, [activeSessionId, mobileStoreId]);
+
   const retrySessionTransition = useChatPagePendingSession({ handleLoadSession, onAbandonCurrentTurn: disposeCurrentTurn, onJumpToSession, onSessionConsumed, pendingSessionId, pendingSessionIntentId, retrySession, sessionStoreId });
 
   const notConfigured = canvasModels.status !== undefined && !canvasModels.status.apiKeyPresent;
@@ -301,7 +317,7 @@ export const useChatPageBodyController = ({
       && !isExternalOnlyRoleMessage(input)
       && hasDraft
       && !mentionSelecting
-      && event.key === 'Enter'
+      && !isMobileWebViewport() && event.key === 'Enter'
       && !event.shiftKey
       && !isImeComposing(event)
     ) {
@@ -434,24 +450,31 @@ export const useChatPageBodyController = ({
       onInsertFile: sessionLoading ? undefined : insertFileMention,
       onRetryAttachment: retryAttachment,
       sendDisabled: attachmentSendBlocked || busyElsewhere || Boolean(sessionError),
-      interactionDisabled: busyElsewhere, runInputDisabled: runInputSubmitting,
+      interactionDisabled: busyElsewhere, runInputDisabled: runInputSubmitting || runQueue?.queueBlocked,
       onSubmit: handleSubmit, onQueue: () => submitCurrentInputDuringRun('follow-up'),
-      queuedInputs: runQueue?.queuedInputs, steeringInputId: runQueue?.steeringInputId,
-      onSteerQueued: runQueue?.steerQueuedInput, onRemoveQueued: runQueue?.removeQueuedInput,
-      onAbort: runQueue?.abortAndClearQueue ?? abort, modelStatus: canvasModels.status, modelSelection: canvasModels.selection,
+      ...queueControls(runQueue, abort), modelStatus: canvasModels.status, modelSelection: canvasModels.selection,
       modelLabel: canvasModels.selectedLabel, onSelectModel: canvasModels.selectModel,
       onOpenModelSettings: openModelSettingsFromSwitcher, contextComposer: true,
     },
   };
+
+  const firstMessageTitle = () => messageSessionTitleSource(
+    messages.find(message => message.role === 'user'), t('chat.imageFallback'),
+  );
 
   return {
     showRail: !fixedChat,
     railCollapsed,
     sessionRail,
     topbar: {
+      mobileStoreId,
+      mobileSessionId: mobileStoreId ? activeSessionId ?? undefined : undefined,
+      mobileTitleSource: mobileStoreId && (sessionRail.allSessions.find(session =>
+        session.workspaceId === mobileStoreId && session.sessionId === activeSessionId
+      )?.preview || firstMessageTitle()),
       fixedTitle: fixedChat?.title,
       sessionTitleSource: sessionRail.allSessions.find(session => session.isCurrent)?.preview
-        || messageSessionTitleSource(messages.find(message => message.role === 'user'), t('chat.imageFallback')),
+        || firstMessageTitle(),
       workspaceLabel: chatDestinationLabel,
       canvasTabActive,
       onOpenCanvas: !fixedChat && agentScope.kind === 'workspace' ? handleToggleWorkspaceCanvas : undefined,

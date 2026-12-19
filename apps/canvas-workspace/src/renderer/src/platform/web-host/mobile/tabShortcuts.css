@@ -1,0 +1,88 @@
+@media (max-width: 768px) {
+  /* Long press must not select the label or open the iOS callout. */
+  .pulse-h5-tabbar .pulse-h5-tab {
+    position: relative;
+    min-width: 0;
+    min-height: 44px;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+    touch-action: manipulation;
+  }
+
+  .pulse-h5-tabbar .pulse-h5-tab > span:not(.pulse-h5-tab-badge) {
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .pulse-h5-tabbar .pulse-h5-tab.is-pressing {
+    background: var(--surface-alt);
+    transform: scale(0.95);
+  }
+
+  .pulse-h5-tabbar .pulse-h5-tab-badge {
+    position: absolute;
+    top: 3px;
+    left: calc(50% + 6px);
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    box-sizing: border-box;
+    border-radius: var(--radius-pill);
+    background: var(--tint-warning);
+    color: var(--text-warning);
+    box-shadow: 0 0 0 2px var(--surface);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 16px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .pulse-h5-tabbar .pulse-h5-tab-badge[hidden] {
+    display: none;
+  }
+
+  .pulse-h5-tab-menu {
+    position: fixed;
+    z-index: calc(var(--layer-search) + 1);
+    display: flex;
+    flex-direction: column;
+    min-width: 148px;
+    max-width: min(280px, calc(100vw - 16px));
+    padding: 4px;
+    box-sizing: border-box;
+    border: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+    border-radius: var(--radius-xl);
+    background: color-mix(in srgb, var(--surface) 94%, transparent);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    box-shadow: var(--shadow-float);
+  }
+
+  .pulse-h5-tab-menu button {
+    min-height: 44px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: var(--radius-lg, 10px);
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 15px;
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .pulse-h5-tab-menu button:active,
+  .pulse-h5-tab-menu button:focus-visible {
+    background: var(--surface-alt);
+  }
+
+  html[data-pulse-h5-keyboard='true'] .pulse-h5-tab-menu {
+    display: none;
+  }
+}

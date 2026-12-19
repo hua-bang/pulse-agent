@@ -24,6 +24,7 @@ async function withSubmission(chips: string, verify: (
   let hook!: ReturnType<typeof useChatComposerSubmission>;
   const Probe = () => {
     hook = useChatComposerSubmission({
+      draftKey: 'node-focus-test',
       attachments: [], attachmentSendBlocked: false, clearInput: vi.fn(), collectStructuredContext: true,
       editableRef: { current: editable }, getRequestContext: () => context, input: '总结',
       onSubmit: submit, onSubmitDuringRun: duringRun,

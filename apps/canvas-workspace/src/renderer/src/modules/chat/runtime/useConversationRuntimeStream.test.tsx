@@ -558,3 +558,45 @@ describe('useConversationRuntimeStream (keyed mode)', () => {
     }
   });
 });
+
+it('rolls back refused queue echoes and verifies a lost retry only against the original run and session', async () => {
+  const key = conversationKey(scope, 'verify-queue');
+  const noop = () => () => undefined;
+  const conversationChat = vi.fn()
+    .mockResolvedValueOnce({ ok: false, error: 'refused' })
+    .mockRejectedValueOnce(new Error('connection dropped'));
+  const getHistory = vi.fn();
+  const agent = {
+    onTextDelta: noop, onToolCall: noop, onToolResult: noop, onToolInputStart: noop,
+    onToolInputDelta: noop, onToolInputEnd: noop, onCompaction: noop, onClarifyRequest: noop,
+    onRoleTurnStart: noop, onRoleTurnEnd: noop, onChatComplete: noop,
+    conversationChat, getHistory,
+    getScopeRunStatus: vi.fn(async () => ({ ok: true, active: false })),
+  };
+  (window as unknown as { canvasWorkspace: unknown }).canvasWorkspace = { agent };
+  setConversationLoading(key, true);
+  mount(key);
+  await act(async () => {
+    await latest!.submitRunInput('follow-up', 'queued', { scope: 'selected_nodes' });
+    await latest!.submitRunInput('follow-up', 'later');
+    setConversationLoading(key, false);
+  });
+  expect(conversationChat).toHaveBeenCalledOnce();
+  expect(latest!.messages).toEqual([]);
+  expect(latest!.runQueue.queuedInputs.map(row => row.status)).toEqual(['failed', 'held']);
+  await act(async () => { await latest!.runQueue.queuedInputs[0].retry!('edited'); });
+  expect(conversationChat.mock.calls[1].slice(0, 3)).toEqual([scope, key.sessionId, 'edited']);
+  expect(conversationChat.mock.calls[1][4]).toEqual({
+    scope: 'selected_nodes', expectedConversationSessionId: key.sessionId,
+  });
+  const { runId } = conversationChat.mock.calls[1][7];
+  expect(latest!.runQueue.queuedInputs[0].status).toBe('unknown');
+  const messages = [{ role: 'assistant', content: 'ok', runId, timestamp: 1 }];
+  getHistory.mockResolvedValueOnce({ ok: true, activeSessionId: 'other', messages })
+    .mockResolvedValueOnce({ ok: true, activeSessionId: key.sessionId, messages });
+  await act(async () => { await latest!.runQueue.queuedInputs[0].verify!(); });
+  expect(latest!.runQueue.queuedInputs).toHaveLength(2);
+  await act(async () => { await latest!.runQueue.queuedInputs[0].verify!(); });
+  expect(latest!.runQueue.queuedInputs.map(row => row.text)).toEqual(['later']);
+  expect(conversationChat).toHaveBeenCalledTimes(2);
+});

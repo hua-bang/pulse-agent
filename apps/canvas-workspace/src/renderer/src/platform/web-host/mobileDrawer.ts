@@ -1,3 +1,4 @@
+import { bindRecentSessions, type RecentOptions } from './mobile/recentSessions';
 import type { CanvasNode } from '../../../../shared/canvas';
 import type { MobileTab } from './mobileChatUx';
 import {
@@ -9,8 +10,10 @@ import {
   type MobileWorkspaceItem,
 } from './mobileCardsRender';
 
-import { renderMobileTodaySheetHtml, renderMobileTodayTriggerHtml } from './mobile/dutyCenter';
+import { renderMobileTodaySheetHtml } from './mobile/dutyCenter';
 import { armTwoTapConfirm, showH5ActionToast } from './mobile/h5SafeDelete';
+import { h5Copy, isEnglishUi } from './mobile/h5Copy';
+import { renderMobileTabbarHtml } from './mobile/tabShortcuts';
 
 const DRAWER_ID = 'pulse-h5-drawer-backdrop';
 const NODE_SHEET_ID = 'pulse-h5-node-sheet-backdrop';
@@ -33,6 +36,7 @@ export function mountAnimatedBackdrop(
   backdrop: HTMLElement,
   panel: HTMLElement | null,
   axis: 'x' | 'y',
+  onClose?: () => void,
 ): () => void {
   const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   if (panel) {
@@ -44,6 +48,7 @@ export function mountAnimatedBackdrop(
   openModalCount += 1;
   syncModalScrollLock();
   window.requestAnimationFrame(() => {
+    if (closed) return;
     backdrop.classList.add('is-open');
     panel?.focus({ preventScroll: true });
   });
@@ -52,6 +57,7 @@ export function mountAnimatedBackdrop(
   const close = () => {
     if (closed) return;
     closed = true;
+    onClose?.();
     openModalCount = Math.max(0, openModalCount - 1);
     syncModalScrollLock();
     backdrop.classList.remove('is-open');
@@ -134,7 +140,8 @@ export function showH5Toast(message: string): void {
   showH5ActionToast(message);
 }
 
-export interface MobileDrawerOptions {
+export interface MobileDrawerOptions extends RecentOptions {
+  globalLabel?: string;
   workspaces: readonly MobileWorkspaceItem[];
   folders?: readonly MobileWorkspaceFolder[];
   activeWorkspaceId: string;
@@ -156,8 +163,9 @@ export interface MobileDrawerOptions {
 }
 
 /** Open the left slide-out drawer for switching Global Agent / workspaces / connection menu. */
-export function openMobileDrawer(opts: MobileDrawerOptions): void {
+export function openMobileDrawer(opts: MobileDrawerOptions): () => void {
   document.getElementById(DRAWER_ID)?.remove();
+  const en = isEnglishUi();
   const backdrop = document.createElement('div');
   backdrop.id = DRAWER_ID;
   backdrop.className = 'pulse-h5-drawer-backdrop';
@@ -171,35 +179,40 @@ export function openMobileDrawer(opts: MobileDrawerOptions): void {
     savedWorkspaces: opts.savedWorkspaces,
   });
   backdrop.innerHTML = `
-    <div class="pulse-h5-drawer" role="dialog" aria-label="工作区与导航">
+    <div class="pulse-h5-drawer" role="dialog" aria-label="${en ? 'Chats and workspaces' : '会话与工作区'}">
       <div class="pulse-h5-drawer-head">
-        <span class="pulse-h5-sheet-title">Pulse Canvas</span>
-        <button type="button" class="pulse-h5-sheet-close" data-drawer-close aria-label="关闭">${H5_ICONS.close}</button>
+        <span class="pulse-h5-sheet-title">${en ? 'Chats and workspaces' : '会话与工作区'}</span>
+        <button type="button" class="pulse-h5-sheet-close" data-drawer-close aria-label="${en ? 'Close' : '关闭'}">${H5_ICONS.close}</button>
       </div>
+      <input type="search" class="pulse-h5-drawer-search" aria-label="${en ? 'Search chats or workspaces' : '搜索会话或工作区'}" placeholder="${opts.usesGlobalChat ? en ? 'Search recent chats or workspaces' : '搜索最近会话或工作区' : en ? 'Search workspaces' : '搜索工作区'}" autocomplete="off" />
       <div class="pulse-h5-drawer-section">
-        ${opts.primaryHostHtml ?? ''}
+        <div class="pulse-h5-recent"></div>
         ${
           opts.usesGlobalChat
-            ? `<button type="button" class="pulse-h5-drawer-item pulse-h5-drawer-item--global${opts.isGlobalActive ? ' is-active' : ''}" data-drawer-action="global"><span>◎ Pulse Agent</span></button>`
+            ? `<button type="button" class="pulse-h5-drawer-item pulse-h5-drawer-item--global${opts.isGlobalActive ? ' is-active' : ''}" data-drawer-action="global"><span>${escapeHtml(opts.globalLabel ?? '◎ Pulse Agent')}</span></button>`
             : ''
         }
-        ${opts.onToday ? '<button type="button" class="pulse-h5-drawer-item" data-drawer-action="today">今日与任务动态</button>' : ''}
-        <div class="pulse-h5-drawer-label">工作区</div>
+        ${opts.onToday ? `<button type="button" class="pulse-h5-drawer-item" data-drawer-action="today">${en ? 'Today and tasks' : '今日与任务动态'}</button>` : ''}
+        <div class="pulse-h5-drawer-label">${en ? 'Workspaces' : '工作区'}</div>
         <div class="pulse-h5-drawer-list">${wsRows}</div>
+        ${opts.primaryHostHtml ?? ''}
       </div>
       <div class="pulse-h5-drawer-foot">
         <div class="pulse-h5-drawer-actions">
-          ${opts.canCreateWorkspace ? '<button type="button" class="pulse-h5-menu-btn" data-drawer-action="new-ws">+ 新建工作区</button>' : ''}
-          <button type="button" class="pulse-h5-menu-btn" data-drawer-action="join-ws">加入分享</button>
+          ${opts.canCreateWorkspace ? `<button type="button" class="pulse-h5-menu-btn" data-drawer-action="new-ws">${en ? '+ New workspace' : '+ 新建工作区'}</button>` : ''}
+          <button type="button" class="pulse-h5-menu-btn" data-drawer-action="join-ws">${en ? 'Join shared' : '加入分享'}</button>
         </div>
         <div class="pulse-h5-drawer-meta">
-          <span>${opts.peerCount} 人在线</span>
-          <button type="button" class="pulse-h5-ws-action" data-drawer-action="more">连接与设置</button>
+          <span>${en ? `${opts.peerCount} online` : `${opts.peerCount} 人在线`}</span>
+          <button type="button" class="pulse-h5-ws-action" data-drawer-action="more">${en ? 'Connection and settings' : '连接与设置'}</button>
         </div>
       </div>
     </div>
   `;
-  const close = mountAnimatedBackdrop(backdrop, backdrop.querySelector<HTMLElement>('.pulse-h5-drawer'), 'x');
+  const controller = new AbortController();
+  const panel = backdrop.querySelector<HTMLElement>('.pulse-h5-drawer')!;
+  const close = mountAnimatedBackdrop(backdrop, panel, 'x', () => controller.abort());
+  bindRecentSessions(panel, opts, close, controller.signal);
   backdrop.querySelector('[data-drawer-close]')?.addEventListener('click', close);
   backdrop.querySelector('[data-drawer-switch-host]')?.addEventListener('click', () => { close(); opts.onPrimaryHostAction?.('switch'); });
   backdrop.querySelector('[data-drawer-bind-primary]')?.addEventListener('click', () => { close(); opts.onPrimaryHostAction?.('bind'); });
@@ -216,14 +229,13 @@ export function openMobileDrawer(opts: MobileDrawerOptions): void {
   backdrop.querySelectorAll<HTMLButtonElement>('[data-drawer-ws]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const id = btn.dataset.drawerWs;
-      close();
       if (id) opts.onSelectWorkspace(id);
     });
   });
   backdrop.querySelectorAll<HTMLButtonElement>('[data-drawer-remove-ws]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (!armTwoTapConfirm(btn)) return;
+      if (!armTwoTapConfirm(btn, h5Copy().removeConfirm)) return;
       const id = btn.dataset.drawerRemoveWs;
       btn.disabled = true;
       close();
@@ -242,6 +254,7 @@ export function openMobileDrawer(opts: MobileDrawerOptions): void {
     close();
     opts.onOpenMenu();
   });
+  return close;
 }
 
 export interface CanvasNodeSheetOptions {
@@ -303,18 +316,20 @@ function renderTabTopbar(tab: MobileTab, opts: ShellOptions): string {
   const title = chat ? 'chat-scope' : `${tab}-ws`;
   return `
     <div class="pulse-h5-float-topbar" data-h5-${tab}-topbar ${tab === 'cards' ? '' : 'hidden'}>
-      <button type="button" class="pulse-h5-context-pill" data-h5-action="open-drawer" aria-haspopup="dialog" aria-description="打开工作区抽屉">
+      <button type="button" class="pulse-h5-context-pill" data-h5-action="open-drawer" aria-haspopup="dialog" aria-description="打开会话与工作区">
+        ${H5_ICONS.drawer}
         <span class="pulse-h5-dot" ${chat ? 'data-h5-chat-dot' : ''}></span>
-        <span class="pulse-h5-context-label" data-h5-${title}-label>${chat ? 'Pulse Agent' : '工作区'}</span>
-        ${H5_ICONS.chevronDown}
+        ${chat ? `<span class="pulse-h5-chat-context">
+          <span data-h5-chat-title hidden></span>
+          <span class="pulse-h5-context-label" data-h5-chat-scope-label>Pulse Agent</span>
+        </span>` : `<span class="pulse-h5-context-label" data-h5-${title}-label>工作区</span>`}
       </button>
       <div class="pulse-h5-pill-group">
-        ${opts.showDuty ? renderMobileTodayTriggerHtml() : ''}
         ${chat ? `<button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="chat-history" aria-label="会话列表">${H5_ICONS.history}</button>` : ''}
         ${create ? `<button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="more" aria-label="更多">${H5_ICONS.more}</button>` : ''}
-        <button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="${action}" aria-label="${label}">
+        ${chat && !opts.canEdit ? '' : `<button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="${action}" aria-label="${label}">
           ${action === 'more' ? H5_ICONS.more : H5_ICONS.plus}
-        </button>
+        </button>`}
       </div>
     </div>`;
 }
@@ -339,7 +354,6 @@ export function renderMobileShellHtml(opts: ShellOptions): string {
     <div class="pulse-h5-overlay pulse-h5-reader-overlay" data-h5-view="reader" aria-hidden="true">
       <div class="pulse-h5-topbar">
         <button type="button" class="pulse-h5-back" data-h5-action="back" aria-label="返回">${H5_ICONS.back}<span>返回</span></button>
-        ${opts.showDuty ? renderMobileTodayTriggerHtml() : ''}
         <div class="pulse-h5-reader-actions">
           <button type="button" class="pulse-h5-ws-action" data-h5-action="locate-node">定位</button>
           ${opts.canEdit ? '<button type="button" class="pulse-h5-ws-action" data-h5-action="toggle-edit">编辑</button>' : ''}
@@ -348,20 +362,7 @@ export function renderMobileShellHtml(opts: ShellOptions): string {
       </div>
       <div class="pulse-h5-reader" data-h5-reader-body></div>
     </div>
-    <nav class="pulse-h5-tabbar" aria-label="Mobile Navigation">
-      <button type="button" class="pulse-h5-tab" data-h5-tab="chat">
-        <svg class="pulse-h5-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
-        <span>对话</span>
-      </button>
-      <button type="button" class="pulse-h5-tab" data-h5-tab="cards">
-        <svg class="pulse-h5-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="10" rx="1.5"/><rect x="3" y="14" width="7" height="6" rx="1.5"/><rect x="14" y="17" width="7" height="3" rx="1.5"/></svg>
-        <span>卡片</span>
-      </button>
-      <button type="button" class="pulse-h5-tab" data-h5-tab="canvas">
-        <svg class="pulse-h5-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M11 10h4a2 2 0 0 1 2 2v2"/><circle cx="17" cy="16" r="2"/></svg>
-        <span>画布</span>
-      </button>
-    </nav>
+    ${renderMobileTabbarHtml(Boolean(opts.showDuty))}
   `;
 }
 
@@ -459,6 +460,8 @@ export function bindMobileViewport(): () => void {
   };
 
   const onFocusOut = () => {
+    // Returning focus from the drawer must not overwrite a newer viewport update.
+    if (vv) return;
     if (blurTimer !== null) window.clearTimeout(blurTimer);
     blurTimer = window.setTimeout(() => {
       blurTimer = null;

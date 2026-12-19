@@ -3,6 +3,7 @@ import { CopyIcon, ExternalLinkIcon, ListLinesIcon, PencilIcon, PlusIcon, Spinne
 import type { OtherWorkspaceSession } from '../../../../types';
 import { useI18n } from '../../../../i18n';
 import { useMenuKeyboardNav } from '../../../../hooks/useMenuKeyboardNav';
+import { useMobileChatHeader } from '../utils/useMobileChatHeader';
 import { SessionTitle } from '../SessionTitle';
 import { Button, TextField } from '../../../../components/ui';
 import { ChatSessionRailItem } from '../ChatSessionsRail/ChatSessionRailItem';
@@ -13,6 +14,7 @@ import { useConversationCompletions } from '../../runtime/conversationCompletion
 import { conversationKeyId } from '../../../../../../shared/conversation-runtime';
 
 interface ChatHeaderProps {
+  mobileTitle?: string;
   title: ReactNode;
   sessionMenuOpen: boolean;
   sessionMenuRef: RefObject<HTMLDivElement>;
@@ -63,6 +65,7 @@ interface ChatHeaderProps {
 }
 
 export const ChatHeader = ({
+  mobileTitle,
   title,
   sessionMenuOpen,
   sessionMenuRef,
@@ -170,10 +173,13 @@ export const ChatHeader = ({
     [onToggleSessionMenu, sessionMenuOpen],
   );
 
+  const mobile = useMobileChatHeader('dock', mobileTitle ? scopeStoreId : undefined, mobileTitle, scopeLabel);
+
   return (
-    <div className="chat-panel-header">
+    <div className="chat-panel-header" {...mobile}>
       <div className="chat-panel-title-wrapper" ref={sessionMenuRef}>
         <button
+          data-chat-action="history"
           ref={titleButtonRef}
           type="button"
           className="chat-panel-title-btn"
@@ -369,6 +375,7 @@ export const ChatHeader = ({
         )}
         <button
           className="chat-panel-action-btn"
+          data-chat-action="new"
           onClick={() => void onNewSession()}
           disabled={switchDisabled}
           title={t('chat.newAiChat')}
