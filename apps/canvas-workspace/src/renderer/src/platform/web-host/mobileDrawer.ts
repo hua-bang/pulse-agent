@@ -152,6 +152,7 @@ export interface MobileDrawerOptions extends RecentOptions {
   peerCount: number;
   currentEndpoint?: string;
   savedWorkspaces?: ReadonlyArray<{ workspaceId: string; endpoint: string; shareLabel?: string }>;
+  deviceLabels?: ReadonlyMap<string, string>;
   primaryHostHtml?: string;
   onPrimaryHostAction?: (action: 'bind' | 'return' | 'unbind' | 'switch') => void;
   onNewChat?: () => void;

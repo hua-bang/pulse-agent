@@ -85,6 +85,18 @@ export function prepareWorkerPtyHooks(
         "const reply = typeof payload.last_assistant_message === 'string' ? payload.last_assistant_message.slice(0, 8192) : '';",
         `const out = { ...${JSON.stringify({ dispatchId, ptySessionId })}, state: submitted ? 'running' : 'idle', ts: Date.now(), prompt, reply, summaryLine: reply.slice(0, 120) };`,
         `const dest = ${JSON.stringify(stateFile)};`,
+        // fs.watch can coalesce a quick submit and stop. Preserve that submit
+        // only for the same live CLI session, never from an earlier completion.
+        "out.sessionId = payload.session_id;",
+        "if (!submitted && out.sessionId) {",
+        "  try {",
+        "    const prev = JSON.parse(readFileSync(dest, 'utf8'));",
+        "    if (prev.state === 'running' && prev.dispatchId === out.dispatchId &&",
+        "        prev.ptySessionId === out.ptySessionId && prev.sessionId === out.sessionId) {",
+        "      out.prompt = prev.prompt;",
+        "    }",
+        "  } catch {}",
+        "}",
         "const tmp = dest + '.' + process.pid;",
         "writeFileSync(tmp, JSON.stringify(out), { mode: 0o600 });",
         'renameSync(tmp, dest);',
@@ -98,7 +110,8 @@ export function prepareWorkerPtyHooks(
             command: includeReply && (state === 'idle' || state === 'running')
               ? `ELECTRON_RUN_AS_NODE=1 ${shellQuote(process.execPath)} ${shellQuote(stopScript)}`
               : buildAtomicStateWriteCommand(stateFile, dispatchId, ptySessionId, state),
-            async: true,
+            // Finish the local atomic write before the next interactive hook starts.
+            async: !(includeReply && (state === 'idle' || state === 'running')),
           },
         ],
       },

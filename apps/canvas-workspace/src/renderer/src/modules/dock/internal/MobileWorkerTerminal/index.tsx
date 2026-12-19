@@ -336,6 +336,7 @@ export const MobileWorkerTerminal = ({
         <div ref={containerRef} className="orca-term__viewport" />
 
         <TerminalAccessoryBar
+          codexPrompt={embedded && Boolean(target.subscribe) && target.agentType === 'codex'}
           zh={zh}
           ctrlArmed={ctrlArmed}
           keyboardOpen={keyboardOpen}

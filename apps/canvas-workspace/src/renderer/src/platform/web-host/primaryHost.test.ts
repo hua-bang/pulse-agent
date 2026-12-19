@@ -144,6 +144,60 @@ describe('primaryHost', () => {
     expect(canUseInAppQrScanner()).toBe(false);
   });
 
+  it('keeps device and folder context for same-name Agent workspace search results', async () => {
+    const { openMobileDrawer } = await import('./mobileDrawer');
+    const root = document.documentElement;
+    const previous = root.dataset.pulseH5Tab;
+    root.dataset.pulseH5Tab = 'chat';
+    const close = openMobileDrawer({
+      query: '', scopes: [], usesGlobalChat: true, peerCount: 1, canCreateWorkspace: true,
+      listSessions: async () => [], openSession: () => false,
+      onSelectWorkspace: vi.fn(), onSelectGlobal: vi.fn(), onOpenMenu: vi.fn(),
+      onCreateWorkspace: vi.fn(), onJoinShared: vi.fn(), onRemoveWorkspace: vi.fn(),
+      currentEndpoint: 'https://a.test', activeWorkspaceId: 'a',
+      folders: [{ id: 'f', name: 'Product' }],
+      workspaces: [
+        { id: 'a', name: 'Pulse', folderId: 'f' },
+        { id: 'b', name: 'Pulse' },
+        { id: 'c', name: 'Notes' },
+      ],
+      savedWorkspaces: [
+        { workspaceId: 'b', endpoint: 'https://b.test' },
+        { workspaceId: 'c', endpoint: 'https://c.test', shareLabel: 'Guest' },
+      ],
+      deviceLabels: new Map([['https://b.test', 'Studio']]),
+    });
+    try {
+      const panel = document.querySelector<HTMLElement>('.pulse-h5-drawer')!;
+      const picker = panel.querySelector<HTMLButtonElement>('[data-drawer-projects]')!;
+      picker.click();
+      const input = panel.querySelector<HTMLInputElement>('input')!;
+      const search = (value: string) => {
+        input.value = value;
+        input.dispatchEvent(new Event('input'));
+        return Array.from(panel.querySelectorAll('.pulse-h5-device-group:not([hidden])'),
+          group => group.querySelector('.pulse-h5-drawer-label')?.textContent);
+      };
+      expect(search('pulse')).toEqual([expect.stringContaining('a.test'), 'Studio']);
+      expect(panel.querySelector<HTMLElement>('.pulse-h5-folder-group')?.hidden).toBe(false);
+      expect(search('product')).toEqual([expect.stringContaining('a.test')]);
+      expect(search('studio')).toEqual(['Studio']);
+      expect(search('missing')).toEqual([]);
+      expect(panel.querySelector<HTMLElement>('[data-no-workspaces]')?.hidden).toBe(false);
+      expect(search('')).toHaveLength(3);
+      const edit = panel.querySelector<HTMLButtonElement>('[data-edit-workspaces]')!;
+      edit.click();
+      expect(edit.getAttribute('aria-pressed')).toBe('true');
+      picker.click();
+      expect(edit.hidden).toBe(true);
+      expect(panel.querySelector('[data-editing]')).toBeNull();
+    } finally {
+      close();
+      if (previous === undefined) delete root.dataset.pulseH5Tab;
+      else root.dataset.pulseH5Tab = previous;
+    }
+  });
+
   it('groups imported device and shared workspaces separately from primary host workspaces', async () => {
     const { renderDrawerWorkspaceRows } = await import('./mobileCardsRender');
     const html = renderDrawerWorkspaceRows({

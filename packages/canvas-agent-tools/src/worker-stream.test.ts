@@ -684,3 +684,44 @@ it('records provider-reported dialogue once per turn without logging PTY keystro
   expect(manager.prepareTakeover(id.ptySessionId)).toBeNull();
   expect(manager.sendFollowUp(id.ptySessionId, 'restart').ok).toBe(false);
 });
+
+it('preserves Claude terminal input when the watcher only sees Stop', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { prepareWorkerPtyHooks } = await import('./worker-hooks.js');
+  const dir = mkdtempSync(join(tmpdir(), 'worker-hook-'));
+  try {
+    const dispatchId = 'w-cc-test';
+    const ptySessionId = 'worker:w-cc-test';
+    const hooks = prepareWorkerPtyHooks('claude-code', dispatchId, ptySessionId, dir, true);
+    const settings = JSON.parse(readFileSync(hooks.claudeSettingsFile!, 'utf8'));
+    const emit = (name: string, sessionId: string) => {
+      const hook = settings.hooks[name][0].hooks[0];
+      expect(hook.async).toBe(false);
+      execFileSync(process.execPath, [join(dir, dispatchId + '.claude-stop.mjs')], {
+        input: JSON.stringify({
+          session_id: sessionId,
+          hook_event_name: name,
+          ...(name === 'Stop' ? { last_assistant_message: 'done' } : { prompt: 'next' }),
+        }),
+      });
+      return JSON.parse(readFileSync(hooks.stateFile, 'utf8'));
+    };
+    const manager = createStructuredWorkerManager();
+    manager.registerTerminalWorker({
+      dispatchId, ptySessionId, agentType: 'claude-code', title: 'run', cwd: dir, interactive: true,
+    });
+    emit('UserPromptSubmit', 'cli');
+    const stop = emit('Stop', 'cli');
+    manager.applyHookEvent(stop);
+    manager.applyHookEvent(stop);
+    expect(manager.getSnapshot(ptySessionId)?.steps?.map(step => step.detail)).toEqual(['next', 'done']);
+    expect(emit('Stop', 'cli').prompt).toBe('');
+    emit('UserPromptSubmit', 'cli');
+    expect(emit('Stop', 'other').prompt).toBe('');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

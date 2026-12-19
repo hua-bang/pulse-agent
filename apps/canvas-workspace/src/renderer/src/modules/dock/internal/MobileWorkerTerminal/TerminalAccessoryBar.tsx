@@ -1,7 +1,9 @@
+import { formatWorkerSubmission } from '@pulse-coder/canvas-agent-tools/worker-dispatch';
 import { useRef, useState } from 'react';
 
 interface TerminalAccessoryBarProps {
   zh: boolean;
+  codexPrompt?: boolean;
   ctrlArmed: boolean;
   keyboardOpen: boolean;
   onToggleCtrl: () => void;
@@ -34,6 +36,7 @@ const DPAD_KEYS: ReadonlyArray<{ label: string; data: string; aria: string }> = 
 
 export const TerminalAccessoryBar = ({
   zh,
+  codexPrompt,
   ctrlArmed,
   keyboardOpen,
   onToggleCtrl,
@@ -53,8 +56,12 @@ export const TerminalAccessoryBar = ({
       onSendRaw('\r');
       return;
     }
-    onSendRaw(text);
-    window.setTimeout(() => onSendRaw('\r'), 30);
+    if (codexPrompt) {
+      onSendRaw(formatWorkerSubmission('codex', text));
+    } else {
+      onSendRaw(text);
+      window.setTimeout(() => onSendRaw('\r'), 30);
+    }
     setDraft('');
     setComposeOpen(false);
   };

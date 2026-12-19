@@ -1161,6 +1161,11 @@ describe('mountMobileWebShell', () => {
       expect(events.some((ev) => ev.type === 'open-global')).toBe(false);
       expect(events.some((ev) => ev.type === 'exit-global' && ev.keepDockOpen === true)).toBe(true);
 
+      document.querySelector<HTMLButtonElement>('[data-h5-chat-topbar] [data-h5-action="open-drawer"]')!.click();
+      document.querySelector<HTMLButtonElement>('[data-drawer-projects]')!.click();
+      expect(document.querySelector('[data-drawer-ws="ws-2"]')?.getAttribute('aria-current')).toBe('true');
+      document.querySelector<HTMLButtonElement>('[data-drawer-close]')!.click();
+
       // Subsequent mount without pending nav defaults back to Pulse Agent global chat.
       unmount();
       unmount = null;

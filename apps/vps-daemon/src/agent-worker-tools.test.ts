@@ -57,7 +57,8 @@ describe('createVpsWorkerTools', () => {
       expect((await sent(other)).ok).toBe(false);
       expect(await sent(tools)).toMatchObject({ ok: true, executionConfirmed: false });
       expect(ptyHub.write(ptySessionId, 'from terminal\r')).toBe(true);
-      expect(writes).toEqual(['check again\r', 'from terminal\r']);
+      const promptFrame = agentType === 'codex' ? '\x1b[200~check again\x1b[201~\r' : 'check again\r';
+      expect(writes).toEqual([promptFrame, 'from terminal\r']);
       expect(await ptyHub.spawnOrReuse({ id: ptySessionId })).toMatchObject({ ok: true, reused: true });
       expect(launches).toHaveLength(1);
       ptyHub.kill(ptySessionId);

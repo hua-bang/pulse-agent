@@ -12,6 +12,7 @@ export function renderDrawer(opts: MobileDrawerOptions): string {
     activeWorkspaceId: opts.activeWorkspaceId,
     isGlobalActive: Boolean(opts.isGlobalActive),
     canRemove: Boolean(opts.onRemoveWorkspace),
+    deviceLabels: opts.deviceLabels,
     currentEndpoint: opts.currentEndpoint,
     savedWorkspaces: opts.savedWorkspaces,
   });
@@ -63,6 +64,9 @@ export function renderDrawer(opts: MobileDrawerOptions): string {
           aria-controls="pulse-h5-projects" aria-label="${switchLabel} · ${escapeHtml(project || switchLabel)}">
           <span>${escapeHtml(project || switchLabel)}</span><span aria-hidden="true">${agent ? H5_ICONS.chevronDown : '⌄'}</span>
         </button>
+        ${agent && opts.onRemoveWorkspace && opts.workspaces.length && !retryProjects
+          ? `<button type="button" data-edit-workspaces aria-pressed="false" hidden>${en ? 'Edit' : '编辑'}</button>`
+          : ''}
         <button type="button" class="pulse-h5-sheet-close" data-drawer-close aria-label="${en ? 'Close' : '关闭'}">${H5_ICONS.close}</button>
       </div>
       ${
@@ -84,8 +88,9 @@ export function renderDrawer(opts: MobileDrawerOptions): string {
             : ''
         }
         ${agent ? '' : today}
-        <div class="pulse-h5-drawer-label">${en ? 'Workspaces' : '工作区'}</div>
+        ${agent ? '' : `<div class="pulse-h5-drawer-label">${en ? 'Workspaces' : '工作区'}</div>`}
         <div class="pulse-h5-drawer-list">${retryProjects || wsRows}</div>
+        ${agent ? `<div class="pulse-h5-drawer-empty" data-no-workspaces role="status" hidden>${h5Copy().noMatch}</div>` : ''}
         ${agent ? workspaceActions : ''}
       </div>
       <div class="pulse-h5-drawer-foot">${footer}</div>

@@ -165,13 +165,25 @@ export function bindRecentSessions(panel: HTMLElement, opts: RecentOptions, clos
 
   function filterProjects(value: string) {
     const query = value.trim().toLowerCase();
-    for (const row of rows) row.hidden = !row.textContent?.toLowerCase().includes(query);
-    for (const label of list.querySelectorAll<HTMLElement>('.pulse-h5-drawer-folder, .pulse-h5-drawer-label')) {
+    const matches = (node?: Element | null) => node?.textContent?.toLowerCase().includes(query);
+    for (const row of rows) {
+      const device = row.closest('.pulse-h5-device-group')?.querySelector('.pulse-h5-drawer-label');
+      const folder = row.closest('.pulse-h5-folder-group')?.querySelector('.pulse-h5-drawer-folder');
+      row.hidden = !matches(row) && !matches(device) && !matches(folder);
+    }
+    for (const group of list.querySelectorAll<HTMLElement>('.pulse-h5-device-group, .pulse-h5-folder-group')) {
+      group.hidden = !group.querySelector('.pulse-h5-drawer-row:not([hidden])');
+    }
+    for (const label of list.querySelectorAll<HTMLElement>(':scope > .pulse-h5-drawer-folder, :scope > .pulse-h5-drawer-label')) {
       label.hidden = Boolean(query);
     }
     list.hidden = Boolean(query) && rows.every(row => row.hidden);
+    const noMatch = panel.querySelector<HTMLElement>('[data-no-workspaces]');
+    if (noMatch) noMatch.hidden = !list.hidden;
     const workspaceLabel = list.previousElementSibling;
-    if (workspaceLabel instanceof HTMLElement) workspaceLabel.hidden = list.hidden;
+    if (workspaceLabel instanceof HTMLElement && workspaceLabel.matches('.pulse-h5-drawer-label')) {
+      workspaceLabel.hidden = list.hidden;
+    }
   }
 
   function render() {

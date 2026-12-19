@@ -4,7 +4,7 @@ import type { MobileWorkspaceFolder, MobileWorkspaceItem } from '../mobileCardsR
 import { setMobileChatTitle } from '../mobileChatUx';
 import { openMobileDrawer, type MobileDrawerOptions } from '../mobileDrawer';
 import { openCreateWorkspaceSheet } from '../mobileQuickActions';
-import { handlePrimaryHostDrawerAction, renderPrimaryHostDrawerHtml } from '../primaryHost';
+import { handlePrimaryHostDrawerAction, readOwnedHosts, renderPrimaryHostDrawerHtml } from '../primaryHost';
 import { H5_CREATE_WORKSPACE_EVENT, H5_JOIN_SHARED_EVENT, type WebHostAuthSession } from '../types';
 import { readSavedWebWorkspaces } from '../webWorkspaceList';
 import { bindChatContinuity, hideH5Toast } from './chatContinuity';
@@ -98,6 +98,9 @@ export function bindSessionDrawer(host: HTMLElement, api: MobileApi, session: We
       canCreateWorkspace: canManage,
       currentEndpoint: session.endpoint,
       savedWorkspaces: readSavedWebWorkspaces(),
+      deviceLabels: inChat
+        ? new Map(readOwnedHosts().map(host => [host.endpoint, host.label ?? '']))
+        : undefined,
       primaryHostHtml: renderPrimaryHostDrawerHtml(session, inChat ? (isEnglishUi() ? 'en' : 'zh') : undefined),
       onPrimaryHostAction: action => handlePrimaryHostDrawerAction(action, message => showH5ActionToast(message), session),
       onNewChat: createChat && !createChat.disabled ? () => createChat.click() : undefined,

@@ -162,6 +162,18 @@ export function planWorkerLaunchCommand(input: WorkerLaunchCommandInput): Worker
   };
 }
 
+// Codex can interpret a fast burst of text and Enter as one multiline paste.
+// Delimit only the prompt and keep the submit key outside the paste in one PTY write.
+export function formatWorkerSubmission(
+  agentType: WorkerAgentType,
+  text: string,
+  state?: WorkerLiveState,
+): string {
+  if (agentType !== 'codex' || !text || state === 'needs_attention') return text + '\r';
+  const paste = text.replaceAll('\x1b', '');
+  return `\x1b[200~${paste}\x1b[201~\r`;
+}
+
 /**
  * Strip ANSI CSI/OSC escape sequences and carriage-return overwrite frames so
  * Router agents receive clean readable terminal output from `worker_read_output`.

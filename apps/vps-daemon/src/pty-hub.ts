@@ -1,4 +1,4 @@
-import { sharedStructuredWorkerManager } from '@pulse-coder/canvas-agent-tools';
+import { formatWorkerSubmission, sharedStructuredWorkerManager } from '@pulse-coder/canvas-agent-tools';
 import { withUtf8Locale } from '@pulse-coder/canvas-agent-tools/pty-locale';
 import { execFile } from 'node:child_process';
 import { accessSync, chmodSync, constants, existsSync, readdirSync } from 'node:fs';
@@ -766,7 +766,13 @@ export class PtyHub {
         sendJson(res, 409, { ok: false, code: 'worker_changed' });
         return true;
       }
-      let ok = typeof body.data === 'string' && this.write(sessionId, body.data);
+      // Frame only identified chat submissions. Record the original text below,
+      // and leave raw terminal keystrokes and permission responses alone.
+      const data = identity && worker?.interactive &&
+          typeof body.data === 'string' && body.data.endsWith('\r')
+        ? formatWorkerSubmission(worker.agentType, body.data.slice(0, -1), worker.state)
+        : body.data;
+      let ok = typeof data === 'string' && this.write(sessionId, data);
       if (ok && identity && worker?.interactive && body.data) {
         sharedStructuredWorkerManager.recordTerminalFollowUp(sessionId, body.data);
       }

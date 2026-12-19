@@ -7,6 +7,7 @@ import {
   WORKER_INLINE_PROMPT_THRESHOLD,
   buildWorkerDispatchIds,
   cleanupWorkerHookFiles,
+  formatWorkerSubmission,
   getWorkerCliCommand,
   isWorkerAgentType,
   planWorkerLaunchCommand,
@@ -284,7 +285,7 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
         if (worker?.interactive) {
           const scope = resolveStorageScopeId(principal ?? { kind: 'admin' }, workspaceId);
           if (worker.sessionId !== sessionId || worker.ownerScopeId !== scope ||
-              !ptyHub.write(ptySessionId, text + '\r')) {
+              !ptyHub.write(ptySessionId, formatWorkerSubmission(worker.agentType, text, worker.state))) {
             return JSON.stringify({ ok: false, error: 'Worker is not attached to this conversation' });
           }
           sharedStructuredWorkerManager.recordTerminalFollowUp(ptySessionId, text);

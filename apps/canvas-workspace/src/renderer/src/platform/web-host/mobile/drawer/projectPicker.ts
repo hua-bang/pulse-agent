@@ -27,6 +27,14 @@ export function bindProjectPicker(
   const current = heading?.textContent ?? '';
   const actionLabel = picker.getAttribute('aria-label') ?? '';
   const devices = panel.querySelector<HTMLDetailsElement>('.pulse-h5-connections');
+  const edit = panel.querySelector<HTMLButtonElement>('[data-edit-workspaces]');
+  function setEditing(editing: boolean) {
+    if (!edit) return;
+    edit.setAttribute('aria-pressed', String(editing));
+    edit.textContent = editing ? (en ? 'Done' : '完成') : (en ? 'Edit' : '编辑');
+    projects.toggleAttribute('data-editing', editing);
+  }
+  edit?.addEventListener('click', () => setEditing(!projects.hasAttribute('data-editing')));
   let chatQuery = opts.query;
   let projectQuery = '';
   function showProjects(expanded: boolean) {
@@ -42,6 +50,8 @@ export function bindProjectPicker(
       const tools = search.closest<HTMLElement>('.pulse-h5-drawer-tools');
       if (tools) tools.hidden = expanded && !projects.querySelector('[data-drawer-ws]');
     }
+    if (edit) edit.hidden = !expanded;
+    setEditing(false);
     projects.hidden = !expanded;
     history.hidden = expanded;
     if (newChat) newChat.hidden = expanded;

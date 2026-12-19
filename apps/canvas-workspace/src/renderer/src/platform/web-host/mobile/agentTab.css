@@ -121,6 +121,48 @@
       min-height: 44px;
     }
 
+    .pulse-h5-device-group .pulse-h5-drawer-folder {
+      padding-block: 4px;
+      overflow-wrap: anywhere;
+    }
+
+    .pulse-h5-device-group .pulse-h5-drawer-row.is-nested {
+      padding-left: 20px;
+    }
+
+    .pulse-h5-device-group > .pulse-h5-drawer-label {
+      padding: 6px 10px;
+      margin-top: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      overflow-wrap: anywhere;
+    }
+
+    .pulse-h5-device-group .pulse-h5-drawer-item {
+      font-size: 14px;
+    }
+
+    .pulse-h5-drawer-head [data-edit-workspaces] {
+      background: transparent;
+      border: none;
+      flex: none;
+      min-width: 44px;
+      min-height: 44px;
+      color: var(--accent);
+      font-size: 14px;
+    }
+
+    #pulse-h5-projects:not([data-editing]) .pulse-h5-drawer-remove,
+    #pulse-h5-projects [hidden],
+    .pulse-h5-device-group[hidden] {
+      display: none;
+    }
+
+    .pulse-h5-device-group .pulse-h5-drawer-remove {
+      min-width: 44px;
+      min-height: 44px;
+    }
+
     .pulse-h5-connections summary {
       display: flex;
       align-items: center;
