@@ -16,15 +16,32 @@ export function bindProjectPicker(
   const projects = panel.querySelector<HTMLElement>('#pulse-h5-projects')!;
   const history = panel.querySelector<HTMLElement>('.pulse-h5-drawer-section')!;
   const search = panel.querySelector<HTMLInputElement>('.pulse-h5-drawer-search')!;
-  const recent = bindRecentSessions(panel, opts, close, signal);
+  const retry = panel.querySelector<HTMLButtonElement>('[data-retry-projects]');
+  retry?.addEventListener('click', () => void opts.retryManifest?.(search, signal));
+  const recent = bindRecentSessions(panel, retry ? { ...opts, retryManifest: undefined } : opts, close, signal);
   const searchLabel = search.placeholder;
-  const projectSearch = isEnglishUi() ? 'Search projects' : '搜索项目';
+  const agent = document.documentElement.dataset.pulseH5Tab === 'chat';
+  const en = isEnglishUi();
+  const projectSearch = agent ? (en ? 'Search workspaces' : '搜索工作区') : (en ? 'Search projects' : '搜索项目');
+  const heading = picker.querySelector('span');
+  const current = heading?.textContent ?? '';
+  const actionLabel = picker.getAttribute('aria-label') ?? '';
+  const devices = panel.querySelector<HTMLDetailsElement>('.pulse-h5-connections');
   let chatQuery = opts.query;
   let projectQuery = '';
   function showProjects(expanded: boolean) {
     if (expanded) chatQuery = search.value;
     else projectQuery = search.value;
     picker.setAttribute('aria-expanded', String(expanded));
+    if (agent && heading) {
+      const back = en ? 'Back to chats' : '返回会话';
+      heading.textContent = expanded ? (opts.usesGlobalChat ? back : (en ? 'Workspaces' : '工作区')) : current;
+      picker.setAttribute('aria-label', expanded ? heading.textContent : actionLabel);
+      if (devices) devices.open = false;
+      projects.querySelector('.is-active')?.setAttribute('aria-current', 'true');
+      const tools = search.closest<HTMLElement>('.pulse-h5-drawer-tools');
+      if (tools) tools.hidden = expanded && !projects.querySelector('[data-drawer-ws]');
+    }
     projects.hidden = !expanded;
     history.hidden = expanded;
     if (newChat) newChat.hidden = expanded;

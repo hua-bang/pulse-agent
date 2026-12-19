@@ -10,8 +10,11 @@
 
     .pulse-h5-drawer .pulse-h5-project-picker {
       color: var(--text);
-      font-size: 14px;
-      gap: 8px;
+      background: transparent;
+      justify-content: flex-start;
+      padding-inline: 10px;
+      gap: 6px;
+      font-size: 16px;
     }
 
     .pulse-h5-project-picker span:last-child {
@@ -54,11 +57,112 @@
     }
 
     .pulse-h5-session-item:has([aria-current="true"]) {
-      background: var(--accent-light);
+      background: var(--surface-alt);
       border-radius: var(--radius-lg);
     }
 
     .pulse-h5-recent-row span {
+      font-size: 14px;
+    }
+
+    .pulse-h5-session-item .pulse-h5-recent-row[aria-current] {
+      background: transparent;
+    }
+
+    .pulse-h5-recent-row[aria-current] span {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+
+    .pulse-h5-drawer-tools[hidden],
+    .pulse-h5-recent:has([aria-current]) .pulse-h5-recent-current {
+      display: none;
+    }
+
+    .pulse-h5-drawer .pulse-h5-project-picker[aria-expanded="true"] {
+      flex-direction: row-reverse;
+      justify-content: flex-end;
+    }
+
+    .pulse-h5-drawer .pulse-h5-project-picker[aria-expanded="true"] span:last-child {
+      transform: rotate(90deg);
+    }
+
+    .pulse-h5-drawer .pulse-h5-drawer-item.is-active {
+      background: var(--surface-alt);
+      color: var(--text);
+    }
+
+    .pulse-h5-drawer .pulse-h5-drawer-item.is-active::after {
+      border-color: var(--accent);
+    }
+
+    .pulse-h5-drawer .pulse-h5-drawer-empty {
+      padding: 6px 10px;
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+
+    .pulse-h5-drawer .pulse-h5-drawer-actions {
+      display: grid;
+      gap: 0;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border-light);
+    }
+
+    .pulse-h5-drawer .pulse-h5-drawer-actions .pulse-h5-menu-btn {
+      background: transparent;
+      color: var(--text);
+      font-weight: 400;
+      text-align: left;
+      font-size: 14px;
+      padding: 0 10px;
+      min-height: 44px;
+    }
+
+    .pulse-h5-connections summary {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding-inline: 10px;
+      list-style: none;
+      min-height: 44px;
+      font-size: 14px;
+      cursor: pointer;
+    }
+
+    .pulse-h5-connections summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .pulse-h5-connections summary small {
+      margin-left: auto;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .pulse-h5-connections[open] summary svg {
+      transform: rotate(180deg);
+    }
+
+    .pulse-h5-connections .pulse-h5-device-bar {
+      margin: 0;
+    }
+
+    .pulse-h5-connections .pulse-h5-device-pill {
+      background: transparent;
+      border: none;
+      min-height: 44px;
+      font-size: 14px;
+    }
+
+    .pulse-h5-connections .pulse-h5-device-pill__meta {
+      color: var(--text-secondary);
+      font-size: 12px;
+    }
+
+    .pulse-h5-connections .pulse-h5-drawer-item {
       font-size: 14px;
     }
 

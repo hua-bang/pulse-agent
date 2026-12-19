@@ -239,7 +239,10 @@ export function deleteMountFromPrimaryHost(workspaceId: string): void {
 /** Render the compact Single Primary Host status bar for the mobile H5 drawer. */
 export function renderPrimaryHostDrawerHtml(
   session: Pick<WebHostAuthSession, 'endpoint' | 'token' | 'role' | 'workspaceId'>,
+  agentLanguage?: 'en' | 'zh',
 ): string {
+  const en = agentLanguage === 'en';
+  const device = en ? 'Primary' : agentLanguage ? '主设备' : '主主机';
   const primary = readPrimaryHost();
   const owned = readOwnedHosts();
   if (primary) {
@@ -253,17 +256,17 @@ export function renderPrimaryHostDrawerHtml(
       session.role === 'admin' && !session.workspaceId && isSameCredential(session, primary);
     return `
       <div class="pulse-h5-device-bar">
-        <button type="button" class="pulse-h5-device-pill" data-drawer-switch-host aria-label="管理主主机">
+        <button type="button" class="pulse-h5-device-pill" data-drawer-switch-host aria-label="${en ? 'Manage primary device' : `管理${device}`}">
           <span class="pulse-h5-device-pill__main">
             <span class="pulse-h5-dot"></span>
-            <span class="pulse-h5-device-pill__label">主主机 · ${escapeHtml(hostLabel)}</span>
+            <span class="pulse-h5-device-pill__label">${device} · ${escapeHtml(hostLabel)}</span>
           </span>
-          <span class="pulse-h5-device-pill__meta"><span>管理</span></span>
+          <span class="pulse-h5-device-pill__meta"><span>${en ? 'Manage' : '管理'}</span></span>
         </button>
       </div>
       ${
         !onPrimaryAdmin
-          ? '<div class="pulse-h5-device-return-row"><button type="button" class="pulse-h5-primary-btn is-accent" data-drawer-return-primary>回到主机器</button></div>'
+          ? `<div class="pulse-h5-device-return-row"><button type="button" class="pulse-h5-primary-btn is-accent" data-drawer-return-primary>${en ? 'Return to primary device' : '回到主机器'}</button></div>`
           : ''
       }`;
   }
@@ -271,9 +274,9 @@ export function renderPrimaryHostDrawerHtml(
     <div class="pulse-h5-device-bar">
       <button type="button" class="pulse-h5-device-pill is-unbound" data-drawer-bind-primary>
         <span class="pulse-h5-device-pill__main">
-          <span class="pulse-h5-device-pill__label">独立模式（未绑主机器）</span>
+          <span class="pulse-h5-device-pill__label">${en ? 'No primary device' : '独立模式（未绑主机器）'}</span>
         </span>
-        <span class="pulse-h5-device-pill__meta"><span>绑定</span></span>
+        <span class="pulse-h5-device-pill__meta"><span>${en ? 'Bind' : '绑定'}</span></span>
       </button>
     </div>`;
 }

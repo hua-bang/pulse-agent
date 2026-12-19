@@ -415,6 +415,7 @@ function hostLabelFromEndpoint(endpoint: string): string {
 }
 
 export function renderDrawerWorkspaceRows(opts: {
+  agentLanguage?: 'zh' | 'en';
   workspaces: readonly MobileWorkspaceItem[];
   folders?: readonly MobileWorkspaceFolder[];
   activeWorkspaceId: string;
@@ -423,7 +424,11 @@ export function renderDrawerWorkspaceRows(opts: {
   currentEndpoint?: string;
   savedWorkspaces?: ReadonlyArray<{ workspaceId: string; endpoint: string; shareLabel?: string }>;
 }): string {
+  const en = opts.agentLanguage === 'en';
   if (opts.workspaces.length === 0) {
+    if (opts.agentLanguage) {
+      return `<div class="pulse-h5-drawer-empty">${en ? 'No workspaces on this device' : '当前设备暂无工作区'}</div>`;
+    }
     return '<div class="pulse-h5-drawer-empty">暂无已绑定工作区，可在下方新建或加入分享</div>';
   }
   const renderRow = (w: MobileWorkspaceItem, nested = false) => `
@@ -433,7 +438,7 @@ export function renderDrawerWorkspaceRows(opts: {
       </button>
       ${
         opts.canRemove
-          ? `<button type="button" class="pulse-h5-drawer-remove" data-drawer-remove-ws="${escapeHtml(w.id)}" title="移除工作区" aria-label="移除工作区">${H5_ICONS.close}</button>`
+          ? `<button type="button" class="pulse-h5-drawer-remove" data-drawer-remove-ws="${escapeHtml(w.id)}" title="${en ? 'Remove workspace' : '移除工作区'}" aria-label="${en ? 'Remove workspace' : '移除工作区'}">${H5_ICONS.close}</button>`
           : ''
       }
     </div>`;
@@ -447,11 +452,12 @@ export function renderDrawerWorkspaceRows(opts: {
     const savedEp = saved?.endpoint.replace(/\/+$/, '');
     const isOtherHost = Boolean(currentEp && savedEp && savedEp !== currentEp);
     if (saved?.shareLabel && isOtherHost) {
-      const bucket = externalGroups.get('共享给我') ?? [];
+      const shared = en ? 'Shared with me' : '共享给我';
+      const bucket = externalGroups.get(shared) ?? [];
       bucket.push(w);
-      externalGroups.set('共享给我', bucket);
+      externalGroups.set(shared, bucket);
     } else if (isOtherHost && savedEp) {
-      const label = `来自 ${hostLabelFromEndpoint(savedEp)}`;
+      const label = `${en ? 'From' : '来自'} ${hostLabelFromEndpoint(savedEp)}`;
       const bucket = externalGroups.get(label) ?? [];
       bucket.push(w);
       externalGroups.set(label, bucket);

@@ -6,14 +6,14 @@ import {
   H5_ICONS,
   escapeHtml,
   nodeTypeLabel,
-  renderDrawerWorkspaceRows,
   type MobileWorkspaceFolder,
   type MobileWorkspaceItem,
 } from './mobileCardsRender';
 
 import { renderMobileTodaySheetHtml } from './mobile/dutyCenter';
 import { armTwoTapConfirm, showH5ActionToast } from './mobile/h5SafeDelete';
-import { h5Copy, isEnglishUi } from './mobile/h5Copy';
+import { renderDrawer } from './mobile/drawer/markup';
+import { h5Copy } from './mobile/h5Copy';
 import { renderMobileTabbarHtml } from './mobile/tabShortcuts';
 
 const DRAWER_ID = 'pulse-h5-drawer-backdrop';
@@ -167,64 +167,10 @@ export interface MobileDrawerOptions extends RecentOptions {
 /** Open the left slide-out drawer for switching Global Agent / workspaces / connection menu. */
 export function openMobileDrawer(opts: MobileDrawerOptions): () => void {
   document.getElementById(DRAWER_ID)?.remove();
-  const en = isEnglishUi();
   const backdrop = document.createElement('div');
   backdrop.id = DRAWER_ID;
   backdrop.className = 'pulse-h5-drawer-backdrop';
-  const wsRows = renderDrawerWorkspaceRows({
-    workspaces: opts.workspaces,
-    folders: opts.folders,
-    activeWorkspaceId: opts.activeWorkspaceId,
-    isGlobalActive: Boolean(opts.isGlobalActive),
-    canRemove: Boolean(opts.onRemoveWorkspace),
-    currentEndpoint: opts.currentEndpoint,
-    savedWorkspaces: opts.savedWorkspaces,
-  });
-  const project = opts.isGlobalActive
-    ? opts.globalLabel ?? 'Pulse Agent'
-    : opts.workspaces.find(item => item.id === opts.activeWorkspaceId)?.name;
-  const switchLabel = en ? 'Switch project' : '切换项目';
-  const searchLabel = en ? 'Search chats' : '搜索会话';
-  const search = `<input type="search" class="pulse-h5-drawer-search" aria-label="${searchLabel}" placeholder="${searchLabel}" autocomplete="off" />`;
-  backdrop.innerHTML = `
-    <div class="pulse-h5-drawer" role="dialog" aria-label="${en ? 'Chats and workspaces' : '会话与工作区'}">
-      <div class="pulse-h5-drawer-head">
-        <button type="button" class="pulse-h5-project-picker" data-drawer-projects aria-expanded="false"
-          aria-controls="pulse-h5-projects" aria-label="${switchLabel} · ${escapeHtml(project || switchLabel)}">
-          <span>${escapeHtml(project || switchLabel)}</span><span aria-hidden="true">${document.documentElement.dataset.pulseH5Tab === 'chat' ? H5_ICONS.chevronDown : '⌄'}</span>
-        </button>
-        <button type="button" class="pulse-h5-sheet-close" data-drawer-close aria-label="${en ? 'Close' : '关闭'}">${H5_ICONS.close}</button>
-      </div>
-      ${opts.onNewChat ? `
-        <div class="pulse-h5-drawer-tools">${search}
-          <button type="button" data-drawer-new aria-label="${h5Copy().newChat}">${H5_ICONS.plus}</button>
-        </div>` : search}
-      <div class="pulse-h5-drawer-section">
-        <div class="pulse-h5-recent"></div>
-      </div>
-      <div class="pulse-h5-drawer-section" id="pulse-h5-projects" hidden>
-        ${
-          opts.usesGlobalChat
-            ? `<button type="button" class="pulse-h5-drawer-item pulse-h5-drawer-item--global${opts.isGlobalActive ? ' is-active' : ''}" data-drawer-action="global"><span>${escapeHtml(opts.globalLabel ?? '◎ Pulse Agent')}</span></button>`
-            : ''
-        }
-        ${opts.onToday ? `<button type="button" class="pulse-h5-drawer-item" data-drawer-action="today">${en ? 'Today and tasks' : '今日与任务动态'}</button>` : ''}
-        <div class="pulse-h5-drawer-label">${en ? 'Workspaces' : '工作区'}</div>
-        <div class="pulse-h5-drawer-list">${wsRows}</div>
-      </div>
-      <div class="pulse-h5-drawer-foot">
-        ${opts.primaryHostHtml ?? ''}
-        <div class="pulse-h5-drawer-actions">
-          ${opts.canCreateWorkspace ? `<button type="button" class="pulse-h5-menu-btn" data-drawer-action="new-ws">${en ? '+ New workspace' : '+ 新建工作区'}</button>` : ''}
-          <button type="button" class="pulse-h5-menu-btn" data-drawer-action="join-ws">${en ? 'Join shared' : '加入分享'}</button>
-        </div>
-        <div class="pulse-h5-drawer-meta">
-          <span>${en ? `${opts.peerCount} online` : `${opts.peerCount} 人在线`}</span>
-          <button type="button" class="pulse-h5-ws-action" data-drawer-action="more">${en ? 'Connection and settings' : '连接与设置'}</button>
-        </div>
-      </div>
-    </div>
-  `;
+  backdrop.innerHTML = renderDrawer(opts);
   const controller = new AbortController();
   const panel = backdrop.querySelector<HTMLElement>('.pulse-h5-drawer')!;
   const close = mountAnimatedBackdrop(backdrop, panel, 'x', () => controller.abort());

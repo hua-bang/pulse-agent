@@ -10,7 +10,7 @@ import { readSavedWebWorkspaces } from '../webWorkspaceList';
 import { bindChatContinuity, hideH5Toast } from './chatContinuity';
 import { queryChatDrafts } from './chatDraftBridge';
 import { showH5ActionToast } from './h5SafeDelete';
-import { h5Copy } from './h5Copy';
+import { h5Copy, isEnglishUi } from './h5Copy';
 import type { PageSession } from './taskReturn';
 import type { MobileApi } from './workspaceSwitch';
 
@@ -98,7 +98,7 @@ export function bindSessionDrawer(host: HTMLElement, api: MobileApi, session: We
       canCreateWorkspace: canManage,
       currentEndpoint: session.endpoint,
       savedWorkspaces: readSavedWebWorkspaces(),
-      primaryHostHtml: renderPrimaryHostDrawerHtml(session),
+      primaryHostHtml: renderPrimaryHostDrawerHtml(session, inChat ? (isEnglishUi() ? 'en' : 'zh') : undefined),
       onPrimaryHostAction: action => handlePrimaryHostDrawerAction(action, message => showH5ActionToast(message), session),
       onNewChat: createChat && !createChat.disabled ? () => createChat.click() : undefined,
       onToday: opts.onToday,
