@@ -20,18 +20,10 @@ export {
   type MobileDutyCenterHandle,
 } from './dutyCenterTypes';
 
-/** Compact topbar trigger button ("今日") for opening the Today & Watching sheet. */
-export function renderMobileTodayTriggerHtml(): string {
-  return `<button type="button" class="pulse-h5-today-trigger" data-h5-action="open-today" aria-label="打开今日与在跟进">
-        <span>今日</span>
-        <span class="pulse-h5-duty-badge" data-h5-duty-badge hidden></span>
-      </button>`;
-}
-
-/** Lightweight slide-up sheet for Today brief + unified background watches (no 4th tab). */
+/** Today and background watches share the floating navigation with the other views. */
 export function renderMobileTodaySheetHtml(): string {
   return `<div class="pulse-h5-today-backdrop" data-h5-view="duty" hidden>
-      <div class="pulse-h5-today-sheet" role="dialog" aria-modal="true" aria-label="今日与在跟进">
+      <div class="pulse-h5-today-sheet" role="region" aria-label="今日与在跟进">
         <div class="pulse-h5-today-sheet-head">
           <div class="pulse-h5-today-tabs" data-h5-today-tabs>
             <button type="button" class="pulse-h5-duty-seg-btn is-active" data-duty-sub="inbox">今日</button>
@@ -81,14 +73,14 @@ async function fetchDaemonJson<T>(
 
 export function createMobileDutyCenter(options: {
   overlayEl: HTMLElement | null;
-  badgeEl: HTMLElement | null;
   session: WebHostAuthSession;
   onToast: (message: string) => void;
   onOpenChat: (target: DutyChatTarget) => void;
+  onVisibilityChange?: (visible: boolean) => void;
   onInbox?: (items: DutyInboxItem[] | null) => void;
   onRenderInbox?: (body: HTMLElement) => void;
 }): MobileDutyCenterHandle {
-  const { overlayEl, badgeEl, session, onToast, onOpenChat } = options;
+  const { overlayEl, session, onToast, onOpenChat } = options;
   const admin = session.role === 'admin';
   if (!overlayEl || (!admin && session.role !== 'collaborator')) {
     if (overlayEl) overlayEl.hidden = true;
@@ -121,19 +113,13 @@ export function createMobileDutyCenter(options: {
     visible = next;
     overlayEl.hidden = !next;
     overlayEl.classList.toggle('is-open', next);
+    options.onVisibilityChange?.(next);
     if (next) {
       activeSub = 'inbox';
       if (bodyEl) bodyEl.scrollTop = 0;
       void refresh();
       render();
     }
-  };
-
-  const updateBadge = (): void => {
-    if (!badgeEl) return;
-    const needs = items.filter((i) => i.bucket === 'needs-you').length;
-    badgeEl.textContent = needs > 99 ? '99+' : String(needs);
-    badgeEl.hidden = needs <= 0;
   };
 
   const syncHeaderTabs = (): void => {
@@ -326,7 +312,6 @@ export function createMobileDutyCenter(options: {
         || !schedRes?.ok || !Array.isArray(schedRes.body.tasks);
       triggers = trigRes?.ok && Array.isArray(trigRes.body.triggers) ? trigRes.body.triggers : [];
       scheduledTasks = schedRes?.ok && Array.isArray(schedRes.body.tasks) ? schedRes.body.tasks : [];
-      updateBadge();
       syncHeaderTabs();
     } finally {
       if (!destroyed && ticket === refreshId) {

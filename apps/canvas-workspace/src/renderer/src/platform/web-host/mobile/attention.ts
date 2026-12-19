@@ -1,9 +1,10 @@
+import type { MobileTab } from '../mobileChatUx';
 import type { WebHostAuthSession } from '../types';
 import type { MobileApi } from './workspaceSwitch';
-import { createMobileDutyCenter, type DutyChatTarget, type DutyInboxItem } from './dutyCenter';
+import { createMobileDutyCenter, type DutyChatTarget } from './dutyCenter';
 import { hideH5Toast } from './chatContinuity';
 import type { H5ToastAction } from './h5SafeDelete';
-import { h5Copy } from './h5Copy';
+import { h5Copy, isEnglishUi } from './h5Copy';
 
 /** Live state of one conversation, as reported by the host's attention feed. */
 export type H5SessionState = 'reply' | 'approval' | 'running';
@@ -17,7 +18,7 @@ type Run = DutyChatTarget & {
   question?: string;
 };
 
-function renderTaskTrigger(button: HTMLButtonElement, project: string, title: string, summary: string, waiting: boolean) {
+function renderTaskInfo(container: HTMLElement, project: string, title: string, summary: string, waiting: boolean) {
   const name = document.createElement('strong');
   name.textContent = project;
   const subject = document.createElement('span');
@@ -25,10 +26,9 @@ function renderTaskTrigger(button: HTMLButtonElement, project: string, title: st
   const status = document.createElement('span');
   status.className = 'pulse-h5-task-status';
   status.classList.toggle('has-request', waiting);
-  status.textContent = `${summary} ▾`;
-  button.classList.remove('has-request');
-  button.replaceChildren(name, subject, status);
-  button.setAttribute('aria-label', `${project}，${subject.textContent}，${summary}，查看任务动态`);
+  status.textContent = summary;
+  container.replaceChildren(name, subject, status);
+  container.title = [project, subject.textContent, summary].join(' · ');
 }
 
 async function loadAttention(session: WebHostAuthSession, ids: string[], signal: AbortSignal) {
@@ -59,35 +59,48 @@ export function mountAttention(options: {
   workspaces: () => { id: string; name: string }[] | null;
   retryManifest: () => Promise<void>;
   current: () => DutyChatTarget | undefined;
+  activeTab: () => MobileTab;
+  returnToTab: (tab: MobileTab) => void;
   open: (target: DutyChatTarget & { sessionId: string }) => void;
   toast: (message: string, action?: H5ToastAction) => void;
 }) {
   const { host, session, workspaces, toast } = options;
+  let navigationId = 0;
   async function open(target: DutyChatTarget) {
+    const ticket = ++navigationId;
+    const sourceTab = options.activeTab();
     const workspaceId = target.workspaceId === '__global__' ? globalStore : target.workspaceId;
     if (workspaceId !== globalStore && !workspaces()?.some((item) => item.id === workspaceId)) {
       return toast(h5Copy().hostCannotOpen);
     }
     const scope = workspaceId === globalStore ? { kind: 'global' as const } : { kind: 'workspace' as const, workspaceId };
     const sessionId = target.sessionId || (await options.api.agent.getCurrentSession({ scope }).catch(() => null))?.sessionId;
+    if (disposed || ticket !== navigationId || sourceTab !== options.activeTab() || window.innerWidth > 768) return;
     if (!sessionId) {
       const copy = h5Copy();
       return toast(copy.openChatFailed, { label: copy.retry, onAction: () => void open(target) });
     }
-    if (!disposed) options.open({ ...target, workspaceId, sessionId });
+    options.open({ ...target, workspaceId, sessionId });
   }
   const overlay = host.querySelector<HTMLElement>('[data-h5-view="duty"]');
-  const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>('[data-h5-action="open-today"]'));
+  const today = host.querySelector<HTMLButtonElement>('[data-h5-today-tab]');
+  const badge = today?.querySelector<HTMLElement>('[data-h5-today-badge]');
+  const header = host.querySelector<HTMLElement>('[data-h5-chat-topbar]')!;
+  const info = document.createElement('div');
+  info.className = 'pulse-h5-task-info';
+  info.hidden = true;
+  header.querySelector('.pulse-h5-pill-group')?.append(info);
   const nav = host.querySelector<HTMLElement>('.pulse-h5-tabbar')!;
+  const tabs = nav.querySelectorAll<HTMLButtonElement>('.pulse-h5-tab');
   const next = document.createElement('button');
   next.type = 'button';
   next.dataset.h5Next = '';
   next.hidden = true;
-  if (overlay) nav.append(next);
+  if (overlay) header.append(next);
   const list = document.createElement('section');
   list.className = 'pulse-h5-attention';
   let runs: Run[] | null = null;
-  let inbox: DutyInboxItem[] | null = session.role === 'admin' ? null : [];
+  let inboxKnown = session.role !== 'admin';
   let request: AbortController | undefined;
   let timer: number | undefined;
   let disposed = false;
@@ -100,16 +113,30 @@ export function mountAttention(options: {
     return { approval: copy.needsApproval, reply: copy.needsReply, running: copy.running }[stateOf(run)];
   };
 
+  function syncSelection(visible: boolean) {
+    host.classList.toggle('is-today', visible);
+    for (const button of tabs) {
+      const selected = visible ? button === today : button.dataset.h5Tab === options.activeTab();
+      button.classList.toggle('is-active', selected);
+      if (selected) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    }
+  }
+
   function syncActions() {
+    syncSelection(center.isOpen());
     const task = options.current();
     const matches = (run: Run) => run.workspaceId === task?.workspaceId && run.sessionId === task.sessionId;
-    const actionable = runs?.filter((row) => row.requestId) ?? [];
-    const pendingInbox = inbox?.filter(item => item.bucket === 'needs-you') ?? [];
-    const needs = actionable.length + pendingInbox.length;
-    const unknown = !runs || !inbox;
-    const count = needs || runs?.length || 0;
+    const actionable = runs?.filter(row => stateOf(row) !== 'running') ?? [];
+    const count = actionable.length;
     const copy = h5Copy();
-    const label = needs ? copy.pending : runs?.length ? copy.running : copy.today;
+    if (badge && today) {
+      badge.hidden = count === 0;
+      badge.textContent = count > 99 ? '99+' : count ? String(count) : '';
+      const description = !runs ? (isEnglishUi() ? 'Status unknown' : '状态未知')
+        : count ? `${copy.pending} ${count}` : '';
+      today.setAttribute('aria-label', [copy.today, description].filter(Boolean).join(' · '));
+    }
     const first = actionable[0];
     const index = actionable.findIndex(matches);
     const another = actionable[index + 1] ?? (index > 0 ? first : undefined);
@@ -119,22 +146,16 @@ export function mountAttention(options: {
     if (task && another) {
       const name = document.createElement('span');
       name.textContent = `${project(another)} · ${another.title}`;
-      next.replaceChildren(`下一项 · ${state(another)} ›`, name);
+      next.replaceChildren('下一项 ›', name);
       next.setAttribute('aria-label', `下一项，${state(another)}，${project(another)}，${another.title}`);
       next.onclick = () => void visit(another);
     }
-    for (const button of buttons) {
-      if (task && button.closest('[data-h5-chat-topbar]')) {
-        const summary = active ? state(active) : !runs ? '状态未知' : 'runId' in task ? '已更新' : '任务动态';
-        renderTaskTrigger(button, project(task), task.title, summary, Boolean(active?.requestId));
-        continue;
-      }
-      const text = `${label}${count ? ` ${count}` : ''}${unknown ? ' · ?' : ''}`;
-      button.textContent = text;
-      button.classList.toggle('has-request', needs > 0);
-      button.setAttribute('aria-label', `${text}，${unknown ? '部分状态未知，' : ''}查看任务动态`);
+    info.hidden = !task;
+    if (task) {
+      const summary = active ? state(active) : !runs ? '状态未知' : 'runId' in task ? '已更新' : '任务动态';
+      renderTaskInfo(info, project(task), task.title, summary, Boolean(active?.requestId));
     }
-    return actionable.length;
+    return count;
   }
 
   function render() {
@@ -161,12 +182,16 @@ export function mountAttention(options: {
       button.onclick = () => void visit(run);
       list.append(button);
     }
-    list.parentElement?.classList.toggle('has-runs', inbox !== null && (Boolean(runs?.length) || !runs));
+    list.parentElement?.classList.toggle('has-runs', inboxKnown && (Boolean(runs?.length) || !runs));
   }
 
   const center = createMobileDutyCenter({
-    overlayEl: overlay, badgeEl: null, session, onToast: toast, onOpenChat: open,
-    onInbox: (items) => { inbox = items; render(); },
+    overlayEl: overlay, session, onToast: toast, onOpenChat: open,
+    onVisibilityChange(visible) {
+      navigationId++;
+      syncSelection(visible);
+    },
+    onInbox: items => { inboxKnown = items !== null; },
     onRenderInbox: (body) => { body.prepend(list); render(); },
   });
 
@@ -196,7 +221,8 @@ export function mountAttention(options: {
   async function visit(target: Run) {
     const origin = options.current();
     const fromSheet = center.isOpen();
-    const tab = document.documentElement.dataset.pulseH5Tab;
+    const navigation = navigationId;
+    const sourceTab = options.activeTab();
     const control = fromSheet || !origin ? list : next;
     control.setAttribute('aria-busy', 'true');
     const check = refresh();
@@ -204,7 +230,7 @@ export function mountAttention(options: {
     await check;
     control.removeAttribute('aria-busy');
     if (disposed || !ticket || ticket !== request || document.hidden || window.innerWidth > 768) return;
-    if (origin !== options.current() || fromSheet !== center.isOpen() || tab !== document.documentElement.dataset.pulseH5Tab) return;
+    if (origin !== options.current() || navigation !== navigationId || sourceTab !== options.activeTab()) return;
     const current = runs?.find((row) => row.workspaceId === target.workspaceId && row.sessionId === target.sessionId
       && row.runId === target.runId && row.requestId === target.requestId);
     if (!current) {
@@ -213,19 +239,29 @@ export function mountAttention(options: {
       return;
     }
     center.setVisible(false);
-    open(current);
+    void open(current);
   }
 
   function openToday() {
     hideH5Toast();
-    if (!options.current() && runs?.length === 1 && inbox && !inbox.some((item) => item.bucket === 'needs-you')) {
-      void visit(runs[0]);
-    } else {
-      center.setVisible(true);
-      void refresh();
-    }
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && (focused.isContentEditable || focused.matches('input, textarea'))) focused.blur();
+    if (!center.isOpen()) center.setVisible(true);
+    if (!workspaces()) void options.retryManifest();
+    else void refresh();
   }
-  for (const button of buttons) button.onclick = openToday;
+  if (today) today.onclick = openToday;
+  for (const button of tabs) {
+    const tab = button.dataset.h5Tab as MobileTab | undefined;
+    if (!tab) continue;
+    // Returning to the underlying tab must also close Today when the
+    // ordinary tab handler skips an already active chat, reader or canvas.
+    button.addEventListener('click', () => {
+      navigationId++;
+      if (center.isOpen()) center.setVisible(false);
+      options.returnToTab(tab);
+    });
+  }
   const resume = () => {
     if (!document.hidden && window.innerWidth <= 768) void center.refresh();
     if (!document.hidden && !workspaces()) void options.retryManifest();
@@ -241,6 +277,7 @@ export function mountAttention(options: {
   render();
   return {
     ...center,
+    openToday,
     refresh,
     syncActions,
     /** Unknown until the first successful attention sync. */

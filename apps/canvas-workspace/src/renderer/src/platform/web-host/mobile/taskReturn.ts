@@ -12,14 +12,13 @@ export function createTaskReturn(
   reopen: (mode: 'half' | 'full') => void,
 ) {
   const header = host.querySelector<HTMLElement>('[data-h5-chat-topbar]')!;
-  const nav = host.querySelector<HTMLElement>('.pulse-h5-tabbar')!;
   const reader = host.querySelector<HTMLElement>('[data-h5-reader-body]')!;
   const cards = host.querySelector<HTMLElement>('.pulse-h5-card-scroll')!;
   const back = document.createElement('button');
   back.type = 'button';
   back.className = 'pulse-h5-return';
   back.hidden = true;
-  nav.append(back);
+  header.prepend(back);
   const compactBack = document.createElement('button');
   compactBack.type = 'button';
   compactBack.className = 'pulse-h5-context-pill pulse-h5-keyboard-back';
@@ -28,6 +27,7 @@ export function createTaskReturn(
   let page: PageSession | undefined;
   let target: DutyChatTarget | undefined;
   let resume: (() => void) | undefined;
+  let originTab: MobileTab | undefined;
   let restoreFrame = 0;
   let mention: ReturnType<typeof pauseTaskMention>;
   let pendingScroll: (PageSession & { top: number }) | undefined;
@@ -57,6 +57,7 @@ export function createTaskReturn(
     pendingScroll = undefined;
     target = undefined;
     resume = undefined;
+    originTab = undefined;
     back.hidden = true;
     host.classList.remove('is-task');
   }
@@ -83,6 +84,7 @@ export function createTaskReturn(
     window.cancelAnimationFrame(restoreFrame);
     pendingScroll = undefined;
     const origin = source();
+    originTab = origin.tab;
     const pageChat = origin.tab === 'chat' && origin.scope === 'global';
     const originalPage = pageChat ? currentPage() : undefined;
     const surface = pageChat ? '.chat-page-body' : '.right-dock .chat-panel';
@@ -104,7 +106,9 @@ export function createTaskReturn(
     sourceLabel.textContent = reading && title ? title : origin.tab === 'chat'
       ? chatTitle || scopeLabel || (pageChat ? 'Pulse Agent' : origin.project) : origin.project;
     back.replaceChildren(`‹ ${label}`, sourceLabel);
-    compactBack.setAttribute('aria-label', `${label}，${sourceLabel.textContent}`);
+    const backLabel = `${label}，${sourceLabel.textContent}`;
+    compactBack.setAttribute('aria-label', backLabel);
+    back.setAttribute('aria-label', backLabel);
     back.hidden = false;
     host.classList.add('is-task');
     resume = () => {
@@ -130,6 +134,9 @@ export function createTaskReturn(
 
   return {
     begin, clear, target: () => target,
+    returnToTab(tab: MobileTab) {
+      if (tab === originTab) back.click();
+    },
     destroy() {
       clear();
       window.removeEventListener('pulse-h5-session-resolved', resolved);

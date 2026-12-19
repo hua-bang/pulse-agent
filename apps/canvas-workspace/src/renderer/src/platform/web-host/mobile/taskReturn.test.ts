@@ -44,12 +44,33 @@ describe('Today cross-project return', () => {
       role: 'admin', token: 'test', endpoint: 'https://example.test', clientId: 'test', senderName: 'test',
     });
     window.addEventListener(H5_OPEN_SESSION_EVENT, opened);
-    await vi.waitFor(() => expect(get('.has-request')).toBeTruthy());
+    await vi.waitFor(() => expect(get('[data-h5-today-badge]:not([hidden])')).toBeTruthy());
     const thread = get('.chat-messages');
     thread.scrollTop = 137;
-    get('[data-h5-chat-topbar] [data-h5-action="open-today"]').click();
+    const today = get('[data-h5-today-tab]');
+    const list = get('[data-h5-view="duty"]');
+    today.click();
+    expect(today.getAttribute('aria-current')).toBe('page');
+    expect(list.hidden).toBe(false);
+    expect(list.querySelectorAll('.pulse-h5-attention button')).toHaveLength(1);
+    expect(opened).not.toHaveBeenCalled();
+    get('.pulse-h5-attention button').click();
     await vi.waitFor(() => expect(opened).toHaveBeenCalledWith(expect.objectContaining({ detail: target })));
     resolved(target);
+
+    thread.scrollTop = 64;
+    today.click();
+    expect(list.hidden).toBe(false);
+    expect(get('.pulse-h5-attention [aria-current="true"]').textContent).toContain(run.title);
+    get('[data-h5-action="close-today"]').click();
+    expect(list.hidden).toBe(true);
+    expect(get('[data-h5-tab="chat"]').getAttribute('aria-current')).toBe('page');
+    expect(get('.pulse-h5-task-info').textContent).toContain(run.title);
+    expect(get('.pulse-h5-return').hidden).toBe(false);
+    expect(get('[data-h5-next]').hidden).toBe(true);
+    expect(thread.scrollTop).toBe(64);
+    expect(opened).toHaveBeenCalledOnce();
+
     thread.scrollTop = 0;
     get(back).click();
     expect(opened).toHaveBeenCalledTimes(2);

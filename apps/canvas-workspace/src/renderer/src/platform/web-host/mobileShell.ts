@@ -17,6 +17,7 @@ import {
 import { createMobileArtifactCache, resolveArtifactPreviewForNode } from './mobile/artifactPreview';
 import { createCanvasChatDrawer } from './mobile/canvasChatDrawer';
 import { bindCanvasNodeClick } from './mobile/canvasNodeClick';
+import { installTabShortcuts } from './mobile/tabShortcuts';
 import { mountAttention } from './mobile/attention';
 import { createTaskReturn, type PageSession } from './mobile/taskReturn';
 import { resolveInitialH5NavState } from './mobile/h5UrlState';
@@ -78,7 +79,6 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
   const searchInput = host.querySelector<HTMLInputElement>('#pulse-h5-search')!;
   const filtersEl = host.querySelector<HTMLElement>('[data-h5-filters]')!;
   const cardsEl = host.querySelector<HTMLElement>('[data-h5-cards]')!;
-  const tabButtons = Array.from(host.querySelectorAll<HTMLButtonElement>('[data-h5-tab]'));
 
   const initialNav = resolveInitialH5NavState(consumePendingWebNav(), usesGlobalChat, session.workspaceId);
   let activeTab: MobileTab = initialNav.tab;
@@ -181,6 +181,8 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
     api, host, session, toast: showH5ActionToast, workspaces: localProjects,
     retryManifest: refreshWorkspaces,
     current: journey.target,
+    activeTab: () => activeTab,
+    returnToTab: journey.returnToTab,
     open: (target) => {
       if (navigation.busy()) return;
       journey.begin(target);
@@ -190,9 +192,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
   });
 
   function syncTabVisibility(): void {
-    for (const btn of tabButtons) {
-      btn.classList.toggle('is-active', btn.dataset.h5Tab === activeTab);
-    }
+    dutyCenter.syncActions();
     chatTopbar.hidden = activeTab !== 'chat';
     canvasTopbar.hidden = activeTab !== 'canvas';
     cardsOverlay.hidden = activeTab !== 'cards';
@@ -218,7 +218,6 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
     activeTab = next;
     syncTabVisibility();
     renderWorkspaceOptions();
-    dutyCenter.syncActions();
     if (page) {
       window.dispatchEvent(new CustomEvent(H5_OPEN_SESSION_EVENT, {
         detail: { workspaceId: page.workspaceId, sessionId: page.sessionId },
@@ -419,7 +418,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
       page: activeTab === 'chat' && chatScope === 'global' ? chatHeader.page() : undefined,
     }),
     onSelectWorkspace: navigation.select,
-    onToday: canUseRuntime ? () => dutyCenter.setVisible(true) : undefined,
+    onToday: canUseRuntime ? dutyCenter.openToday : undefined,
     onOpenMenu: openMenu,
     cancelMention: () => cancelMention?.(),
     openChat(page) {
@@ -453,6 +452,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
   bindMobileCardSearch(searchInput, cardsEl, () => renderCardsGrid(false));
 
   const unbindViewport = bindMobileViewport();
+  const unbindTabShortcuts = installTabShortcuts(host);
   const unbindChatUx = bindMobileChatUx(host, () => activeTab, switchTab);
 
   const onWorkspaceCreated = (event: Event) => {
@@ -487,6 +487,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
     canvasChatDrawer.destroy();
     unbindViewport();
     chatHeader.destroy();
+    unbindTabShortcuts();
     unbindChatUx();
     window.removeEventListener(H5_WORKSPACE_CREATED_EVENT, onWorkspaceCreated);
     unsubscribe();

@@ -1,10 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  createMobileDutyCenter,
-  renderMobileTodaySheetHtml,
-  renderMobileTodayTriggerHtml,
-} from './dutyCenter';
+import { createMobileDutyCenter, renderMobileTodaySheetHtml } from './dutyCenter';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -13,9 +9,8 @@ afterEach(() => {
 
 describe('mobile Today & Watching sheet (dutyCenter)', () => {
   it('renders Today brief, hides ops jargon, expands watch execution notes, and resolves actions', async () => {
-    document.body.innerHTML = `${renderMobileTodayTriggerHtml()}${renderMobileTodaySheetHtml()}`;
+    document.body.innerHTML = renderMobileTodaySheetHtml();
     const overlayEl = document.querySelector<HTMLElement>('[data-h5-view="duty"]')!;
-    const badgeEl = document.querySelector<HTMLElement>('[data-h5-duty-badge]')!;
 
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
@@ -78,7 +73,6 @@ describe('mobile Today & Watching sheet (dutyCenter)', () => {
     const opened: string[] = [];
     const handle = createMobileDutyCenter({
       overlayEl,
-      badgeEl,
       session: {
         endpoint: 'http://127.0.0.1:4310',
         token: 'tok',
@@ -93,8 +87,8 @@ describe('mobile Today & Watching sheet (dutyCenter)', () => {
     handle.setVisible(true);
     await handle.refresh();
 
-    expect(badgeEl.hidden).toBe(false);
-    expect(badgeEl.textContent).toBe('1');
+    expect(overlayEl.hidden).toBe(false);
+    expect(overlayEl.querySelector('[data-duty-sub="inbox"].is-active')?.textContent).toBe('今日 (1)');
     expect(overlayEl.textContent).toContain('测试环境登录接口变慢');
     // No raw ops jargon on the Today surface
     expect(overlayEl.textContent).not.toContain('0 Token');
@@ -105,7 +99,7 @@ describe('mobile Today & Watching sheet (dutyCenter)', () => {
     expect(opened).toEqual(['测试环境登录接口变慢']);
     expect(handle.isOpen()).toBe(false);
 
-    // Reopen and switch to "我在帮你盯着"
+    // Reopen and switch to the watch list.
     handle.setVisible(true);
     overlayEl.querySelector<HTMLButtonElement>('[data-duty-sub="tasks"]')?.click();
     expect(overlayEl.textContent).toContain('留意登录接口健康度');
@@ -125,15 +119,17 @@ describe('mobile Today & Watching sheet (dutyCenter)', () => {
     await vi.waitFor(() => {
       expect(toasts).toContain('已开始排查');
     });
-    expect(fetchMock).toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:4310/v1/inbox/inb-1/resolve',
+      expect.objectContaining({ method: 'POST' }),
+    );
 
     handle.destroy();
   });
 
   it('counts only enabled tasks in the calm empty-state summary', async () => {
-    document.body.innerHTML = `${renderMobileTodayTriggerHtml()}${renderMobileTodaySheetHtml()}`;
+    document.body.innerHTML = renderMobileTodaySheetHtml();
     const overlayEl = document.querySelector<HTMLElement>('[data-h5-view="duty"]')!;
-    const badgeEl = document.querySelector<HTMLElement>('[data-h5-duty-badge]')!;
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
@@ -166,7 +162,6 @@ describe('mobile Today & Watching sheet (dutyCenter)', () => {
 
     const handle = createMobileDutyCenter({
       overlayEl,
-      badgeEl,
       session: { endpoint: 'http://127.0.0.1:4310', token: 'tok', role: 'admin', senderName: 'Admin', clientId: 'c1' },
       onToast: () => {},
       onOpenChat: () => {},

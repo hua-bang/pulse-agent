@@ -411,6 +411,99 @@ describe('mountMobileWebShell', () => {
     navigation.close();
   });
 
+  it('keeps a single selected tab and returns to the same reader without reopening the chat', async () => {
+    vi.stubGlobal('innerWidth', 320);
+    unmount = mountMobileWebShell(createMockApi(), session);
+    const today = document.querySelector<HTMLButtonElement>('[data-h5-today-tab]')!;
+    const panel = document.querySelector<HTMLElement>('[data-h5-view="duty"]')!;
+    const tab = (id: string) => document.querySelector<HTMLButtonElement>(`[data-h5-tab="${id}"]`)!;
+    const check = (selected: HTMLButtonElement) => {
+      const nav = document.querySelector('.pulse-h5-tabbar')!;
+      expect(Array.from(nav.querySelectorAll('.is-active'))).toEqual([selected]);
+      expect(Array.from(nav.querySelectorAll('[aria-current="page"]'))).toEqual([selected]);
+      expect(panel.hidden).toBe(selected !== today);
+    };
+    check(tab('chat'));
+    expect(document.querySelectorAll('[data-h5-today-tab]')).toHaveLength(1);
+    expect(today.closest('.pulse-h5-tabbar')).toBeTruthy();
+    today.click();
+    check(today);
+    tab('cards').click();
+    check(tab('cards'));
+    await vi.waitFor(() => expect(document.querySelector('[data-h5-node="n1"]')).toBeTruthy());
+    document.querySelector<HTMLButtonElement>('[data-h5-node="n1"]')!.click();
+    const reader = document.querySelector<HTMLElement>('[data-h5-reader-body]')!;
+    reader.scrollTop = 91;
+    today.click();
+    check(today);
+    tab('cards').click();
+    check(tab('cards'));
+    expect(reader.scrollTop).toBe(91);
+    expect(reader.parentElement?.classList.contains('is-open')).toBe(true);
+    today.click();
+    tab('canvas').click();
+    check(tab('canvas'));
+    today.click();
+    document.querySelector<HTMLButtonElement>('[data-h5-action="close-today"]')!.click();
+    check(tab('canvas'));
+    today.click();
+    tab('chat').click();
+    check(tab('chat'));
+  });
+
+  it('counts only live requests, ignoring running sessions and inbox items, and clears on refresh', async () => {
+    vi.stubGlobal('innerWidth', 390);
+    const background = { workspaceId: 'ws-1', sessionId: 'build', runId: 'r1', title: 'Build' };
+    const approval = { ...background, sessionId: 'same', runId: 'r2', requestId: 'a', kind: 'approval' };
+    const reply = { ...approval, workspaceId: 'ws-2', runId: 'r3', requestId: 'b', kind: 'clarification' };
+    const items = [{ id: 'i', bucket: 'needs-you', title: 'Inbox', summary: 'A reminder', createdAt: 1 }];
+    let attention = [background, approval, reply, reply];
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, items, attention })));
+    unmount = mountMobileWebShell(createMockApi(), session);
+    const today = document.querySelector<HTMLButtonElement>('[data-h5-today-tab]')!;
+    const badge = today.querySelector<HTMLElement>('[data-h5-today-badge]')!;
+    await vi.waitFor(() => expect(badge.textContent).toBe('2'));
+    expect(badge.hidden).toBe(false);
+    today.click();
+    expect(document.querySelectorAll('.pulse-h5-attention button')).toHaveLength(3);
+    attention = [background, reply];
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.waitFor(() => expect(badge.textContent).toBe('1'));
+    attention = [background];
+    document.querySelector<HTMLButtonElement>('[data-h5-action="duty-refresh"]')!.click();
+    await vi.waitFor(() => expect(badge.hidden).toBe(true));
+    expect(badge.textContent).toBe('');
+    expect(today.getAttribute('aria-current')).toBe('page');
+    expect(document.querySelector('.pulse-h5-attention')?.textContent).toContain('Build');
+    expect(document.querySelector('[data-h5-duty-body]')?.textContent).toContain('Inbox');
+  });
+
+  it('ignores a task validation response after switching away from Today', async () => {
+    vi.stubGlobal('innerWidth', 390);
+    const run = { workspaceId: 'ws-2', sessionId: 's2', runId: 'r', title: 'Review', requestId: 'a' };
+    const response = () => Response.json({ ok: true, attention: [run], items: [] });
+    const fetch = vi.fn(async () => response());
+    vi.stubGlobal('fetch', fetch);
+    unmount = mountMobileWebShell(createMockApi(), session);
+    await vi.waitFor(() => expect(document.querySelector('[data-h5-today-badge]:not([hidden])')).toBeTruthy());
+    document.querySelector<HTMLButtonElement>('[data-h5-today-tab]')!.click();
+    await vi.waitFor(() => expect(document.querySelector('.pulse-h5-attention button')).toBeTruthy());
+    let release!: (value: Response) => void;
+    fetch.mockImplementationOnce(() => new Promise<Response>(resolve => { release = resolve; }));
+    const opened = vi.fn();
+    window.addEventListener(H5_OPEN_SESSION_EVENT, opened);
+    try {
+      document.querySelector<HTMLButtonElement>('.pulse-h5-attention button')!.click();
+      document.querySelector<HTMLButtonElement>('[data-h5-tab="canvas"]')!.click();
+      release(response());
+      await vi.waitFor(() => expect(document.querySelector('.pulse-h5-attention[aria-busy]')).toBeNull());
+      expect(opened).not.toHaveBeenCalled();
+      expect(document.documentElement.dataset.pulseH5Tab).toBe('canvas');
+    } finally {
+      window.removeEventListener(H5_OPEN_SESSION_EVENT, opened);
+    }
+  });
+
   it('opens the exact waiting session across projects and restores the reader and draft', async () => {
     vi.stubGlobal('innerWidth', 320);
     const run = { workspaceId: 'ws-2', sessionId: 'session-b', runId: 'run-b', title: 'Review', requestId: 'ask' };
@@ -421,19 +514,21 @@ describe('mountMobileWebShell', () => {
     unmount = mountMobileWebShell(api, session);
     const click = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!.click();
     click('[data-h5-tab="cards"]');
-    await vi.waitFor(() => expect(document.querySelector('.has-request')).toBeTruthy());
+    await vi.waitFor(() => expect(document.querySelector('[data-h5-today-badge]:not([hidden])')).toBeTruthy());
     click('[data-h5-node="n1"]');
     click('[data-h5-action="toggle-edit"]');
     const reader = document.querySelector<HTMLElement>('[data-h5-reader-body]')!;
     const draft = reader.querySelector<HTMLTextAreaElement>('textarea')!;
     draft.value = 'unfinished';
     reader.scrollTop = 42;
-    click('[data-h5-view="reader"] .pulse-h5-today-trigger');
+    click('[data-h5-today-tab]');
+    expect(open).not.toHaveBeenCalled();
+    click('.pulse-h5-attention button');
     await vi.waitFor(() => expect(open).toHaveBeenCalledWith(expect.objectContaining({
       detail: { workspaceId: 'ws-2', sessionId: 'session-b' },
     })));
     expect(document.documentElement.dataset.pulseH5Global).toBe('true');
-    expect(document.querySelector('[data-h5-chat-topbar] .pulse-h5-today-trigger strong')?.textContent).toBe('Second');
+    expect(document.querySelector('[data-h5-chat-topbar] .pulse-h5-task-info strong')?.textContent).toBe('Second');
     reader.scrollTop = 0;
     click('.pulse-h5-return');
     expect(document.querySelector('[data-h5-view="reader"].is-open')).toBeTruthy();
@@ -456,9 +551,9 @@ describe('mountMobileWebShell', () => {
     try {
       unmount = mountMobileWebShell(createMockApi(), session);
       click('[data-h5-tab="cards"]');
-      await vi.waitFor(() => expect(document.querySelector('[data-h5-cards-topbar] .pulse-h5-today-trigger')?.textContent).toContain('待处理 3'));
+      await vi.waitFor(() => expect(document.querySelector('[data-h5-today-badge]')?.textContent).toBe('3'));
       expect(document.querySelector('.pulse-h5-tabbar .has-request')).toBeNull();
-      click('[data-h5-cards-topbar] .pulse-h5-today-trigger');
+      click('[data-h5-today-tab]');
       click('.pulse-h5-attention button');
       await vi.waitFor(() => expect(opened).toEqual(['one']));
       click('[data-h5-next]');
@@ -505,8 +600,8 @@ describe('mountMobileWebShell', () => {
     const fetch = vi.fn(async () => Response.json({ ok: true, attention: rows }));
     vi.stubGlobal('fetch', fetch);
     unmount = mountMobileWebShell(createMockApi(), { ...session, workspaceId: 'ws-1', role: 'collaborator' });
-    await vi.waitFor(() => expect(document.querySelector('.has-request')).toBeTruthy());
-    const button = document.querySelector<HTMLButtonElement>('[data-h5-action="open-today"]')!;
+    await vi.waitFor(() => expect(document.querySelector('[data-h5-today-badge]:not([hidden])')).toBeTruthy());
+    const button = document.querySelector<HTMLButtonElement>('[data-h5-today-tab]')!;
     button.click();
     await vi.waitFor(() => expect(document.querySelectorAll('.pulse-h5-attention button')).toHaveLength(2));
     const first = document.querySelector<HTMLButtonElement>('.pulse-h5-attention button')!;
@@ -514,7 +609,8 @@ describe('mountMobileWebShell', () => {
     expect(JSON.stringify(fetch.mock.calls)).not.toMatch(/ws-2|inbox|scheduled|triggers/);
     rows = [running];
     first.click();
-    await vi.waitFor(() => expect(button.textContent).toContain('运行中'));
+    await vi.waitFor(() => expect(button.querySelector<HTMLElement>('[data-h5-today-badge]')?.hidden).toBe(true));
+    expect(document.querySelector('.pulse-h5-attention')?.textContent).toContain('运行中');
     expect(document.querySelector<HTMLButtonElement>('.pulse-h5-return')?.hidden).toBe(true);
     rows = undefined;
     document.dispatchEvent(new Event('visibilitychange'));
@@ -555,9 +651,11 @@ describe('mountMobileWebShell', () => {
     unmount = mountMobileWebShell(createMockApi(), session);
     const click = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!.click();
     click('[data-h5-tab="canvas"]');
-    await vi.waitFor(() => expect(document.querySelector('.has-request')).toBeTruthy());
+    await vi.waitFor(() => expect(document.querySelector('[data-h5-today-badge]:not([hidden])')).toBeTruthy());
     document.documentElement.dataset.pulseH5CanvasChat = mode;
-    click('[data-h5-canvas-topbar] .pulse-h5-today-trigger');
+    click('[data-h5-today-tab]');
+    expect(document.documentElement.dataset.pulseH5CanvasChat).toBe(mode);
+    click('.pulse-h5-attention button');
     await vi.waitFor(() => expect(document.documentElement.dataset.pulseH5Tab).toBe('chat'));
     const opened = vi.fn();
     window.addEventListener(H5_EXIT_GLOBAL_CHAT_EVENT, opened);
@@ -634,11 +732,16 @@ describe('mountMobileWebShell', () => {
   it.each(['admin', 'collaborator', 'editor', 'viewer'] as const)('shares menu and action placement across tabs for %s', role => {
     vi.stubGlobal('innerWidth', 320);
     unmount = mountMobileWebShell(createMockApi(), { ...session, role });
-    const today = role === 'admin' || role === 'collaborator' ? ['open-today'] : [];
+    const canUseToday = role === 'admin' || role === 'collaborator';
+    expect(Boolean(document.querySelector('[data-h5-today-tab]'))).toBe(canUseToday);
+    const readerButtons = document.querySelectorAll<HTMLElement>('[data-h5-view="reader"] button');
+    expect(Array.from(readerButtons, button => button.dataset.h5Action)).toEqual([
+      'back', 'locate-node', ...(role === 'viewer' ? [] : ['toggle-edit']), ...(canUseToday ? ['ask-node'] : []),
+    ]);
     const expected = {
-      chat: [...today, 'chat-history', ...(role === 'viewer' ? [] : ['chat-new'])],
-      cards: [...today, 'more'],
-      canvas: [...today, 'more', ...(role === 'viewer' ? [] : ['quick-create'])],
+      chat: ['chat-history', ...(role === 'viewer' ? [] : ['chat-new'])],
+      cards: ['more'],
+      canvas: ['more', ...(role === 'viewer' ? [] : ['quick-create'])],
     };
     for (const [tab, actions] of Object.entries(expected)) {
       const bar = document.querySelector<HTMLElement>(`[data-h5-${tab}-topbar]`)!;
@@ -855,9 +958,9 @@ describe('mountMobileWebShell', () => {
       unmount = mountMobileWebShell(api, session);
       await new Promise((r) => setTimeout(r, 10));
 
-      // Unified 3-tab bar (chat / cards / canvas) with Today sheet trigger in chat topbar
-      expect(document.querySelectorAll('.pulse-h5-tab')).toHaveLength(3);
-      expect(document.querySelector('[data-h5-action="open-today"]')).not.toBeNull();
+      const tabs = document.querySelectorAll<HTMLElement>('.pulse-h5-tabbar .pulse-h5-tab');
+      expect(Array.from(tabs, tab => tab.dataset.h5Tab ?? 'today')).toEqual(['chat', 'today', 'cards', 'canvas']);
+      expect(tabs[1].hasAttribute('data-h5-today-tab')).toBe(true);
       expect(document.documentElement.dataset.pulseH5Tab).toBe('chat');
       expect(events).toEqual(['open-global']);
 

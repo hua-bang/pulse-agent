@@ -434,7 +434,7 @@ async function inspectTopbarGeometry(page, viewportWidth) {
     const pillGroup = bar.querySelector('.pulse-h5-pill-group');
     const historyBtn = bar.querySelector('[data-h5-action="chat-history"]');
     const newBtn = bar.querySelector('[data-h5-action="chat-new"]');
-    const todayBtn = bar.querySelector('.pulse-h5-today-trigger');
+    const todayBtn = document.querySelector('[data-h5-today-tab]');
 
     const rectOf = (el) => {
       if (!el) return null;
@@ -499,6 +499,7 @@ async function inspectTopbarGeometry(page, viewportWidth) {
 
 async function verifyMobileScenarios(browser, browserName, appUrl, daemonEndpoint, outDir, timeoutMs, collector) {
   const context = await browser.newContext({
+    locale: 'zh-CN',
     viewport: { width: 390, height: 844 },
     isMobile: true,
     hasTouch: true,
@@ -800,7 +801,7 @@ async function verifyMobileScenarios(browser, browserName, appUrl, daemonEndpoin
     await page.locator('.chat-empty-state').first().waitFor({ state: 'visible', timeout: 8_000 });
     const feedback = await page.evaluate(() => {
       const toast = document.querySelector('.pulse-h5-toast');
-      const today = document.querySelector('[data-h5-chat-topbar] [data-h5-action="open-today"]');
+      const today = document.querySelector('[data-h5-today-tab]');
       const rect = today?.getBoundingClientRect();
       return {
         retained: /草稿已保留在原对话|Draft kept in the previous chat/.test(toast?.textContent ?? ''),
@@ -1009,6 +1010,7 @@ async function verifyMobileScenarios(browser, browserName, appUrl, daemonEndpoin
 
 async function verifyDesktopRegression(browser, browserName, appUrl, outDir, timeoutMs, collector) {
   const context = await browser.newContext({
+    locale: 'zh-CN',
     viewport: { width: 1280, height: 800 },
     isMobile: false,
     hasTouch: false,

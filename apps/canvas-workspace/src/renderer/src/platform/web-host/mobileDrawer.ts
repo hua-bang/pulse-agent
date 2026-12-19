@@ -10,9 +10,10 @@ import {
   type MobileWorkspaceItem,
 } from './mobileCardsRender';
 
-import { renderMobileTodaySheetHtml, renderMobileTodayTriggerHtml } from './mobile/dutyCenter';
+import { renderMobileTodaySheetHtml } from './mobile/dutyCenter';
 import { armTwoTapConfirm, showH5ActionToast } from './mobile/h5SafeDelete';
 import { h5Copy, isEnglishUi } from './mobile/h5Copy';
+import { renderMobileTabbarHtml } from './mobile/tabShortcuts';
 
 const DRAWER_ID = 'pulse-h5-drawer-backdrop';
 const NODE_SHEET_ID = 'pulse-h5-node-sheet-backdrop';
@@ -324,7 +325,6 @@ function renderTabTopbar(tab: MobileTab, opts: ShellOptions): string {
         </span>` : `<span class="pulse-h5-context-label" data-h5-${title}-label>工作区</span>`}
       </button>
       <div class="pulse-h5-pill-group">
-        ${opts.showDuty ? renderMobileTodayTriggerHtml() : ''}
         ${chat ? `<button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="chat-history" aria-label="会话列表">${H5_ICONS.history}</button>` : ''}
         ${create ? `<button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="more" aria-label="更多">${H5_ICONS.more}</button>` : ''}
         ${chat && !opts.canEdit ? '' : `<button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="${action}" aria-label="${label}">
@@ -354,7 +354,6 @@ export function renderMobileShellHtml(opts: ShellOptions): string {
     <div class="pulse-h5-overlay pulse-h5-reader-overlay" data-h5-view="reader" aria-hidden="true">
       <div class="pulse-h5-topbar">
         <button type="button" class="pulse-h5-back" data-h5-action="back" aria-label="返回">${H5_ICONS.back}<span>返回</span></button>
-        ${opts.showDuty ? renderMobileTodayTriggerHtml() : ''}
         <div class="pulse-h5-reader-actions">
           <button type="button" class="pulse-h5-ws-action" data-h5-action="locate-node">定位</button>
           ${opts.canEdit ? '<button type="button" class="pulse-h5-ws-action" data-h5-action="toggle-edit">编辑</button>' : ''}
@@ -363,20 +362,7 @@ export function renderMobileShellHtml(opts: ShellOptions): string {
       </div>
       <div class="pulse-h5-reader" data-h5-reader-body></div>
     </div>
-    <nav class="pulse-h5-tabbar" aria-label="Mobile Navigation">
-      <button type="button" class="pulse-h5-tab" data-h5-tab="chat">
-        <svg class="pulse-h5-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
-        <span>对话</span>
-      </button>
-      <button type="button" class="pulse-h5-tab" data-h5-tab="cards">
-        <svg class="pulse-h5-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="10" rx="1.5"/><rect x="3" y="14" width="7" height="6" rx="1.5"/><rect x="14" y="17" width="7" height="3" rx="1.5"/></svg>
-        <span>卡片</span>
-      </button>
-      <button type="button" class="pulse-h5-tab" data-h5-tab="canvas">
-        <svg class="pulse-h5-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M11 10h4a2 2 0 0 1 2 2v2"/><circle cx="17" cy="16" r="2"/></svg>
-        <span>画布</span>
-      </button>
-    </nav>
+    ${renderMobileTabbarHtml(Boolean(opts.showDuty))}
   `;
 }
 
