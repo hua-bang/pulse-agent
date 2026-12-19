@@ -7,8 +7,8 @@ import {
 import { H5_DRAFT_RESUME_EVENT, type H5DraftResume } from '../../../../../platform/web-host/mobile/chatDraftBridge';
 import type { AgentNewSessionResult, AgentScope } from '../../../../../types';
 import {
-  cancelChatComposerDraftAdoption,
-  requestChatComposerDraftAdoption,
+  getChatComposerDraft,
+  moveUnassignedChatComposerDraft,
 } from '../../../composer/chatComposerDraftStore';
 import { restoreComposerFocusAfterRender } from '../../utils/focusRecovery';
 
@@ -29,7 +29,7 @@ interface Options {
   busyElsewhere: boolean;
   pendingSessionId: string | null;
   focusInput: () => void;
-  handleNewSession: () => Promise<{ ok: boolean }>;
+  handleNewSession: () => Promise<Pick<AgentNewSessionResult, 'ok' | 'activeSessionId'>>;
   onClearBackStack?: () => void;
   onCreateNewSessionInScope?: (scope: AgentScope) => Promise<AgentNewSessionResult>;
   onNewSessionCreated?: (scope: AgentScope) => void;
@@ -50,16 +50,17 @@ export const useChatPageNewSession = ({
 }: Options) => {
   const pendingNewSessionFocusRef = useRef<Element | null>(null);
 
+  /** Resolves to the created conversation ID, or null when nothing was created. */
   const startNewSessionInScope = useCallback(async (
     targetScope: AgentScope,
     trigger: Element | null,
-  ): Promise<boolean> => {
+  ): Promise<string | null> => {
     // New chat must stay available WHILE this surface streams: the run is
     // session-anchored, so creating a session archives the running one and the
     // run keeps writing to its archived copy. Only a pointer swap
     // (sessionLoading) or another surface owning the current session
     // (busyElsewhere) blocks it.
-    if (sessionLoading || busyElsewhere || (isH5Chat() && pendingSessionId)) return false;
+    if (sessionLoading || busyElsewhere || (isH5Chat() && pendingSessionId)) return null;
     onClearBackStack?.();
 
     // A new session reads its own key. Preserve both the previous session and
@@ -71,16 +72,16 @@ export const useChatPageNewSession = ({
         onNewSessionCreated?.(targetScope);
         restoreComposerFocusAfterRender(focusInput, trigger);
       }
-      return result.ok;
+      return result.ok ? result.activeSessionId ?? null : null;
     }
 
-    if (!onCreateNewSessionInScope) return false;
+    if (!onCreateNewSessionInScope) return null;
     const result = await onCreateNewSessionInScope(targetScope);
     if (result.ok) {
       onNewSessionCreated?.(targetScope);
       pendingNewSessionFocusRef.current = trigger;
     }
-    return result.ok;
+    return result.ok ? result.activeSessionId ?? null : null;
   }, [
     busyElsewhere,
     focusInput,
@@ -114,15 +115,18 @@ export const useChatPageNewSession = ({
       const targetScope = resumableScope(detail.storeId);
       if (!targetScope) return;
       detail.accepted = true;
-      if (!requestChatComposerDraftAdoption(detail.storeId)) {
+      const { input, attachments } = getChatComposerDraft(detail.storeId);
+      if (!input.trim() && !attachments.length) {
         detail.done = Promise.resolve(false);
         return;
       }
-      const failed = () => {
-        cancelChatComposerDraftAdoption(detail.storeId);
-        return false;
-      };
-      detail.done = startNewSessionInScope(targetScope, null).then(ok => ok || failed(), failed);
+      // Move the draft into the conversation this request created, by ID. An open
+      // composer of the same store (for example a reused empty conversation) still
+      // receives it, and no other conversation can.
+      detail.done = startNewSessionInScope(targetScope, null).then(
+        sessionId => sessionId ? moveUnassignedChatComposerDraft(detail.storeId, sessionId) : false,
+        () => false,
+      );
     };
     window.addEventListener(H5_DRAFT_RESUME_EVENT, onResume);
     return () => window.removeEventListener(H5_DRAFT_RESUME_EVENT, onResume);

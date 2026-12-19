@@ -26,7 +26,6 @@ interface PersistedDraftEntry {
 }
 
 const SESSION_SEPARATOR = '::';
-const ADOPTION_TTL_MS = 15_000;
 
 const drafts = new Map<string, ChatComposerDraft>();
 const updatedAt = new Map<string, number>();
@@ -34,7 +33,6 @@ const listeners = new Map<string, Set<() => void>>();
 let persistTimer: number | null = null;
 let hydratedFromStorage = false;
 let flushOnPageHide = false;
-let adoption: { storeId: string; excluded: Set<string>; expiresAt: number } | null = null;
 
 /** Draft key of one conversation, or of a store's draft that has no conversation yet. */
 export const chatComposerDraftKey = (storeId: string, sessionId?: string): string =>
@@ -166,41 +164,20 @@ export const listChatComposerDrafts = (): H5DraftSummary[] => {
 };
 
 /**
- * Move the store's unassigned draft into the next conversation of that store
- * that a composer opens. Composers open at request time are excluded, so the
- * draft cannot land in the conversation the user is leaving.
+ * Move a store's unassigned draft into one conversation of that store. The
+ * caller names the conversation it created, so the draft cannot land in a
+ * conversation that happened to open at the same time. Text already typed in
+ * the target wins; the unassigned draft then stays where it is.
  */
-export const requestChatComposerDraftAdoption = (storeId: string): boolean => {
-  if (!hasContent(getChatComposerDraft(storeId))) return false;
-  const prefix = storeId + SESSION_SEPARATOR;
-  adoption = {
-    storeId,
-    excluded: new Set(Array.from(listeners.keys()).filter(key => key.startsWith(prefix))),
-    expiresAt: Date.now() + ADOPTION_TTL_MS,
-  };
-  return true;
-};
-
-export const cancelChatComposerDraftAdoption = (storeId: string): void => {
-  if (adoption?.storeId === storeId) adoption = null;
-};
-
-function adoptInto(key: string): void {
-  const pending = adoption;
-  if (!pending || pending.excluded.has(key)) return;
-  if (Date.now() > pending.expiresAt) {
-    adoption = null;
-    return;
-  }
-  const { storeId, sessionId } = parseDraftKey(key);
-  if (!sessionId || storeId !== pending.storeId) return;
-  if (hasContent(getChatComposerDraft(key))) return;
-  adoption = null;
+export const moveUnassignedChatComposerDraft = (storeId: string, sessionId: string): boolean => {
   const source = getChatComposerDraft(storeId);
+  if (!sessionId || !hasContent(source)) return false;
+  const key = chatComposerDraftKey(storeId, sessionId);
+  if (hasContent(getChatComposerDraft(key))) return false;
   updateChatComposerDraft(key, () => ({ ...source }));
   updateChatComposerDraft(storeId, () => emptyDraft());
-}
-
+  return true;
+};
 
 export const subscribeChatComposerDraft = (
   scopeId: string,
@@ -209,7 +186,6 @@ export const subscribeChatComposerDraft = (
   const scopeListeners = listeners.get(scopeId) ?? new Set<() => void>();
   scopeListeners.add(listener);
   listeners.set(scopeId, scopeListeners);
-  adoptInto(scopeId);
   return () => {
     scopeListeners.delete(listener);
     if (scopeListeners.size === 0) listeners.delete(scopeId);
@@ -226,7 +202,6 @@ export const resetChatComposerDraftsForTests = (): void => {
   updatedAt.clear();
   listeners.clear();
   hydratedFromStorage = false;
-  adoption = null;
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.removeItem(STORAGE_KEY);

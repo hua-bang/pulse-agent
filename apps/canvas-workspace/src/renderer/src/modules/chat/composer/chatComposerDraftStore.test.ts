@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queryChatDrafts } from '../../../platform/web-host/mobile/chatDraftBridge';
 import {
   getChatComposerDraft,
   listChatComposerDrafts,
-  requestChatComposerDraftAdoption,
+  moveUnassignedChatComposerDraft,
   resetChatComposerDraftsForTests,
   subscribeChatComposerDraft,
   updateChatComposerDraft,
@@ -28,31 +28,29 @@ describe('chatComposerDraftStore H5 continuity', () => {
     expect(drafts).toHaveLength(2);
   });
 
-  it('moves an unassigned draft into the next new conversation, never the one being left', () => {
+  it('moves an unassigned draft into the named conversation, even one already open', () => {
     write('ws-a', 'carry me');
-    const leaving = subscribeChatComposerDraft('ws-a::old', () => {});
-    expect(requestChatComposerDraftAdoption('ws-a')).toBe(true);
-    // Re-subscribing the conversation the user is leaving must not take the draft.
-    leaving();
-    subscribeChatComposerDraft('ws-a::old', () => {});
-    expect(getChatComposerDraft('ws-a::old').input).toBe('');
-    subscribeChatComposerDraft('ws-b::new', () => {});
-    expect(getChatComposerDraft('ws-b::new').input).toBe('');
-    subscribeChatComposerDraft('ws-a::new', () => {});
-    expect(getChatComposerDraft('ws-a::new').input).toBe('carry me');
+    // A reused empty conversation is already open when the draft moves.
+    const listener = vi.fn();
+    subscribeChatComposerDraft('ws-a::open', listener);
+    expect(moveUnassignedChatComposerDraft('ws-a', 'open')).toBe(true);
+    expect(getChatComposerDraft('ws-a::open').input).toBe('carry me');
     expect(getChatComposerDraft('ws-a').input).toBe('');
+    expect(listener).toHaveBeenCalled();
+    // Other conversations and stores never receive it.
+    subscribeChatComposerDraft('ws-a::other', () => {});
+    expect(getChatComposerDraft('ws-a::other').input).toBe('');
   });
 
   it('does not overwrite text already typed in the target conversation', () => {
     write('ws-a', 'unassigned');
     write('ws-a::typed', 'mine');
-    requestChatComposerDraftAdoption('ws-a');
-    subscribeChatComposerDraft('ws-a::typed', () => {});
+    expect(moveUnassignedChatComposerDraft('ws-a', 'typed')).toBe(false);
     expect(getChatComposerDraft('ws-a::typed').input).toBe('mine');
     expect(getChatComposerDraft('ws-a').input).toBe('unassigned');
   });
 
-  it('refuses adoption when the store has no unassigned draft', () => {
-    expect(requestChatComposerDraftAdoption('ws-a')).toBe(false);
+  it('refuses to move when the store has no unassigned draft', () => {
+    expect(moveUnassignedChatComposerDraft('ws-a', 'next')).toBe(false);
   });
 });
