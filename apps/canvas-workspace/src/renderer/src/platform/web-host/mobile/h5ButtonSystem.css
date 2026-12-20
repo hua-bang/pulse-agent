@@ -1,12 +1,13 @@
 /*
- * H5 Button & Control System — aligned with Desktop components/ui/ (Button,
- * SegmentedControl) and styles.css design tokens.
+ * H5 Button & Control System (Direction C — Soft Pill & Tactile), aligned with
+ * Desktop styles.css design tokens.
  *
  * Core invariant: decouple visual chrome from touch hit targets.
  * Interactive controls keep 44px touch reachability (via transparent border
  * halos with background-clip: padding-box or pseudo-element hit extensions)
- * while painting crisp, restrained desktop-aligned surfaces (30–34px visual
- * height, hairline --border-subtle borders, --radius / --radius-lg corners).
+ * while painting crisp, tactile pill/rounded surfaces (30–34px visual height,
+ * --accent primary CTA, --surface + --border-subtle secondary, --tint-danger
+ * destructive).
  *
  * Zero literal colors, radii, or shadows — every surface follows light/dark
  * theme tokens from styles.css.
@@ -36,7 +37,48 @@
     color: var(--text);
   }
 
-  /* 2. Reader & Editor topbar — unified Desktop secondary + ink primary */
+  /* 2. Icon-only floating bottom tabbar — sleek 50px pill with 44px hit tabs */
+  html[data-pulse-web="true"] .pulse-h5-tabbar {
+    left: max(clamp(24px, 8vw, 36px), env(safe-area-inset-left));
+    right: max(clamp(24px, 8vw, 36px), env(safe-area-inset-right));
+    height: 50px;
+    padding: 3px;
+    background: var(--chrome-glass);
+    border-color: var(--chrome-border);
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-tabbar .pulse-h5-tab {
+    gap: 0;
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-tabbar .pulse-h5-tab > span:not(.pulse-h5-tab-badge) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-tabbar .pulse-h5-tab-icon {
+    width: 22px;
+    height: 22px;
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-tabbar .pulse-h5-tab.is-active {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-tabbar .pulse-h5-tab-badge {
+    top: 5px;
+    left: calc(50% + 7px);
+  }
+
+  /* 3. Reader & Editor topbar — pill secondary + brand accent primary */
   html[data-pulse-web="true"] .pulse-h5-reader-overlay .pulse-h5-topbar {
     background: var(--surface);
     border-bottom: 1px solid var(--border-light);
@@ -49,7 +91,7 @@
     font-size: 14px;
     font-weight: 500;
     padding: 0 8px 0 4px;
-    border-radius: var(--radius);
+    border-radius: var(--radius-pill);
   }
 
   html[data-pulse-web="true"] .pulse-h5-reader-overlay .pulse-h5-back:active {
@@ -64,9 +106,9 @@
     box-sizing: border-box;
     min-height: 44px;
     min-width: 44px;
-    padding: 0 11px;
+    padding: 0 12px;
     border: 6px solid transparent;
-    border-radius: var(--radius-node);
+    border-radius: var(--radius-pill);
     background-color: var(--surface);
     background-clip: padding-box;
     color: var(--ink);
@@ -85,10 +127,10 @@
     box-sizing: border-box;
     min-height: 44px;
     min-width: 44px;
-    padding: 0 12px;
+    padding: 0 13px;
     border: 6px solid transparent;
-    border-radius: var(--radius-node);
-    background-color: var(--ink);
+    border-radius: var(--radius-pill);
+    background-color: var(--accent);
     background-clip: padding-box;
     color: var(--ink-contrast);
     font-size: 12.5px;
@@ -102,13 +144,13 @@
     opacity: 0.88;
   }
 
-  /* 3. Task-return topbar — rounded-rect cards instead of cramped pills */
+  /* 4. Task-return topbar — soft rounded cards with brand accent primary */
   html[data-pulse-web="true"] .is-task :is(.pulse-h5-return, [data-h5-next]):not([hidden]) {
     box-sizing: border-box;
     min-height: 44px;
     padding: 4px 10px;
     gap: 1px;
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-node);
     border: 1px solid var(--border-subtle);
     background: var(--surface);
     color: var(--text);
@@ -119,25 +161,29 @@
   }
 
   html[data-pulse-web="true"] .is-task [data-h5-chat-topbar] [data-h5-next].is-ready {
-    background: var(--ink);
+    background: var(--accent);
     color: var(--ink-contrast);
-    border-color: var(--ink);
+    border-color: var(--accent);
   }
 
   html[data-pulse-web="true"] .is-task :is(.pulse-h5-return, [data-h5-next]) span {
     font-size: 10.5px;
     line-height: 1.2;
-    opacity: 0.72;
+    opacity: 0.78;
   }
 
   html[data-pulse-web="true"] .pulse-h5-task-status {
     padding: 3px 8px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-pill);
     font-size: 11px;
     font-weight: 500;
   }
 
-  /* 4. Chat composer buttons — identical across Chat tab and Canvas drawer */
+  /* 5. Chat composer — identical tactile pill layout across Chat & Canvas */
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-input-box {
+    border-radius: var(--radius-frame);
+  }
+
   html[data-pulse-web="true"][data-pulse-h5-tab] .chat-input-footer {
     padding: 0 4px 2px;
     gap: 2px;
@@ -149,7 +195,7 @@
     min-height: 44px;
     padding: 0;
     border: 6px solid transparent;
-    border-radius: var(--radius-node);
+    border-radius: var(--radius-pill);
     background-clip: padding-box;
     color: var(--text-secondary);
   }
@@ -160,7 +206,7 @@
     min-height: 44px;
     padding: 0 8px;
     border: 6px solid transparent;
-    border-radius: var(--radius-node);
+    border-radius: var(--radius-pill);
     background-color: transparent;
     background-clip: padding-box;
     color: var(--text-secondary);
@@ -179,23 +225,82 @@
     min-height: 44px;
     padding: 0;
     border: 6px solid transparent;
-    border-radius: var(--radius-node);
+    border-radius: var(--radius-pill);
     background-clip: padding-box;
   }
 
   html[data-pulse-web="true"][data-pulse-h5-tab]
     .chat-input-footer-right
     .chat-send-btn:not(:disabled) {
-    background-color: var(--ink);
+    background-color: var(--accent);
     background-clip: padding-box;
     color: var(--ink-contrast);
   }
 
-  /* 5. Today / Duty header — Desktop SegmentedControl + quiet ghost actions */
+  /* 6. Message-bottom action shortcuts — compact trigger + single floating pill */
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-message-toolbar {
+    padding-top: 0;
+    margin-top: -2px;
+    gap: 0;
+  }
+
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-message-toolbar[data-expanded="true"] {
+    background: var(--surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-pill);
+    box-shadow: var(--shadow-sm);
+    padding: 0 2px;
+    margin-top: 4px;
+    gap: 0;
+  }
+
+  html[data-pulse-web="true"][data-pulse-h5-tab]
+    :is(
+      .chat-message-toolbar-trigger.ui-btn--icon,
+      .chat-message-toolbar-btn,
+      .chat-message-toolbar-btn.ui-btn--icon
+    ) {
+    box-sizing: border-box;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+    border: 6px solid transparent;
+    border-radius: var(--radius-pill);
+    background-color: transparent;
+    background-clip: padding-box;
+    color: var(--text-secondary);
+  }
+
+  html[data-pulse-web="true"][data-pulse-h5-tab]
+    :is(.chat-message-toolbar-trigger.ui-btn--icon, .chat-message-toolbar-btn)
+    svg {
+    width: 15px;
+    height: 15px;
+  }
+
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-message-toolbar-btn:active,
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-message-toolbar-trigger.ui-btn--icon:active {
+    background-color: var(--surface-alt);
+    color: var(--text);
+  }
+
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-message-toolbar-btn--copied {
+    background-color: var(--tint-success);
+    background-clip: padding-box;
+    color: var(--success);
+  }
+
+  html[data-pulse-web="true"][data-pulse-h5-tab]
+    .chat-message-toolbar[data-expanded="true"]
+    .chat-message-timestamp {
+    padding-inline: 8px;
+  }
+
+  /* 7. Today / Duty header — compact segmented control + quiet ghost actions */
   html[data-pulse-web="true"] .pulse-h5-today-tabs {
     padding: 2px;
     gap: 2px;
-    border-radius: var(--radius);
+    border-radius: var(--radius-pill);
     background: var(--surface-alt);
   }
 
@@ -203,9 +308,9 @@
     position: relative;
     height: 30px;
     min-height: 30px;
-    min-width: 44px;
-    padding: 0 12px;
-    border-radius: var(--radius-sm);
+    min-width: 48px;
+    padding: 0 13px;
+    border-radius: var(--radius-pill);
     font-size: 13px;
     font-weight: 500;
     color: var(--text-secondary);
@@ -228,7 +333,7 @@
     min-height: 44px;
     min-width: 44px;
     border: 6px solid transparent;
-    border-radius: var(--radius-node);
+    border-radius: var(--radius-pill);
     background-clip: padding-box;
     padding: 0 10px;
     font-size: 13px;
@@ -241,12 +346,12 @@
     color: var(--text);
   }
 
-  /* 6. Cards filter chips — compact 30px pills with expanded vertical hit area */
+  /* 8. Cards filter chips, tactile cards, and accent FAB */
   html[data-pulse-web="true"] .pulse-h5-chip {
     position: relative;
     height: 30px;
     min-height: 30px;
-    padding: 0 11px;
+    padding: 0 12px;
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-pill);
     background: var(--surface);
@@ -262,15 +367,25 @@
   }
 
   html[data-pulse-web="true"] .pulse-h5-chip.is-active {
-    background: var(--ink);
+    background: var(--accent);
     color: var(--ink-contrast);
-    border-color: var(--ink);
+    border-color: var(--accent);
   }
 
-  /* 7. Bottom sheets & editor footer — Desktop secondary/primary/danger parity */
+  html[data-pulse-web="true"] .pulse-h5-card {
+    box-shadow: var(--shadow-card);
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-fab,
+  html[data-pulse-web="true"] .pulse-h5-empty-cta {
+    background: var(--accent);
+    color: var(--ink-contrast);
+  }
+
+  /* 9. Bottom sheets & editor footer — soft tactile secondary/primary/danger */
   html[data-pulse-web="true"] .pulse-h5-menu-btn {
     min-height: 42px;
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-node);
     border: 1px solid var(--border-subtle);
     background: var(--surface);
     color: var(--ink);
@@ -291,48 +406,34 @@
     box-shadow: none;
   }
 
-  html[data-pulse-web="true"] [data-ns-action="ask"] {
-    background: var(--ink);
-    border: 1px solid var(--ink);
-    color: var(--ink-contrast);
-    box-shadow: none;
-  }
-
+  html[data-pulse-web="true"] [data-ns-action="ask"],
   html[data-pulse-web="true"] .pulse-h5-sheet-submit {
     min-height: 42px;
-    border-radius: var(--radius-lg);
-    border: 1px solid var(--ink);
-    background: var(--ink);
+    border-radius: var(--radius-node);
+    border: 1px solid var(--accent);
+    background: var(--accent);
     color: var(--ink-contrast);
     font-size: 14px;
     font-weight: 500;
+    box-shadow: none;
   }
 
   html[data-pulse-web="true"] .pulse-h5-zoom-sheet {
     background: var(--bg);
     border: 1px solid var(--border-light);
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-node);
   }
 
   html[data-pulse-web="true"] .pulse-h5-zoom-stepper .pulse-h5-zoom-btn,
   html[data-pulse-web="true"] .pulse-h5-zoom-quick .pulse-h5-menu-btn {
     min-height: 36px;
     padding: 6px 10px;
-    border-radius: var(--radius);
+    border-radius: var(--radius-pill);
     font-size: 13px;
     box-shadow: none;
   }
 
   html[data-pulse-web="true"] .pulse-h5-zoom-stepper .pulse-h5-zoom-btn {
     font-size: 17px;
-  }
-
-  /* 8. Message action buttons — 44px hit box, 32px painted feedback */
-  html[data-pulse-web="true"][data-pulse-h5-tab]
-    :is(.chat-message-toolbar-trigger.ui-btn--icon, .chat-message-toolbar-btn) {
-    box-sizing: border-box;
-    border: 6px solid transparent;
-    background-clip: padding-box;
-    border-radius: var(--radius);
   }
 }
