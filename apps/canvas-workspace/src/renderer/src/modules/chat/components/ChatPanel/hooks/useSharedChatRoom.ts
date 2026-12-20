@@ -83,6 +83,12 @@ export function useSharedChatRoom({
   const lastAssistantMsg = messages.length > 0 && messages[messages.length - 1].role === 'assistant'
     ? messages[messages.length - 1]
     : null;
+  const lastUserMsg = (() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i].role === 'user') return messages[i];
+    }
+    return null;
+  })();
   const lastAssistant = lastAssistantMsg?.content ?? '';
   const latestTextRef = useRef(lastAssistant);
   latestTextRef.current = lastAssistant;
@@ -92,6 +98,10 @@ export function useSharedChatRoom({
   latestToolsRef.current = toToolPreviews(streamingTools);
   const latestBlocksRef = useRef<AgentChatContentBlock[] | undefined>(undefined);
   latestBlocksRef.current = toContentBlockPreviews(lastAssistantMsg?.contentBlocks);
+  const latestAttachmentsRef = useRef(lastUserMsg?.attachments);
+  latestAttachmentsRef.current = lastUserMsg?.attachments && lastUserMsg.attachments.length > 0
+    ? lastUserMsg.attachments
+    : undefined;
 
   useEffect(() => {
     const api = window.canvasWorkspace?.remoteVps;
@@ -332,6 +342,7 @@ export function useSharedChatRoom({
       const toolName = latestToolRef.current;
       const tools = latestToolsRef.current;
       const contentBlocks = latestBlocksRef.current;
+      const attachments = latestAttachmentsRef.current;
       const toolsSig = tools ? JSON.stringify(tools) : '';
       const blocksSig = contentBlocks ? JSON.stringify(contentBlocks) : '';
       const now = Date.now();
@@ -348,7 +359,15 @@ export function useSharedChatRoom({
       lastToolsSig = toolsSig;
       lastBlocksSig = blocksSig;
       lastPushAt = now;
-      void api.streamChatRoom?.(workspaceId, conversationId, preview, toolName, tools, contentBlocks).catch(() => undefined);
+      void api.streamChatRoom?.(
+        workspaceId,
+        conversationId,
+        preview,
+        toolName,
+        tools,
+        contentBlocks,
+        attachments,
+      ).catch(() => undefined);
     };
 
     push(true);

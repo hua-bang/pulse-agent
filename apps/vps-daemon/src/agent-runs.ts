@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { ChatRoomContentBlock } from './chat-room.js';
+import type { ChatRoomAttachment, ChatRoomContentBlock } from './chat-room.js';
 import { writeSseFrame } from './auth.js';
 
 /** Events kept per run for replay; a resume beyond this gets a snapshot. */
@@ -34,6 +34,7 @@ export interface AgentRunInfo {
   clientId: string;
   senderName: string;
   prompt: string;
+  attachments?: ChatRoomAttachment[];
   status: AgentRunStatus;
   createdAt: number;
   startedAt?: number;
