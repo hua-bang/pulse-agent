@@ -168,6 +168,20 @@ export function setupCanvasAgentIpc(): void {
       const conversationSessionId = payload.sessionId
         ?? activeChats.conversationSessionIdForScope(scope);
       const runSessionId = activeChats.runSessionIdForConversation(scope, conversationSessionId);
+      if (!runSessionId && payload.sessionId) {
+        const { getConversationRuntimeService } = await import('./conversation-runtime/conversation-ipc');
+        const runtime = getConversationRuntimeService(getCanvasAgentService);
+        const run = await runtime.runStatus(scope, payload.sessionId);
+        if (run) {
+          return {
+            ok: true,
+            active: true,
+            sessionId: run.runId ?? undefined,
+            conversationSessionId: payload.sessionId,
+            pendingClarification: run.clarification ?? undefined,
+          };
+        }
+      }
       return {
         ok: true,
         active: Boolean(runSessionId),

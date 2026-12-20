@@ -241,6 +241,14 @@ export function useChatComposerController({
     ...chatStream,
     ...chatSessions,
     ...mentions,
+    chatRoom: {
+      sendMessage: chatStream.sendClaimedMessage,
+      reloadSession: (targetSessionId?: string) => {
+        const id = targetSessionId && targetSessionId !== conversationKey?.storeId
+          ? targetSessionId : chatSessions.activeSessionId;
+        return id ? chatSessions.handleLoadSession(id, undefined, true) : chatSessions.retrySession();
+      },
+    },
     forkMessage,
     /** The session `sendMessage` is keyed to; it can trail `activeSessionId` by a render. */
     conversationSessionId,

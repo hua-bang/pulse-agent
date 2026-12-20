@@ -1,3 +1,4 @@
+import { isLoopback } from './desktop-runs.js';
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { appendConversationMessages } from './agent-conversation-store.js';
@@ -36,6 +37,7 @@ export interface ChatRoomActiveTurn {
   leaseEpoch: number;
   /** Set when the daemon itself runs the turn; clients resume it via `/v1/agent/runs/:runId/events`. */
   runId?: string;
+  desktopRunId?: string;
   prompt?: string;
   text: string;
   toolName?: string;
@@ -75,6 +77,7 @@ interface RoomState {
   queue: ChatRoomQueuedItem[];
   typing: Map<string, { senderName: string; updatedAt: number }>;
   epochSeq: number;
+  reservedEpoch?: number;
 }
 
 interface RoomSubscriber {
@@ -177,6 +180,7 @@ export class ChatRoomHub {
   private readonly rooms = new Map<string, RoomState>();
   private readonly subscribers = new Set<RoomSubscriber>();
   private eventSeq = 0;
+  onExternalRelease?: (workspaceId: string, conversationId: string) => void;
   /** Cancels a daemon-queued run; set by the agent controller. */
   cancelRun?: (workspaceId: string, runId: string) => boolean;
   /** Called when a client starts or queues a user turn in a shared conversation. */
@@ -193,7 +197,7 @@ export class ChatRoomHub {
       room = { activeTurn: null, queue: [], typing: new Map(), epochSeq: 0 };
       this.rooms.set(k, room);
     }
-    if (room.activeTurn && !room.activeTurn.runId && now - room.activeTurn.updatedAt > LEASE_TTL_MS) {
+    if (room.activeTurn && !room.activeTurn.runId && now - room.activeTurn.updatedAt >= LEASE_TTL_MS) {
       room.activeTurn = null;
     }
     for (const [cid, entry] of room.typing) {
@@ -246,6 +250,7 @@ export class ChatRoomHub {
     const room = this.getOrCreate(workspaceId, conversationId, now);
     if (!room.activeTurn && room.queue.length === 0) {
       const leaseEpoch = ++room.epochSeq;
+      room.reservedEpoch = leaseEpoch;
       room.activeTurn = {
         clientId: input.clientId,
         senderName: input.senderName,
@@ -268,8 +273,9 @@ export class ChatRoomHub {
       message: input.message.slice(0, MAX_MESSAGE_CHARS),
       createdAt: now,
     };
-    if (room.queue.length >= MAX_QUEUE_PER_CONVERSATION) {
-      room.queue.shift();
+    const legacy = room.queue.filter((queued) => !queued.runId);
+    if (legacy.length >= MAX_QUEUE_PER_CONVERSATION) {
+      room.queue.splice(room.queue.indexOf(legacy[0]), 1);
     }
     room.queue.push(item);
     const snap = this.snapshot(workspaceId, conversationId, room);
@@ -284,14 +290,14 @@ export class ChatRoomHub {
     now = Date.now(),
   ): { claimed: boolean; leaseEpoch?: number; nextItem?: ChatRoomQueuedItem; snapshot: ChatRoomSnapshot } {
     const room = this.getOrCreate(workspaceId, conversationId, now);
-    if (room.activeTurn && room.activeTurn.clientId !== input.clientId) {
+    if (room.activeTurn && (room.activeTurn.runId || room.activeTurn.clientId !== input.clientId)) {
       return { claimed: false, snapshot: this.snapshot(workspaceId, conversationId, room) };
     }
 
     let nextItem: ChatRoomQueuedItem | undefined;
     if (input.popNext) {
       const head = room.queue[0];
-      if (!head || head.clientId !== input.clientId) {
+      if (!head || head.runId || head.clientId !== input.clientId) {
         return { claimed: false, snapshot: this.snapshot(workspaceId, conversationId, room) };
       }
       nextItem = room.queue.shift();
@@ -299,6 +305,7 @@ export class ChatRoomHub {
 
     const sameHolder = room.activeTurn?.clientId === input.clientId;
     const leaseEpoch = sameHolder && !nextItem ? room.activeTurn!.leaseEpoch : ++room.epochSeq;
+    if (nextItem) room.reservedEpoch = leaseEpoch;
     const prompt = nextItem?.message ?? (sameHolder ? room.activeTurn!.prompt : undefined);
     room.activeTurn = {
       clientId: input.clientId,
@@ -306,6 +313,7 @@ export class ChatRoomHub {
       conversationId,
       leaseEpoch,
       ...(prompt ? { prompt } : {}),
+      ...(sameHolder && !nextItem && room.activeTurn?.desktopRunId ? { desktopRunId: room.activeTurn.desktopRunId } : {}),
       text: sameHolder && !nextItem ? room.activeTurn!.text : '',
       toolName: sameHolder && !nextItem ? room.activeTurn!.toolName : undefined,
       startedAt: sameHolder && !nextItem ? room.activeTurn!.startedAt : now,
@@ -331,6 +339,29 @@ export class ChatRoomHub {
     );
   }
 
+  /** An older client can reserve its own prompt before submitting it to the daemon. */
+  externalLeaseDelay(
+    workspaceId: string,
+    conversationId: string,
+    initial?: { clientId: string; prompt: string },
+    now = Date.now(),
+  ): number {
+    const room = this.getOrCreate(workspaceId, conversationId, now);
+    const active = room.activeTurn;
+    if (!active || active.runId) return 0;
+    if (initial && active.clientId === initial.clientId && room.reservedEpoch === active.leaseEpoch
+      && active.prompt === initial.prompt.slice(0, MAX_MESSAGE_CHARS)) return 0;
+    return Math.max(1, active.updatedAt + LEASE_TTL_MS - now);
+  }
+
+  bindDesktopRun(workspaceId: string, conversationId: string, runId: string, leaseEpoch: number): void {
+    const room = this.getOrCreate(workspaceId, conversationId);
+    if (!room.activeTurn || room.activeTurn.runId || room.activeTurn.leaseEpoch !== leaseEpoch) return;
+    room.reservedEpoch = undefined;
+    room.activeTurn.desktopRunId = runId;
+    this.broadcast(this.snapshot(workspaceId, conversationId, room));
+  }
+
   updateStream(
     workspaceId: string,
     conversationId: string,
@@ -338,16 +369,18 @@ export class ChatRoomHub {
       clientId: string;
       senderName: string;
       text: string;
+      runId?: string;
       prompt?: string;
       toolName?: string;
       tools?: ChatRoomToolPreview[];
       contentBlocks?: ChatRoomContentBlock[];
+      desktopRunId?: string;
       leaseEpoch?: number;
     },
     now = Date.now(),
   ): { stale?: boolean; snapshot: ChatRoomSnapshot } {
     const room = this.getOrCreate(workspaceId, conversationId, now);
-    if (room.activeTurn && room.activeTurn.clientId !== input.clientId) {
+    if (room.activeTurn?.runId !== input.runId || (room.activeTurn && room.activeTurn.clientId !== input.clientId)) {
       return { stale: true, snapshot: this.snapshot(workspaceId, conversationId, room) };
     }
     if (
@@ -356,6 +389,8 @@ export class ChatRoomHub {
     ) {
       return { stale: true, snapshot: this.snapshot(workspaceId, conversationId, room) };
     }
+    room.reservedEpoch = undefined;
+    const desktopRunId = room.activeTurn?.desktopRunId ?? input.desktopRunId;
     const leaseEpoch = room.activeTurn?.leaseEpoch ?? ++room.epochSeq;
     const prompt = room.activeTurn?.prompt ?? (input.prompt ? input.prompt.slice(0, MAX_MESSAGE_CHARS) : undefined);
     const tools = input.tools && input.tools.length > 0 ? input.tools : undefined;
@@ -365,6 +400,7 @@ export class ChatRoomHub {
       senderName: input.senderName,
       conversationId,
       leaseEpoch,
+      ...(desktopRunId ? { desktopRunId } : {}),
       ...(room.activeTurn?.runId ? { runId: room.activeTurn.runId } : {}),
       ...(prompt ? { prompt } : {}),
       text: input.text.slice(-MAX_STREAM_PREVIEW_CHARS),
@@ -387,7 +423,7 @@ export class ChatRoomHub {
     now = Date.now(),
   ): { stale?: boolean; snapshot: ChatRoomSnapshot } {
     const room = this.getOrCreate(workspaceId, conversationId, now);
-    const owned = room.activeTurn?.clientId === clientId;
+    const owned = !room.activeTurn?.runId && room.activeTurn?.clientId === clientId;
     if (!owned) {
       return { stale: true, snapshot: this.snapshot(workspaceId, conversationId, room) };
     }
@@ -397,7 +433,8 @@ export class ChatRoomHub {
     room.activeTurn = null;
     const snap = this.snapshot(workspaceId, conversationId, room, clientId);
     this.broadcast(snap);
-    return { snapshot: snap };
+    this.onExternalRelease?.(workspaceId, conversationId);
+    return { snapshot: this.snapshot(workspaceId, conversationId, room, clientId) };
   }
 
   /**
@@ -516,7 +553,7 @@ export class ChatRoomHub {
     const prefix = `${workspaceId}::`;
     for (const [k, room] of this.rooms) {
       if (!k.startsWith(prefix)) continue;
-      if (room.activeTurn && !room.activeTurn.runId && now - room.activeTurn.updatedAt > LEASE_TTL_MS) {
+      if (room.activeTurn && !room.activeTurn.runId && now - room.activeTurn.updatedAt >= LEASE_TTL_MS) {
         room.activeTurn = null;
       }
       if (!room.activeTurn && room.queue.length === 0) continue;
@@ -619,6 +656,7 @@ export async function handleChatRoomRequest(
       toolName?: string;
       tools?: unknown;
       contentBlocks?: unknown;
+      desktopRunId?: string;
       leaseEpoch?: number;
       popNext?: boolean;
       itemId?: string;
@@ -665,7 +703,11 @@ export async function handleChatRoomRequest(
       const toolName = typeof body.toolName === 'string' ? body.toolName : undefined;
       const tools = sanitizeToolPreviews(body.tools);
       const contentBlocks = sanitizeContentBlocks(body.contentBlocks);
-      const result = hub.updateStream(wsId, convId, { clientId, senderName, text, toolName, tools, contentBlocks, leaseEpoch });
+      const desktopRunId = principal.kind === 'admin' && isLoopback(req) && typeof body.desktopRunId === 'string'
+        && body.desktopRunId.startsWith('desktop-') ? body.desktopRunId.slice(0, 100) : undefined;
+      const result = hub.updateStream(wsId, convId, {
+        clientId, senderName, text, toolName, tools, contentBlocks, leaseEpoch, desktopRunId,
+      });
       if (result.stale) {
         sendJson(res, 409, { ok: false, code: 'stale_lease', snapshot: result.snapshot });
         return true;

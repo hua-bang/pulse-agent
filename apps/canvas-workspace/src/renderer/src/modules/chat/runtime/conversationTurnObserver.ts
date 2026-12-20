@@ -47,11 +47,12 @@ interface TurnObserverOptions {
   completionId: string;
   /** Edit/regenerate: restore the thread when main refuses the replacement. */
   restoreRecovery?: () => void;
-  /** Ignore events until `resume`, used while an attach snapshot is in flight. */
+  /** Buffer events while an attach snapshot is in flight. */
   paused?: boolean;
 }
 
 interface ResumeState {
+  eventsAfterSnapshot?: boolean;
   assistantIndex: number;
   assistantText: string;
   tools: ToolCallStatus[];
@@ -81,6 +82,7 @@ export function observeConversationTurn(options: TurnObserverOptions, hooks: Tur
   const agent = window.canvasWorkspace.agent;
 
   let paused = options.paused ?? false;
+  const buffered: Array<() => void> = [];
   let assistantIndex = -1;
   let assistantText = '';
   let segmentTools: ToolCallStatus[] = [];
@@ -169,7 +171,8 @@ export function observeConversationTurn(options: TurnObserverOptions, hooks: Tur
   const textBatcher = createConversationTextBatcher(flushAssistantText);
   const thinkingBatcher = createConversationTextBatcher(flushAssistantThinking);
   const live = <T,>(handler: (payload: T) => void) => (payload: T) => {
-    if (!paused) handler(payload);
+    if (paused) buffered.push(() => handler(payload));
+    else handler(payload);
   };
 
   const complete = (completeResult: Parameters<Parameters<typeof agent.onChatComplete>[1]>[0]) => {
@@ -348,6 +351,9 @@ export function observeConversationTurn(options: TurnObserverOptions, hooks: Tur
       ensureAssistant();
       setConversationClarification(key, request);
     })),
+    agent.onClarifyResolved?.(sessionId, live(requestId => {
+      if (readConversationSnapshot(key).clarification?.id === requestId) setConversationClarification(key, null);
+    })) ?? (() => undefined),
     agent.onChatComplete(sessionId, live(complete)),
     agent.onRoleTurnStart(sessionId, live(event => {
       hooks.setRelay(id, current => ({
@@ -374,6 +380,13 @@ export function observeConversationTurn(options: TurnObserverOptions, hooks: Tur
         hooks.toolIdCounter.current = Math.max(hooks.toolIdCounter.current, ...state.tools.map(tool => tool.id));
       }
       paused = false;
+      if (state?.eventsAfterSnapshot) {
+        for (const apply of buffered) {
+          if (settled) break;
+          apply();
+        }
+      }
+      buffered.length = 0;
     },
     dispose,
   };
@@ -384,8 +397,8 @@ const attaching = new Set<string>();
 /**
  * Reconnect this renderer to a conversation whose turn is still running in
  * main, after the surface lost its stream (renderer reload, another window).
- * Events that arrive before main's reply are already in its snapshot, so the
- * observer stays paused until the snapshot is applied.
+ * Local IPC includes early events in its snapshot. Daemon followers start
+ * after the snapshot cursor, so even events racing the reply must be applied.
  */
 export async function attachConversationTurn(
   scope: AgentScope,
@@ -420,6 +433,7 @@ export async function attachConversationTurn(
     setConversationError(key, null);
     setConversationLoading(key, true, snapshot.runId);
     observer.resume({
+      eventsAfterSnapshot: result.eventsAfterSnapshot,
       assistantIndex: draft ? snapshot.messages.length : -1,
       assistantText: draft?.content ?? '',
       tools: snapshot.streamingTools.map(tool => ({ ...tool })),

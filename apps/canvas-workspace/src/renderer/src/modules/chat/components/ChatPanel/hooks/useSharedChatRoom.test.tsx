@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RemoteVpsChatRoomEvent } from '../../../../../../../shared/api/remote-vps';
 import type { AgentChatMessage } from '../../../../../types';
 import { I18nProvider } from '../../../../../i18n';
+import { onConversationAttachRequest } from '../../../runtime/conversationAttachRequest';
 import { useSharedChatRoom, type SharedChatRoomState } from './useSharedChatRoom';
 
 vi.mock('../../../../../shared/appShell', () => ({
@@ -51,6 +52,7 @@ describe('useSharedChatRoom streaming deduplication', () => {
     loading: boolean;
     conversationId?: string;
     reloadSession?: (sessionId?: string) => void;
+    sendMessage?: (message: string) => boolean | Promise<boolean>;
   }) {
     latest = useSharedChatRoom({
       workspaceId: 'ws-1',
@@ -61,12 +63,149 @@ describe('useSharedChatRoom streaming deduplication', () => {
       mentionOpen: false,
       onSubmit: async () => true,
       onKeyDown: () => {},
-      sendMessage: () => {},
-      clearInput: () => {},
+      sendMessage: props.sendMessage ?? (() => {}),
       reloadSession: props.reloadSession ?? (() => {}),
     });
     return null;
   }
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>(done => { resolve = done; });
+    return { promise, resolve };
+  }
+
+  const pending = { id: 'q1', message: 'A only', clientId: 'self', self: true, senderName: 'Me', createdAt: 1 };
+  const ended = {
+    workspaceId: 'ws-1',
+    conversationId: 'sess-1',
+    turnEnded: true,
+    endedBySelf: true,
+    activeTurn: null,
+    queue: [pending],
+  };
+
+  it('cancels a scheduled claim on switch and restores an in-flight claim to the original room', async () => {
+    vi.useFakeTimers();
+    const api = window.canvasWorkspace.remoteVps;
+    const claim = deferred<{ ok: boolean; claimed: boolean; nextItem: typeof pending }>();
+    api.claimChatRoom = vi.fn(() => claim.promise);
+    api.enqueueChatRoom = vi.fn(async () => ({ ok: true, queuedItem: pending }));
+    const sendMessage = vi.fn(() => true);
+    const root = createRoot(host);
+    const render = async (conversationId: string) => act(async () => {
+      root.render(createElement(I18nProvider, null, createElement(Harness, {
+        messages: [], loading: false, conversationId, sendMessage,
+      })));
+    });
+    try {
+      await render('sess-1');
+      act(() => emitEvent?.(ended));
+      await render('sess-2');
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      expect(api.claimChatRoom).not.toHaveBeenCalled();
+      await render('sess-1');
+      act(() => emitEvent?.(ended));
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      expect(api.claimChatRoom).toHaveBeenCalledTimes(1);
+      await render('sess-2');
+      await act(async () => { claim.resolve({ ok: true, claimed: true, nextItem: pending }); });
+      expect(sendMessage).not.toHaveBeenCalled();
+      expect(api.enqueueChatRoom).toHaveBeenCalledWith('ws-1', 'sess-1', 'A only', undefined);
+      expect(api.releaseChatRoom).toHaveBeenCalledWith('ws-1', 'sess-1');
+      expect(latest?.queue).toEqual([]);
+    } finally {
+      act(() => root.unmount());
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['refused', 'rejected'])('waits for idle then restores a %s queue send without looping', async outcome => {
+    vi.useFakeTimers();
+    const api = window.canvasWorkspace.remoteVps;
+    const restored = { ...pending, id: 'restored' };
+    api.claimChatRoom = vi.fn(async () => ({ ok: true, claimed: true, nextItem: pending }));
+    api.enqueueChatRoom = vi.fn(async () => ({ ok: true, queuedItem: restored }));
+    const sendMessage = vi.fn(async () => {
+      if (outcome === 'rejected') throw new Error('send failed');
+      return false;
+    });
+    const root = createRoot(host);
+    const render = async (loading: boolean) => act(async () => {
+      root.render(createElement(I18nProvider, null, createElement(Harness, { messages: [], loading, sendMessage })));
+    });
+    try {
+      await render(true);
+      act(() => emitEvent?.(ended));
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      expect(api.claimChatRoom).not.toHaveBeenCalled();
+      await render(false);
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      expect(sendMessage).toHaveBeenCalledWith('A only', undefined);
+      expect(api.enqueueChatRoom).toHaveBeenCalledWith('ws-1', 'sess-1', 'A only', undefined);
+      expect(api.releaseChatRoom).toHaveBeenCalledTimes(1);
+      act(() => emitEvent?.({ ...ended, queue: [restored] }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      expect(api.claimChatRoom).toHaveBeenCalledTimes(1);
+    } finally {
+      act(() => root.unmount());
+      vi.useRealTimers();
+    }
+  });
+
+  it('reconciles an empty room on SSE reconnect and ignores a stale GET after a newer event', async () => {
+    const api = window.canvasWorkspace.remoteVps;
+    const reloadSession = vi.fn();
+    const first = deferred<{ ok: boolean; activeTurn: null; queue: typeof pending[] }>();
+    api.getChatRoomState = vi.fn().mockReturnValueOnce(first.promise)
+      .mockResolvedValue({ ok: true, activeTurn: null, queue: [] });
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(createElement(I18nProvider, null, createElement(Harness, { messages: [], loading: false, reloadSession })));
+    });
+    const queued = { ...pending, runId: 'daemon' };
+    act(() => emitEvent?.({ ...ended, queue: [queued] }));
+    await act(async () => { first.resolve({ ok: true, activeTurn: null, queue: [] }); });
+    expect(latest?.queue).toEqual([queued]);
+    await act(async () => {
+      emitEvent?.({ workspaceId: 'ws-1', conversationId: '', activeTurn: null, queue: [], reconnected: true });
+    });
+    expect(latest?.queue).toEqual([]);
+    expect(reloadSession).toHaveBeenCalledWith('sess-1');
+    act(() => root.unmount());
+  });
+
+  it('attaches a self-queued daemon run after the previous stream settles, once per run', async () => {
+    const listener = vi.fn();
+    const unsubscribe = onConversationAttachRequest(listener);
+    const root = createRoot(host);
+    const render = async (loading: boolean) => act(async () => {
+      root.render(createElement(I18nProvider, null, createElement(Harness, { messages: [], loading })));
+    });
+    const activeTurn = {
+      conversationId: 'sess-1', clientId: 'me', senderName: 'Me', text: '',
+      self: true, startedAt: 10, updatedAt: 11, runId: 'queued-1',
+    };
+    try {
+      await render(true);
+      act(() => emitEvent?.({ ...ended, activeTurn, queue: [] }));
+      expect(listener).not.toHaveBeenCalled();
+      await render(false);
+      expect(listener).toHaveBeenCalledWith('ws-1', 'sess-1');
+      act(() => emitEvent?.({ ...ended, activeTurn: { ...activeTurn, text: 'delta' }, queue: [] }));
+      expect(listener).toHaveBeenCalledTimes(1);
+      act(() => emitEvent?.({ ...ended, activeTurn: { ...activeTurn, runId: 'queued-2' }, queue: [] }));
+      expect(listener).toHaveBeenCalledTimes(2);
+      const desktop = { ...activeTurn, runId: undefined, desktopRunId: 'desktop-1' };
+      act(() => emitEvent?.({ ...ended, activeTurn: desktop, queue: [] }));
+      expect(listener).toHaveBeenCalledTimes(2);
+      act(() => emitEvent?.({ ...ended, activeTurn: { ...desktop, self: false }, queue: [] }));
+      expect(listener).toHaveBeenCalledTimes(3);
+    } finally {
+      unsubscribe();
+      act(() => root.unmount());
+    }
+  });
 
   it('never appends a duplicate peer bubble while locally loading, and updates trailing assistant in place', async () => {
     const root = createRoot(host);
@@ -434,7 +573,7 @@ describe('useSharedChatRoom streaming deduplication', () => {
     });
   });
 
-  it('routes submits through enqueueChatRoom even while loading so concurrent senders queue in FIFO order', async () => {
+  it('lets the composer capture the entire draft before routing it to the correct queue', async () => {
     const enqueueChatRoom = vi.fn(async () => ({
       ok: true,
       claimed: false,
@@ -464,7 +603,6 @@ describe('useSharedChatRoom streaming deduplication', () => {
         onSubmit,
         onKeyDown: () => {},
         sendMessage: () => {},
-        clearInput,
         reloadSession: () => {},
       });
       return null;
@@ -505,10 +643,8 @@ describe('useSharedChatRoom streaming deduplication', () => {
       await latest?.onSubmit();
     });
 
-    expect(enqueueChatRoom).toHaveBeenCalledWith('ws-1', 'sess-1', 'follow up');
-    expect(onSubmit).not.toHaveBeenCalled();
-    expect(clearInput).toHaveBeenCalledTimes(1);
-    expect(latest?.queue).toHaveLength(1);
+    expect(enqueueChatRoom).not.toHaveBeenCalled();
+    expect(onSubmit).toHaveBeenCalledOnce();
 
     await act(async () => {
       root.unmount();

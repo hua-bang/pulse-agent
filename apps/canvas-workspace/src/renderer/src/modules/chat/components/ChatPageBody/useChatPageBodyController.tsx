@@ -143,6 +143,7 @@ export const useChatPageBodyController = ({
     runQueue,
     selectMention,
     sendMessage,
+    chatRoom,
     conversationSessionId,
     sessions, sessionsLoading, sessionsStoreId, sessionLoading,
     sessionError,
@@ -488,13 +489,6 @@ export const useChatPageBodyController = ({
       onToggleDockTabs: handleToggleDockTabs,
     },
     viewProps,
-    chatRoom: {
-      reloadSession: (targetSessionId?: string) => {
-        const sid = targetSessionId && targetSessionId !== workspaceId ? targetSessionId : activeSessionId;
-        return sid ? handleLoadSession(sid, undefined, true) : retrySession();
-      },
-      sendMessage: (message: string) => sendMessage(message, requestContext),
-      clearInput,
-    },
+    chatRoom,
   };
 };

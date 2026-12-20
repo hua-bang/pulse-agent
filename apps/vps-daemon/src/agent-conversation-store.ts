@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { EntityRecord, PulseStorage } from '@pulse-coder/storage';
+import type { ConversationSnapshot, EntityRecord, PulseStorage } from '@pulse-coder/storage';
 import type { ChatRoomContentBlock } from './chat-room.js';
 
 export interface StoredChatAttachment {
@@ -98,7 +98,8 @@ export async function appendConversationMessages(
 ): Promise<void> {
   for (let attempt = 1; ; attempt += 1) {
     try {
-      await commitOnce(storage, workspaceId, sessionId, { mode: 'append', messages: newMessages }, titleHint);
+      const existing = await storage.conversations.read(workspaceId, sessionId);
+      await commitOnce(storage, workspaceId, sessionId, existing, { mode: 'append', messages: newMessages }, titleHint);
       break;
     } catch (err) {
       if (attempt >= MAX_COMMIT_ATTEMPTS || !isRevisionConflict(err)) throw err;
@@ -107,26 +108,33 @@ export async function appendConversationMessages(
   await pointScopeAtSession(storage, workspaceId, sessionId);
 }
 
-/**
- * Replace a conversation's message list (used for edit/regenerate `truncateAt`)
- * and point the scope at it.
- */
+export interface ConversationEdit {
+  truncateAt: number;
+  revision: number;
+  generation: string;
+}
+
+/** Never retry a destructive cut against a newer snapshot. */
 export async function replaceConversationMessages(
   storage: PulseStorage,
   workspaceId: string,
   sessionId: string,
-  allMessages: StoredChatMessage[],
+  edit: ConversationEdit,
+  replacement: StoredChatMessage,
   titleHint: string,
-): Promise<void> {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      await commitOnce(storage, workspaceId, sessionId, { mode: 'replace', messages: allMessages }, titleHint);
-      break;
-    } catch (err) {
-      if (attempt >= MAX_COMMIT_ATTEMPTS || !isRevisionConflict(err)) throw err;
-    }
+): Promise<StoredChatMessage[]> {
+  const existing = await storage.conversations.read(workspaceId, sessionId);
+  if (!existing || existing.revision !== edit.revision || existing.generation !== edit.generation
+    || existing.messages[edit.truncateAt]?.role !== 'user') {
+    throw new Error('Conversation changed. Refresh before editing.');
   }
+  const prefix = existing.messages.slice(0, edit.truncateAt);
+  await commitOnce(storage, workspaceId, sessionId, existing, {
+    mode: 'replace',
+    messages: [...prefix, toStoredRecord(replacement)],
+  }, titleHint);
   await pointScopeAtSession(storage, workspaceId, sessionId);
+  return extractStoredMessages({ messages: prefix });
 }
 
 async function pointScopeAtSession(storage: PulseStorage, workspaceId: string, sessionId: string): Promise<void> {
@@ -142,10 +150,10 @@ async function commitOnce(
   storage: PulseStorage,
   workspaceId: string,
   sessionId: string,
-  op: { mode: 'append' | 'replace'; messages: StoredChatMessage[] },
+  existing: ConversationSnapshot | null,
+  op: { mode: 'append'; messages: StoredChatMessage[] } | { mode: 'replace'; messages: EntityRecord[] },
   titleHint: string,
 ): Promise<void> {
-  const existing = await storage.conversations.read(workspaceId, sessionId).catch(() => null);
   const prevMeta = (existing?.metadata ?? {}) as Record<string, unknown>;
   const prevSession =
     prevMeta.session && typeof prevMeta.session === 'object' && !Array.isArray(prevMeta.session)
@@ -155,15 +163,15 @@ async function commitOnce(
   const nowIso = new Date(now).toISOString();
   const title = typeof prevMeta.title === 'string' && prevMeta.title ? prevMeta.title : titleHint.slice(0, 60);
   const startedAt = typeof prevSession.startedAt === 'string' ? prevSession.startedAt : nowIso;
-  const lastContent = op.messages[op.messages.length - 1]?.content ?? '';
+  const lastContent = op.messages.at(-1)?.content;
   const messageCount = op.mode === 'replace'
     ? op.messages.length
     : extractStoredMessages(existing).length + op.messages.length;
-  const encoded = op.messages.map(toStoredRecord);
   await storage.conversations.commit({
     scopeId: workspaceId,
     sessionId,
     expectedRevision: existing?.revision ?? null,
+    expectedGeneration: existing?.generation,
     metadata: {
       ...prevMeta,
       session: {
@@ -177,8 +185,8 @@ async function commitOnce(
       date: typeof prevMeta.date === 'string' ? prevMeta.date : startedAt.slice(0, 10),
       updatedAt: now,
       messageCount,
-      preview: lastContent.slice(0, 120),
+      preview: typeof lastContent === 'string' ? lastContent.slice(0, 120) : '',
     },
-    ...(op.mode === 'replace' ? { replaceMessages: encoded } : { appendMessages: encoded }),
+    ...(op.mode === 'replace' ? { replaceMessages: op.messages } : { appendMessages: op.messages.map(toStoredRecord) }),
   });
 }

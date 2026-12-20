@@ -27,6 +27,7 @@ interface Options {
     mode: ChatRunInputMode,
     text: string,
     requestContext?: AgentRequestContext,
+    attachments?: ChatImageAttachment[],
   ) => Promise<boolean>;
 }
 
@@ -99,20 +100,23 @@ export const useChatComposerSubmission = ({
 
   const submitCurrentInputDuringRun = useCallback(async (mode: ChatRunInputMode) => {
     if (isSubmitBlocked?.() || hasPendingReference(editableRef.current)) return false;
-    if (!onSubmitDuringRun || runInputSubmittingRef.current || attachmentSendBlocked || attachments.length > 0) return false;
+    if (!onSubmitDuringRun || runInputSubmittingRef.current || attachmentSendBlocked) return false;
     if (!ownsInput()) return false;
     const editor = editableRef.current;
     runInputSubmittingRef.current = true;
     setRunInputSubmitting(true);
     try {
-      const accepted = await onSubmitDuringRun(mode, input, collectRequestContext());
+      const context = collectRequestContext();
+      const accepted = attachments.length
+        ? await onSubmitDuringRun(mode, input, context, attachments)
+        : await onSubmitDuringRun(mode, input, context);
       if (accepted && editableRef.current === editor && ownsInput()) clearInput();
       return accepted;
     } finally {
       runInputSubmittingRef.current = false;
       setRunInputSubmitting(false);
     }
-  }, [attachmentSendBlocked, attachments.length, clearInput, collectRequestContext, editableRef, input, isSubmitBlocked, onSubmitDuringRun, ownsInput]);
+  }, [attachmentSendBlocked, attachments, clearInput, collectRequestContext, editableRef, input, isSubmitBlocked, onSubmitDuringRun, ownsInput]);
 
   return { runInputSubmitting, submitCurrentInput, submitCurrentInputDuringRun };
 };

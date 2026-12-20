@@ -1,23 +1,13 @@
+// @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
 import type { PulseStorage } from '@pulse-coder/storage';
 
-const { mockOpenRemoteStorage, mockReadSavedWebWorkspaces } = vi.hoisted(() => ({
-  mockOpenRemoteStorage: vi.fn(),
-  mockReadSavedWebWorkspaces: vi.fn(() => [] as Array<{
-    workspaceId: string;
-    workspaceName?: string;
-    endpoint: string;
-    token: string;
-    role: 'admin' | 'collaborator' | 'editor' | 'viewer';
-  }>),
-}));
+import { WEB_HOST_WORKSPACES_KEY } from './types';
+
+const mockOpenRemoteStorage = vi.hoisted(() => vi.fn());
 vi.mock('@pulse-coder/storage/remote', () => ({
   openRemoteStorage: mockOpenRemoteStorage,
 }));
-vi.mock('./authGate', () => ({
-  readSavedWebWorkspaces: mockReadSavedWebWorkspaces,
-}));
-
 import { createWebSessionClient } from './webSessionClient';
 
 function makeMockStorage() {
@@ -286,7 +276,7 @@ describe('createWebSessionClient', () => {
     const primary = makeMockStorage();
     const federated = makeMockStorage();
     mockOpenRemoteStorage.mockResolvedValueOnce(federated.storage);
-    mockReadSavedWebWorkspaces.mockReturnValue([
+    localStorage.setItem(WEB_HOST_WORKSPACES_KEY, JSON.stringify([
       {
         workspaceId: 'ws-2',
         workspaceName: 'wayzao',
@@ -294,7 +284,7 @@ describe('createWebSessionClient', () => {
         token: 'tok-wayzao',
         role: 'collaborator',
       },
-    ]);
+    ]));
 
     try {
       const client = createWebSessionClient(
@@ -326,7 +316,7 @@ describe('createWebSessionClient', () => {
       expect(loaded.ok).toBe(true);
       expect(federated.storage.conversations.read).toHaveBeenCalledWith('ws-2', 'vps-other');
     } finally {
-      mockReadSavedWebWorkspaces.mockReturnValue([]);
+      localStorage.removeItem(WEB_HOST_WORKSPACES_KEY);
     }
   });
 });

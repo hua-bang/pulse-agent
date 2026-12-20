@@ -2,9 +2,11 @@ import { createServer } from 'node:http';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { EntityRecord } from '@pulse-coder/storage';
 import { createCanvasCompatibilityStore } from '@pulse-coder/storage/canvas';
-import { extractStoredMessages } from './agent-conversation-store.js';
+import { WorkspaceDirRegistry } from './agent-workdir.js';
+import { extractStoredMessages, replaceConversationMessages } from './agent-conversation-store.js';
 import { startVpsDaemon, type RunningVpsDaemon } from './server.js';
 
 describe('vps-daemon lightweight agent loop', () => {
@@ -13,6 +15,7 @@ describe('vps-daemon lightweight agent loop', () => {
   const originalHome = process.env.HOME;
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     process.env.HOME = originalHome;
     delete process.env.PULSE_AGENT_API_KEY;
     delete process.env.PULSE_AGENT_BASE_URL;
@@ -245,6 +248,99 @@ describe('vps-daemon lightweight agent loop', () => {
     expect(viewerChat.status).toBe(403);
   });
 
+  it('rejects stale edits before and after submission and preserves retained message identities', async () => {
+    const tempRoot = await mkdtemp(join(tmpdir(), 'vps-agent-edit-'));
+    cleanups.push(() => rm(tempRoot, { recursive: true, force: true }));
+    process.env.HOME = join(tempRoot, 'home');
+    process.env.PULSE_AGENT_API_KEY = 'test-key';
+    process.env.PULSE_AGENT_BASE_URL = 'http://127.0.0.1:1/v1';
+    process.env.PULSE_AGENT_MODEL = 'mock-model';
+    const daemon = await startVpsDaemon({
+      host: '127.0.0.1',
+      port: 0,
+      token: 'admin-token',
+      dataDir: join(tempRoot, 'data'),
+      workDir: tempRoot,
+    });
+    cleanups.push(() => daemon.close());
+    const scopeId = 'ws-edit';
+    const sessionId = 'session';
+    const repository = daemon.storage.conversations;
+    const messages: EntityRecord[] = [
+      { id: 'old', role: 'user', content: 'First', extra: 'preserve' },
+      { id: 'reply', role: 'assistant', content: 'Answer', runId: 'first' },
+      { id: 'edit', role: 'user', content: 'Edit me' },
+      { id: 'last', role: 'assistant', content: 'Last', runId: 'second' },
+    ];
+    await repository.commit({ scopeId, sessionId, expectedRevision: null, appendMessages: messages });
+    const base = (await repository.read(scopeId, sessionId))!;
+    const post = (fields: Record<string, unknown>) => fetch(`${daemon.url}/v1/agent/chat`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer admin-token', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ workspaceId: scopeId, sessionId, message: 'Edited', truncateAt: 2, ...fields }),
+    });
+    for (const fields of [
+      { expectedRevision: base.revision + 1 },
+      { editBase: { messageCount: 2 } },
+      { editBase: { messageCount: 4, lastRunId: 'wrong' } },
+      { truncateAt: 1 },
+      { truncateAt: 4 },
+    ]) {
+      const response = await post(fields);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: 'CHAT_RECOVERY_REJECTED' });
+    }
+    vi.spyOn(repository, 'read').mockRejectedValueOnce(new Error('read failed'));
+    expect((await post({})).status).toBe(503);
+    const append = { id: 'new', role: 'user', content: 'Other device' };
+    // A retry can reach submit while the original request still resolves the workspace.
+    const request = { runId: 'retry-edit', editBase: { messageCount: 4, lastRunId: 'second' } };
+    let replay = '';
+    vi.spyOn(WorkspaceDirRegistry.prototype, 'resolve').mockImplementationOnce(async () => {
+      replay = await (await post(request)).text();
+      return tempRoot;
+    }).mockImplementationOnce(async () => {
+      await repository.commit({ scopeId, sessionId, expectedRevision: base.revision, appendMessages: [append] });
+      return tempRoot;
+    });
+    const response = await post(request);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(replay);
+    expect(replay).toContain('"code":"CHAT_RECOVERY_REJECTED"');
+    const current = (await repository.read(scopeId, sessionId))!;
+    expect(current.messages).toEqual([...messages, append]);
+
+    vi.spyOn(WorkspaceDirRegistry.prototype, 'resolve').mockImplementationOnce(async () => {
+      const claim = await fetch(`${daemon.url}/v1/chat-room/claim`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer admin-token', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ workspaceId: scopeId, conversationId: sessionId, clientId: 'other' }),
+      });
+      expect(await claim.json()).toMatchObject({ claimed: true });
+      return tempRoot;
+    });
+    const blocked = await post({ runId: 'queued-edit' });
+    expect(blocked.status).toBe(200);
+    const cancel = await fetch(`${daemon.url}/v1/agent/abort`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer admin-token', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ workspaceId: scopeId, sessionId, runId: 'queued-edit' }),
+    });
+    expect(await cancel.json()).toMatchObject({ aborted: true });
+    expect(await blocked.text()).toContain('"stopped":true');
+    expect(await repository.read(scopeId, sessionId)).toEqual(current);
+
+    const edit = { revision: current.revision, generation: current.generation, truncateAt: 2 };
+    const replacement = { role: 'user' as const, content: 'Edited', timestamp: Date.now() };
+    const replace = () => replaceConversationMessages(daemon.storage, scopeId, sessionId, edit, replacement, 'Title');
+    const commit = vi.spyOn(repository, 'commit').mockRejectedValueOnce(Object.assign(new Error('stale'), { code: 'revision_conflict' }));
+    await expect(replace()).rejects.toThrow('stale');
+    expect(commit).toHaveBeenCalledTimes(1);
+    await replace();
+    const updated = await repository.read(scopeId, sessionId);
+    expect(updated?.messages).toEqual([...messages.slice(0, 2), expect.objectContaining(replacement)]);
+  });
+
   it('injects <turn_context> for selected nodes, supports truncateAt edit/regenerate, and lists workspace running sessions', async () => {
     const tempRoot = await mkdtemp(join(tmpdir(), 'vps-agent-ctx-test-'));
     cleanups.push(() => rm(tempRoot, { recursive: true, force: true }));
@@ -362,6 +458,44 @@ describe('vps-daemon lightweight agent loop', () => {
     expect(convAfter2?.messages).toHaveLength(2);
     expect((convAfter2?.messages[0] as unknown as { content?: string }).content).toBe('Edited first question');
     expect((convAfter2?.messages[1] as unknown as { content?: string }).content).toBe('reply-2');
+
+    // A Desktop lease blocks a full daemon request, including detached JSON retries.
+    const room = { workspaceId: 'ws-ctx', conversationId: 'sess-ctx', clientId: 'desktop' };
+    const roomPost = async (action: string) => (await fetch(`${daemon.url}/v1/chat-room/${action}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify(room),
+    })).json();
+    expect(await roomPost('claim')).toMatchObject({ claimed: true });
+    const queued = {
+      workspaceId: 'ws-ctx',
+      sessionId: 'sess-ctx',
+      runId: 'queued-full',
+      message: '',
+      attachments: [{ id: 'file', path: 'fixture.txt' }],
+      requestContext: { contextSnapshot: { scopeLabel: 'saved' } },
+    };
+    for (let i = 0; i < 2; i++) {
+      const accepted = await fetch(`${daemon.url}/v1/agent/chat`, {
+        method: 'POST',
+        headers: { ...authHeaders, Accept: 'application/json' },
+        body: JSON.stringify(queued),
+      });
+      expect(await accepted.json()).toEqual({ ok: true, runId: queued.runId });
+    }
+    const state = await fetch(`${daemon.url}/v1/agent/runs?workspaceId=ws-ctx&sessionId=sess-ctx`, { headers: authHeaders });
+    expect(await state.json()).toMatchObject({ active: null, queued: [{ runId: queued.runId }] });
+    expect(llmBodies).toHaveLength(2);
+    expect(await roomPost('release')).toMatchObject({ ok: true });
+    const stream = await fetch(`${daemon.url}/v1/agent/runs/${queued.runId}/events`, { headers: authHeaders });
+    expect(await stream.text()).toContain('event: complete');
+    expect(llmBodies).toHaveLength(3);
+    const history = await daemon.storage.conversations.read('ws-ctx', 'sess-ctx');
+    expect(history?.messages[2]).toMatchObject({
+      content: queued.message,
+      attachments: queued.attachments,
+      contextSnapshot: queued.requestContext.contextSnapshot,
+    });
 
     // Workspace-level running sessions endpoint works without sessionId.
     const runningRes = await fetch(`${daemon.url}/v1/agent/runs?workspaceId=ws-ctx`, { headers: authHeaders });

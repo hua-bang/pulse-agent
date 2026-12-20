@@ -7,8 +7,7 @@
  * web host.
  */
 
-import type { AgentChatMessage, AgentChatToolCall, AgentClarificationRequest, ChatImageAttachment } from '../agent-chat';
-import type { ConversationKey, ConversationSnapshot } from '../conversation-runtime';
+import type { AgentChatMessage, AgentRequestContext, AgentClarificationRequest, ChatImageAttachment } from '../agent-chat';
 
 export interface VpsRunToolCall {
   toolCallId: string;
@@ -32,6 +31,7 @@ export interface VpsRunHandlers {
   onToolInputStart?: (chunk: { id: string; toolName: string }) => void;
   onToolInputDelta?: (chunk: { id: string; delta: string }) => void;
   onToolInputEnd?: (chunk: { id: string }) => void;
+  onClarifyResolved?: (requestId: string) => void;
   onClarifyRequest?: (request: AgentClarificationRequest) => void;
   /** The run waits behind other runs of the same conversation. */
   onQueued?: (position: number) => void;
@@ -66,6 +66,7 @@ export interface VpsRunStartBody {
   mentionedWorkspaceIds?: string[];
   attachments?: ChatImageAttachment[];
   truncateAt?: number;
+  editBase?: AgentRequestContext['editBase'];
   federatedWorkspaces?: Array<{
     workspaceId: string;
     workspaceName?: string;
@@ -102,6 +103,7 @@ const DEFAULT_IDLE_TIMEOUT_MS = 45_000;
 const DEFAULT_RECONNECT_WINDOW_MS = 120_000;
 
 interface StreamState {
+  clarificationId?: string;
   lastSeq: number;
   text: string;
   tools: Map<string, 'running' | 'succeeded' | 'failed'>;
@@ -141,6 +143,7 @@ function completeOf(payload: Record<string, unknown>, runId: string, text: strin
     stopped: Boolean(payload.stopped),
     response: typeof payload.response === 'string' ? payload.response : text,
     ...(typeof payload.error === 'string' ? { error: payload.error } : {}),
+    ...(typeof payload.code === 'string' ? { code: payload.code } : {}),
   };
 }
 
@@ -180,7 +183,13 @@ export function applyVpsRunEvent(
   } else if (event === 'tool_input_end' && typeof payload.id === 'string') {
     handlers.onToolInputEnd?.({ id: payload.id });
   } else if (event === 'clarify_request' && typeof payload.id === 'string' && typeof payload.question === 'string') {
+    if (state.clarificationId === payload.id) return;
+    if (state.clarificationId) handlers.onClarifyResolved?.(state.clarificationId);
+    state.clarificationId = payload.id;
     handlers.onClarifyRequest?.(payload as unknown as AgentClarificationRequest);
+  } else if (event === 'clarify_resolved' && typeof payload.id === 'string') {
+    if (state.clarificationId === payload.id) state.clarificationId = undefined;
+    handlers.onClarifyResolved?.(payload.id);
   } else if (event === 'queued') {
     handlers.onQueued?.(typeof payload.position === 'number' ? payload.position : 1);
   } else if (event === 'started') {
@@ -220,6 +229,8 @@ export function applyVpsRunEvent(
     }
     if (payload.pendingClarification && typeof payload.pendingClarification === 'object') {
       applyVpsRunEvent(state, runId, 'clarify_request', payload.pendingClarification as Record<string, unknown>, handlers);
+    } else if (payload.pendingClarification === null && state.clarificationId) {
+      applyVpsRunEvent(state, runId, 'clarify_resolved', { id: state.clarificationId }, handlers);
     }
     if (payload.status === 'running') handlers.onStarted?.();
     if (payload.complete && typeof payload.complete === 'object') {
@@ -238,6 +249,7 @@ export async function followVpsRun(options: FollowVpsRunOptions): Promise<VpsRun
   const initial = options.start.kind === 'follow' ? options.start.initial : undefined;
   const state: StreamState = {
     lastSeq: options.start.kind === 'follow' ? options.start.after ?? 0 : 0,
+    clarificationId: initial?.pendingClarification?.id,
     text: initial?.text ?? '',
     tools: new Map(initial?.tools.filter(tool => !tool.inputStreaming).map(tool => [tool.toolCallId, tool.status])),
     complete: null,
@@ -305,8 +317,6 @@ export async function followVpsRun(options: FollowVpsRunOptions): Promise<VpsRun
       }
       if (!res.ok || !res.body) throw new Error(`VPS run stream HTTP ${res.status}`);
       confirmed = true;
-      disconnectedAt = null;
-      consecutiveFailures = 0;
       if (first) {
         first = false;
         options.handlers?.onAccepted?.();
@@ -325,15 +335,15 @@ export async function followVpsRun(options: FollowVpsRunOptions): Promise<VpsRun
           buffer = buffer.slice(sep + 2);
           sep = buffer.indexOf('\n\n');
           if (!parsed) continue;
-          if (parsed.id !== undefined) {
-            if (parsed.id <= state.lastSeq && parsed.event !== 'snapshot') continue;
-            state.lastSeq = Math.max(state.lastSeq, parsed.id);
-          }
           let payload: Record<string, unknown>;
           try {
             payload = JSON.parse(parsed.data) as Record<string, unknown>;
           } catch {
             continue;
+          }
+          if (parsed.id !== undefined) {
+            if (parsed.id <= state.lastSeq && parsed.event !== 'snapshot') continue;
+            state.lastSeq = Math.max(state.lastSeq, parsed.id);
           }
           disconnectedAt = null;
           consecutiveFailures = 0;
@@ -403,7 +413,10 @@ export async function fetchVpsActiveRun(
   fetchImpl: typeof fetch = fetch,
 ): Promise<VpsActiveRun | null> {
   const qs = `workspaceId=${encodeURIComponent(workspaceId)}&sessionId=${encodeURIComponent(sessionId)}`;
-  const res = await fetchImpl(`${endpoint}/v1/agent/runs?${qs}`, { headers: { Authorization: `Bearer ${token}` } });
+  const res = await fetchImpl(`${endpoint}/v1/agent/runs?${qs}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(5_000),
+  });
   if (!res.ok) return null;
   const body = await res.json().catch(() => null) as { active?: VpsActiveRun | null } | null;
   return body?.active && body.active.status === 'running' ? body.active : null;
@@ -416,7 +429,10 @@ export async function fetchVpsRunningSessions(
   fetchImpl: typeof fetch = fetch,
 ): Promise<string[]> {
   const qs = `workspaceId=${encodeURIComponent(workspaceId)}`;
-  const res = await fetchImpl(`${endpoint}/v1/agent/runs?${qs}`, { headers: { Authorization: `Bearer ${token}` } });
+  const res = await fetchImpl(`${endpoint}/v1/agent/runs?${qs}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(5_000),
+  });
   if (!res.ok) return [];
   const body = await res.json().catch(() => null) as { conversationSessionIds?: unknown } | null;
   if (!Array.isArray(body?.conversationSessionIds)) return [];
@@ -451,50 +467,4 @@ export async function answerVpsClarification(
   });
   const json = await res.json().catch(() => ({})) as { ok?: boolean; error?: string };
   return { ok: Boolean(res.ok && json.ok), ...(json.error ? { error: json.error } : {}) };
-}
-
-/**
- * Conversation snapshot for a surface attaching to a daemon run: durable
- * messages plus the run's reply so far as the draft. `after` is the event id
- * the snapshot covers; follow the run from there.
- */
-export function conversationSnapshotFromVpsRun(
-  key: ConversationKey,
-  messages: AgentChatMessage[],
-  run: VpsActiveRun,
-): { snapshot: ConversationSnapshot; after: number } {
-  // The daemon persists the user turn when the run starts; older daemons do not.
-  const last = messages[messages.length - 1];
-  const withPrompt = last?.role === 'user' && last.content === run.prompt
-    ? messages
-    : [...messages, { role: 'user' as const, content: run.prompt, senderName: run.senderName, timestamp: Date.now() }];
-  const streamingTools: AgentChatToolCall[] = run.tools.map((tool, index) => ({
-    id: index + 1,
-    name: tool.name,
-    args: tool.args ?? {},
-    toolCallId: tool.toolCallId,
-    status: tool.status,
-    ...(tool.inputStreaming ? { inputStreaming: true } : {}),
-    ...(tool.result !== undefined ? { result: tool.result } : {}),
-    ...(tool.error !== undefined ? { error: tool.error } : {}),
-  }));
-  return {
-    after: run.seq,
-    snapshot: {
-      key,
-      status: 'running',
-      messages: withPrompt,
-      streamingTools,
-      draft: {
-        role: 'assistant',
-        content: run.text,
-        ...(run.contentBlocks ? { contentBlocks: run.contentBlocks } : {}),
-        timestamp: Date.now(),
-      },
-      clarification: run.pendingClarification ?? null,
-      error: null,
-      runId: run.runId,
-      sequence: run.seq,
-    },
-  };
 }

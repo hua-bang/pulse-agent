@@ -15,7 +15,7 @@ const history: AgentChatMessage[] = [
   { role: 'user', content: 'first', timestamp: 1 },
   { role: 'assistant', content: 'one', timestamp: 2 },
   { role: 'user', content: 'second', timestamp: 3, attachments: [image] },
-  { role: 'assistant', content: 'partial', timestamp: 4, turnStatus: 'stopped' },
+  { role: 'assistant', content: 'partial', timestamp: 4, turnStatus: 'stopped', runId: 'last' },
 ];
 
 let host: HTMLDivElement;
@@ -70,13 +70,13 @@ describe('conversation recovery', () => {
     await act(async () => { accepted = await latest.regenerateAssistantMessage(3); });
 
     expect(accepted).toBe(true);
-    expect(sendMessage).toHaveBeenCalledWith('second', undefined, [image], 2);
+    expect(sendMessage).toHaveBeenCalledWith('second', { editBase: { messageCount: 4, lastRunId: 'last' } }, [image], 2);
   });
 
   it('edits a user turn in place, keeping its attachments', async () => {
     await act(async () => { await latest.editUserMessage(2, 'revised'); });
 
-    expect(sendMessage).toHaveBeenCalledWith('revised', undefined, [image], 2);
+    expect(sendMessage).toHaveBeenCalledWith('revised', { editBase: { messageCount: 4, lastRunId: 'last' } }, [image], 2);
   });
 
   it('refuses to edit a non-user message or to clear a turn', async () => {

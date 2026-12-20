@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { ChatRoomHub } from './chat-room.js';
 import { AgentRunHub, MAX_RUN_EVENTS, type AgentRunContext } from './agent-runs.js';
 
 class FakeRes extends EventEmitter {
@@ -170,6 +171,57 @@ describe('AgentRunHub', () => {
     expect(changes.at(-1)).toEqual({ active: null, queued: [] });
     expect(changes).toContainEqual({ active: 'r1', queued: ['r2', 'r3'] });
     expect(changes).toContainEqual({ active: 'r2', queued: [] });
+  });
+
+  it('waits through Desktop renewal, expires without polling and cannot be hijacked by a late client', async () => {
+    vi.useFakeTimers();
+    const room = new ChatRoomHub();
+    const hub = new AgentRunHub({
+      externalLeaseDelay: (ws, id, initial) => room.externalLeaseDelay(ws, id, initial),
+      onSessionChange: (ws, id, active, queue) => room.setRun(ws, id, active, queue),
+    });
+    try {
+      const first = info('first');
+      const lease = room.enqueue('ws', 's1', { ...first, message: first.prompt });
+      const stream = { ...first, runId: undefined, text: 'local', leaseEpoch: lease.leaseEpoch };
+      room.updateStream('ws', 's1', stream);
+      const started: string[] = [];
+      const gate = deferred();
+      const execute = async (ctx: AgentRunContext) => {
+        started.push(ctx.info.runId);
+        await gate.promise;
+        return { ok: true };
+      };
+      const cancelled = vi.fn();
+      hub.submit(first, execute);
+      hub.submit(info('cancel'), execute, cancelled);
+      hub.submit(info('second'), execute);
+      expect(hub.abort('cancel')).toBe(true);
+      expect(cancelled).toHaveBeenCalledWith('Aborted');
+      expect(room.getState('ws', 's1').queue.map((item) => item.runId)).toEqual(['first', 'second']);
+      expect(room.claim('ws', 's1', { ...first, popNext: true }).claimed).toBe(false);
+      await vi.advanceTimersByTimeAsync(12_000);
+      room.updateStream('ws', 's1', stream);
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(started).toEqual([]);
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect(started).toEqual(['first']);
+      expect(room.release('ws', 's1', first.clientId).stale).toBe(true);
+      expect(room.claim('ws', 's1', first).claimed).toBe(false);
+      expect(room.updateStream('ws', 's1', stream).stale).toBe(true);
+      expect(room.getState('ws', 's1').activeTurn?.runId).toBe('first');
+      gate.resolve();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(started).toEqual(['first', 'second']);
+      expect(room.getState('ws', 's1').activeTurn).toBeNull();
+
+      const legacy = info('legacy');
+      room.enqueue('ws', 's1', { ...legacy, message: legacy.prompt });
+      expect(hub.submit(legacy, execute)).toMatchObject({ status: 'running' });
+    } finally {
+      hub.close();
+      vi.useRealTimers();
+    }
   });
 
   it('aborts only the active run and reports it as stopped', async () => {

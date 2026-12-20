@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { upsertSavedWebWorkspace, removeSavedWebWorkspace } from './webWorkspaceList';
 import { parseInviteInput } from './authGate';
 import { createWebWorkspaceApi } from './createWebWorkspaceApi';
 import type { WebHostAuthSession } from './types';
@@ -203,6 +204,71 @@ describe('createWebWorkspaceApi', () => {
     expect(rpcCalls[1]).toEqual({ method: 'conversations.read', args: ['ws-1', 'sess-1'] });
   });
 
+  it('routes status, attach, room and control requests to the saved conversation host', async () => {
+    const workspaceId = 'ws-peer';
+    const scope = { kind: 'workspace' as const, workspaceId };
+    const api = createWebWorkspaceApi(createSession({ workspaceId: 'ws-primary' }));
+    const requests: string[] = [];
+    const stream = new TransformStream<Uint8Array, Uint8Array>();
+    upsertSavedWebWorkspace({ workspaceId, endpoint: 'https://peer.test', token: 'peer-token' });
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input));
+      requests.push([url.origin, new Headers(init?.headers).get('Authorization'), url.pathname].join(' '));
+      if (url.pathname.endsWith('/events')) return new Response(stream.readable);
+      if (url.pathname.endsWith('/runs')) {
+        return Response.json({
+          conversationSessionIds: ['s'],
+          active: { runId: 'r', status: 'running', seq: 4, prompt: 'hi', text: 'First', tools: [] },
+        });
+      }
+      return Response.json({ ok: true, aborted: true, result: { messages: [] } });
+    };
+    try {
+      await api.remoteVps.getChatRoomState?.(workspaceId, 's');
+      expect(await api.agent.getScopeRunStatus({ scope }, 's')).toMatchObject({ active: true });
+      expect(await api.agent.getScopeRunningSessions({ scope })).toMatchObject({ conversationSessionIds: ['s'] });
+      expect(await api.agent.conversationAttach(scope, 's')).toMatchObject({ running: true });
+      expect(await api.agent.conversationClarifyAnswer(scope, 's', 'q', 'yes')).toMatchObject({ ok: true });
+      expect(await api.agent.conversationAbort(scope, 's')).toMatchObject({ ok: true });
+      expect(requests.length).toBeGreaterThanOrEqual(7);
+      expect(requests.filter(url => !url.startsWith('https://peer.test Bearer peer-token '))).toEqual([]);
+      const writer = stream.writable.getWriter();
+      await writer.write(new TextEncoder().encode('id: 5\nevent: complete\ndata: {"ok":true}\n\n'));
+    } finally {
+      removeSavedWebWorkspace(workspaceId);
+    }
+  });
+
+  it('reuses one queued run ID after a dropped acknowledgement without replacing the foreground stream', async () => {
+    const scope = { kind: 'workspace' as const, workspaceId: 'ws' };
+    const api = createWebWorkspaceApi(createSession());
+    const stream = new TransformStream<Uint8Array, Uint8Array>();
+    const bodies: string[] = [];
+    let signal: AbortSignal | null | undefined;
+    globalThis.fetch = async (_, init) => {
+      if (new Headers(init?.headers).get('Accept') === 'application/json') {
+        bodies.push(String(init?.body));
+        if (bodies.length === 1) throw new TypeError('dropped acknowledgement');
+        return Response.json({ ok: true, runId: 'queued' });
+      }
+      signal = init?.signal;
+      return new Response(stream.readable);
+    };
+    await api.agent.conversationChat(scope, 's', 'first');
+    const input = {
+      message: 'second', trace: { runId: 'queued', submittedAt: 1 },
+      requestContext: { expectedConversationSessionId: 's', executionMode: 'ask' as const },
+      attachments: [{ id: 'img', path: 'pulse-remote:///ws/images/x.png', fileName: 'x.png', status: 'ready' as const }],
+    };
+    expect(await api.agent.conversationEnqueue?.(scope, 's', input)).toMatchObject({ ok: true, runId: 'queued' });
+    expect(bodies[0]).toBe(bodies[1]);
+    expect(JSON.parse(bodies[0])).toMatchObject({
+      sessionId: 's', runId: 'queued', attachments: input.attachments, requestContext: { executionMode: 'ask' },
+    });
+    expect(signal?.aborted).toBe(false);
+    await stream.writable.getWriter().write(new TextEncoder().encode('id: 1\nevent: complete\ndata: {"ok":true}\n\n'));
+  });
+
   it('streams /v1/agent/chat SSE events into onTextDelta, onToolCall, onToolResult, and onChatComplete', async () => {
     const ssePayload = [
       'event: text_delta\ndata: {"delta":"Hello "}\n\n',
@@ -257,15 +323,10 @@ describe('createWebWorkspaceApi', () => {
     expect(completed).toMatchObject({ ok: true, response: 'Hello world' });
   });
 
-  it.each([
-    [390, 'chat', true],
-    [390, 'canvas', undefined],
-    [390, 'cards', undefined],
-    [1280, '', true],
-  ] as const)('requests interactive Workers for desktop and H5 Agent (%s, %s)', async (width, tab, interactive) => {
+  it.each(['chat', 'canvas', 'cards'])('only requests interactive Workers on the H5 Agent page (%s)', async tab => {
     const data = document.documentElement.dataset;
     const bodies: { interactiveWorkers?: boolean }[] = [];
-    vi.stubGlobal('innerWidth', width);
+    vi.stubGlobal('innerWidth', 390);
     data.pulseWeb = 'true';
     data.pulseH5Tab = tab;
     try {
@@ -278,7 +339,7 @@ describe('createWebWorkspaceApi', () => {
       const api = createWebWorkspaceApi(createSession());
       await api.agent.conversationChat({ kind: 'workspace', workspaceId: 'ws' }, 'example', 'hello', []);
       expect(bodies).toHaveLength(1);
-      expect(bodies[0].interactiveWorkers).toBe(interactive);
+      expect(bodies[0].interactiveWorkers).toBe(tab === 'chat' ? true : undefined);
     } finally {
       delete data.pulseH5Tab;
       delete data.pulseWeb;

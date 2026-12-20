@@ -21,6 +21,7 @@ vi.mock('./conversation-service', () => ({
     chat: mocks.chat,
     runningSessionIds: mocks.runningSessionIds,
     liveSnapshot: mocks.liveSnapshot,
+    attachRemoteRun: vi.fn(async () => null),
     abort: vi.fn(),
     stopRelay: vi.fn(),
     answerClarification: vi.fn(),
@@ -161,22 +162,22 @@ describe('conversation runtime IPC', () => {
     expect(compactionSends).toEqual([['canvas-agent:compaction:session-c', { phase: 'start' }]]);
   });
 
-  it('reports an idle conversation without subscribing the window', () => {
+  it('reports an idle conversation without subscribing the window', async () => {
     mocks.liveSnapshot.mockReturnValue(null);
     setupConversationRuntimeIpc(async () => ({ getAgentForScope: vi.fn(), sessionMutations }) as never);
 
-    expect(mocks.handlers.get('canvas-agent:conversation-attach')?.(
+    expect(await mocks.handlers.get('canvas-agent:conversation-attach')?.(
       { sender: { isDestroyed: () => false, send: vi.fn() } },
       { scope: { kind: 'global' }, sessionId: 'session-z' },
     )).toEqual({ ok: true, running: false });
   });
 
-  it('reports running sessions from the conversation runtime registry', () => {
+  it('reports running sessions from the conversation runtime registry', async () => {
     mocks.runningSessionIds.mockReturnValue(['session-a', 'session-b']);
     setupConversationRuntimeIpc(async () => ({ getAgentForScope: vi.fn(), sessionMutations }) as never);
     const handler = mocks.handlers.get('canvas-agent:conversation-running-sessions');
 
-    expect(handler?.({}, { scope: { kind: 'global' } })).toEqual({
+    expect(await handler?.({}, { scope: { kind: 'global' } })).toEqual({
       ok: true,
       conversationSessionIds: ['session-a', 'session-b'],
     });

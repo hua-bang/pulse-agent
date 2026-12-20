@@ -20,7 +20,6 @@ export const ChatPanel = (props: ChatPanelProps) => {
     onSubmit: viewProps.composer.onSubmit,
     onKeyDown: viewProps.composer.onKeyDown,
     sendMessage: chatRoom.sendMessage,
-    clearInput: chatRoom.clearInput,
     reloadSession: chatRoom.reloadSession,
   });
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { conversationKeyId } from '../../../../../shared/conversation-runtime';
-import type { AgentRequestContext, ChatRunInputMode } from '../../../types';
+import type { AgentRequestContext, ChatImageAttachment, ChatRunInputMode } from '../../../types';
 
 type Delivery = 'pending' | 'blocked' | 'sending' | 'held' | 'failed' | 'unknown' | 'checking';
 
@@ -9,6 +9,7 @@ interface Entry {
   mode: ChatRunInputMode;
   text: string;
   requestContext?: AgentRequestContext;
+  attachments?: ChatImageAttachment[];
   status?: Delivery;
   runId?: string;
 }
@@ -65,10 +66,11 @@ export function useChatRunQueue(options: {
   busyElsewhere: boolean;
   abort: () => Promise<boolean>;
   getConversationSessionId: () => string | null | undefined;
-  sendMessage: (text: string, context?: AgentRequestContext) => Promise<QueueOutcome>;
+  sendMessage: (text: string, context?: AgentRequestContext, attachments?: ChatImageAttachment[]) => Promise<QueueOutcome>;
+  enqueue?: (text: string, context: AgentRequestContext, attachments?: ChatImageAttachment[]) => Promise<boolean | 'local'>;
   verifyDelivery?: (runId: string) => Promise<boolean>;
 }) {
-  const { abort, busyElsewhere, getConversationSessionId, loading, scopeKey, sendMessage, verifyDelivery } = options;
+  const { abort, busyElsewhere, enqueue, getConversationSessionId, loading, scopeKey, sendMessage, verifyDelivery } = options;
   const sessionId = getConversationSessionId() ?? '';
   const key = conversationKeyId({ storeId: scopeKey, sessionId });
   const subscribe = useCallback((listener: () => void) => {
@@ -122,22 +124,31 @@ export function useChatRunQueue(options: {
     mode: ChatRunInputMode,
     text: string,
     requestContext?: AgentRequestContext,
+    attachments?: ChatImageAttachment[],
   ) => {
     const current = read(key);
-    if (!loading || busyElsewhere || !text.trim() || !sessionId || current.stopping || current.paused) return false;
+    if (!loading || busyElsewhere || (!text.trim() && !attachments?.length) || !sessionId || current.stopping || current.paused) return false;
     if (requestContext?.expectedConversationSessionId && requestContext.expectedConversationSessionId !== sessionId) return false;
+    if (current.items.some(item => item.status === 'unknown' || item.status === 'checking')) return false;
+    const context = { ...requestContext, expectedConversationSessionId: sessionId };
+    if (mode === 'follow-up' && enqueue) {
+      const receipt = await enqueue(text, context, attachments);
+      if (receipt !== 'local') return receipt;
+    }
     const entry: Entry = {
       id: ++nextId,
       mode,
       text,
       status: 'pending',
-      requestContext: { ...requestContext, expectedConversationSessionId: sessionId },
+      requestContext: context,
+      attachments,
     };
-    if (current.items.some(item => item.status === 'unknown' || item.status === 'checking')) return false;
     if (mode === 'steer') return stop(entry);
-    publish(key, { ...current, items: [...current.items, entry] });
+    const latest = read(key);
+    if (latest.stopping || latest.paused) return false;
+    publish(key, { ...latest, items: [...latest.items, entry] });
     return true;
-  }, [busyElsewhere, key, loading, sessionId, stop]);
+  }, [busyElsewhere, enqueue, key, loading, sessionId, stop]);
 
   const removeQueuedInput = useCallback((id: number) => {
     const current = read(key);
@@ -159,7 +170,7 @@ export function useChatRunQueue(options: {
 
   const deliver = useCallback(async (item: Entry, text: string) => {
     const current = read(key);
-    if (!text.trim() || loading || busyElsewhere || isBusy(current) || !current.items.includes(item)) return;
+    if ((!text.trim() && !item.attachments?.length) || loading || busyElsewhere || isBusy(current) || !current.items.includes(item)) return;
     if (current.items.some(row => row.status === 'unknown')) return;
     const sending: Entry = { ...item, text, status: 'sending' };
     publish(key, {
@@ -167,7 +178,9 @@ export function useChatRunQueue(options: {
     });
     let outcome: QueueOutcome;
     try {
-      outcome = await sendMessage(text, item.requestContext);
+      outcome = item.attachments?.length
+        ? await sendMessage(text, item.requestContext, item.attachments)
+        : await sendMessage(text, item.requestContext);
     } catch {
       outcome = { unknown: '' };
     }

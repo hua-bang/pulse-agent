@@ -20,6 +20,7 @@ import {
   appendConversationMessages,
   extractStoredMessages,
   replaceConversationMessages,
+  type ConversationEdit,
   type StoredChatAttachment,
   type StoredChatMessage,
 } from './agent-conversation-store.js';
@@ -30,7 +31,14 @@ import {
   type VpsTurnRequestContext,
 } from './agent-turn-context.js';
 import type { WorkspaceDirRegistry } from './agent-workdir.js';
+import { DesktopRuns } from './desktop-runs.js';
 import { AgentRunHub, type AgentRunContext } from './agent-runs.js';
+import {
+  loadPersistedAgentRuns,
+  persistAgentRun,
+  removePersistedAgentRun,
+  type DurableAgentRunRecord,
+} from './agent-run-persistence.js';
 import { summarizeCanvasForPrompt } from './agent-canvas-tools.js';
 import { createReplyImageTool } from './agent-reply-image.js';
 import { createVpsEngineTools } from './agent-engine-tools.js';
@@ -78,6 +86,7 @@ import {
   resolvePrincipalName,
   resolveStorageScopeId,
   scopeClientId,
+  type ShareTokenRecord,
   type AuthPrincipal,
 } from './shares.js';
 
@@ -151,7 +160,10 @@ export function createVpsAgentController(options: {
         },
       }
     : undefined;
+  const desktop = new DesktopRuns(chatRoomHub);
   const runs = new AgentRunHub({
+    externalLeaseDelay: (workspaceId, sessionId, initial) => chatRoomHub.externalLeaseDelay(workspaceId, sessionId, initial),
+    onFinish: (info) => { void removePersistedAgentRun(storage, info).catch(() => undefined); },
     onSessionChange: (workspaceId, sessionId, active, queued) => {
       chatRoomHub.setRun(workspaceId, sessionId, active, queued);
     },
@@ -200,6 +212,7 @@ export function createVpsAgentController(options: {
               return { ok: false, stopped: false, response: '', error: message };
             }
           },
+          (error) => resolve({ ok: false, error }),
         );
         if ('error' in submitted) {
           resolve({ ok: false, error: submitted.error });
@@ -257,6 +270,7 @@ export function createVpsAgentController(options: {
               return { ok: false, stopped: false, response: '', error: message };
             }
           },
+          (error) => resolve({ ok: false, sessionId, error }),
         );
         if ('error' in submitted) {
           resolve({ ok: false, sessionId, error: submitted.error });
@@ -348,6 +362,7 @@ export function createVpsAgentController(options: {
               return { ok: false, stopped: false, response: '', error: message };
             }
           },
+          (error) => resolve({ ok: false, sessionId, error }),
         );
         if ('error' in submitted) {
           resolve({ ok: false, sessionId, error: submitted.error });
@@ -355,6 +370,10 @@ export function createVpsAgentController(options: {
       });
     },
   });
+  chatRoomHub.onExternalRelease = (workspaceId, sessionId) => {
+    desktop.release(workspaceId, sessionId);
+    runs.dispatch(workspaceId, sessionId);
+  };
   chatRoomHub.cancelRun = (workspaceId, runId) => (
     runs.get(runId)?.workspaceId === workspaceId && runs.abort(runId)
   );
@@ -414,7 +433,7 @@ export function createVpsAgentController(options: {
     requestContext?: VpsTurnRequestContext;
     mentionedWorkspaceIds?: string[];
     attachments?: StoredChatAttachment[];
-    truncateAt?: number;
+    edit?: ConversationEdit;
     titlePrefix?: string;
     principal?: AuthPrincipal;
     isGlobalScope?: boolean;
@@ -456,12 +475,6 @@ export function createVpsAgentController(options: {
     const { workspaceId, sessionId, runId, prompt: userText, senderName, clientId } = ctx.info;
     ctx.emit('session', { sessionId, runId, provider: llmConfig.provider, model: llmConfig.model });
 
-    const existingConv = await storage.conversations.read(workspaceId, sessionId).catch(() => null);
-    const rawHistory = extractStoredMessages(existingConv);
-    const truncateAt = typeof turnInput.truncateAt === 'number' && Number.isInteger(turnInput.truncateAt) && turnInput.truncateAt >= 0
-      ? Math.min(turnInput.truncateAt, rawHistory.length)
-      : null;
-    const storedHistory = truncateAt !== null ? rawHistory.slice(0, truncateAt) : rawHistory;
     const storedAttachments = Array.isArray(turnInput.attachments) && turnInput.attachments.length > 0
       ? turnInput.attachments
       : undefined;
@@ -471,16 +484,24 @@ export function createVpsAgentController(options: {
       role: 'user',
       content: userText,
       timestamp: Date.now(),
+      runId,
       senderName,
       ...(storedAttachments ? { attachments: storedAttachments } : {}),
       ...(turnInput.requestContext?.contextSnapshot ? { contextSnapshot: turnInput.requestContext.contextSnapshot } : {}),
     };
     // The user turn is durable before the model runs, so peers that reload
     // mid-run see it and a daemon crash cannot lose it.
-    if (truncateAt !== null) {
-      await replaceConversationMessages(storage, workspaceId, sessionId, [...storedHistory, userMessage], titleHint);
+    let storedHistory: StoredChatMessage[];
+    if (turnInput.edit) {
+      try {
+        storedHistory = await replaceConversationMessages(storage, workspaceId, sessionId, turnInput.edit, userMessage, titleHint);
+      } catch (err) {
+        return { ok: false, code: 'CHAT_RECOVERY_REJECTED', error: err instanceof Error ? err.message : String(err) };
+      }
     } else {
-      await appendConversationMessages(storage, workspaceId, sessionId, [userMessage], titleHint);
+      storedHistory = extractStoredMessages(await storage.conversations.read(workspaceId, sessionId));
+      const alreadyDurable = storedHistory.at(-1)?.role === 'user' && storedHistory.at(-1)?.runId === runId;
+      if (!alreadyDurable) await appendConversationMessages(storage, workspaceId, sessionId, [userMessage], titleHint);
     }
     onMutation?.();
 
@@ -579,6 +600,7 @@ export function createVpsAgentController(options: {
         finishedAt: toolFinishedById.get(tool.toolCallId),
       })));
       chatRoomHub.updateStream(workspaceId, sessionId, {
+        runId,
         clientId,
         senderName,
         prompt: userText,
@@ -746,6 +768,10 @@ export function createVpsAgentController(options: {
                   throw err;
                 }
               },
+              (error) => {
+                ctx.signal.removeEventListener('abort', onAbort);
+                resolve({ ok: false, nodeId: 'local', workspaceId: targetWs, sessionId: workerSessionId, reused, error });
+              },
             );
             if ('error' in submitted) {
               ctx.signal.removeEventListener('abort', onAbort);
@@ -909,6 +935,8 @@ export function createVpsAgentController(options: {
       mentionedWorkspaceIds?: string[];
       attachments?: StoredChatAttachment[];
       truncateAt?: number;
+      expectedRevision?: number | null;
+      editBase?: { messageCount: number; lastRunId?: string };
       federatedWorkspaces?: unknown;
     };
     try {
@@ -955,37 +983,94 @@ export function createVpsAgentController(options: {
         ? body.sessionId.trim().slice(0, 128)
         : `vps-${Date.now()}-${randomUUID().slice(0, 6)}`;
     const requestedRunId = typeof body.runId === 'string' ? body.runId.trim().slice(0, 100) : '';
-    const existingRun = requestedRunId ? runs.get(requestedRunId) : null;
-    if (existingRun) {
+    if (requestedRunId.startsWith('desktop-')) {
+      sendJson(res, 409, { ok: false, code: 'run_id_conflict', error: 'Reserved desktop run ID.' });
+      return;
+    }
+    const respond = (runId: string) => {
+      if (req.headers.accept?.split(',').some((type) => type.trim().split(';')[0] === 'application/json')) {
+        sendJson(res, 200, { ok: true, runId });
+      } else {
+        runs.subscribe(req, res, runId, 0);
+      }
+    };
+    const reattach = () => {
+      const existingRun = requestedRunId ? runs.get(requestedRunId) : null;
+      if (!existingRun) return false;
       // A client retrying a start whose response was lost re-attaches instead of running twice.
       if (existingRun.workspaceId !== storageScopeId || existingRun.sessionId !== sessionId) {
         sendJson(res, 409, { ok: false, code: 'run_id_conflict', error: 'runId is already used by another conversation.' });
-        return;
+        return true;
       }
-      runs.subscribe(req, res, requestedRunId, 0);
-      return;
-    }
+      respond(requestedRunId);
+      return true;
+    };
+    if (reattach()) return;
     const runId = requestedRunId || randomUUID();
     const rawClientId =
       typeof body.clientId === 'string' && body.clientId.trim()
         ? body.clientId.trim().slice(0, 64)
         : `vps-agent-${principal.kind}`;
     const scopedClientId = scopeClientId(principal, rawClientId);
-    if (chatRoomHub.hasExternalLease(storageScopeId, sessionId, scopedClientId)) {
-      sendJson(res, 409, {
-        ok: false,
-        code: 'external_turn_active',
-        error: 'Another client is currently running a turn in this conversation. Please queue via /v1/chat-room/enqueue.',
-      });
-      return;
+    let edit: ConversationEdit | undefined;
+    if (body.truncateAt !== undefined) {
+      const truncateAt = body.truncateAt;
+      let base;
+      try {
+        base = await storage.conversations.read(storageScopeId, sessionId);
+      } catch {
+        sendJson(res, 503, { ok: false, code: 'CHAT_RECOVERY_REJECTED', error: 'Could not read conversation.' });
+        return;
+      }
+      if (reattach()) return;
+      const history = extractStoredMessages(base);
+      const { editBase } = body;
+      if (!base || !Number.isSafeInteger(truncateAt) || history[truncateAt]?.role !== 'user'
+        || history.length !== base.messages.length
+        || (editBase !== undefined && (!editBase || editBase.messageCount !== history.length
+          || (editBase.lastRunId !== undefined && editBase.lastRunId !== history.at(-1)?.runId)))
+        || (body.expectedRevision !== undefined && body.expectedRevision !== base.revision)) {
+        sendJson(res, 409, { ok: false, code: 'CHAT_RECOVERY_REJECTED', error: 'Conversation changed. Refresh before editing.' });
+        return;
+      }
+      edit = { truncateAt, revision: base.revision, generation: base.generation };
     }
-
+    const durableRecord: DurableAgentRunRecord = {
+      runId,
+      workspaceId: storageScopeId,
+      sessionId,
+      clientId: scopedClientId,
+      senderName: resolvePrincipalName(principal, body.senderName),
+      prompt: userText,
+      createdAt: Date.now(),
+      request: JSON.parse(JSON.stringify({
+        cwd: body.cwd,
+        interactiveWorkers: body.interactiveWorkers === true,
+        requestContext: body.requestContext,
+        mentionedWorkspaceIds: body.mentionedWorkspaceIds,
+        attachments,
+        truncateAt: body.truncateAt,
+        edit,
+        isGlobalScope: wantsGlobal,
+        principal: principal.kind === 'admin'
+          ? { kind: 'admin' }
+          : { kind: 'share', share: { ...principal.share, token: undefined } },
+      })),
+    };
     const runDir = await workspaceDirs.resolve(wantsGlobal && tokenWs ? tokenWs : workspaceId, body.cwd, principal);
     const sessionKey = `${storageScopeId}:${sessionId}`;
-    sharedStructuredWorkerManager.resetAutoRelayCount(sessionKey);
     if (principal.kind === 'admin') {
       await triggers.cancelSessionFollowups(storageScopeId, sessionId).catch(() => undefined);
     }
+    try {
+      await persistAgentRun(storage, durableRecord);
+    } catch (error) {
+      sendJson(res, 503, { ok: false, code: 'run_persistence_failed', error: error instanceof Error ? error.message : String(error) });
+      return;
+    }
+    // No await between the final ownership checks and submit.
+    if (reattach()) return;
+    sharedStructuredWorkerManager.resetAutoRelayCount(sessionKey);
     lastWorkerSessionContext.set(sessionKey, {
       interactiveWorkers: body.interactiveWorkers === true,
       llmConfig,
@@ -1006,7 +1091,7 @@ export function createVpsAgentController(options: {
       requestContext: body.requestContext,
       mentionedWorkspaceIds: body.mentionedWorkspaceIds,
       attachments: attachments.length > 0 ? attachments : undefined,
-      truncateAt: body.truncateAt,
+      edit,
       principal,
       isGlobalScope: wantsGlobal,
       ...(wantsGlobal
@@ -1022,11 +1107,11 @@ export function createVpsAgentController(options: {
         : {}),
     }));
     if ('error' in submitted) {
+      await removePersistedAgentRun(storage, durableRecord).catch(() => undefined);
       sendJson(res, 429, { ok: false, code: 'queue_full', error: submitted.error });
       return;
     }
-    // The response is only a subscriber: closing it never stops the run.
-    runs.subscribe(req, res, runId, 0);
+    respond(runId);
   }
 
   const lastWorkerSessionContext = new Map<
@@ -1040,6 +1125,38 @@ export function createVpsAgentController(options: {
       isGlobalScope: boolean;
     }
   >();
+
+  const restorePersistedRuns = async (): Promise<void> => {
+    const llmConfig = resolveAgentLlmConfig();
+    if (!llmConfig) return;
+    const records = await loadPersistedAgentRuns(storage).catch(() => []);
+    for (const record of records) {
+      if (runs.get(record.runId)) continue;
+      const request = record.request;
+      const rawPrincipal = request.principal as { kind?: unknown; share?: Record<string, unknown> } | undefined;
+      const principal: AuthPrincipal = rawPrincipal?.kind === 'share'
+        ? { kind: 'share', share: { ...(rawPrincipal.share ?? {}), token: '' } as ShareTokenRecord }
+        : { kind: 'admin' };
+      const runDir = await workspaceDirs.resolve(record.workspaceId, typeof request.cwd === 'string' ? request.cwd : undefined, principal).catch(() => workDir);
+      runs.submit({
+        runId: record.runId,
+        workspaceId: record.workspaceId,
+        sessionId: record.sessionId,
+        clientId: record.clientId,
+        senderName: record.senderName,
+        prompt: record.prompt,
+      }, (ctx) => executeRun(ctx, llmConfig, runDir, {
+        interactiveWorkers: request.interactiveWorkers === true,
+        requestContext: request.requestContext as VpsTurnRequestContext | undefined,
+        mentionedWorkspaceIds: request.mentionedWorkspaceIds as string[] | undefined,
+        attachments: request.attachments as StoredChatAttachment[] | undefined,
+        edit: request.edit as ConversationEdit | undefined,
+        principal,
+        isGlobalScope: request.isGlobalScope === true,
+      }));
+    }
+  };
+  void restorePersistedRuns();
 
   const unsubscribeWorkerFinish = sharedStructuredWorkerManager.onDidFinish((snapshot) => {
     if (!snapshot.sessionId) return;
@@ -1070,6 +1187,12 @@ export function createVpsAgentController(options: {
     );
   });
 
+  function controlTarget(principal: AuthPrincipal, workspaceId: string, sessionId: string, runId?: string) {
+    if (!runId) return runs.activeRun(workspaceId, sessionId);
+    const run = principal.kind === 'admin' && runId.startsWith('desktop-') ? desktop.snapshot(runId) : runs.get(runId);
+    return run?.workspaceId === workspaceId && (!sessionId || run.sessionId === sessionId) ? run : null;
+  }
+
   function handleRuns(req: IncomingMessage, res: ServerResponse, url: URL, principal: AuthPrincipal): boolean {
     const tokenWs = tokenWorkspace(principal);
     const shareGlobalScope =
@@ -1090,7 +1213,8 @@ export function createVpsAgentController(options: {
           }
           scopes.set(storageId, id);
         }
-        sendJson(res, 200, { ok: true, attention: runs.attention(scopes) });
+        const local = principal.kind === 'admin' ? desktop.activeSessions() : [];
+        sendJson(res, 200, { ok: true, attention: runs.attention(scopes, local) });
         return true;
       }
       const requestedWs = url.searchParams.get('workspaceId')?.trim() || '';
@@ -1102,18 +1226,19 @@ export function createVpsAgentController(options: {
         sendJson(res, 400, { ok: false, error: 'Valid workspaceId is required.' });
         return true;
       }
+      const local = principal.kind === 'admin' ? desktop.activeSessions(storageScopeId) : [];
       if (!sessionId) {
         sendJson(res, 200, {
           ok: true,
           workspaceId,
-          conversationSessionIds: runs.activeSessions(storageScopeId),
+          conversationSessionIds: [...runs.activeSessions(storageScopeId), ...local.map((run) => run.sessionId)],
         });
         return true;
       }
       const active = runs.activeRun(storageScopeId, sessionId);
       sendJson(res, 200, {
         ok: true,
-        active: active ? runs.snapshot(active.runId) : null,
+        active: active ? runs.snapshot(active.runId) : local.find((run) => run.sessionId === sessionId) ?? null,
         queued: runs.queued(storageScopeId, sessionId),
       });
       return true;
@@ -1122,13 +1247,14 @@ export function createVpsAgentController(options: {
     const match = /^\/v1\/agent\/runs\/([^/]+)(\/events)?$/.exec(url.pathname);
     if (!match) return false;
     const runId = decodeURIComponent(match[1]);
-    const info = runs.get(runId);
+    const source = principal.kind === 'admin' && runId.startsWith('desktop-') ? desktop : runs;
+    const info = source.snapshot(runId);
     if (!info || !visible(info.workspaceId)) {
       sendJson(res, 404, { ok: false, code: 'not_found', error: 'Run not found or expired.' });
       return true;
     }
     if (!match[2]) {
-      sendJson(res, 200, { ok: true, run: runs.snapshot(runId) });
+      sendJson(res, 200, { ok: true, run: info });
       return true;
     }
     const lastEventId = Number(req.headers['last-event-id']);
@@ -1136,12 +1262,16 @@ export function createVpsAgentController(options: {
     const after = Number.isFinite(afterParam) && afterParam > 0
       ? afterParam
       : Number.isFinite(lastEventId) && lastEventId > 0 ? lastEventId : 0;
-    runs.subscribe(req, res, runId, after);
+    source.subscribe(req, res, runId, after);
     return true;
   }
 
   return {
     handleRequest: async (req, res, url, principal) => {
+      if (req.method === 'POST' && url.pathname === '/v1/agent/desktop') {
+        await desktop.handle(req, res, principal);
+        return true;
+      }
       if (req.method === 'GET' && url.pathname === '/v1/agent/status') {
         const cfg = resolveAgentLlmConfig();
         const requestedWs = url.searchParams.get('workspaceId')?.trim() || '';
@@ -1327,9 +1457,10 @@ export function createVpsAgentController(options: {
               ? resolveStorageScopeId(principal, GLOBAL_CHAT_SCOPE_ID)
               : (tokenWorkspace(principal) || requestedWs);
           const sessionId = body.sessionId?.trim() ?? '';
-          const requested = body.runId?.trim() ? runs.get(body.runId.trim()) : null;
-          const target = requested?.workspaceId === wsId ? requested : runs.activeRun(wsId, sessionId);
-          const aborted = target ? runs.abort(target.runId) : false;
+          const target = controlTarget(principal, wsId, sessionId, body.runId?.trim());
+          const aborted = target?.runId.startsWith('desktop-')
+            ? await desktop.command(target.runId, { kind: 'abort' })
+            : target ? runs.abort(target.runId) : false;
           sendJson(res, 200, { ok: true, aborted, ...(target ? { runId: target.runId } : {}) });
         } catch (err) {
           sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
@@ -1362,9 +1493,10 @@ export function createVpsAgentController(options: {
             sendJson(res, 400, { ok: false, error: 'workspaceId and requestId are required.' });
             return true;
           }
-          const requested = body.runId?.trim() ? runs.get(body.runId.trim()) : null;
-          const target = requested?.workspaceId === wsId ? requested : runs.activeRun(wsId, sessionId);
-          const answered = target ? runs.answerClarification(target.runId, requestId, answer) : false;
+          const target = controlTarget(principal, wsId, sessionId, body.runId?.trim());
+          const answered = target?.runId.startsWith('desktop-')
+            ? await desktop.command(target.runId, { kind: 'clarify', requestId, answer })
+            : target ? runs.answerClarification(target.runId, requestId, answer) : false;
           sendJson(res, answered ? 200 : 404, {
             ok: answered,
             ...(answered ? {} : { error: 'No matching pending clarification request.' }),
@@ -1398,6 +1530,7 @@ export function createVpsAgentController(options: {
       unsubscribeWorkerFinish();
       triggers.close();
       scheduled.close();
+      desktop.close();
       runs.close();
       for (const entry of warmEngines.values()) {
         void entry.enginePromise.then((engine) => engine.dispose()).catch(() => undefined);

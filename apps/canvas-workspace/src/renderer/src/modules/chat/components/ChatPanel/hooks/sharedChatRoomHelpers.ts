@@ -1,74 +1,8 @@
 import type {
   RemoteVpsChatRoomActiveTurn,
   RemoteVpsChatRoomQueuedItem,
-  RemoteVpsChatRoomToolPreview,
 } from '../../../../../../../shared/api/remote-vps';
-import type { AgentChatContentBlock } from '../../../../../../../shared/agent-chat';
-import type { AgentChatMessage, ToolCallStatus } from '../../../../../types';
-
-export function findRunningToolName(tools?: readonly ToolCallStatus[]): string | undefined {
-  if (!tools || tools.length === 0) return undefined;
-  for (let i = tools.length - 1; i >= 0; i -= 1) {
-    if (tools[i].status === 'running' && tools[i].name) return tools[i].name;
-  }
-  return undefined;
-}
-
-export function toToolPreviews(tools?: readonly ToolCallStatus[]): RemoteVpsChatRoomToolPreview[] | undefined {
-  if (!tools || tools.length === 0) return undefined;
-  return tools.slice(-40).map((tc) => {
-    let args: Record<string, unknown> | undefined;
-    if (tc.args && typeof tc.args === 'object') {
-      const compact: Record<string, unknown> = {};
-      let n = 0;
-      for (const [k, v] of Object.entries(tc.args)) {
-        if (n >= 6) break;
-        if (typeof v === 'string') {
-          compact[k] = v.length > 180 ? `${v.slice(0, 180)}…` : v;
-          n += 1;
-        } else if (typeof v === 'number' || typeof v === 'boolean') {
-          compact[k] = v;
-          n += 1;
-        }
-      }
-      if (n > 0) args = compact;
-    }
-    const compactResult =
-      (tc.name === 'worker_dispatch' || tc.name === 'delegate_to_workspace') && typeof tc.result === 'string' && tc.result.trim()
-        ? tc.result.slice(0, 800)
-        : undefined;
-    return {
-      id: tc.id,
-      ...(tc.toolCallId ? { toolCallId: tc.toolCallId } : {}),
-      name: tc.name,
-      status: tc.status === 'running' ? 'running' : tc.status === 'succeeded' ? 'succeeded' : 'failed',
-      ...(args ? { args } : {}),
-      ...(compactResult ? { result: compactResult } : {}),
-      ...(tc.startedAt !== undefined ? { startedAt: tc.startedAt } : {}),
-      ...(tc.finishedAt !== undefined ? { finishedAt: tc.finishedAt } : {}),
-    };
-  });
-}
-
-export function toContentBlockPreviews(blocks?: readonly AgentChatContentBlock[]): AgentChatContentBlock[] | undefined {
-  if (!blocks || blocks.length === 0) return undefined;
-  return blocks.slice(-60).map((block) => {
-    if (block.type === 'text') return { type: 'text', text: block.text.slice(-4000) };
-    if (block.type === 'thinking') {
-      return {
-        type: 'thinking',
-        text: block.text.slice(-4000),
-        ...(block.startedAt !== undefined ? { startedAt: block.startedAt } : {}),
-        ...(block.finishedAt !== undefined ? { finishedAt: block.finishedAt } : {}),
-      };
-    }
-    return {
-      type: 'tool',
-      toolId: block.toolId,
-      ...(block.toolCallId ? { toolCallId: block.toolCallId } : {}),
-    };
-  });
-}
+import type { AgentChatMessage } from '../../../../../types';
 
 export function buildSharedDisplayMessages(
   messages: readonly AgentChatMessage[],

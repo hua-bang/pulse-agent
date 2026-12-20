@@ -272,8 +272,7 @@ export async function startLocalHostDaemon(options?: {
   const endpoint = `http://${lanIp}:${cfg.port}`;
   const localUrl = `http://127.0.0.1:${cfg.port}`;
 
-  // Ensure LAN-hosted workspace configs keep desktop local Agent, project rootFolder,
-  // and refresh stale Wi-Fi LAN IPs whenever the local host restarts.
+  // Refresh the project root and stale Wi-Fi IP without overriding the chat runtime preference.
   for (const id of listConfiguredRemoteWorkspaceIds()) {
     const wsCfg = getRemoteWorkspaceConfig(id);
     if (
@@ -283,12 +282,11 @@ export async function startLocalHostDaemon(options?: {
     ) {
       const nextCwd = wsCfg.cwd?.trim() || readLocalWorkspaceRootFolder(id);
       const needsUpdate =
-        !wsCfg.chatRuntime || wsCfg.endpoint !== endpoint || (nextCwd && nextCwd !== wsCfg.cwd);
+        wsCfg.endpoint !== endpoint || (nextCwd && nextCwd !== wsCfg.cwd);
       if (needsUpdate) {
         saveRemoteWorkspaceConfig(id, {
           ...wsCfg,
           endpoint,
-          chatRuntime: wsCfg.chatRuntime ?? 'local',
           ...(nextCwd ? { cwd: nextCwd } : {}),
         });
       }

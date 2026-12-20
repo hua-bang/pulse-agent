@@ -325,6 +325,8 @@ export interface AgentRequestContext extends AgentContextMcpApps, AgentContextSc
   executionMode?: 'auto' | 'ask';
   /** Renderer-visible conversation pointer used as a main-process CAS. */
   expectedConversationSessionId?: string | null;
+  /** Visible history before an optimistic edit. Never send this to the model. */
+  editBase?: { messageCount: number; lastRunId?: string };
   scope?: 'current_canvas' | 'selected_nodes';
   selectedNodes?: AgentContextNodeRef[];
   /** Tags the user scoped the turn to (global Nodes/Graph assistant). */

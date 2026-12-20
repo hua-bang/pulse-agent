@@ -11,7 +11,7 @@ interface SessionSummary {
   scopeId: string;
   title: string;
   messageCount: number;
-  updatedAt?: string;
+  updatedAt?: number;
 }
 
 interface SessionMessage {
@@ -89,14 +89,14 @@ export function registerSessionCommands(program: Command): void {
         do {
           const page = await storage.conversations.list(scopeId, { cursor, limit: 200 });
           for (const item of page.items) {
-            const meta = (item.metadata ?? {}) as { title?: string };
+            const meta = (item.metadata ?? {}) as { title?: string; messageCount?: unknown; updatedAt?: unknown };
             items.push({
               id: item.sessionId,
               scope: scopeKind,
               scopeId,
               title: typeof meta.title === 'string' && meta.title.trim() ? meta.title.trim() : item.sessionId,
-              messageCount: item.messageCount,
-              updatedAt: item.updatedAt,
+              messageCount: typeof meta.messageCount === 'number' ? meta.messageCount : 0,
+              updatedAt: typeof meta.updatedAt === 'number' ? meta.updatedAt : undefined,
             });
           }
           cursor = page.nextCursor;

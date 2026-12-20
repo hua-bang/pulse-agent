@@ -186,10 +186,8 @@ export const ChatInput = ({
   );
   const hasSendableContent = Boolean(input.trim() || readyAttachments.length > 0);
   const canSend = hasSendableContent && !sendDisabled && !attachmentSendBlocked;
-  const canQueue = Boolean(canSend && !stop && !runInputDisabled && attachments.length === 0);
-  const queueButtonLabel = attachments.length > 0
-    ? t('chat.queueAttachmentsUnsupported')
-    : t('chat.queueMessage');
+  const canQueue = Boolean(canSend && !stop && !runInputDisabled);
+  const queueButtonLabel = t('chat.queueMessage');
   // The box is about twice the height of the editable line; a click on its
   // padding or empty toolbar row should still place the caret.
   const focusInputFromBox = (event: ReactMouseEvent<HTMLDivElement>) => {

@@ -257,7 +257,9 @@ export const CanvasShareModal = ({
   if (!open) return null;
 
   const hostSummary = config?.sshHost || config?.endpoint || '';
-  const isLocalLanHost = Boolean(config && !config.sshHost && config.chatRuntime === 'local');
+  const isLocalLanHost = Boolean(
+    config && !config.sshHost && !config.shareRole && hostInfo?.token && config.token === hostInfo.token,
+  );
 
   const content = (
     <>
