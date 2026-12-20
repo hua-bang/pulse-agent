@@ -1001,6 +1001,9 @@ export function createVpsAgentController(options: {
       clientId: scopedClientId,
       senderName: resolvePrincipalName(principal, body.senderName),
       prompt: userText,
+      ...(attachments.length > 0
+        ? { attachments: attachments.map((att) => ({ ...att, mimeType: att.mimeType || 'image/png' })) }
+        : {}),
     }, (ctx) => executeRun(ctx, llmConfig, runDir, {
       interactiveWorkers: body.interactiveWorkers === true,
       requestContext: body.requestContext,

@@ -272,6 +272,7 @@ export function registerRemoteChatRoomIpc(selfClientId: string): void {
         toolName?: string;
         tools?: unknown[];
         contentBlocks?: unknown[];
+        attachments?: unknown[];
       },
     ) => {
       // The daemon mirrors its own runs into the room; a desktop preview would fight it.
@@ -285,6 +286,7 @@ export function registerRemoteChatRoomIpc(selfClientId: string): void {
           ...(p.toolName ? { toolName: p.toolName } : {}),
           ...(Array.isArray(p.tools) && p.tools.length > 0 ? { tools: p.tools } : {}),
           ...(Array.isArray(p.contentBlocks) && p.contentBlocks.length > 0 ? { contentBlocks: p.contentBlocks } : {}),
+          ...(Array.isArray(p.attachments) && p.attachments.length > 0 ? { attachments: p.attachments } : {}),
           ...(leaseEpoch !== undefined ? { leaseEpoch } : {}),
         });
         if (res?.status === 409) {

@@ -28,6 +28,14 @@ export type ChatRoomContentBlock =
   | { type: 'thinking'; text: string; startedAt?: number; finishedAt?: number }
   | { type: 'tool'; toolCallId?: string; toolId: number };
 
+export interface ChatRoomAttachment {
+  id: string;
+  path: string;
+  mimeType: string;
+  fileName?: string;
+  size?: number;
+}
+
 export interface ChatRoomActiveTurn {
   clientId: string;
   senderName: string;
@@ -37,6 +45,7 @@ export interface ChatRoomActiveTurn {
   /** Set when the daemon itself runs the turn; clients resume it via `/v1/agent/runs/:runId/events`. */
   runId?: string;
   prompt?: string;
+  attachments?: ChatRoomAttachment[];
   text: string;
   toolName?: string;
   tools?: ChatRoomToolPreview[];
@@ -89,6 +98,35 @@ const MAX_MESSAGE_CHARS = 16_000;
 const MAX_STREAM_PREVIEW_CHARS = 8_000;
 export const MAX_TOOL_PREVIEWS = 40;
 const MAX_TOOL_ARG_CHARS = 180;
+const MAX_CHAT_ROOM_ATTACHMENTS = 8;
+
+export function sanitizeChatRoomAttachments(raw: unknown): ChatRoomAttachment[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: ChatRoomAttachment[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const id = typeof rec.id === 'string' ? rec.id.trim().slice(0, 128) : '';
+    const path = typeof rec.path === 'string' ? rec.path.trim().slice(0, 1024) : '';
+    const mimeType = typeof rec.mimeType === 'string' ? rec.mimeType.trim().slice(0, 128) : '';
+    if (!id || !path || !mimeType) continue;
+    const fileName = typeof rec.fileName === 'string' && rec.fileName.trim()
+      ? rec.fileName.trim().slice(0, 256)
+      : undefined;
+    const size = typeof rec.size === 'number' && Number.isFinite(rec.size) && rec.size >= 0
+      ? rec.size
+      : undefined;
+    out.push({
+      id,
+      path,
+      mimeType,
+      ...(fileName ? { fileName } : {}),
+      ...(size !== undefined ? { size } : {}),
+    });
+    if (out.length >= MAX_CHAT_ROOM_ATTACHMENTS) break;
+  }
+  return out.length > 0 ? out : undefined;
+}
 
 export function sanitizeToolPreviews(raw: unknown): ChatRoomToolPreview[] | undefined {
   if (!Array.isArray(raw)) return undefined;
@@ -339,6 +377,7 @@ export class ChatRoomHub {
       senderName: string;
       text: string;
       prompt?: string;
+      attachments?: ChatRoomAttachment[];
       toolName?: string;
       tools?: ChatRoomToolPreview[];
       contentBlocks?: ChatRoomContentBlock[];
@@ -358,6 +397,8 @@ export class ChatRoomHub {
     }
     const leaseEpoch = room.activeTurn?.leaseEpoch ?? ++room.epochSeq;
     const prompt = room.activeTurn?.prompt ?? (input.prompt ? input.prompt.slice(0, MAX_MESSAGE_CHARS) : undefined);
+    const attachments = room.activeTurn?.attachments
+      ?? (input.attachments && input.attachments.length > 0 ? input.attachments : undefined);
     const tools = input.tools && input.tools.length > 0 ? input.tools : undefined;
     const contentBlocks = input.contentBlocks && input.contentBlocks.length > 0 ? input.contentBlocks : undefined;
     room.activeTurn = {
@@ -367,6 +408,7 @@ export class ChatRoomHub {
       leaseEpoch,
       ...(room.activeTurn?.runId ? { runId: room.activeTurn.runId } : {}),
       ...(prompt ? { prompt } : {}),
+      ...(attachments ? { attachments } : {}),
       text: input.text.slice(-MAX_STREAM_PREVIEW_CHARS),
       ...(input.toolName ? { toolName: input.toolName.slice(0, 128) } : {}),
       ...(tools ? { tools } : {}),
@@ -409,7 +451,14 @@ export class ChatRoomHub {
   setRun(
     workspaceId: string,
     conversationId: string,
-    active: { runId: string; clientId: string; senderName: string; prompt: string; startedAt?: number } | null,
+    active: {
+      runId: string;
+      clientId: string;
+      senderName: string;
+      prompt: string;
+      attachments?: ChatRoomAttachment[];
+      startedAt?: number;
+    } | null,
     queued: Array<{ runId: string; clientId: string; senderName: string; prompt: string; createdAt: number }>,
     now = Date.now(),
   ): ChatRoomSnapshot {
@@ -425,6 +474,7 @@ export class ChatRoomHub {
           leaseEpoch: ++room.epochSeq,
           runId: active.runId,
           prompt: active.prompt.slice(0, MAX_MESSAGE_CHARS),
+          ...(active.attachments && active.attachments.length > 0 ? { attachments: active.attachments } : {}),
           text: '',
           startedAt: active.startedAt ?? now,
           updatedAt: now,
@@ -619,6 +669,7 @@ export async function handleChatRoomRequest(
       toolName?: string;
       tools?: unknown;
       contentBlocks?: unknown;
+      attachments?: unknown;
       leaseEpoch?: number;
       popNext?: boolean;
       itemId?: string;
@@ -665,7 +716,17 @@ export async function handleChatRoomRequest(
       const toolName = typeof body.toolName === 'string' ? body.toolName : undefined;
       const tools = sanitizeToolPreviews(body.tools);
       const contentBlocks = sanitizeContentBlocks(body.contentBlocks);
-      const result = hub.updateStream(wsId, convId, { clientId, senderName, text, toolName, tools, contentBlocks, leaseEpoch });
+      const attachments = sanitizeChatRoomAttachments(body.attachments);
+      const result = hub.updateStream(wsId, convId, {
+        clientId,
+        senderName,
+        text,
+        toolName,
+        tools,
+        contentBlocks,
+        attachments,
+        leaseEpoch,
+      });
       if (result.stale) {
         sendJson(res, 409, { ok: false, code: 'stale_lease', snapshot: result.snapshot });
         return true;

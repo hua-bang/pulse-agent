@@ -130,13 +130,26 @@ export function buildSharedDisplayMessages(
         timestamp: activeTurn.updatedAt,
       };
     } else {
-      if (activeTurn.prompt && !(last?.role === 'user' && last.content.trim() === activeTurn.prompt.trim())) {
-        next.push({
-          role: 'user',
-          senderName: activeTurn.senderName,
-          content: activeTurn.prompt,
-          timestamp: activeTurn.startedAt,
-        });
+      const hasPrompt = Boolean(activeTurn.prompt);
+      const peerAttachments = activeTurn.attachments && activeTurn.attachments.length > 0
+        ? activeTurn.attachments
+        : undefined;
+      if (hasPrompt || peerAttachments) {
+        const promptTrimmed = (activeTurn.prompt ?? '').trim();
+        const sameLastUser = last?.role === 'user' && last.content.trim() === promptTrimmed;
+        if (sameLastUser && last) {
+          if (peerAttachments && (!last.attachments || last.attachments.length === 0)) {
+            next[next.length - 1] = { ...last, attachments: peerAttachments };
+          }
+        } else {
+          next.push({
+            role: 'user',
+            senderName: activeTurn.senderName,
+            content: activeTurn.prompt ?? '',
+            ...(peerAttachments ? { attachments: peerAttachments } : {}),
+            timestamp: activeTurn.startedAt,
+          });
+        }
       }
       if (activeTurn.text || activeTurn.toolName || streamedTools || streamedBlocks || queue.length === 0) {
         next.push(peerAssistant);

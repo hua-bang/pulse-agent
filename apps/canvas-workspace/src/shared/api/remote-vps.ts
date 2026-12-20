@@ -109,6 +109,7 @@ export interface RemoteVpsChatRoomActiveTurn {
   /** Set when the daemon runs the turn; surfaces can attach to its live stream. */
   runId?: string;
   prompt?: string;
+  attachments?: import('./agent-chat').ChatImageAttachment[];
   text: string;
   toolName?: string;
   tools?: RemoteVpsChatRoomToolPreview[];
@@ -415,6 +416,7 @@ export interface RemoteVpsApi {
     toolName?: string,
     tools?: RemoteVpsChatRoomToolPreview[],
     contentBlocks?: import('./agent-chat').AgentChatContentBlock[],
+    attachments?: import('./agent-chat').ChatImageAttachment[],
   ) => Promise<{ ok: boolean }>;
   releaseChatRoom?: (workspaceId: string, conversationId: string) => Promise<{ ok: boolean }>;
   cancelChatRoomQueued?: (

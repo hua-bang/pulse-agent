@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ChatRoomHub, sanitizeContentBlocks, sanitizeToolPreviews } from './chat-room.js';
+import { ChatRoomHub, sanitizeChatRoomAttachments, sanitizeContentBlocks, sanitizeToolPreviews } from './chat-room.js';
 
 describe('ChatRoomHub tool previews and concurrent turn serialization', () => {
   it('sanitizes and preserves full tool previews and contentBlocks on updateStream', () => {
@@ -84,5 +84,45 @@ describe('ChatRoomHub tool previews and concurrent turn serialization', () => {
     expect(claimedSecond.claimed).toBe(true);
     expect(claimedSecond.nextItem?.message).toBe('turn 2');
     expect(claimedSecond.snapshot.queue.map((q) => q.message)).toEqual(['turn 3']);
+  });
+
+  it('sanitizes and preserves user image attachments across setRun and updateStream', () => {
+    const hub = new ChatRoomHub();
+    const attachments = sanitizeChatRoomAttachments([
+      { id: 'img-1', path: 'pulse-remote:///ws-1/assets/shot.png', mimeType: 'image/png', fileName: 'shot.png', size: 1024 },
+      { id: '', path: 'invalid', mimeType: 'image/png' },
+    ]);
+    expect(attachments).toEqual([
+      { id: 'img-1', path: 'pulse-remote:///ws-1/assets/shot.png', mimeType: 'image/png', fileName: 'shot.png', size: 1024 },
+    ]);
+
+    const started = hub.setRun(
+      'ws-1',
+      'conv-1',
+      {
+        runId: 'run-1',
+        clientId: 'admin:web-1',
+        senderName: 'Owner',
+        prompt: '我看他还在这样呢',
+        attachments,
+        startedAt: 200,
+      },
+      [],
+      200,
+    );
+    expect(started.activeTurn?.attachments).toEqual(attachments);
+
+    const streamed = hub.updateStream(
+      'ws-1',
+      'conv-1',
+      {
+        clientId: 'admin:web-1',
+        senderName: 'Owner',
+        text: '我先读取你刚发的截图',
+        leaseEpoch: started.activeTurn?.leaseEpoch,
+      },
+      210,
+    );
+    expect(streamed.snapshot.activeTurn?.attachments).toEqual(attachments);
   });
 });

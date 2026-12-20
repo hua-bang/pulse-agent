@@ -726,6 +726,74 @@ describe('useSharedChatRoom streaming deduplication', () => {
       vi.useRealTimers();
     }
   });
+
+  it('renders synced peer user image attachments during live turns (with or without text)', async () => {
+    const root = createRoot(host);
+    const attachment = {
+      id: 'att-1',
+      path: 'pulse-remote:///ws-1/assets/pasted.png',
+      mimeType: 'image/png',
+      fileName: 'Pasted image.png',
+    };
+
+    await act(async () => {
+      root.render(createElement(I18nProvider, null, createElement(Harness, { messages: [], loading: false })));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      emitEvent?.({
+        workspaceId: 'ws-1',
+        conversationId: 'sess-1',
+        activeTurn: {
+          clientId: 'peer-2',
+          senderName: 'Owner',
+          conversationId: 'sess-1',
+          prompt: '我看他还在这样呢',
+          attachments: [attachment],
+          text: '我先读取你刚发的截图',
+          startedAt: 100,
+          updatedAt: 110,
+          self: false,
+        },
+        queue: [],
+      });
+    });
+
+    expect(latest?.displayMessages).toHaveLength(2);
+    expect(latest?.displayMessages[0].role).toBe('user');
+    expect(latest?.displayMessages[0].content).toBe('我看他还在这样呢');
+    expect(latest?.displayMessages[0].attachments).toEqual([attachment]);
+
+    // Image-only peer message (empty prompt) still renders the peer user bubble with attachments.
+    await act(async () => {
+      emitEvent?.({
+        workspaceId: 'ws-1',
+        conversationId: 'sess-1',
+        activeTurn: {
+          clientId: 'peer-2',
+          senderName: 'Owner',
+          conversationId: 'sess-1',
+          prompt: '',
+          attachments: [attachment],
+          text: '已收到图片',
+          startedAt: 200,
+          updatedAt: 210,
+          self: false,
+        },
+        queue: [],
+      });
+    });
+
+    expect(latest?.displayMessages).toHaveLength(2);
+    expect(latest?.displayMessages[0].role).toBe('user');
+    expect(latest?.displayMessages[0].attachments).toEqual([attachment]);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
 });
 
 
