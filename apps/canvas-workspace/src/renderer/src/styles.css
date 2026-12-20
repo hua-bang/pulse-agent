@@ -115,6 +115,7 @@
      the workbench feel modal when it is not. */
   --canvas-focus-dim: rgba(15, 18, 30, 0.56);
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.04);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.24);
   /* Softer, wider card elevation: layers read by lift, not by outline. */
   --shadow-card: 0 1px 2px rgba(20, 20, 18, 0.04), 0 8px 24px rgba(20, 20, 18, 0.06);
   --shadow-card-hover: 0 1px 3px rgba(20, 20, 18, 0.05), 0 12px 32px rgba(20, 20, 18, 0.09);
@@ -290,6 +291,7 @@
   --overlay-backdrop: rgba(0, 0, 0, 0.5);
   --canvas-focus-dim: rgba(0, 0, 0, 0.68);
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.32);
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.3);
   --shadow-card-hover: 0 1px 3px rgba(0, 0, 0, 0.35), 0 12px 32px rgba(0, 0, 0, 0.4);
   --shadow-drag: 0 12px 36px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
