@@ -107,6 +107,21 @@ export function registerPulseCanvasProtocol(writeLog: WriteLog): void {
       }
       const remoteRes = await (await import("../../remote/workspace-files")).tryServeRemoteProtocolFile(normalized);
       if (remoteRes) return remoteRes;
+      // Cross-device fallback: if another machine persisted its own local
+      // `.../.pulse-coder/canvas/<wsId>/<relPath>`, resolve it against this
+      // host's STORE_DIR when the foreign path does not exist locally.
+      const foreignCanvasMatch = /\/\.pulse-coder\/canvas\/([^/]+\/.+)$/.exec(normalized.replace(/\\/g, "/"));
+      if (foreignCanvasMatch) {
+        const { existsSync } = await import("fs");
+        if (!existsSync(normalized)) {
+          const { STORE_DIR } = await import("../../canvas/persistence/paths");
+          const storeRoot = normalize(STORE_DIR);
+          const localFallback = normalize(join(storeRoot, foreignCanvasMatch[1]));
+          if (localFallback.startsWith(`${storeRoot}${sep}`) && existsSync(localFallback)) {
+            return net.fetch(pathToFileURL(localFallback).toString());
+          }
+        }
+      }
       // Defer existence checks to fetch; it returns the right status code.
       return net.fetch(pathToFileURL(normalized).toString());
     } catch (error) {

@@ -21,14 +21,15 @@ Facts and executable failure guards for `src/main/remote/` (including `local-hos
 
 ## H5 Button and Control Alignment (Desktop Parity)
 
-H5 controls under `src/renderer/src/platform/web-host/mobile/h5ButtonSystem.css` follow Desktop `components/ui/Button`, `components/ui/SegmentedControl`, and `styles.css` tokens:
+H5 controls under `src/renderer/src/platform/web-host/mobile/h5ButtonSystem.css` follow Direction C (Soft Pill & Tactile) on top of Desktop `styles.css` tokens:
 
-- **Decouple visual size from 44px touch targets**: never inflate visible button backgrounds to 44px circles or blocks. Paint 30–34px visual controls using transparent border halos (`border: 6px solid transparent; background-clip: padding-box;`) or pseudo-element hit extensions (`::after`) so DOM hit boxes stay >= 44px without bloated chrome.
-- **Align button hierarchy with Desktop**:
-  - Secondary actions: `var(--surface)` fill + `var(--border-subtle)` hairline border + `var(--ink)` text + `var(--radius)` / `var(--radius-lg)` corners.
-  - Primary CTAs: `var(--ink)` fill + `var(--ink-contrast)` text, sharing the exact height and radius of sibling secondary buttons.
+- **Decouple visual size from 44px touch targets**: never inflate visible button backgrounds to 44px blocks. Paint 30–34px visual controls using transparent border halos (`border: 6px solid transparent; background-clip: padding-box;`) or pseudo-element hit extensions (`::after`) so DOM hit boxes stay >= 44px without bloated chrome.
+- **Tactile pill hierarchy**:
+  - Primary CTAs: `var(--accent)` fill + `var(--ink-contrast)` text, pill radius on topbars/composer and `var(--radius-node)` in bottom sheets.
+  - Secondary actions: `var(--surface)` fill + `var(--border-subtle)` hairline border + `var(--ink)` text.
   - Danger actions: `var(--tint-danger)` fill + `var(--tint-danger-border)` border + `var(--error)` text.
-  - Floating glass chrome: `var(--chrome-glass)` + `var(--chrome-border)` + `var(--shadow-sm)`.
+  - Floating glass chrome: `var(--chrome-glass)` + `var(--chrome-border)` + `var(--shadow-sm)`; icon-only bottom tabbar keeps screen-reader labels hidden visually while preserving 44px tab hit boxes.
+  - Message-bottom shortcuts: collapse cleanly beneath bubbles and expand into a single floating pill with 15px borderless icon actions.
 - **Keep cross-surface parity**: Chat tab and Canvas half-drawer share one composer button layout; zero CSS literal colors, radii, or shadows.
 
 ## Verification Boundary

@@ -82,7 +82,7 @@ export const ImageNodeBody = ({ node, isFullscreen, onSelect, onDragStart, readO
           decoding="async"
           loading="lazy"
           onError={() => {
-            if (previewPath && imagePath === previewPath) {
+            if (previewPath && previewPath !== filePath && imagePath === previewPath) {
               setPreviewPath(null);
               return;
             }

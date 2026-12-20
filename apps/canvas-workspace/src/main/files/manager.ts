@@ -285,10 +285,9 @@ export const setupFileManagerIpc = () => {
           data: payload.data,
           ext: payload.ext,
         });
-        void import("../remote/workspace-files").then(({ tryMirrorLocalPathToRemote }) =>
-          tryMirrorLocalPathToRemote(filePath),
-        );
-        return { ok: true, filePath, fileName };
+        const { tryMirrorLocalPathToRemote } = await import("../remote/workspace-files");
+        const remoteUri = await tryMirrorLocalPathToRemote(filePath);
+        return { ok: true, filePath: remoteUri ?? filePath, fileName };
       } catch (err) {
         return { ok: false, error: String(err) };
       }

@@ -384,12 +384,19 @@ export async function tryServeRemoteProtocolFile(normalizedPath: string): Promis
   }
 }
 
-export async function tryMirrorLocalPathToRemote(filePath: string): Promise<void> {
+export async function tryMirrorLocalPathToRemote(filePath: string): Promise<string | null> {
   try {
+    const matched = matchRemoteWorkspaceFile(filePath);
+    if (!matched) return null;
     const { readFile } = await import('node:fs/promises');
-    await tryWriteRemoteBinaryFile(filePath, await readFile(filePath));
+    const uploaded = await tryWriteRemoteBinaryFile(filePath, await readFile(filePath));
+    if (!uploaded) return null;
+    const remote = await getRemoteWorkspaceFiles(matched.workspaceId);
+    if (!remote) return null;
+    return `pulse-remote:///${remote.target.remoteWorkspaceId}/${matched.relPath}`;
   } catch {
     // Best-effort mirror; local write already succeeded.
+    return null;
   }
 }
 
