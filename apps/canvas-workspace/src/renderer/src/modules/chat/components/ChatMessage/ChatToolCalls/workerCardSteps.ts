@@ -1,4 +1,5 @@
 import type { StructuredWorkerStep } from '@pulse-coder/canvas-agent-tools/worker-dispatch';
+import { stripAnsiControlChars } from '@pulse-coder/canvas-agent-tools/worker-dispatch';
 
 export interface WorkerStepItem {
   tone: 'ok' | 'active' | 'error' | 'note';
@@ -186,9 +187,10 @@ export function buildWorkerTimelineItems(
   zh: boolean,
 ): WorkerTimelineItem[] {
   const hasStructuredSteps = Boolean(steps && steps.length > 0);
+  const normalizedLogLines = hasStructuredSteps ? logLines : workerProgressLines(logLines, zh);
   const source: StructuredWorkerStep[] = hasStructuredSteps
     ? [...(steps ?? [])]
-    : logLines
+    : normalizedLogLines
         .map((line, index): StructuredWorkerStep | null => {
           const parsed = parseWorkerStepLine(line, isRunning && index === logLines.length - 1);
           if (!parsed.verb && !parsed.detail) return null;
@@ -370,7 +372,7 @@ export function buildWorkerTimelineItems(
 export function workerProgressLines(lines: readonly string[], zh: boolean): string[] {
   const result: string[] = [];
   for (const raw of lines) {
-    let line = raw.trim().replace(/^(?:\[?\d+;\d+H)+/, '').trim();
+    let line = stripAnsiControlChars(raw).trim().replace(/^(?:\[?\d+;\d+H)+/, '').trim();
     if (!/[\p{L}]/u.test(line) || /[⠁-⣿]|[•·━─]{3}|^\? for shortcuts|context left|esc to interrupt|^[$❯›>]|^```/i.test(line)) continue;
     const command = line.match(
       /^(▶ )?(?:Bash:|Shell:|run_command:|(?:\/bin\/)?(?:zsh|bash|sh) -\w*c\s)(.*)/i,
@@ -406,6 +408,10 @@ export function workerProgressLines(lines: readonly string[], zh: boolean): stri
         line = `${line.startsWith('▶ ') ? '▶ ' : ''}${zh ? '执行命令' : 'Run command'}`;
       } else if (/^(?:cd |\/|~\/)|\/Users\/|\/home\/|^\s*\[\d+[A-Z]/.test(line)) {
         continue;
+      } else if (
+        /^(?:git|rg|grep|find|cat|sed|head|tail|ls|pwd|pnpm|npm|yarn|pytest|vitest|jest)\b/i.test(line)
+      ) {
+        line = `▶ Bash: ${line}`;
       }
     }
     line = line.slice(0, 180);

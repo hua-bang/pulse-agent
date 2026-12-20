@@ -29,7 +29,14 @@ interface Props {
 export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
   const ctx = useChatWorkerOverview();
   const zh = useI18n().language === 'zh';
-  const { dispatchId, ptySessionId, state, mode, workspaceId } = entry;
+  const { dispatchId, ptySessionId, mode, workspaceId } = entry;
+  const state =
+    entry.state === 'unavailable' &&
+    entry.finishedAt === undefined &&
+    (Boolean(entry.sessionId) || entry.ptySessionId.startsWith('worker:'))
+      ? 'running'
+      : entry.state;
+  const visibleEntry = state === entry.state ? entry : { ...entry, state };
   const titleId = useId();
   const Terminal = useDockWorkerTerminal();
   const [actionsHost, setActionsHost] = useState<HTMLDivElement | null>(null);
@@ -54,7 +61,12 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
     entry.finishedAt === undefined &&
     state !== 'exited' &&
     state !== 'stopped';
-  const known = Boolean(entry.sessionId && mode && state !== 'unknown' && state !== 'unavailable');
+  const known = Boolean(
+    (entry.sessionId || entry.ptySessionId.startsWith('worker:')) &&
+      (mode || entry.ptySessionId.startsWith('worker:')) &&
+      state !== 'unknown' &&
+      state !== 'unavailable',
+  );
   const bound = Boolean(entry.agentType === 'codex' ? entry.codexSessionId : entry.cliSessionId);
   const writable =
     canControlWorker() &&
@@ -161,7 +173,13 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
         agentType: entry.agentType,
         cwd: entry.cwd,
         cliSessionId: entry.cliSessionId,
-        subscribe: live ? channel.subscribe : undefined,
+        subscribe: live
+          ? (id, onData, onExit) =>
+              channel.subscribe(id, onData, (code) => {
+                onExit(code);
+                if (mounted.current) void refresh?.(dispatchId);
+              })
+          : undefined,
       });
       if (!live)
         setNotice(
@@ -198,14 +216,20 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
     (!draft.afterStep || cursor >= 0) &&
     submittedAt >= 0 &&
     recent.slice(submittedAt + 1).some((step) => step.speaker === 'assistant');
+  const terminalExited = mode === 'terminal' && !live;
   const delivery = {
     pending: zh ? '正在提交…' : 'Submitting…',
     accepted: zh
       ? '主机已接收，执行未确认。请核对对话或终端。'
       : 'Host received input. Check the log or terminal for execution.',
-    failed: zh
-      ? '未能发送，已保留原文。请刷新核对。'
-      : 'Could not send. Draft retained. Refresh to check.',
+    failed:
+      !canSend && terminalExited
+        ? zh
+          ? '终端进程已结束，无法继续发送，已保留原文。'
+          : 'Terminal process has exited. Cannot send; draft retained.'
+        : zh
+          ? '未能发送，已保留原文。请刷新核对。'
+          : 'Could not send. Draft retained. Refresh to check.',
     unknown: zh
       ? '提交未确认，已保留原文。请先核对，勿重复发送。'
       : 'Delivery unknown. Check before sending again.',
@@ -226,7 +250,7 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
     >
       <section className="h5-worker" data-view={view} data-worker-detail-id={dispatchId}>
         <H5WorkerHeader
-          entry={entry}
+          entry={visibleEntry}
           titleId={titleId}
           onActionsHost={setActionsHost}
           desktop={desktop}
@@ -257,7 +281,7 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
                 scrollHeight - clientHeight - scrollTop < 20 ? Number.MAX_SAFE_INTEGER : scrollTop;
             }}
           >
-            <H5WorkerChat entry={entry} sent={draft.sent ?? []} zh={zh} />
+            <H5WorkerChat entry={visibleEntry} sent={draft.sent ?? []} zh={zh} />
           </div>
           <div hidden={!terminal && !split} className="h5-worker-terminal">
             {target && Terminal ? (
@@ -398,7 +422,7 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
                         placeholder={zh ? `追问 ${entry.agentLabel}…` : `Ask ${entry.agentLabel}…`}
                         onChange={(event) => update({ text: event.target.value, sent: draft.sent })}
                       />
-                      {review && !canContinue ? (
+                      {(review && !canContinue) || (draft.delivery === 'failed' && !canSend) ? (
                         <Button
                           variant="secondary"
                           onClick={() => update({ text: '', sent: draft.sent })}

@@ -33,6 +33,7 @@ function readOutput(
   id: string,
   conversationKey?: string,
   workspaceId?: string,
+  alive = true,
 ): Reading {
   const snapshot = decodeStructuredWorkerSnapshot(text);
   if (snapshot) {
@@ -55,8 +56,8 @@ function readOutput(
       logLines: snapshot.logLines,
     };
   }
-  const parsed = summarizeWorkerTerminalOutput(text, true, 12);
-  const uncertain = parsed.state === 'running' || parsed.state === 'starting';
+  const parsed = summarizeWorkerTerminalOutput(text, alive, 12);
+  const uncertain = parsed.state === 'starting' && !alive;
   return {
     state: uncertain ? 'unavailable' : parsed.state,
     summaryLine: uncertain ? undefined : parsed.summaryLine,
@@ -136,15 +137,37 @@ export function useWorkerMonitor(
     async function poll(request: number) {
       let next: Reading;
       try {
-        const response = await window.canvasWorkspace?.pty?.getScrollback?.(
+        let response = await window.canvasWorkspace?.pty?.getScrollback?.(
           ptySessionId,
           8000,
           workspaceId,
         );
-        next =
-          response?.ok && response.text
-            ? readOutput(response.text, ptySessionId, conversationKey, workspaceId)
-            : { state: 'unavailable' };
+        if (
+          response?.ok &&
+          response.text &&
+          !decodeStructuredWorkerSnapshot(response.text) &&
+          stripAnsiControlChars(response.text).trim().length === 0
+        ) {
+          response = await window.canvasWorkspace?.pty?.getScrollback?.(
+            ptySessionId,
+            30000,
+            workspaceId,
+          );
+        }
+        if (response?.ok && response.text) {
+          const getCwd = window.canvasWorkspace?.pty?.getCwd;
+          const cwd = getCwd ? await getCwd(ptySessionId, workspaceId) : { ok: true };
+          const explicitWorking = /state=working/i.test(stripAnsiControlChars(response.text));
+          next = readOutput(
+            response.text,
+            ptySessionId,
+            conversationKey,
+            workspaceId,
+            Boolean(cwd?.ok) || explicitWorking,
+          );
+        } else {
+          next = { state: 'unavailable' };
+        }
       } catch {
         next = { state: 'unavailable' };
       }

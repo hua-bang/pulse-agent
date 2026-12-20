@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   write: vi.fn(),
   record: vi.fn(),
   observe: vi.fn(),
+  markExited: vi.fn(),
 }));
 
 vi.mock('electron', () => ({ ipcMain: { on: mocks.on, handle: mocks.handle } }));
@@ -22,6 +23,7 @@ vi.mock('@pulse-coder/canvas-agent-tools', async (original) => ({
   sharedStructuredWorkerManager: {
     getSnapshot: mocks.snapshot,
     markTerminalInput: vi.fn(),
+    markTerminalExited: mocks.markExited,
     recordTerminalFollowUp: mocks.record,
     enablePersistence: vi.fn(),
     ensureHookWatcher: vi.fn(),
@@ -72,6 +74,7 @@ describe('desktop Worker IPC', () => {
     }
     mocks.has.mockReturnValueOnce(false);
     expect(submit({}, id, 'check\r', owner)).toBe('rejected');
+    expect(mocks.markExited).toHaveBeenCalledWith(id, null);
     expect(mocks.write).not.toHaveBeenCalled();
     mocks.write.mockReturnValueOnce(false);
     expect(submit({}, id, 'check\r', owner)).toBe('rejected');

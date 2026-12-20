@@ -755,3 +755,41 @@ it('ignores auxiliary Codex title turns before and after the interactive thread 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it('normalizes persisted idle terminal workers to exited across host restarts', async () => {
+  const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'worker-idle-restart-'));
+  const persistFile = join(dir, 'worker-snapshots.json');
+  try {
+    writeFileSync(
+      persistFile,
+      JSON.stringify([
+        {
+          dispatchId: 'w-cc-idle1',
+          ptySessionId: 'worker:w-cc-idle1',
+          agentType: 'claude-code',
+          title: 'Interactive Claude task',
+          cwd: dir,
+          cliSessionId: 'claude-sess-1',
+          mode: 'terminal',
+          interactive: true,
+          state: 'idle',
+          startedAt: 1000,
+          updatedAt: 2000,
+          stepCount: 1,
+          logLines: [],
+        },
+      ]),
+      'utf8',
+    );
+    const mgr = createStructuredWorkerManager();
+    mgr.enablePersistence(persistFile);
+    const restored = mgr.getSnapshot('worker:w-cc-idle1');
+    expect(restored?.state).toBe('exited');
+    expect(restored?.finishedAt).toBe(2000);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

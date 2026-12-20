@@ -262,6 +262,17 @@ export class PtyHub {
     sharedStructuredWorkerManager.ensureHookWatcher();
   }
 
+  private reconcileDeadTerminal(sessionId: string) {
+    const snap = sharedStructuredWorkerManager.getSnapshot(sessionId);
+    if (!snap || snap.mode !== 'terminal' || snap.finishedAt !== undefined) return snap;
+    const rec = this.sessions.get(sessionId);
+    if (!rec || rec.exited) {
+      sharedStructuredWorkerManager.markTerminalExited(sessionId, rec?.exitCode ?? null);
+      return sharedStructuredWorkerManager.getSnapshot(sessionId);
+    }
+    return snap;
+  }
+
   private canAccessSession(id: string, principal: AuthPrincipal): boolean {
     if (principal.kind === 'admin') return true;
     const snapshot = sharedStructuredWorkerManager.getSnapshot(id);
@@ -758,7 +769,7 @@ export class PtyHub {
         worker?: { dispatchId: string; sessionId: string; startedAt: number; mode: string };
       }>(req);
       const identity = body.worker;
-      const worker = sharedStructuredWorkerManager.getSnapshot(sessionId);
+      const worker = this.reconcileDeadTerminal(sessionId);
       if (identity && (!worker || worker.dispatchId !== identity.dispatchId ||
           worker.sessionId !== identity.sessionId || worker.startedAt !== identity.startedAt ||
           worker.mode !== identity.mode || !this.canAccessSession(sessionId, principal) ||
@@ -808,6 +819,7 @@ export class PtyHub {
       return true;
     }
     if (req.method === 'GET' && action === 'scrollback') {
+      this.reconcileDeadTerminal(sessionId);
       const maxChars = Number(url.searchParams.get('maxChars') ?? MAX_SCROLLBACK_CHARS);
       const ptyText = this.getScrollback(
         sessionId,

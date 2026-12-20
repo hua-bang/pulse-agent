@@ -290,14 +290,17 @@ export class StructuredWorkerManager {
               status: step.status === 'running' ? ('done' as const) : step.status,
             }))
           : undefined;
-        // Any run that was active before a host restart is no longer alive.
+        // Any run that was active or waiting on a live PTY before a host restart is no longer alive.
+        const staleLive =
+          ACTIVE_STATES.has(snap.state) ||
+          (mode === 'terminal' && snap.state === 'idle' && snap.finishedAt === undefined);
         const normalized: StructuredWorkerSnapshot = {
           ...snap,
           mode,
           dangerousMode,
           resumable: isSnapshotResumable(snap),
-          state: ACTIVE_STATES.has(snap.state) ? 'exited' : snap.state,
-          finishedAt: ACTIVE_STATES.has(snap.state) ? (snap.finishedAt ?? snap.updatedAt ?? now) : snap.finishedAt,
+          state: staleLive ? 'exited' : snap.state,
+          finishedAt: staleLive ? (snap.finishedAt ?? snap.updatedAt ?? now) : snap.finishedAt,
           logLines: Array.isArray(snap.logLines) ? snap.logLines.slice(-MAX_LOG_LINES) : [],
           ...(steps ? { steps } : {}),
         };

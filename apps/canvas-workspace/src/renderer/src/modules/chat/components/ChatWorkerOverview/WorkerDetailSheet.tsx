@@ -26,7 +26,7 @@ interface WorkerDetailSheetProps {
 }
 
 export const WorkerDetailSheet = ({
-  entry,
+  entry: rawEntry,
   onClose,
   onLocate,
   onOpenTerminal,
@@ -36,6 +36,12 @@ export const WorkerDetailSheet = ({
 }: WorkerDetailSheetProps) => {
   const { language } = useI18n();
   const zh = language === 'zh';
+  const entry =
+    rawEntry.state === 'unavailable' &&
+    rawEntry.finishedAt === undefined &&
+    rawEntry.ptySessionId.startsWith('worker:')
+      ? { ...rawEntry, state: 'running' as const }
+      : rawEntry;
   const [replyText, setReplyText] = useState('');
   const [sending, setSending] = useState(false);
   const [confirmTakeover, setConfirmTakeover] = useState(false);

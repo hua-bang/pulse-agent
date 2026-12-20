@@ -7,6 +7,17 @@ import {
 } from '../workerCardSteps';
 
 describe('workerCardSteps', () => {
+  it('projects plain PTY commands into collapsible command steps', () => {
+    const items = buildWorkerTimelineItems(
+      undefined,
+      ['git status --short --branch', 'rg "worker" apps/canvas-workspace'],
+      false,
+      true,
+    );
+
+    expect(items.map((item) => item.label)).toEqual(['检查 Git 变更', '查看代码']);
+    expect(items[0]?.detail).toContain('git status --short --branch');
+  });
   it('parses tool, done, error, and follow-up worker lines into semantic step items', () => {
     expect(parseWorkerStepLine('▶ Bash: pnpm test', true)).toEqual({
       tone: 'active',
