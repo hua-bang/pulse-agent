@@ -7,7 +7,7 @@ import {
   WORKER_INLINE_PROMPT_THRESHOLD,
   buildWorkerDispatchIds,
   cleanupWorkerHookFiles,
-  formatWorkerSubmission,
+  formatWorkerSubmissionParts,
   isWorkerAgentType,
   prepareInteractiveWorker,
   planWorkerLaunchCommand,
@@ -123,7 +123,7 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
             return JSON.stringify({ ok: false, error: 'Duplicate Worker' });
           }
           const owner = workspaceId || GLOBAL_CHAT_STORE_ID;
-          const launch = prepareInteractiveWorker(agentType, ids, prompt, workspaceId);
+          const launch = prepareInteractiveWorker(agentType, ids, prompt, workspaceId, cwd);
           const res = await spawnBackendSession({
             id: ids.ptySessionId, workspaceId: workspaceId || undefined, cwd, cols: 120, rows: 32,
           }, launch);
@@ -227,8 +227,17 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
         const current = sharedStructuredWorkerManager.getSnapshot(ptySessionId);
         if (current?.interactive) {
           if (!current.sessionId || current.sessionId !== workerSession(workspaceId) ||
-              current.workspaceId !== (workspaceId || GLOBAL_CHAT_STORE_ID) || current.finishedAt !== undefined ||
-              !writeToSession(ptySessionId, formatWorkerSubmission(current.agentType, text, current.state))) {
+              current.workspaceId !== (workspaceId || GLOBAL_CHAT_STORE_ID) || current.finishedAt !== undefined) {
+            return JSON.stringify({ ok: false, error: 'Worker is not attached to this conversation' });
+          }
+          const parts = formatWorkerSubmissionParts(current.agentType, text, current.state);
+          if (parts.body) {
+            if (!writeToSession(ptySessionId, parts.body)) {
+              return JSON.stringify({ ok: false, error: 'Worker is not attached to this conversation' });
+            }
+            await delay(40);
+          }
+          if (!writeToSession(ptySessionId, parts.submit)) {
             return JSON.stringify({ ok: false, error: 'Worker is not attached to this conversation' });
           }
           sharedStructuredWorkerManager.markTerminalInput(ptySessionId, '\r');

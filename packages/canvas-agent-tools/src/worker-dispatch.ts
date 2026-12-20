@@ -162,16 +162,28 @@ export function planWorkerLaunchCommand(input: WorkerLaunchCommandInput): Worker
   };
 }
 
-// Codex can interpret a fast burst of text and Enter as one multiline paste.
-// Delimit only the prompt and keep the submit key outside the paste in one PTY write.
+// Split body and Enter into two writes so Ink/Ratatui TUIs (Claude Code, Codex,
+// AGY) never swallow `\r` into a bracketed paste or single-frame burst.
+export function formatWorkerSubmissionParts(
+  agentType: WorkerAgentType,
+  text: string,
+  state?: WorkerLiveState,
+): { body?: string; submit: string } {
+  if (!text) return { submit: '\r' };
+  if (agentType !== 'codex' || state === 'needs_attention') {
+    return { body: text, submit: '\r' };
+  }
+  const paste = text.replaceAll('\x1b', '');
+  return { body: `\x1b[200~${paste}\x1b[201~`, submit: '\r' };
+}
+
 export function formatWorkerSubmission(
   agentType: WorkerAgentType,
   text: string,
   state?: WorkerLiveState,
 ): string {
-  if (agentType !== 'codex' || !text || state === 'needs_attention') return text + '\r';
-  const paste = text.replaceAll('\x1b', '');
-  return `\x1b[200~${paste}\x1b[201~\r`;
+  const parts = formatWorkerSubmissionParts(agentType, text, state);
+  return `${parts.body ?? ''}${parts.submit}`;
 }
 
 /**

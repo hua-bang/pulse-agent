@@ -7,7 +7,7 @@ import {
   WORKER_INLINE_PROMPT_THRESHOLD,
   buildWorkerDispatchIds,
   cleanupWorkerHookFiles,
-  formatWorkerSubmission,
+  formatWorkerSubmissionParts,
   prepareInteractiveWorker,
   isWorkerAgentType,
   planWorkerLaunchCommand,
@@ -145,7 +145,7 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
           if (typeof input.agentArgs === 'string' && input.agentArgs.trim()) {
             return JSON.stringify({ ok: false, error: 'Extra CLI flags are unavailable in interactive Worker chat' });
           }
-          const launch = prepareInteractiveWorker(agentType, ids, prompt, effectiveWorkspaceId);
+          const launch = prepareInteractiveWorker(agentType, ids, prompt, effectiveWorkspaceId, cwd);
           const spawned = await ptyHub.spawnOrReuse({
             id: ids.ptySessionId,
             workspaceId: effectiveWorkspaceId,
@@ -273,10 +273,20 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
         const worker = sharedStructuredWorkerManager.getSnapshot(ptySessionId);
         if (worker?.interactive) {
           const scope = resolveStorageScopeId(principal ?? { kind: 'admin' }, workspaceId);
-          if (worker.sessionId !== sessionId || worker.ownerScopeId !== scope ||
-              !ptyHub.write(ptySessionId, formatWorkerSubmission(worker.agentType, text, worker.state))) {
+          if (worker.sessionId !== sessionId || worker.ownerScopeId !== scope) {
             return JSON.stringify({ ok: false, error: 'Worker is not attached to this conversation' });
           }
+          const parts = formatWorkerSubmissionParts(worker.agentType, text, worker.state);
+          if (parts.body) {
+            if (!ptyHub.write(ptySessionId, parts.body)) {
+              return JSON.stringify({ ok: false, error: 'Worker is not attached to this conversation' });
+            }
+            await delay(40);
+          }
+          if (!ptyHub.write(ptySessionId, parts.submit)) {
+            return JSON.stringify({ ok: false, error: 'Worker is not attached to this conversation' });
+          }
+          sharedStructuredWorkerManager.markTerminalInput(ptySessionId, '\r');
           sharedStructuredWorkerManager.recordTerminalFollowUp(ptySessionId, text);
           return JSON.stringify({ ok: true, ptySessionId, sent: true, executionConfirmed: false });
         }

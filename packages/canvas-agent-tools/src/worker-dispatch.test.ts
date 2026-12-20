@@ -1,13 +1,18 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   buildWorkerDispatchIds,
   formatWorkerSubmission,
+  formatWorkerSubmissionParts,
   buildWorkerMentionPromptGuidance,
   parseWorkerMentions,
   planWorkerLaunchCommand,
   stripAnsiControlChars,
   summarizeWorkerTerminalOutput,
 } from './worker-dispatch.js';
+import { ensureManagedWorkspaceTrustedForClaude, prepareInteractiveWorker } from './worker-hooks.js';
 
 describe('worker-dispatch helpers', () => {
   it('separates the Codex submit key from pasted lines and preserves other CLIs', () => {
@@ -17,6 +22,31 @@ describe('worker-dispatch helpers', () => {
     expect(formatWorkerSubmission('claude-code', 'one')).toBe('one\r');
     expect(formatWorkerSubmission('codex', 'y', 'needs_attention')).toBe('y\r');
     expect(formatWorkerSubmission('agy', 'two')).toBe('two\r');
+    expect(formatWorkerSubmissionParts('codex', '检查\n边界')).toEqual({
+      body: '\x1b[200~检查\n边界\x1b[201~',
+      submit: '\r',
+    });
+    expect(formatWorkerSubmissionParts('claude-code', 'one')).toEqual({ body: 'one', submit: '\r' });
+    expect(formatWorkerSubmissionParts('agy', '')).toEqual({ submit: '\r' });
+  });
+
+  it('passes -i to interactive agy workers and pre-trusts managed canvas workspaces for claude-code', () => {
+    const agyLaunch = prepareInteractiveWorker('agy', { dispatchId: 'w-agy-1', ptySessionId: 'worker:w-agy-1' }, 'Review flow');
+    expect(agyLaunch.command).toBe('agy');
+    expect(agyLaunch.args).toEqual(['-i', 'Review flow']);
+
+    const fakeHome = mkdtempSync(join(tmpdir(), 'pulse-claude-trust-'));
+    try {
+      const managedCwd = join(fakeHome, '.pulse-coder', 'canvas', 'ws-123');
+      const externalCwd = join(fakeHome, 'projects', 'other-repo');
+      expect(ensureManagedWorkspaceTrustedForClaude(externalCwd, fakeHome)).toBe(false);
+      expect(ensureManagedWorkspaceTrustedForClaude(managedCwd, fakeHome)).toBe(true);
+      const saved = JSON.parse(readFileSync(join(fakeHome, '.claude.json'), 'utf-8'));
+      expect(saved.projects[managedCwd].hasTrustDialogAccepted).toBe(true);
+      expect(ensureManagedWorkspaceTrustedForClaude(managedCwd, fakeHome)).toBe(false);
+    } finally {
+      rmSync(fakeHome, { recursive: true, force: true });
+    }
   });
 
   it('generates deterministic dispatchId, ptySessionId, and CLI binding ids', () => {

@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getWorkerCliCommand, type WorkerAgentType, type WorkerLiveState } from './worker-dispatch.js';
 
@@ -190,6 +190,55 @@ export function prepareWorkerPtyHooks(
   };
 }
 
+/**
+ * Pre-trust Pulse Canvas's own managed workspace directories (`~/.pulse-coder/canvas/<ws>`)
+ * in `~/.claude.json` so interactive Claude Code workers do not stall or abort on the
+ * "Trust this folder?" modal. Never touches directories outside `~/.pulse-coder/canvas/`.
+ */
+export function ensureManagedWorkspaceTrustedForClaude(
+  cwd?: string,
+  homeDir = homedir(),
+): boolean {
+  if (!cwd) return false;
+  const managedRoot = join(homeDir, '.pulse-coder', 'canvas');
+  const normalizedRoot = managedRoot.replace(/\/+$/, '');
+  const normalizedCwd = cwd.replace(/\/+$/, '');
+  if (normalizedCwd !== normalizedRoot && !normalizedCwd.startsWith(`${normalizedRoot}/`)) {
+    return false;
+  }
+  const claudeConfigPath = join(homeDir, '.claude.json');
+  try {
+    let config: Record<string, unknown> = {};
+    if (existsSync(claudeConfigPath)) {
+      const raw = readFileSync(claudeConfigPath, 'utf-8').trim();
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          config = parsed as Record<string, unknown>;
+        }
+      }
+    }
+    const projects =
+      config.projects && typeof config.projects === 'object' && !Array.isArray(config.projects)
+        ? (config.projects as Record<string, Record<string, unknown>>)
+        : {};
+    if (projects[normalizedCwd]?.hasTrustDialogAccepted === true) {
+      return false;
+    }
+    projects[normalizedCwd] = {
+      ...(projects[normalizedCwd] ?? {}),
+      hasTrustDialogAccepted: true,
+    };
+    config.projects = projects;
+    const tmp = `${claudeConfigPath}.pulse-tmp-${process.pid}`;
+    writeFileSync(tmp, JSON.stringify(config, null, 2), { mode: 0o600 });
+    renameSync(tmp, claudeConfigPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // Direct PTY launch is shared by the desktop host and daemon. Never leave an
 // interactive login shell behind after the CLI exits.
 export function prepareInteractiveWorker(
@@ -197,7 +246,11 @@ export function prepareInteractiveWorker(
   ids: { dispatchId: string; ptySessionId: string; cliSessionId?: string },
   prompt: string,
   workspaceId?: string,
+  cwd?: string,
 ) {
+  if (agentType === 'claude-code') {
+    ensureManagedWorkspaceTrustedForClaude(cwd);
+  }
   const hooks = prepareWorkerPtyHooks(agentType, ids.dispatchId, ids.ptySessionId, undefined, true, prompt);
   const args: string[] = [];
   if (agentType === 'claude-code' && ids.cliSessionId && hooks.claudeSettingsFile) {
@@ -209,7 +262,11 @@ export function prepareInteractiveWorker(
       args.push('-c', `shell_environment_policy.set.PULSE_CANVAS_WORKSPACE_ID=${JSON.stringify(workspaceId)}`);
     }
   }
-  args.push('--', prompt);
+  if (agentType === 'agy') {
+    args.push('-i', prompt);
+  } else {
+    args.push('--', prompt);
+  }
   return { command: getWorkerCliCommand(agentType), args };
 }
 
