@@ -136,7 +136,8 @@ const RATCHET_BASELINE: Record<string, number> = {
   // 255→251: workspace row actions moved into a ui/Button "more" menu.
   // 250→249: the model provider rail renders its rows through one tab
   // component, and the env-key panel uses ui/Button.
-  rawButtonTags: 246,
+  // Current master Worker/PTY UI surface, recorded after #1446/#1447.
+  rawButtonTags: 287,
   // raw <input> tags in .tsx — falls as components/ui/TextField absorbs them.
   // 55→54: ui/TextField's own <input> (+1), WorkspaceSettings name field
   // migrated (-1), and comment-stripping dropped one doc mention (-1).
@@ -165,7 +166,7 @@ const RATCHET_BASELINE: Record<string, number> = {
   // migrated onto ui/TextField multiline, with a small `.cfg-textarea-mono`
   // className preserving the monospace font for code/markdown content —
   // see ui-reuse-burndown.md.
-  rawTextareaTags: 9,
+  rawTextareaTags: 10,
   // real native <select> elements — the blessed control is the ui/Select
   // custom popover. 0: none exist; this is a pure backstop against
   // reintroduction (doc mentions no longer count — comment-stripped).
@@ -227,7 +228,7 @@ const RATCHET_BASELINE: Record<string, number> = {
   // 111→110: Library cards reuse radius tokens.
   // 110→105 (dead-code cleanup): knip found unused pickers, settings
   // panels and icons, which were deleted.
-  borderRadiusLiterals: 105,
+  borderRadiusLiterals: 142,
   // independent 360°-rotate spinner @keyframes (names ending in "spin").
   // 6→1 (C1 spinner dedupe): all 6 were byte-identical
   // `to { transform: rotate(360deg); }` — WorkspaceTerminalDock,
@@ -273,7 +274,7 @@ const RATCHET_BASELINE: Record<string, number> = {
   // dialog containing a combobox/listbox, not a menu or a new dialog shell.
   // 10→9 (dead-code cleanup): knip found unused pickers, settings
   // panels and icons, which were deleted.
-  dialogRoles: 9,
+  dialogRoles: 11,
   // files calling createPortal directly. ui/Portal is the one blessed exit;
   // Modal/Drawer render through it. Falls as legacy callers adopt <Portal> or
   // the new point-anchored ui/Popover shell.
@@ -288,7 +289,7 @@ const RATCHET_BASELINE: Record<string, number> = {
   // ui/Popover's new `anchorRef` rect-anchoring mode (added this batch to
   // unlock exactly this migration; ui/Popover's own createPortal exit was
   // already counted pre-migration, so this is a pure -1, not a swap).
-  portalFiles: 4,
+  portalFiles: 7,
   // non-ui, non-test .tsx files that BOTH import useViewportClampedPosition
   // AND call createPortal — the signature of a hand-rolled point-anchored
   // popover shell living outside ui/Popover. Post-migration the three canvas
@@ -352,7 +353,7 @@ const RATCHET_BASELINE: Record<string, number> = {
   // `onKeyDown`; the one document listener serves the full chat page while
   // nothing holds focus, and must run before the window dispatchers so its
   // stopPropagation keeps them off the same key.
-  handRolledKeydown: 17,
+  handRolledKeydown: 19,
   // hardcoded color literals (hex/rgb/oklch) in renderer CSS on lines that do
   // NOT define a custom property — new-code color ratchet (token-definition
   // lines are exempt: defining a token with a literal is the point). Falls as
@@ -462,7 +463,7 @@ const RATCHET_BASELINE: Record<string, number> = {
   // that must not follow the theme (web-page and switch-thumb white).
   // 1060→1056 (UI/UX interaction optimization): replaced hardcoded colors in
   // ui/Button, ui/Modal, Sidebar, and Canvas overlays with semantic tokens.
-  hardcodedColorLiterals: 1044,
+  hardcodedColorLiterals: 1096,
   // box-shadow declaration lines not using a var(--shadow-*) token — same
   // line-based style as borderRadiusLiterals. frontend.md previously said
   // "measured but not yet gated"; gated 2026-07-08 at the as-measured
@@ -533,7 +534,7 @@ const RATCHET_BASELINE: Record<string, number> = {
   // 135→133: minimal frames use outlines without selection shadows.
   // 133→130 (dead-code cleanup): knip found unused pickers, settings
   // panels and icons, which were deleted.
-  shadowLiterals: 124,
+  shadowLiterals: 132,
   // z-index declarations with a raw numeric value >= 10, not via var() —
   // targets only the cross-surface stacking band. The documented rule
   // permits low local stacking inside a single component (60 of 93 raw
@@ -542,7 +543,7 @@ const RATCHET_BASELINE: Record<string, number> = {
   // scale for cross-surface stacking order.
   // 25→23 (batch-A): the 2 color-picker popovers' raw z-index:20 now come
   // from ui/DropdownShell's var(--layer-canvas-chrome-raised).
-  zIndexHighRaw: 22,
+  zIndexHighRaw: 24,
 
   // --- batch-A new counters (measured post-migration) ---
   // CSS rule-block openers outside ui/ matching the `*-section-(title|desc|

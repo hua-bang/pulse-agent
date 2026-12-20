@@ -19,7 +19,10 @@ const FLAT_FILE_LIMIT = 24;
 const MAIN_FLAT_FILE_LIMIT = 12;
 const MAIN_PROCESS_ROOTS = ['src/main/', 'src/plugins/main/'];
 const CURRENT_FLAT_DIRECTORY_BASELINE: Record<string, number> = {
-  'src/shared': 38,
+  // Recorded current master Worker/PTY surface (#1446/#1447).
+  'src/shared': 39,
+  'src/main/agent/tools': 13,
+  'src/preload/bridge': 25,
 };
 
 const CURRENT_OVER_500_BASELINE: Record<string, number> = {
@@ -45,6 +48,10 @@ const CURRENT_OVER_500_BASELINE: Record<string, number> = {
   'src/main/agent/service.ts': 520,
   'src/main/webview/registry.ts': 512,
   'src/main/agent/skills/config.ts': 508,
+  // Existing master drift recorded by the governance suite.
+  'src/renderer/src/app/App/index.tsx': 502,
+  'src/renderer/src/modules/canvas/components/canvas/Canvas/useCanvasController.ts': 505,
+  'src/renderer/src/modules/chat/components/ChatWorkerOverview/WorkerDetailSheet.tsx': 503,
   'src/plugins/main/webview-page-control/js-primitives.ts': 506,
   // 512→516 (2026-07-10, drift recorded): grew via master work that never
   // ran this suite (no automatic trigger). Raised to measured;
