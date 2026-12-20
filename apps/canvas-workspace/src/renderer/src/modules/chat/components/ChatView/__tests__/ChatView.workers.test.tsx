@@ -12,12 +12,20 @@ import { ChatView } from '..';
 import type { WorkerTerminalTarget } from '../../../../../shared/workerTerminalEvents';
 
 function EmbeddedTerminal({ target }: { target: WorkerTerminalTarget }) {
-  useEffect(() => target.subscribe?.(target.ptySessionId, () => {}, () => {}), [target]);
+  useEffect(
+    () =>
+      target.subscribe?.(
+        target.ptySessionId,
+        () => {},
+        () => {},
+      ),
+    [target],
+  );
   return <div data-terminal={target.ptySessionId} />;
 }
 
 vi.mock('../../../../../shared/dockPort', async (original) => ({
-  ...await original<typeof import('../../../../../shared/dockPort')>(),
+  ...(await original<typeof import('../../../../../shared/dockPort')>()),
   useDockWorkerTerminal: () => EmbeddedTerminal,
 }));
 
@@ -414,11 +422,12 @@ describe('ChatView worker history', () => {
   describe('H5 Agent worker actions', () => {
     const submitWorkerInput = vi.fn();
     const subscribe = vi.fn();
-    const live = () => snapshot('idle', 10, 'session', {
-      mode: 'terminal',
-      workspaceId: 'workspace',
-      codexSessionId: 'codex-thread',
-    });
+    const live = () =>
+      snapshot('idle', 10, 'session', {
+        mode: 'terminal',
+        workspaceId: 'workspace',
+        codexSessionId: 'codex-thread',
+      });
 
     beforeEach(() => {
       vi.stubGlobal('innerWidth', 390);
@@ -455,7 +464,10 @@ describe('ChatView worker history', () => {
       const input = detail()!.querySelector('input')!;
       expect(input.value).toBe('');
       await act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'check');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+          input,
+          'check',
+        );
         input.dispatchEvent(new Event('input', { bubbles: true }));
       });
       return input;
@@ -465,7 +477,11 @@ describe('ChatView worker history', () => {
       submitWorkerInput.mockResolvedValue('unknown');
       const input = await compose();
       await click('.h5-worker .ui-btn--primary');
-      expect(submitWorkerInput).toHaveBeenCalledWith('worker:job', 'check\r', expect.objectContaining({ mode: 'terminal' }));
+      expect(submitWorkerInput).toHaveBeenCalledWith(
+        'worker:job',
+        'check\r',
+        expect.objectContaining({ mode: 'terminal' }),
+      );
       expect(detail()?.textContent).toContain('Delivery unknown');
       expect(input.value).toBe('check');
       await click('.h5-worker header button');
@@ -476,32 +492,42 @@ describe('ChatView worker history', () => {
     });
 
     it('confirms host receipt only and does not insert a second enter for structured follow-up', async () => {
-      getScrollback.mockResolvedValue(snapshot('completed', 10, 'session', {
-        workspaceId: 'workspace', codexSessionId: 'thread',
-      }));
+      getScrollback.mockResolvedValue(
+        snapshot('completed', 10, 'session', {
+          workspaceId: 'workspace',
+          codexSessionId: 'thread',
+        }),
+      );
       submitWorkerInput.mockResolvedValue('accepted');
       const input = await compose();
       await click('.h5-worker .ui-btn--primary');
-      expect(submitWorkerInput).toHaveBeenCalledExactlyOnceWith('worker:job', 'check', expect.objectContaining({ mode: 'structured' }));
+      expect(submitWorkerInput).toHaveBeenCalledExactlyOnceWith(
+        'worker:job',
+        'check',
+        expect.objectContaining({ mode: 'structured' }),
+      );
       expect(detail()?.textContent).toContain('Host received input');
       expect(input.value).toBe('check');
     });
 
-    it.each([390, 1280])('does not write or attach in a read-only context at %i px', async width => {
-      vi.stubGlobal('innerWidth', width);
-      if (width > 768) {
-        delete document.documentElement.dataset.pulseH5Tab;
-        Object.assign(window.canvasWorkspace.pty, { workerRuntime: false });
-      }
-      delete document.documentElement.dataset.pulseH5Runtime;
-      await render([message(dispatch)]);
-      await click('.chat-worker-card__header');
-      expect(detail()?.textContent).toContain('Read only');
-      expect(detail()?.querySelector('input')).toBeNull();
-      await click('.h5-worker [role=tab]:last-child');
-      expect(subscribe).not.toHaveBeenCalled();
-      expect(submitWorkerInput).not.toHaveBeenCalled();
-    });
+    it.each([390, 1280])(
+      'does not write or attach in a read-only context at %i px',
+      async (width) => {
+        vi.stubGlobal('innerWidth', width);
+        if (width > 768) {
+          delete document.documentElement.dataset.pulseH5Tab;
+          Object.assign(window.canvasWorkspace.pty, { workerRuntime: false });
+        }
+        delete document.documentElement.dataset.pulseH5Runtime;
+        await render([message(dispatch)]);
+        await click('.chat-worker-card__header');
+        expect(detail()?.textContent).toContain('Read only');
+        expect(detail()?.querySelector('input')).toBeNull();
+        await click('.h5-worker [role=tab]:last-child');
+        expect(subscribe).not.toHaveBeenCalled();
+        expect(submitWorkerInput).not.toHaveBeenCalled();
+      },
+    );
 
     it('keeps raw dispatch data available below a compact task summary', async () => {
       await render([message(dispatch)]);
@@ -512,21 +538,61 @@ describe('ChatView worker history', () => {
       expect(host.querySelector('.chat-worker-card__header')).toBeTruthy();
     });
 
+    it('shows interactive Worker progress as a collapsed phase summary', async () => {
+      getScrollback.mockResolvedValue(
+        snapshot('running', 10, 'session', {
+          mode: 'terminal',
+          interactive: true,
+          steps: [
+            { id: 'tool', kind: 'tool', toolName: 'bash', detail: 'git status --short', status: 'done' },
+            { id: 'done', kind: 'note', detail: 'Read-only check started', status: 'done' },
+          ],
+        }),
+      );
+      await render([message(dispatch)]);
+      await click('.chat-worker-card__header');
+      const steps = detail()?.querySelector<HTMLDetailsElement>(
+        '.h5-worker-scroll .h5-worker-steps',
+      );
+      expect(detail()?.querySelector('.h5-worker-progress')?.textContent).toContain('Working');
+      expect(steps).not.toBeNull();
+      expect(steps?.open).toBe(false);
+      expect(steps?.textContent).toContain('Show 2 tool steps');
+      await act(async () =>
+        steps?.querySelector('summary')?.dispatchEvent(new MouseEvent('click', { bubbles: true })),
+      );
+      expect(steps?.open).toBe(true);
+      expect(steps?.textContent).toContain('Inspect Git changes');
+    });
+
     it('renders the reported dialogue once and releases the composer after a matching reply', async () => {
-      const identity = { interactive: true, mode: 'terminal', workspaceId: 'workspace', codexSessionId: 'codex-thread' } as const;
+      const identity = {
+        interactive: true,
+        mode: 'terminal',
+        workspaceId: 'workspace',
+        codexSessionId: 'codex-thread',
+      } as const;
       getScrollback.mockResolvedValue(snapshot('idle', 10, 'session', identity));
       submitWorkerInput.mockResolvedValue('accepted');
       const input = await compose();
       await click('.h5-worker .ui-btn--primary');
       expect(input.value).toBe('check');
-      getScrollback.mockResolvedValue(snapshot('idle', 20, 'session', {
-        ...identity,
-        steps: [
-          { id: '1', kind: 'followup', speaker: 'user', detail: 'check', status: 'done' },
-          { id: '2', kind: 'note', speaker: 'assistant', detail: 'All checks passed', status: 'done' },
-        ],
-        finalResult: 'All checks passed',
-      }));
+      getScrollback.mockResolvedValue(
+        snapshot('idle', 20, 'session', {
+          ...identity,
+          steps: [
+            { id: '1', kind: 'followup', speaker: 'user', detail: 'check', status: 'done' },
+            {
+              id: '2',
+              kind: 'note',
+              speaker: 'assistant',
+              detail: 'All checks passed',
+              status: 'done',
+            },
+          ],
+          finalResult: 'All checks passed',
+        }),
+      );
       await act(() => vi.advanceTimersByTimeAsync(500));
       expect(detail()?.querySelectorAll('.h5-worker-result')).toHaveLength(1);
       expect(detail()?.textContent).toContain('All checks passed');
@@ -536,39 +602,48 @@ describe('ChatView worker history', () => {
 
     it('rejects a changed CLI binding before writing', async () => {
       const input = await compose();
-      getScrollback.mockResolvedValue(snapshot('idle', 11, 'session', {
-        mode: 'terminal', workspaceId: 'workspace', codexSessionId: 'other',
-      }));
+      getScrollback.mockResolvedValue(
+        snapshot('idle', 11, 'session', {
+          mode: 'terminal',
+          workspaceId: 'workspace',
+          codexSessionId: 'other',
+        }),
+      );
       await click('.h5-worker .ui-btn--primary');
       expect(submitWorkerInput).not.toHaveBeenCalled();
       expect(input.value).toBe('check');
       expect(detail()?.textContent).toContain('Could not send');
     });
 
-    it.each(['native', 'web'])('shares one terminal across all three %s desktop views', async hostType => {
-      vi.stubGlobal('innerWidth', 1280);
-      if (hostType === 'native') delete document.documentElement.dataset.pulseWeb;
-      delete document.documentElement.dataset.pulseH5Tab;
-      delete document.documentElement.dataset.pulseH5Runtime;
-      const detach = vi.fn();
-      const spawn = vi.fn();
-      Object.assign(window.canvasWorkspace.pty, { workerRuntime: true, spawn });
-      subscribe.mockClear().mockReturnValue(detach);
-      const input = await compose();
-      expect(detail()?.querySelectorAll('[role=tab]')).toHaveLength(3);
-      for (const index of [3, 1, 2, 3, 1]) {
-        await click(`.h5-worker [role=tab]:nth-child(${index})`);
-        expect(detail()?.getAttribute('data-view')).toBe(['chat', 'terminal', 'split'][index - 1]);
-        expect(detail()?.querySelector<HTMLInputElement>('input')).toBe(input);
-        expect(input.value).toBe('check');
-      }
-      expect(subscribe).toHaveBeenCalledTimes(1);
-      expect(spawn).not.toHaveBeenCalled();
-      expect(detach).not.toHaveBeenCalled();
-      await click('.h5-worker header button');
-      expect(detach).toHaveBeenCalledTimes(1);
-      expect(kill).not.toHaveBeenCalled();
-    });
+    it.each(['native', 'web'])(
+      'shares one terminal across all three %s desktop views',
+      async (hostType) => {
+        vi.stubGlobal('innerWidth', 1280);
+        if (hostType === 'native') delete document.documentElement.dataset.pulseWeb;
+        delete document.documentElement.dataset.pulseH5Tab;
+        delete document.documentElement.dataset.pulseH5Runtime;
+        const detach = vi.fn();
+        const spawn = vi.fn();
+        Object.assign(window.canvasWorkspace.pty, { workerRuntime: true, spawn });
+        subscribe.mockClear().mockReturnValue(detach);
+        const input = await compose();
+        expect(detail()?.querySelectorAll('[role=tab]')).toHaveLength(3);
+        for (const index of [3, 1, 2, 3, 1]) {
+          await click(`.h5-worker [role=tab]:nth-child(${index})`);
+          expect(detail()?.getAttribute('data-view')).toBe(
+            ['chat', 'terminal', 'split'][index - 1],
+          );
+          expect(detail()?.querySelector<HTMLInputElement>('input')).toBe(input);
+          expect(input.value).toBe('check');
+        }
+        expect(subscribe).toHaveBeenCalledTimes(1);
+        expect(spawn).not.toHaveBeenCalled();
+        expect(detach).not.toHaveBeenCalled();
+        await click('.h5-worker header button');
+        expect(detach).toHaveBeenCalledTimes(1);
+        expect(kill).not.toHaveBeenCalled();
+      },
+    );
 
     it('switches views of one live Worker without starting another terminal or losing the draft', async () => {
       const detach = vi.fn();
@@ -589,9 +664,12 @@ describe('ChatView worker history', () => {
     });
 
     it('requires explicit takeover before any structured Worker transition', async () => {
-      getScrollback.mockResolvedValue(snapshot('error', 10, 'session', {
-        workspaceId: 'workspace', codexSessionId: 'thread',
-      }));
+      getScrollback.mockResolvedValue(
+        snapshot('error', 10, 'session', {
+          workspaceId: 'workspace',
+          codexSessionId: 'thread',
+        }),
+      );
       await render([message(dispatch)]);
       await click('.chat-worker-card__header');
       await click('.h5-worker [role=tab]:nth-child(2)');
@@ -612,6 +690,23 @@ describe('ChatView worker history', () => {
       expect(kill).not.toHaveBeenCalled();
       await click('.h5-worker footer .ui-btn--secondary');
       expect(kill).not.toHaveBeenCalled();
+    });
+
+    it('shows exited feedback and a clear action when a failed draft cannot be sent', async () => {
+      const input = await compose();
+      getScrollback.mockResolvedValue(
+        snapshot('exited', 20, 'session', {
+          mode: 'terminal',
+          interactive: true,
+          workspaceId: 'workspace',
+          finishedAt: 20,
+        }),
+      );
+      await click('.h5-worker .ui-btn--primary');
+      expect(input.value).toBe('check');
+      expect(detail()?.textContent).toContain('Terminal process has exited');
+      await click('.h5-worker footer .ui-btn--secondary');
+      expect(detail()?.querySelector('input')).toBeNull();
     });
   });
 });

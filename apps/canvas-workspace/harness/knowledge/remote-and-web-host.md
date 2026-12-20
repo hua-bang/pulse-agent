@@ -19,6 +19,18 @@ Facts and executable failure guards for `src/main/remote/` (including `local-hos
 | Host/peer not syncing when another device runs in `local-host` or launches/resumes a new `sessionId` | Route `pty-bridge.ts` through `getRunningLocalHostTarget()` when whole-machine `local-host` is active, and track `mountedSessionIdRef` to auto-rebind (`attachOnly: true`) on live peer `sessionId` updates. | `src/main/remote/multi-client-pty.test.ts`; `src/renderer/src/modules/coding-agent/session/useAgentSessionActivation.test.tsx` |
 | Web client over plain HTTP LAN/VPS IP (`Not Secure`) silently failing to send chat messages or launch Coding Agent nodes (`TypeError: crypto.randomUUID is not a function`) | Never call `crypto.randomUUID()` directly in renderer code; always use `randomUuid()` from `src/renderer/src/utils/randomUuid.ts` (which falls back to `crypto.getRandomValues` in non-secure contexts). | `src/renderer/src/utils/randomUuid.test.ts`; `src/renderer/src/modules/chat/runtime/useConversationRuntimeStream.test.tsx`; `src/main/__tests__/web-host-governance.test.ts` |
 
+## H5 Button and Control Alignment (Desktop Parity)
+
+H5 controls under `src/renderer/src/platform/web-host/mobile/h5ButtonSystem.css` follow Desktop `components/ui/Button`, `components/ui/SegmentedControl`, and `styles.css` tokens:
+
+- **Decouple visual size from 44px touch targets**: never inflate visible button backgrounds to 44px circles or blocks. Paint 30–34px visual controls using transparent border halos (`border: 6px solid transparent; background-clip: padding-box;`) or pseudo-element hit extensions (`::after`) so DOM hit boxes stay >= 44px without bloated chrome.
+- **Align button hierarchy with Desktop**:
+  - Secondary actions: `var(--surface)` fill + `var(--border-subtle)` hairline border + `var(--ink)` text + `var(--radius)` / `var(--radius-lg)` corners.
+  - Primary CTAs: `var(--ink)` fill + `var(--ink-contrast)` text, sharing the exact height and radius of sibling secondary buttons.
+  - Danger actions: `var(--tint-danger)` fill + `var(--tint-danger-border)` border + `var(--error)` text.
+  - Floating glass chrome: `var(--chrome-glass)` + `var(--chrome-border)` + `var(--shadow-sm)`.
+- **Keep cross-surface parity**: Chat tab and Canvas half-drawer share one composer button layout; zero CSS literal colors, radii, or shadows.
+
 ## Verification Boundary
 
 - **Local Linux verification (real daemon + real browser UI)**: Linux devboxes with `/usr/bin/google-chrome` (or Playwright Chromium) can run full real-daemon UI and multi-client verification locally without macOS:

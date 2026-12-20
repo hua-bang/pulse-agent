@@ -184,7 +184,11 @@ export const MobileWorkerTerminal = ({
       const onExit = (code: number) => {
         if (disposed) return;
         setExited(true);
-        term.writeln(`\r\n\x1b[2m[Process exited with code ${code}]\x1b[0m`);
+        term.writeln(
+          code < 0
+            ? `\r\n\x1b[2m[${zh ? '终端会话已结束或不可连接' : 'Terminal session is no longer running'}]\x1b[0m`
+            : `\r\n\x1b[2m[Process exited with code ${code}]\x1b[0m`,
+        );
       };
       if (target.subscribe) {
         removeData = target.subscribe(target.ptySessionId, onData, onExit);

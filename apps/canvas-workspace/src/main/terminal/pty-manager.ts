@@ -30,6 +30,12 @@ const isRemotePty = (proc: pty.IPty | RemotePtyAdapter): proc is RemotePtyAdapte
 const sessionLeases = new PtySessionLeaseRegistry();
 const nodeRequire = createRequire(import.meta.url);
 
+const shellQuote = (value: string): string => `'${value.replace(/'/g, "'\\''")}'`;
+
+const formatRemoteLaunchCommand = (launch: { command: string; args: string[] }): string => (
+  `${[launch.command, ...launch.args].map(shellQuote).join(' ')}\n`
+);
+
 /**
  * Main-process observers of PTY session lifecycle. Data and exit events are
  * forwarded only to the renderer webContents that spawned a session, so
@@ -163,13 +169,7 @@ async function spawnPtyInternal(
     }
     const hasRemoteCfg = existsSync(process.env.PULSE_CANVAS_REMOTE_CONFIG?.trim() || join(homedir(), ".pulse-coder", "canvas", "remote-workspaces.json"));
     const hasLocalHost = !hasRemoteCfg && existsSync(join(homedir(), ".pulse-coder", "local-host.json"));
-    if (launch && workspaceId && hasRemoteCfg) {
-      const { resolveRemoteWorkspaceTarget } = await import("../remote/client");
-      if (await resolveRemoteWorkspaceTarget(workspaceId, "runtime")) {
-        return { ok: false, error: "Interactive launch requires the workspace runtime on its host" };
-      }
-    }
-    const remoteSpawn = !launch && workspaceId && (hasRemoteCfg || hasLocalHost)
+    const remoteSpawn = workspaceId && (hasRemoteCfg || hasLocalHost)
       ? await (await import("../remote/pty-bridge")).trySpawnRemotePty({ id, cols, rows, cwd, workspaceId, env: canvasEnv })
       : null;
     let proc: pty.IPty | RemotePtyAdapter;
@@ -212,6 +212,14 @@ async function spawnPtyInternal(
       sendSessionExit(id, exitCode);
       notifyObservers((observer) => observer.onExit?.(info, exitCode));
     });
+
+    if (remoteSpawn && launch && !reusedRemote) {
+      await waitForSessionShellReady(id);
+      if (!writeToSession(id, formatRemoteLaunchCommand(launch))) {
+        proc.kill();
+        return { ok: false, error: "Remote PTY spawned but failed to write launch command" };
+      }
+    }
 
     return { ok: true, pid: proc.pid, reused: reusedRemote, leaseId };
   } catch (err) {

@@ -14,9 +14,18 @@ import { getSessionScrollback, publishSessionSnapshot, readRawTerminalOutput } f
 export function setupScrollbackIpc(): void {
   // Subscribers do not claim a dock lease. Closing a view only detaches its observer.
   const listeners = new Map<string, () => void>();
+  const reconcileDeadTerminal = (id: string, alive = hasSession(id)) => {
+    const snap = sharedStructuredWorkerManager.getSnapshot(id);
+    if (snap && snap.mode === 'terminal' && snap.finishedAt === undefined && !alive) {
+      sharedStructuredWorkerManager.markTerminalExited(id, null);
+      return sharedStructuredWorkerManager.getSnapshot(id);
+    }
+    return snap;
+  };
   ipcMain.on('pty:attachWorker', ({ sender }, id: string) => {
-    const snapshot = sharedStructuredWorkerManager.getSnapshot(id);
-    if (!snapshot?.sessionId || snapshot.mode !== 'terminal' || snapshot.finishedAt !== undefined || !hasSession(id)) {
+    const alive = hasSession(id);
+    const snapshot = reconcileDeadTerminal(id, alive);
+    if (!snapshot?.sessionId || snapshot.mode !== 'terminal' || snapshot.finishedAt !== undefined || !alive) {
       sender.send(`pty:workerExit:${id}`, -1);
       return;
     }
@@ -43,15 +52,16 @@ export function setupScrollbackIpc(): void {
   });
   ipcMain.on('pty:detachWorker', ({ sender }, id: string) => listeners.get(`${sender.id}:${id}`)?.());
   ipcMain.handle('pty:submitWorker', (_event, id: string, data: string, owner: WorkerInputIdentity) => {
-    const worker = sharedStructuredWorkerManager.getSnapshot(id);
+    const alive = hasSession(id);
+    const worker = reconcileDeadTerminal(id, alive);
     if (!worker || !owner?.sessionId || typeof data !== 'string' || !data ||
         worker.sessionId !== owner.sessionId || worker.dispatchId !== owner.dispatchId ||
         worker.startedAt !== owner.startedAt || worker.mode !== owner.mode) return 'rejected';
     if (worker.mode === 'structured') {
-      if (hasSession(id)) return 'rejected';
+      if (alive) return 'rejected';
       return sharedStructuredWorkerManager.sendFollowUp(id, data).ok ? 'accepted' : 'rejected';
     }
-    if (worker.finishedAt !== undefined || !hasSession(id)) return 'rejected';
+    if (worker.finishedAt !== undefined || !alive) return 'rejected';
     const frame = worker.interactive && data.endsWith('\r')
       ? formatWorkerSubmission(worker.agentType, data.slice(0, -1), worker.state)
       : data;
@@ -71,6 +81,7 @@ export function setupScrollbackIpc(): void {
     async (_event, payload: { id?: unknown; maxChars?: unknown; workspaceId?: unknown }) => {
       if (typeof payload?.id !== 'string' || !payload.id) return { ok: false, error: 'Expected a session id' };
       const maxChars = typeof payload.maxChars === 'number' && payload.maxChars > 0 ? payload.maxChars : undefined;
+      reconcileDeadTerminal(payload.id);
       const ptySnap = getSessionScrollback(payload.id, maxChars);
       const structured = sharedStructuredWorkerManager.getEncodedScrollback(
         payload.id,

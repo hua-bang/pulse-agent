@@ -288,7 +288,7 @@ export const WorkspaceTerminalDock = ({
     const showExit = (code: number) => {
       dismissBooting(true);
       term.options.disableStdin = true;
-      term.writeln(`\r\n\x1b[2m[Process exited with code ${code}]\x1b[0m`);
+      term.writeln(code < 0 ? '\r\n\x1b[2m[Terminal session is no longer running]\x1b[0m' : `\r\n\x1b[2m[Process exited with code ${code}]\x1b[0m`);
     };
     let detach: () => void;
     if (subscribeWorker) {

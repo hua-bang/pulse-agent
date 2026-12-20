@@ -1,0 +1,338 @@
+/*
+ * H5 Button & Control System — aligned with Desktop components/ui/ (Button,
+ * SegmentedControl) and styles.css design tokens.
+ *
+ * Core invariant: decouple visual chrome from touch hit targets.
+ * Interactive controls keep 44px touch reachability (via transparent border
+ * halos with background-clip: padding-box or pseudo-element hit extensions)
+ * while painting crisp, restrained desktop-aligned surfaces (30–34px visual
+ * height, hairline --border-subtle borders, --radius / --radius-lg corners).
+ *
+ * Zero literal colors, radii, or shadows — every surface follows light/dark
+ * theme tokens from styles.css.
+ */
+@media (max-width: 768px) {
+  /* 1. Floating topbar glass pills (aligned with Desktop --chrome-glass) */
+  html[data-pulse-web="true"] .pulse-h5-context-pill,
+  html[data-pulse-web="true"] .pulse-h5-pill-group {
+    background: var(--chrome-glass);
+    border-color: var(--chrome-border);
+    box-shadow: var(--shadow-sm);
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-pill-group {
+    padding: 0;
+    gap: 2px;
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-pill-icon-btn {
+    box-sizing: border-box;
+    border: 4px solid transparent;
+    background-clip: padding-box;
+    color: var(--text);
+  }
+
+  html[data-pulse-web="true"] [data-h5-chat-topbar] [data-h5-action="chat-new"] {
+    color: var(--text);
+  }
+
+  /* 2. Reader & Editor topbar — unified Desktop secondary + ink primary */
+  html[data-pulse-web="true"] .pulse-h5-reader-overlay .pulse-h5-topbar {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border-light);
+    padding-inline: 8px 10px;
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-reader-overlay .pulse-h5-back {
+    box-sizing: border-box;
+    color: var(--text);
+    font-size: 14px;
+    font-weight: 500;
+    padding: 0 8px 0 4px;
+    border-radius: var(--radius);
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-reader-overlay .pulse-h5-back:active {
+    background: var(--surface-alt);
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-reader-actions {
+    gap: 0;
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-ws-action {
+    box-sizing: border-box;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 11px;
+    border: 6px solid transparent;
+    border-radius: var(--radius-node);
+    background-color: var(--surface);
+    background-clip: padding-box;
+    color: var(--ink);
+    box-shadow: inset 0 0 0 1px var(--border-subtle);
+    font-size: 12.5px;
+    font-weight: 500;
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-ws-action:active {
+    background-color: var(--surface-alt);
+    transform: none;
+    opacity: 1;
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-ask-btn {
+    box-sizing: border-box;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 12px;
+    border: 6px solid transparent;
+    border-radius: var(--radius-node);
+    background-color: var(--ink);
+    background-clip: padding-box;
+    color: var(--ink-contrast);
+    font-size: 12.5px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-ask-btn:active {
+    opacity: 0.88;
+  }
+
+  /* 3. Task-return topbar — rounded-rect cards instead of cramped pills */
+  html[data-pulse-web="true"] .is-task :is(.pulse-h5-return, [data-h5-next]):not([hidden]) {
+    box-sizing: border-box;
+    min-height: 44px;
+    padding: 4px 10px;
+    gap: 1px;
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--border-subtle);
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow-sm);
+    font-size: 12.5px;
+    font-weight: 500;
+    line-height: 1.25;
+  }
+
+  html[data-pulse-web="true"] .is-task [data-h5-chat-topbar] [data-h5-next].is-ready {
+    background: var(--ink);
+    color: var(--ink-contrast);
+    border-color: var(--ink);
+  }
+
+  html[data-pulse-web="true"] .is-task :is(.pulse-h5-return, [data-h5-next]) span {
+    font-size: 10.5px;
+    line-height: 1.2;
+    opacity: 0.72;
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-task-status {
+    padding: 3px 8px;
+    border-radius: var(--radius-sm);
+    font-size: 11px;
+    font-weight: 500;
+  }
+
+  /* 4. Chat composer buttons — identical across Chat tab and Canvas drawer */
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-input-footer {
+    padding: 0 4px 2px;
+    gap: 2px;
+  }
+
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-input-footer .chat-input-icon-btn {
+    box-sizing: border-box;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+    border: 6px solid transparent;
+    border-radius: var(--radius-node);
+    background-clip: padding-box;
+    color: var(--text-secondary);
+  }
+
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-input-footer-right .chat-model-switcher-btn {
+    box-sizing: border-box;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 8px;
+    border: 6px solid transparent;
+    border-radius: var(--radius-node);
+    background-color: transparent;
+    background-clip: padding-box;
+    color: var(--text-secondary);
+    font-size: 12.5px;
+    font-weight: 500;
+    gap: 5px;
+    justify-content: center;
+  }
+
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-input-footer-right .chat-send-btn,
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-input-footer-right .chat-stop-btn {
+    box-sizing: border-box;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+    border: 6px solid transparent;
+    border-radius: var(--radius-node);
+    background-clip: padding-box;
+  }
+
+  html[data-pulse-web="true"][data-pulse-h5-tab]
+    .chat-input-footer-right
+    .chat-send-btn:not(:disabled) {
+    background-color: var(--ink);
+    background-clip: padding-box;
+    color: var(--ink-contrast);
+  }
+
+  /* 5. Today / Duty header — Desktop SegmentedControl + quiet ghost actions */
+  html[data-pulse-web="true"] .pulse-h5-today-tabs {
+    padding: 2px;
+    gap: 2px;
+    border-radius: var(--radius);
+    background: var(--surface-alt);
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-duty-seg-btn {
+    position: relative;
+    height: 30px;
+    min-height: 30px;
+    min-width: 44px;
+    padding: 0 12px;
+    border-radius: var(--radius-sm);
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-secondary);
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-duty-seg-btn::after {
+    content: "";
+    position: absolute;
+    inset: -7px 0;
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-duty-seg-btn.is-active {
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow-sm);
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-today-head-actions button {
+    box-sizing: border-box;
+    min-height: 44px;
+    min-width: 44px;
+    border: 6px solid transparent;
+    border-radius: var(--radius-node);
+    background-clip: padding-box;
+    padding: 0 10px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-secondary);
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-today-head-actions button:active {
+    background-color: var(--surface-alt);
+    color: var(--text);
+  }
+
+  /* 6. Cards filter chips — compact 30px pills with expanded vertical hit area */
+  html[data-pulse-web="true"] .pulse-h5-chip {
+    position: relative;
+    height: 30px;
+    min-height: 30px;
+    padding: 0 11px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-chip::after {
+    content: "";
+    position: absolute;
+    inset: -7px 0;
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-chip.is-active {
+    background: var(--ink);
+    color: var(--ink-contrast);
+    border-color: var(--ink);
+  }
+
+  /* 7. Bottom sheets & editor footer — Desktop secondary/primary/danger parity */
+  html[data-pulse-web="true"] .pulse-h5-menu-btn {
+    min-height: 42px;
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--border-subtle);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 14px;
+    font-weight: 500;
+    box-shadow: var(--shadow-sm);
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-menu-btn:active {
+    background: var(--surface-alt);
+    opacity: 1;
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-menu-btn--danger {
+    background: var(--tint-danger);
+    border: 1px solid var(--tint-danger-border);
+    color: var(--error);
+    box-shadow: none;
+  }
+
+  html[data-pulse-web="true"] [data-ns-action="ask"] {
+    background: var(--ink);
+    border: 1px solid var(--ink);
+    color: var(--ink-contrast);
+    box-shadow: none;
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-sheet-submit {
+    min-height: 42px;
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--ink);
+    background: var(--ink);
+    color: var(--ink-contrast);
+    font-size: 14px;
+    font-weight: 500;
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-zoom-sheet {
+    background: var(--bg);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-lg);
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-zoom-stepper .pulse-h5-zoom-btn,
+  html[data-pulse-web="true"] .pulse-h5-zoom-quick .pulse-h5-menu-btn {
+    min-height: 36px;
+    padding: 6px 10px;
+    border-radius: var(--radius);
+    font-size: 13px;
+    box-shadow: none;
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-zoom-stepper .pulse-h5-zoom-btn {
+    font-size: 17px;
+  }
+
+  /* 8. Message action buttons — 44px hit box, 32px painted feedback */
+  html[data-pulse-web="true"][data-pulse-h5-tab]
+    :is(.chat-message-toolbar-trigger.ui-btn--icon, .chat-message-toolbar-btn) {
+    box-sizing: border-box;
+    border: 6px solid transparent;
+    background-clip: padding-box;
+    border-radius: var(--radius);
+  }
+}

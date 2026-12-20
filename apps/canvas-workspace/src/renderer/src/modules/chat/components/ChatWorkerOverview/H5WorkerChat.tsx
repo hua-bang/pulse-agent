@@ -1,8 +1,10 @@
 import { AgentIcon } from '../../../coding-agent/icon';
+import { SpinnerIcon } from '../../../../components/icons';
 import { MarkdownPreview } from '../ChatMessage/MarkdownContent/MarkdownPreview';
 import { buildWorkerTimelineItems } from '../ChatMessage/ChatToolCalls/workerCardSteps';
 import type { WorkerOverviewEntry } from './context';
 import { WorkerDetailTimeline } from './WorkerDetailTimeline';
+import { useI18n } from '../../../../i18n';
 
 export interface LocalFollowUp {
   text: string;
@@ -18,8 +20,10 @@ interface Props {
 
 /** Never infer speakers by parsing terminal screen text. Only show supplied results and local receipts. */
 export function H5WorkerChat({ entry, sent, zh }: Props) {
+  const { t } = useI18n();
   const steps = entry.steps ?? [];
-  const active = entry.state === 'running' || entry.state === 'starting';
+  const active =
+    entry.state === 'running' || entry.state === 'starting' || entry.state === 'needs_attention';
   const previous = sent.at(-1);
   const hasAssistant = steps.some(step => step.speaker === 'assistant');
   const messages = steps.filter((step) => step.speaker && step.detail);
@@ -29,6 +33,23 @@ export function H5WorkerChat({ entry, sent, zh }: Props) {
     active,
     zh,
   );
+  const phase =
+    entry.error || entry.state === 'error'
+      ? t('chat.worker.progress.failed')
+      : entry.state === 'starting'
+        ? t('chat.worker.progress.starting')
+        : entry.state === 'running' || entry.state === 'needs_attention'
+          ? entry.state === 'needs_attention'
+            ? t('chat.worker.progress.needsAttention')
+            : t('chat.worker.progress.running')
+          : entry.state === 'completed' || entry.state === 'idle'
+            ? t('chat.worker.progress.completed')
+            : entry.state === 'stopped'
+              ? t('chat.worker.progress.stopped')
+              : entry.state === 'exited'
+                ? t('chat.worker.progress.exited')
+                : t('chat.worker.progress.unknown');
+  const phaseTone = active ? 'active' : entry.error || entry.state === 'error' ? 'error' : 'done';
   const speaker = (
     <strong className="h5-worker-speaker" aria-label={entry.agentLabel}>
       <AgentIcon id={entry.agentType} size={18} />
@@ -38,11 +59,18 @@ export function H5WorkerChat({ entry, sent, zh }: Props) {
   return (
     <>
       {entry.promptPreview && <p className="h5-worker-prompt">{entry.promptPreview}</p>}
+      <div className={`h5-worker-progress h5-worker-progress--${phaseTone}`} role="status">
+        {active && <SpinnerIcon size={12} className="chat-spin h5-worker-progress__spinner" />}
+        <span className="h5-worker-progress__phase">{phase}</span>
+        {items.length > 0 && (
+          <span className="h5-worker-progress__count">
+            {t('chat.worker.progress.steps', { count: items.length })}
+          </span>
+        )}
+      </div>
       {items.length > 0 && (
         <details className="h5-worker-steps">
-          <summary>
-            {zh ? '执行步骤' : 'Steps'} · {items.length}
-          </summary>
+          <summary>{t('chat.worker.progress.tools', { count: items.length })}</summary>
           <WorkerDetailTimeline zh={zh} items={items} />
         </details>
       )}
@@ -89,11 +117,7 @@ export function H5WorkerChat({ entry, sent, zh }: Props) {
             previous.afterStep !== steps.at(-1)?.id) ? (
             <MarkdownPreview content={entry.finalResult} />
           ) : entry.mode === 'terminal' ? (
-            <small>
-              {zh
-                ? '暂未收到可显示的回复，可到终端查看实时输出。'
-                : 'Only reported messages appear here. See Terminal for live output.'}
-            </small>
+            <small>{t('chat.worker.progress.noReportedReply')}</small>
           ) : (
             !entry.error && (
               <small>{entry.summaryLine || (zh ? '暂无新的回复' : 'No new reply available')}</small>

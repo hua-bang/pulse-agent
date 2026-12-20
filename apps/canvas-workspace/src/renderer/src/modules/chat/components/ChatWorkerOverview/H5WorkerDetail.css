@@ -273,6 +273,37 @@
   font-size: 11px;
 }
 
+.h5-worker-progress {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.h5-worker-progress__phase {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.h5-worker-progress__spinner {
+  flex: none;
+  color: var(--accent);
+}
+
+.h5-worker-progress__count {
+  color: var(--text-muted);
+}
+
+.h5-worker-progress--active .h5-worker-progress__phase {
+  color: var(--accent);
+}
+
+.h5-worker-progress--error .h5-worker-progress__phase {
+  color: var(--error);
+}
+
 .h5-worker-steps summary {
   min-height: 44px;
   align-content: center;
