@@ -124,8 +124,17 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
           }
           const owner = workspaceId || GLOBAL_CHAT_STORE_ID;
           const launch = prepareInteractiveWorker(agentType, ids, prompt, workspaceId, cwd);
+          const mergedEnv: Record<string, string> = {
+            ...(workspaceId ? { PULSE_CANVAS_WORKSPACE_ID: workspaceId } : {}),
+            ...(launch.env ?? {}),
+          };
           const res = await spawnBackendSession({
-            id: ids.ptySessionId, workspaceId: workspaceId || undefined, cwd, cols: 120, rows: 32,
+            id: ids.ptySessionId,
+            workspaceId: workspaceId || undefined,
+            cwd,
+            cols: 120,
+            rows: 32,
+            ...(Object.keys(mergedEnv).length > 0 ? { env: mergedEnv } : {}),
           }, launch);
           if (!res.ok || res.reused) {
             cleanupWorkerHookFiles(ids.dispatchId);

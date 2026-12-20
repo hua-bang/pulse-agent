@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -12,7 +13,14 @@ import {
   stripAnsiControlChars,
   summarizeWorkerTerminalOutput,
 } from './worker-dispatch.js';
-import { ensureManagedWorkspaceTrustedForClaude, prepareInteractiveWorker } from './worker-hooks.js';
+import {
+  cleanupWorkerHookFiles,
+  ensureAgyWorkerHook,
+  ensureManagedWorkspaceTrustedForClaude,
+  prepareInteractiveWorker,
+  prepareWorkerPtyHooks,
+} from './worker-hooks.js';
+import { createStructuredWorkerManager } from './worker-stream.js';
 
 describe('worker-dispatch helpers', () => {
   it('separates the Codex submit key from pasted lines and preserves other CLIs', () => {
@@ -34,6 +42,8 @@ describe('worker-dispatch helpers', () => {
     const agyLaunch = prepareInteractiveWorker('agy', { dispatchId: 'w-agy-1', ptySessionId: 'worker:w-agy-1' }, 'Review flow');
     expect(agyLaunch.command).toBe('agy');
     expect(agyLaunch.args).toEqual(['-i', 'Review flow']);
+    expect(agyLaunch.env?.PULSE_WORKER_AGY_HOOK_SCRIPT).toContain('w-agy-1.agy-hook.mjs');
+    cleanupWorkerHookFiles('w-agy-1');
 
     const managedAgyCwd = join(process.env.HOME || '', '.pulse-coder', 'canvas', 'ws-agy-managed');
     if (process.env.HOME) {
@@ -50,6 +60,7 @@ describe('worker-dispatch helpers', () => {
         '-i',
         'Review flow',
       ]);
+      cleanupWorkerHookFiles('w-agy-2');
     }
 
     const fakeHome = mkdtempSync(join(tmpdir(), 'pulse-claude-trust-'));
@@ -211,5 +222,127 @@ describe('worker-dispatch helpers', () => {
 
     const exited = summarizeWorkerTerminalOutput('Done.', false);
     expect(exited.state).toBe('exited');
+  });
+
+  it('registers env-gated AGY hooks while preserving user hooks and respecting enabled=false', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pulse-agy-hooks-'));
+    const hooksPath = join(dir, 'hooks.json');
+    try {
+      writeFileSync(hooksPath, JSON.stringify({ 'user-custom': { Stop: [{ type: 'command', command: 'echo ok' }] } }));
+      expect(ensureAgyWorkerHook(hooksPath)).toBe(true);
+      const saved = JSON.parse(readFileSync(hooksPath, 'utf-8'));
+      expect(saved['user-custom']).toBeDefined();
+      expect(saved['pulse-canvas-worker-hook'].PreInvocation).toHaveLength(1);
+      expect(saved['pulse-canvas-worker-hook'].Stop).toHaveLength(1);
+      expect(saved['pulse-canvas-worker-hook'].PreToolUse).toHaveLength(1);
+      expect(saved['pulse-canvas-worker-hook'].PostToolUse).toHaveLength(1);
+
+      saved['pulse-canvas-worker-hook'] = { enabled: false };
+      writeFileSync(hooksPath, JSON.stringify(saved));
+      expect(ensureAgyWorkerHook(hooksPath)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('emits tool and reply hook events for AGY and Claude Code and records them cleanly without duplicating prompts', () => {
+    const hookDir = mkdtempSync(join(tmpdir(), 'pulse-hook-exec-'));
+    try {
+      const agyHooks = prepareWorkerPtyHooks('agy', 'w-agy-99', 'worker:w-agy-99', hookDir, true, 'Fix bug');
+      expect(agyHooks.agyHookScript).toBeTruthy();
+      expect(agyHooks.toolsFile).toBeTruthy();
+
+      const transcriptPath = join(hookDir, 'transcript.jsonl');
+      writeFileSync(
+        transcriptPath,
+        [
+          JSON.stringify({ source: 'USER_EXPLICIT', type: 'USER_INPUT', content: 'Fix bug' }),
+          JSON.stringify({ source: 'MODEL', type: 'PLANNER_RESPONSE', content: 'Fixed pricing.mjs and tests pass.' }),
+        ].join('\n'),
+      );
+
+      const runAgy = (payload: Record<string, unknown>) =>
+        execFileSync(process.execPath, [agyHooks.agyHookScript!], {
+          input: JSON.stringify(payload),
+          encoding: 'utf-8',
+        });
+
+      expect(runAgy({ hookEventName: 'PreInvocation', invocationNum: 0, lastUserInput: 'Fix bug' })).toBe('{}');
+      expect(
+        runAgy({
+          hookEventName: 'PreToolUse',
+          toolCall: { id: 'tc-1', name: 'run_command', args: { CommandLine: 'node --test' } },
+        }),
+      ).toBe('{}');
+      expect(
+        runAgy({
+          hookEventName: 'PostToolUse',
+          toolCall: { id: 'tc-1', name: 'run_command', args: { CommandLine: 'node --test' } },
+        }),
+      ).toBe('{}');
+      expect(
+        runAgy({
+          hookEventName: 'Stop',
+          terminationReason: 'NO_TOOL_CALL',
+          lastUserInput: 'Fix bug',
+          transcriptPath,
+        }),
+      ).toBe('{}');
+
+      const toolLines = readFileSync(agyHooks.toolsFile!, 'utf-8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line));
+      expect(toolLines).toHaveLength(2);
+      expect(toolLines[0].toolEvent).toEqual({
+        toolId: 'tc-1',
+        phase: 'start',
+        toolName: 'run_command',
+        detail: 'node --test',
+      });
+      expect(toolLines[1].toolEvent.phase).toBe('end');
+
+      const stopState = JSON.parse(readFileSync(agyHooks.stateFile, 'utf-8'));
+      expect(stopState.state).toBe('idle');
+      expect(stopState.reply).toBe('Fixed pricing.mjs and tests pass.');
+
+      // Verify Claude Code registers PreToolUse/PostToolUse in settings and writes tool events
+      const ccHooks = prepareWorkerPtyHooks('claude-code', 'w-cc-99', 'worker:w-cc-99', hookDir, true, 'Fix bug');
+      const ccSettings = JSON.parse(readFileSync(ccHooks.claudeSettingsFile!, 'utf-8'));
+      expect(ccSettings.hooks.PreToolUse).toHaveLength(1);
+      expect(ccSettings.hooks.PostToolUse).toHaveLength(1);
+
+      // Verify StructuredWorkerManager applies tool steps and does not duplicate initial prompt
+      const mgr = createStructuredWorkerManager();
+      mgr.registerTerminalWorker({
+        dispatchId: 'w-agy-99',
+        ptySessionId: 'worker:w-agy-99',
+        agentType: 'agy',
+        title: 'AGY test',
+        cwd: hookDir,
+        interactive: true,
+        prompt: 'Fix bug',
+      });
+      mgr.applyHookEvent(toolLines[0]);
+      expect(mgr.getSnapshot('worker:w-agy-99')?.currentTool).toBe('run_command');
+      mgr.applyHookEvent(toolLines[1]);
+      mgr.applyHookEvent(stopState);
+
+      const snap = mgr.getSnapshot('worker:w-agy-99')!;
+      expect(snap.state).toBe('idle');
+      expect(snap.currentTool).toBeUndefined();
+      expect(snap.finalResult).toBe('Fixed pricing.mjs and tests pass.');
+      const toolSteps = (snap.steps ?? []).filter((s) => s.kind === 'tool');
+      expect(toolSteps).toHaveLength(1);
+      expect(toolSteps[0].toolName).toBe('run_command');
+      expect(toolSteps[0].status).toBe('done');
+      const userSteps = (snap.steps ?? []).filter((s) => s.speaker === 'user');
+      expect(userSteps).toHaveLength(0);
+      const assistantSteps = (snap.steps ?? []).filter((s) => s.speaker === 'assistant');
+      expect(assistantSteps).toHaveLength(1);
+      expect(assistantSteps[0].detail).toBe('Fixed pricing.mjs and tests pass.');
+    } finally {
+      rmSync(hookDir, { recursive: true, force: true });
+    }
   });
 });

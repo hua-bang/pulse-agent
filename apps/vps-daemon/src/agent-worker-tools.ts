@@ -146,11 +146,15 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
             return JSON.stringify({ ok: false, error: 'Extra CLI flags are unavailable in interactive Worker chat' });
           }
           const launch = prepareInteractiveWorker(agentType, ids, prompt, effectiveWorkspaceId, cwd);
+          const mergedEnv: Record<string, string> = {
+            ...(effectiveWorkspaceId ? { PULSE_CANVAS_WORKSPACE_ID: effectiveWorkspaceId } : {}),
+            ...(launch.env ?? {}),
+          };
           const spawned = await ptyHub.spawnOrReuse({
             id: ids.ptySessionId,
             workspaceId: effectiveWorkspaceId,
             cwd,
-            env: effectiveWorkspaceId ? { PULSE_CANVAS_WORKSPACE_ID: effectiveWorkspaceId } : undefined,
+            env: Object.keys(mergedEnv).length > 0 ? mergedEnv : undefined,
           }, principal, launch);
           if (!spawned.ok) {
             cleanupWorkerHookFiles(ids.dispatchId);
