@@ -190,6 +190,16 @@ export function prepareWorkerPtyHooks(
   };
 }
 
+function isManagedCanvasWorkspaceDir(cwd?: string, homeDir = homedir()): string | null {
+  if (!cwd) return null;
+  const managedRoot = join(homeDir, '.pulse-coder', 'canvas').replace(/\/+$/, '');
+  const normalizedCwd = cwd.replace(/\/+$/, '');
+  if (normalizedCwd !== managedRoot && !normalizedCwd.startsWith(`${managedRoot}/`)) {
+    return null;
+  }
+  return normalizedCwd;
+}
+
 /**
  * Pre-trust Pulse Canvas's own managed workspace directories (`~/.pulse-coder/canvas/<ws>`)
  * in `~/.claude.json` so interactive Claude Code workers do not stall or abort on the
@@ -199,13 +209,8 @@ export function ensureManagedWorkspaceTrustedForClaude(
   cwd?: string,
   homeDir = homedir(),
 ): boolean {
-  if (!cwd) return false;
-  const managedRoot = join(homeDir, '.pulse-coder', 'canvas');
-  const normalizedRoot = managedRoot.replace(/\/+$/, '');
-  const normalizedCwd = cwd.replace(/\/+$/, '');
-  if (normalizedCwd !== normalizedRoot && !normalizedCwd.startsWith(`${normalizedRoot}/`)) {
-    return false;
-  }
+  const normalizedCwd = isManagedCanvasWorkspaceDir(cwd, homeDir);
+  if (!normalizedCwd) return false;
   const claudeConfigPath = join(homeDir, '.claude.json');
   try {
     let config: Record<string, unknown> = {};
@@ -263,6 +268,10 @@ export function prepareInteractiveWorker(
     }
   }
   if (agentType === 'agy') {
+    const managedCwd = isManagedCanvasWorkspaceDir(cwd);
+    if (managedCwd) {
+      args.push('--settings', JSON.stringify({ trustedWorkspaces: [managedCwd] }));
+    }
     args.push('-i', prompt);
   } else {
     args.push('--', prompt);

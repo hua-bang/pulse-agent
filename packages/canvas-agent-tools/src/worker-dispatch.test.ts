@@ -30,10 +30,27 @@ describe('worker-dispatch helpers', () => {
     expect(formatWorkerSubmissionParts('agy', '')).toEqual({ submit: '\r' });
   });
 
-  it('passes -i to interactive agy workers and pre-trusts managed canvas workspaces for claude-code', () => {
+  it('passes -i to interactive agy workers and pre-trusts managed canvas workspaces for claude-code and agy', () => {
     const agyLaunch = prepareInteractiveWorker('agy', { dispatchId: 'w-agy-1', ptySessionId: 'worker:w-agy-1' }, 'Review flow');
     expect(agyLaunch.command).toBe('agy');
     expect(agyLaunch.args).toEqual(['-i', 'Review flow']);
+
+    const managedAgyCwd = join(process.env.HOME || '', '.pulse-coder', 'canvas', 'ws-agy-managed');
+    if (process.env.HOME) {
+      const agyManagedLaunch = prepareInteractiveWorker(
+        'agy',
+        { dispatchId: 'w-agy-2', ptySessionId: 'worker:w-agy-2' },
+        'Review flow',
+        'ws-agy-managed',
+        managedAgyCwd,
+      );
+      expect(agyManagedLaunch.args).toEqual([
+        '--settings',
+        JSON.stringify({ trustedWorkspaces: [managedAgyCwd] }),
+        '-i',
+        'Review flow',
+      ]);
+    }
 
     const fakeHome = mkdtempSync(join(tmpdir(), 'pulse-claude-trust-'));
     try {
