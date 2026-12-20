@@ -33,7 +33,7 @@ const nodeRequire = createRequire(import.meta.url);
 const shellQuote = (value: string): string => `'${value.replace(/'/g, "'\\''")}'`;
 
 const formatRemoteLaunchCommand = (launch: { command: string; args: string[] }): string => (
-  `${[launch.command, ...launch.args].map(shellQuote).join(' ')}\n`
+  `exec ${[launch.command, ...launch.args].map(shellQuote).join(' ')}\n`
 );
 
 /**

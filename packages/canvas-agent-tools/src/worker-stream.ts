@@ -59,6 +59,7 @@ interface ManagedStructuredRun {
   turnCount?: number;
   stepSeq?: number;
   lastHook?: WorkerHookStatusEvent;
+  activeToolSteps?: Map<string, string>;
 }
 
 function isSnapshotResumable(s: Pick<StructuredWorkerSnapshot, 'agentType' | 'cliSessionId' | 'codexSessionId'>): boolean {
@@ -839,11 +840,63 @@ export class StructuredWorkerManager {
     this.emitChanged(run.snapshot);
   }
 
-  /** Apply a turn-level status update reported by a lightweight PTY hook. */
+  /** Apply a turn-level or tool-level status update reported by a lightweight PTY hook. */
   applyHookEvent(event: WorkerHookStatusEvent): void {
     const run = this.runs.get(event.ptySessionId);
     if (!run || run.snapshot.dispatchId !== event.dispatchId ||
         run.snapshot.state === 'stopped' || run.snapshot.finishedAt !== undefined) return;
+    const s = run.snapshot;
+    if (event.toolEvent) {
+      const te = event.toolEvent;
+      if (te.phase === 'start') {
+        s.state = 'running';
+        s.finishedAt = undefined;
+        s.currentTool = te.toolName;
+        const step = appendStep(run, {
+          kind: 'tool',
+          toolName: te.toolName,
+          detail: te.detail,
+          status: 'running',
+          startedAt: event.ts,
+          turn: run.turnCount ?? 1,
+        });
+        if (te.toolId) {
+          if (!run.activeToolSteps) run.activeToolSteps = new Map();
+          run.activeToolSteps.set(te.toolId, step.id);
+        }
+      } else {
+        const steps = s.steps ?? [];
+        const matchedId = te.toolId ? run.activeToolSteps?.get(te.toolId) : undefined;
+        if (te.toolId) run.activeToolSteps?.delete(te.toolId);
+        let step = matchedId ? steps.find((item) => item.id === matchedId) : undefined;
+        if (!step) {
+          for (let i = steps.length - 1; i >= 0; i--) {
+            if (steps[i].kind === 'tool' && steps[i].status === 'running' && steps[i].toolName === te.toolName) {
+              step = steps[i];
+              break;
+            }
+          }
+        }
+        const status = te.error ? ('error' as const) : ('done' as const);
+        if (step) {
+          step.status = status;
+          if (step.startedAt) step.durationMs = Math.max(0, event.ts - step.startedAt);
+          if (te.error) step.detail = step.detail ? `${step.detail} (${te.error})` : te.error;
+        } else {
+          appendStep(run, {
+            kind: 'tool',
+            toolName: te.toolName,
+            detail: te.error ? (te.detail ? `${te.detail} (${te.error})` : te.error) : te.detail,
+            status,
+            startedAt: event.ts,
+            turn: run.turnCount ?? 1,
+          });
+        }
+        if (s.currentTool === te.toolName) s.currentTool = undefined;
+      }
+      this.emitChanged(s);
+      return;
+    }
     // fs.watch may deliver multiple notifications for the same state-file write.
     // Identical text on a later turn is still a separate event.
     const prev = run.lastHook;
@@ -854,17 +907,21 @@ export class StructuredWorkerManager {
           event.prompt === prev.prompt && event.reply === prev.reply && event.turnId === prev.turnId) return;
     }
     run.lastHook = event;
-    const s = run.snapshot;
     s.state = event.state;
+    if (event.state === 'idle' || event.state === 'error') {
+      settleRunningSteps(s, event.state === 'error' ? 'error' : 'done');
+      s.currentTool = undefined;
+      run.activeToolSteps?.clear();
+    }
     if (event.codexSessionId && s.agentType === 'codex') {
       s.codexSessionId = event.codexSessionId;
       s.resumable = isSnapshotResumable(s);
     }
     const prompt = s.interactive && event.prompt?.trim();
     if (prompt) {
-      const last = s.steps?.at(-1);
-      const initial = !last && s.promptPreview === prompt.slice(0, 400);
-      const submitted = last?.speaker === 'user' && last.detail === prompt;
+      const lastUser = [...(s.steps ?? [])].reverse().find((step) => step.speaker === 'user');
+      const initial = !lastUser && s.promptPreview === prompt.slice(0, 400);
+      const submitted = lastUser?.detail === prompt;
       if (!initial && !submitted) {
         appendStep(run, {
           kind: 'followup', speaker: 'user', detail: prompt,

@@ -58,7 +58,10 @@ describe('main createWorkerTools', () => {
       expect(JSON.parse(String(await send('second'))).ok).toBe(false);
       expect(writeToSessionMock).not.toHaveBeenCalled();
       expect(JSON.parse(String(await send('first')))).toMatchObject({ ok: true, executionConfirmed: false });
-      expect(writeToSessionMock).toHaveBeenCalledExactlyOnceWith(ptySessionId, '\x1b[200~check again\x1b[201~\r');
+      expect(writeToSessionMock.mock.calls).toEqual([
+        [ptySessionId, '\x1b[200~check again\x1b[201~'],
+        [ptySessionId, '\r'],
+      ]);
     } finally {
       for (const worker of workers) {
         sharedStructuredWorkerManager.markTerminalExited(worker.ptySessionId, 0);
