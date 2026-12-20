@@ -91,6 +91,7 @@ interface PendingClarificationWait {
 interface AgentRun {
   info: AgentRunInfo;
   execute: AgentRunExecutor;
+  onQueuedCancel?: (reason: string) => void;
   controller: AbortController;
   events: AgentRunEvent[];
   lastSeq: number;
@@ -103,6 +104,8 @@ interface AgentRun {
 }
 
 export interface AgentRunHubOptions {
+  /** Check the Desktop lease synchronously before taking ownership. */
+  externalLeaseDelay?: (workspaceId: string, sessionId: string, initial?: AgentRunInfo) => number;
   /** Called when a session's active run or queue changes. */
   onSessionChange?: (workspaceId: string, sessionId: string, active: AgentRunInfo | null, queue: AgentRunInfo[]) => void;
 }
@@ -123,23 +126,29 @@ export class AgentRunHub {
   private readonly runs = new Map<string, AgentRun>();
   private readonly active = new Map<string, AgentRun>();
   private readonly queues = new Map<string, AgentRun[]>();
+  private readonly leaseTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly retention = new Map<string, ReturnType<typeof setTimeout>>();
   private closed = false;
 
   constructor(private readonly options: AgentRunHubOptions = {}) {}
 
   /** Start the run now, or queue it behind the session's active run. */
-  submit(info: Omit<AgentRunInfo, 'status' | 'createdAt'>, execute: AgentRunExecutor): AgentRunInfo | { error: string } {
+  submit(
+    info: Omit<AgentRunInfo, 'status' | 'createdAt'>,
+    execute: AgentRunExecutor,
+    onQueuedCancel?: (reason: string) => void,
+  ): AgentRunInfo | { error: string } {
     if (this.closed) return { error: 'Daemon is shutting down.' };
     if (this.runs.has(info.runId)) return { error: `Run ${info.runId} already exists.` };
     const key = sessionKey(info.workspaceId, info.sessionId);
     const queue = this.queues.get(key) ?? [];
-    if (this.active.has(key) && queue.length >= MAX_QUEUE_PER_SESSION) {
+    if (queue.length >= MAX_QUEUE_PER_SESSION) {
       return { error: 'Too many queued messages for this conversation.' };
     }
     const run: AgentRun = {
       info: { ...info, status: 'queued', createdAt: Date.now() },
       execute,
+      onQueuedCancel,
       controller: new AbortController(),
       events: [],
       lastSeq: 0,
@@ -149,15 +158,35 @@ export class AgentRunHub {
       subscribers: new Set(),
     };
     this.runs.set(info.runId, run);
-    if (this.active.has(key)) {
-      queue.push(run);
-      this.queues.set(key, queue);
+    queue.push(run);
+    this.queues.set(key, queue);
+    if (queue.length > 1 || !this.dispatch(info.workspaceId, info.sessionId, true)) {
       this.record(run, 'queued', { runId: info.runId, position: queue.length });
       this.notify(info.workspaceId, info.sessionId);
-    } else {
-      this.start(run);
     }
     return { ...run.info };
+  }
+
+  /** Recheck after release, expiry, or renewal. Only the head may start. */
+  dispatch(workspaceId: string, sessionId: string, initial = false): boolean {
+    const key = sessionKey(workspaceId, sessionId);
+    if (this.closed || this.active.has(key)) return false;
+    clearTimeout(this.leaseTimers.get(key));
+    this.leaseTimers.delete(key);
+    const queue = this.queues.get(key);
+    if (!queue?.length) return false;
+    const head = queue[0];
+    const delay = this.options.externalLeaseDelay?.(workspaceId, sessionId, initial ? head.info : undefined);
+    if (delay !== undefined && delay > 0) {
+      const timer = setTimeout(() => this.dispatch(workspaceId, sessionId), delay);
+      timer.unref();
+      this.leaseTimers.set(key, timer);
+      return false;
+    }
+    queue.shift();
+    if (!queue.length) this.queues.delete(key);
+    this.start(head);
+    return true;
   }
 
   get(runId: string): AgentRunInfo | null {
@@ -185,16 +214,20 @@ export class AgentRunHub {
     return out;
   }
 
-  attention(scopes: ReadonlyMap<string, string>) {
-    return Array.from(this.active.values()).flatMap((run) => {
-      const workspaceId = scopes.get(run.info.workspaceId);
-      if (!workspaceId || run.info.status !== 'running') return [];
-      const request = run.pendingClarification?.request;
+  attention(scopes: ReadonlyMap<string, string>, desktop: AgentRunSnapshot[] = []) {
+    const active = Array.from(this.active.values(), (run) => ({
+      ...run.info,
+      pendingClarification: run.pendingClarification?.request,
+    }));
+    return [...active, ...desktop].flatMap((run) => {
+      const workspaceId = scopes.get(run.workspaceId);
+      if (!workspaceId || run.status !== 'running') return [];
+      const request = run.pendingClarification;
       return [{
         workspaceId,
-        sessionId: run.info.sessionId,
-        runId: run.info.runId,
-        title: run.info.prompt.trim().slice(0, 80),
+        sessionId: run.sessionId,
+        runId: run.runId,
+        title: run.prompt.trim().slice(0, 80),
         ...(request ? {
           requestId: request.id,
           kind: request.kind ?? 'clarification',
@@ -242,6 +275,11 @@ export class AgentRunHub {
     const queue = this.queues.get(key) ?? [];
     const index = queue.indexOf(run);
     if (index >= 0) queue.splice(index, 1);
+    if (!queue.length) {
+      this.queues.delete(key);
+      clearTimeout(this.leaseTimers.get(key));
+      this.leaseTimers.delete(key);
+    }
     this.finish(run, { ok: false, stopped: true, runId, sessionId: run.info.sessionId, response: '', error: 'Aborted' });
     this.notify(run.info.workspaceId, run.info.sessionId);
     return true;
@@ -291,6 +329,8 @@ export class AgentRunHub {
 
   close(): void {
     this.closed = true;
+    for (const timer of this.leaseTimers.values()) clearTimeout(timer);
+    this.leaseTimers.clear();
     for (const queue of this.queues.values()) {
       for (const run of queue.splice(0)) {
         this.finish(run, { ok: false, stopped: true, runId: run.info.runId, sessionId: run.info.sessionId, response: '', error: 'Daemon stopped' });
@@ -325,9 +365,7 @@ export class AgentRunHub {
       .then((complete) => {
         this.finish(run, { runId, sessionId, response: run.text, ...complete });
         if (this.active.get(key) === run) this.active.delete(key);
-        const next = this.queues.get(key)?.shift();
-        if (next && !this.closed) this.start(next);
-        else this.notify(workspaceId, sessionId);
+        if (!this.dispatch(workspaceId, sessionId)) this.notify(workspaceId, sessionId);
       });
   }
 
@@ -374,6 +412,7 @@ export class AgentRunHub {
       if (prev.timer) clearTimeout(prev.timer);
       prev.resolve(prev.request.defaultAnswer ?? '');
     }
+    if (run.info.status === 'queued') run.onQueuedCancel?.(String(complete.error ?? 'Aborted'));
     run.info.status = 'done';
     run.complete = complete;
     this.record(run, 'complete', complete);

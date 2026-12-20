@@ -39,6 +39,7 @@ export interface UseChatComposerInputOptions {
     mode: ChatRunInputMode,
     text: string,
     requestContext?: AgentRequestContext,
+    attachments?: ChatImageAttachment[],
   ) => Promise<boolean>;
   getRequestContext?: () => AgentRequestContext | undefined;
   isSubmitBlocked?: () => boolean;

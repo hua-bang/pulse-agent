@@ -14,7 +14,7 @@ import {
   resolveRemoteToken,
   type RemoteVpsWorkspaceConfig,
 } from './config';
-import { getOwnLocalHostLoopbackEndpoint, isLocalHostDaemonRunning, isOwnLocalHostWorkspaceConfig } from './local-host';
+import { getOwnLocalHostLoopbackEndpoint, getRunningLocalHostTarget, isLocalHostDaemonRunning, isOwnLocalHostWorkspaceConfig } from './local-host';
 import { closeAllSshTunnels, ensureSshTunnel, onSshTunnelExit } from './ssh-tunnel';
 import { startRemoteCapabilityRelay } from './relay/capability-relay';
 
@@ -201,27 +201,23 @@ export async function resolveRemoteWorkspaceTarget(
   return await resolveRemoteTargetFromConfig(workspaceId, config);
 }
 
-/** Workspaces whose chat turns this process currently runs on the daemon. */
-const vpsChatWorkspaces = new Set<string>();
-
-export function setVpsChatActive(workspaceId: string, active: boolean): void {
-  if (active) vpsChatWorkspaces.add(workspaceId);
-  else vpsChatWorkspaces.delete(workspaceId);
-}
-
-/**
- * True when the daemon runs, queues, and mirrors this workspace's turns, so
- * the client-side chat-room lease and preview pushes must stay out of the way.
- */
-export function isVpsChatActive(workspaceId: string): boolean {
-  return vpsChatWorkspaces.has(workspaceId);
-}
-
-/** Target for Canvas Agent chat turns run by the daemon; null keeps them on the desktop. */
-export async function resolveVpsChatTarget(workspaceId: string): Promise<ResolvedRemoteTarget | null> {
-  const config = getRemoteWorkspaceConfig(workspaceId);
-  if (!config || !isVpsChatRuntimeEnabled(config)) return null;
-  return await resolveRemoteTargetFromConfig(workspaceId, config);
+/** A remote daemon requires opt-in. Automatic routing is restricted to our own LAN host. */
+export async function resolveVpsChatTarget(
+  workspaceId: string,
+  allowLocalHost = true,
+  config = getRemoteWorkspaceConfig(workspaceId),
+): Promise<ResolvedRemoteTarget | null> {
+  if (config && isVpsChatRuntimeEnabled(config)) return resolveRemoteTargetFromConfig(workspaceId, config);
+  if (!allowLocalHost || config?.chatRuntime === 'local') return null;
+  if (config && (!isOwnLocalHostWorkspaceConfig(config) || !isRemoteStorageEnabled(config))) return null;
+  const local = await getRunningLocalHostTarget();
+  if (!local) return null;
+  return {
+    ...local,
+    workspaceId,
+    remoteWorkspaceId: config?.remoteWorkspaceId?.trim() || workspaceId,
+    cwd: config?.cwd,
+  };
 }
 
 export async function getRemotePulseStorage(workspaceId: string): Promise<{

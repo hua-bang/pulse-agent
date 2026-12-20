@@ -574,6 +574,79 @@ describe('vps-daemon end-to-end', () => {
     await pumpPromise;
   });
 
+  it('mirrors only a leased Desktop run to admins and confirms commands only after Desktop ACK', async () => {
+    const { daemon, token } = await boot();
+    const workspaceId = 'ws-desktop';
+    const sessionId = 'session';
+    const runId = 'desktop-test-1';
+    const clientId = 'mac';
+    const request = (path: string, body?: object, bearer = token) => fetch(`${daemon.url}/v1/${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const share = await request('shares', { workspaceId, role: 'collaborator', label: 'collaborator' });
+    const guest = (await share.json() as { share: { token: string } }).share.token;
+    const room = { workspaceId, conversationId: sessionId, clientId };
+    const claim = await request('chat-room/enqueue', { ...room, message: 'Desktop task' });
+    const { leaseEpoch } = await claim.json() as { leaseEpoch: number };
+    const identity = { workspaceId, sessionId, runId, clientId, leaseEpoch };
+    const update = { ...identity, action: 'update' };
+    const pendingClarification = { id: 'ask', question: 'Private approval?', kind: 'approval' };
+    expect((await request('agent/desktop', update, guest)).status).toBe(403);
+    expect((await request('agent/desktop', { ...update, leaseEpoch: leaseEpoch + 1 })).status).toBe(409);
+    expect((await request('agent/desktop', { ...update, text: 'partial', pendingClarification })).status).toBe(200);
+    await request('chat-room/stream', { ...room, leaseEpoch, text: 'updated' });
+    const state = await request(`chat-room/state?workspaceId=${workspaceId}&conversationId=${sessionId}`);
+    expect(await state.json()).toMatchObject({ activeTurn: { desktopRunId: runId } });
+    const list = `agent/runs?workspaceId=${workspaceId}&sessionId=${sessionId}`;
+    expect(await (await request(list)).json()).toMatchObject({ active: { runId, text: 'partial', pendingClarification } });
+    expect(await (await request(list, undefined, guest)).json()).toMatchObject({ active: null });
+    const attention = `${list}&attention=1`;
+    expect(await (await request(attention)).json()).toMatchObject({ attention: [{ runId, requestId: 'ask' }] });
+    expect(await (await request(attention, undefined, guest)).json()).toEqual({ ok: true, attention: [] });
+    const events = `agent/runs/${runId}/events`;
+    expect((await request(events, undefined, guest)).status).toBe(404);
+    const stream = await request(events);
+    const answer = { ...identity, requestId: 'ask', answer: 'yes' };
+    expect((await request('agent/clarify', answer, guest)).status).toBe(404);
+    expect(await (await request('agent/abort', identity, guest)).json()).toMatchObject({ aborted: false });
+    expect((await request('agent/clarify', { ...answer, requestId: 'wrong' })).status).toBe(404);
+
+    const pollCommand = async () => {
+      for (let i = 0; i < 20; i++) {
+        const result = await (await request('agent/desktop', update)).json() as { command?: { id: string; kind: string } };
+        if (result.command) return result.command;
+      }
+      throw new Error('No pending Desktop command');
+    };
+    const reply = request('agent/clarify', answer);
+    const command = await pollCommand();
+    expect(command).toMatchObject({ kind: 'clarify', requestId: 'ask', answer: 'yes' });
+    const ack = { ...identity, action: 'ack', commandId: command.id, accepted: true };
+    expect((await request('agent/desktop', { ...ack, commandId: 'stale' })).status).toBe(409);
+    expect((await request('agent/desktop', ack)).status).toBe(200);
+    expect((await reply).status).toBe(200);
+    expect((await request('agent/desktop', ack)).status).toBe(409);
+    expect((await request('agent/clarify', answer)).status).toBe(404);
+    expect(await (await request(list)).json()).toMatchObject({ active: { pendingClarification: null } });
+
+    const stop = request('agent/abort', identity);
+    const abort = await pollCommand();
+    expect(abort.kind).toBe('abort');
+    await request('agent/desktop', { ...ack, commandId: abort.id, accepted: false });
+    expect(await (await stop).json()).toMatchObject({ aborted: false });
+    await request('agent/desktop', { ...identity, action: 'finish', text: 'partial final' });
+    const frames = await stream.text();
+    expect(frames).toContain('Private approval?');
+    expect(frames).toContain('"pendingClarification":null');
+    expect(frames).toContain('"response":"partial final"');
+    expect((await request('agent/desktop', update)).status).toBe(409);
+    expect(await (await request(list)).json()).toMatchObject({ active: null });
+    await request('chat-room/release', { ...room, leaseEpoch });
+    expect((await request('agent/desktop', { ...update, runId: 'desktop-stale' })).status).toBe(409);
+  });
+
   it('exposes bundleHash on /health & /v1/meta and confines /v1/workspace-doc for share tokens', async () => {
     const root = await mkdtemp(join(tmpdir(), 'pulse-vps-hardening-'));
     const token = 'hardening-secret-token';

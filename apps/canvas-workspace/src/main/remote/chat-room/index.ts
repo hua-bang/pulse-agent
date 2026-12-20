@@ -1,3 +1,6 @@
+import { resolveChatRoomTarget, rememberRoomLease, streamPendingLease, takeRoomLease } from './local-turn';
+import type { ConversationSendInput } from '../../../shared/conversation-runtime';
+import { rememberTurnExecution, resolveVpsRunnerDeps } from './execution';
 import { randomUUID } from 'node:crypto';
 import { BrowserWindow, ipcMain } from 'electron';
 import type {
@@ -7,10 +10,16 @@ import type {
 } from '../../../shared/api/remote-vps';
 
 const activeStreams = new Map<string, { refCount: number; abort: AbortController }>();
-const activeLeaseEpochByKey = new Map<string, number>();
 
-function leaseKey(workspaceId: string, conversationId: string): string {
-  return `${workspaceId}::${conversationId}`;
+function registerLease(workspaceId: string, conversationId: string, selfId: string, leaseEpoch: number): void {
+  rememberRoomLease(workspaceId, conversationId, async (path, preview) => {
+    const res = await postChatRoom(workspaceId, path, selfId, {
+      ...preview,
+      conversationId,
+      leaseEpoch,
+    });
+    return res?.status;
+  }, { clientId: selfId, leaseEpoch });
 }
 
 function isSelfClientId(clientId: string | undefined, selfId: string): boolean {
@@ -33,10 +42,10 @@ function markSelfQueue(
     : [];
 }
 
-async function vpsChatActive(workspaceId: string): Promise<boolean> {
-  const { isVpsChatActive } = await import('../client');
-  return isVpsChatActive(workspaceId);
-}
+// Keep private context and local attachment paths off the shared room feed.
+const queuedTurns = new Map<string, ConversationSendInput>();
+const queuedKey = (workspace: string, conversation: string, id: string) =>
+  JSON.stringify([workspace, conversation, id]);
 
 function broadcastEvent(event: RemoteVpsChatRoomEvent): void {
   for (const win of BrowserWindow.getAllWindows()) {
@@ -44,20 +53,6 @@ function broadcastEvent(event: RemoteVpsChatRoomEvent): void {
       win.webContents.send('remote-vps:chat-room-event', event);
     }
   }
-}
-
-async function resolveChatRoomTarget(
-  workspaceId: string,
-): Promise<{ endpoint: string; token: string; remoteWorkspaceId: string } | null> {
-  const [{ resolveRemoteWorkspaceTarget }, { getRunningLocalHostTarget }] = await Promise.all([
-    import('../client'),
-    import('../local-host'),
-  ]);
-  const configured = await resolveRemoteWorkspaceTarget(workspaceId, 'storage');
-  if (configured) return configured;
-  const local = await getRunningLocalHostTarget();
-  if (!local) return null;
-  return { endpoint: local.endpoint, token: local.token, remoteWorkspaceId: workspaceId };
 }
 
 async function postChatRoom(
@@ -92,8 +87,11 @@ async function postChatRoom(
 
 async function runSseLoop(workspaceId: string, selfId: string, abort: AbortController): Promise<void> {
   let missingTargetAttempts = 0;
+  let attempted = false;
   try {
     while (!abort.signal.aborted) {
+      const reconnect = attempted;
+      attempted = true;
       try {
         const target = await resolveChatRoomTarget(workspaceId);
         if (!target) {
@@ -114,6 +112,10 @@ async function runSseLoop(workspaceId: string, selfId: string, abort: AbortContr
           if (res.status === 404 || res.status === 401 || res.status === 403) return;
           await new Promise((r) => setTimeout(r, 3_000));
           continue;
+        }
+        if (reconnect && !abort.signal.aborted) {
+          // Idle rooms have no initial SSE frame. Reconcile missed turn endings too.
+          broadcastEvent({ workspaceId, conversationId: '', activeTurn: null, queue: [], reconnected: true });
         }
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
@@ -196,27 +198,33 @@ export function registerRemoteChatRoomIpc(selfClientId: string): void {
           queue: markSelfQueue(body.queue, selfClientId),
         };
       } catch {
-        return { ok: false, fallback: true, activeTurn: null, queue: [] };
+        return { ok: false, activeTurn: null, queue: [] };
       }
     },
   );
 
   ipcMain.handle(
     'remote-vps:chatRoomEnqueue',
-    async (_e, p: { workspaceId: string; conversationId: string; message: string }) => {
-      // The daemon queues and dispatches these turns itself: send directly.
-      if (await vpsChatActive(p.workspaceId)) return { ok: true, fallback: true };
+    async (_e, p: { workspaceId: string; conversationId: string; message: string; input?: ConversationSendInput }) => {
       try {
+        const runner = await resolveVpsRunnerDeps(
+          p.workspaceId, fetch, p.input?.requestContext, p.input?.attachments, p.message,
+        );
+        if (p.input) rememberTurnExecution(p.workspaceId, p.input, runner);
+        if (runner) return { ok: true, fallback: true };
         const res = await postChatRoom(p.workspaceId, 'enqueue', selfClientId, {
           conversationId: p.conversationId,
-          message: p.message,
+          message: p.message || (p.input?.attachments?.length ? '📎' : ''),
         });
         if (!res || res.status === 404) return { ok: true, fallback: true };
         if (res.status === 403) return { ok: false, forbidden: true };
-        if (res.status >= 400) return { ok: false, fallback: true };
+        if (res.status >= 400 || (!res.body.claimed && !res.body.queuedItem)) return { ok: false };
         const claimed = Boolean(res.body.claimed);
         if (claimed && typeof res.body.leaseEpoch === 'number') {
-          activeLeaseEpochByKey.set(leaseKey(p.workspaceId, p.conversationId), res.body.leaseEpoch);
+          registerLease(p.workspaceId, p.conversationId, selfClientId, res.body.leaseEpoch);
+        }
+        if (p.input && res.body.queuedItem?.id) {
+          queuedTurns.set(queuedKey(p.workspaceId, p.conversationId, res.body.queuedItem.id), p.input);
         }
         return {
           ok: true,
@@ -228,7 +236,7 @@ export function registerRemoteChatRoomIpc(selfClientId: string): void {
           queue: markSelfQueue(res.body.snapshot?.queue, selfClientId),
         };
       } catch {
-        return { ok: true, fallback: true };
+        return { ok: false };
       }
     },
   );
@@ -244,13 +252,17 @@ export function registerRemoteChatRoomIpc(selfClientId: string): void {
         if (!res || res.status >= 400) return { ok: false, claimed: false };
         const claimed = Boolean(res.body.claimed);
         if (claimed && typeof res.body.leaseEpoch === 'number') {
-          activeLeaseEpochByKey.set(leaseKey(p.workspaceId, p.conversationId), res.body.leaseEpoch);
+          registerLease(p.workspaceId, p.conversationId, selfClientId, res.body.leaseEpoch);
         }
+        const id = queuedKey(p.workspaceId, p.conversationId, res.body.nextItem?.id);
+        const input = queuedTurns.get(id);
+        queuedTurns.delete(id);
+        if (claimed && input) rememberTurnExecution(p.workspaceId, input, null);
         return {
           ok: true,
           claimed,
           nextItem: res.body.nextItem
-            ? { ...res.body.nextItem, self: isSelfClientId(res.body.nextItem.clientId, selfClientId) }
+            ? { ...res.body.nextItem, input, self: isSelfClientId(res.body.nextItem.clientId, selfClientId) }
             : undefined,
           activeTurn: markSelfTurn(res.body.snapshot?.activeTurn, selfClientId),
           queue: markSelfQueue(res.body.snapshot?.queue, selfClientId),
@@ -274,24 +286,15 @@ export function registerRemoteChatRoomIpc(selfClientId: string): void {
         contentBlocks?: unknown[];
       },
     ) => {
-      // The daemon mirrors its own runs into the room; a desktop preview would fight it.
-      if (await vpsChatActive(p.workspaceId)) return { ok: true };
       try {
-        const key = leaseKey(p.workspaceId, p.conversationId);
-        const leaseEpoch = activeLeaseEpochByKey.get(key);
-        const res = await postChatRoom(p.workspaceId, 'stream', selfClientId, {
-          conversationId: p.conversationId,
+        const status = await streamPendingLease(p.workspaceId, p.conversationId, {
           text: p.text,
-          ...(p.toolName ? { toolName: p.toolName } : {}),
-          ...(Array.isArray(p.tools) && p.tools.length > 0 ? { tools: p.tools } : {}),
-          ...(Array.isArray(p.contentBlocks) && p.contentBlocks.length > 0 ? { contentBlocks: p.contentBlocks } : {}),
-          ...(leaseEpoch !== undefined ? { leaseEpoch } : {}),
+          toolName: p.toolName,
+          tools: p.tools,
+          contentBlocks: p.contentBlocks,
         });
-        if (res?.status === 409) {
-          activeLeaseEpochByKey.delete(key);
-          return { ok: false, staleLease: true };
-        }
-        return { ok: Boolean(res && res.status < 400) };
+        if (status === 409) return { ok: false, staleLease: true };
+        return { ok: Boolean(status && status < 400) };
       } catch {
         return { ok: false };
       }
@@ -301,15 +304,12 @@ export function registerRemoteChatRoomIpc(selfClientId: string): void {
   ipcMain.handle(
     'remote-vps:chatRoomRelease',
     async (_e, p: { workspaceId: string; conversationId: string }) => {
-      const key = leaseKey(p.workspaceId, p.conversationId);
-      const leaseEpoch = activeLeaseEpochByKey.get(key);
-      activeLeaseEpochByKey.delete(key);
+      // The renderer may abandon a claim before submitting. A running turn owns its own release.
+      const post = takeRoomLease(p.workspaceId, p.conversationId);
+      if (!post) return { ok: true };
       try {
-        const res = await postChatRoom(p.workspaceId, 'release', selfClientId, {
-          conversationId: p.conversationId,
-          ...(leaseEpoch !== undefined ? { leaseEpoch } : {}),
-        });
-        return { ok: Boolean(res && res.status < 400) };
+        const status = await post('release', {});
+        return { ok: Boolean(status && status < 400) };
       } catch {
         return { ok: false };
       }
@@ -324,6 +324,7 @@ export function registerRemoteChatRoomIpc(selfClientId: string): void {
           conversationId: p.conversationId,
           itemId: p.itemId,
         });
+        if (res?.body.removed) queuedTurns.delete(queuedKey(p.workspaceId, p.conversationId, p.itemId));
         return { ok: Boolean(res && res.status < 400), removed: Boolean(res?.body.removed) };
       } catch {
         return { ok: false, removed: false };

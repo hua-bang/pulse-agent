@@ -1,8 +1,10 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { AgentChatMessage } from '../../../shared/agent-chat';
 import { conversationKey } from '../../../shared/conversation-runtime';
 import { ConversationRuntime } from './conversation-runtime';
-import { attachRemoteRun, createVpsConversationRunner, type VpsRunnerDeps } from './vps-conversation-runner';
+import { attachRemoteRun, buildDesktopVpsBody, createVpsConversationRunner, type VpsRunnerDeps } from './vps-conversation-runner';
 
 const frame = (id: number, event: string, data: unknown) => `id: ${id}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 
@@ -34,6 +36,45 @@ const key = conversationKey({ kind: 'workspace', workspaceId: 'ws-local' }, 'ses
 const user = (content: string): AgentChatMessage => ({ role: 'user', content, timestamp: 0 });
 
 describe('VPS conversation runner', () => {
+  it('sends a verified remote URI for a mirrored desktop image without downloading its body', async () => {
+    const path = join(homedir(), '.pulse-coder', 'canvas', target.workspaceId, 'images', 'img-1.png');
+    const cancel = vi.fn();
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(new ReadableStream({ cancel })))
+      .mockResolvedValueOnce(sse([frame(1, 'complete', { ok: true, response: 'done' })]));
+    const run = createVpsConversationRunner(deps(fetchImpl));
+    const result = await run({
+      message: '', history: [], expectedSessionId: 'sess-1', signal: new AbortController().signal,
+      attachments: [{ id: 'a', path, fileName: path, mimeType: 'image/png' }],
+    });
+    expect(result.response).toBe('done');
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    const uri = 'pulse-remote:///ws-remote/images/img-1.png';
+    expect(new URL(String(fetchImpl.mock.calls[0][0])).searchParams.get('uri')).toBe(uri);
+    const body = String(fetchImpl.mock.calls[1][1]?.body);
+    expect(JSON.parse(body).attachments).toEqual([
+      { id: 'a', path: uri, fileName: 'img-1.png', mimeType: 'image/png' },
+    ]);
+    expect(body).not.toContain(path);
+  });
+
+  it('checks queued attachments before send and rejects local paths and missing remote files', async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response('image'));
+    const build = (path: string) => buildDesktopVpsBody(deps(fetchImpl), target, 'sess-1', {
+      message: 'look', attachments: [{ id: 'a', path }],
+    });
+    await expect(build('/tmp/private.png')).rejects.toThrow('uploaded');
+    await expect(build('pulse-remote:///other/assets/photo.png')).rejects.toThrow('uploaded');
+    await expect(build('pulse-remote:///ws-remote/assets/../secret')).rejects.toThrow('uploaded');
+    expect(fetchImpl).not.toHaveBeenCalled();
+    const path = 'pulse-remote:///ws-remote/assets/photo.png';
+    await expect(build(path)).rejects.toThrow('not available');
+    await expect(build(path)).resolves.toMatchObject({ attachments: [{ id: 'a', path }] });
+  });
+
   it('runs the turn on the daemon and leaves persistence to it', async () => {
     const bodies: Array<Record<string, unknown>> = [];
     const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
@@ -74,7 +115,7 @@ describe('VPS conversation runner', () => {
     expect(messages[1].toolCalls?.[0]).toMatchObject({ name: 'bash', status: 'succeeded', result: 'a.txt' });
   });
 
-  it('commits only the recovery cut before an edited turn', async () => {
+  it('sends the edit to the daemon without a preliminary destructive write', async () => {
     const fetchImpl = vi.fn(async () => sse([frame(1, 'complete', { ok: true, response: 'again' })])) as unknown as typeof fetch;
     const persist = vi.fn(async () => undefined);
     const runtime = new ConversationRuntime({
@@ -87,9 +128,35 @@ describe('VPS conversation runner', () => {
     });
     await runtime.open();
     await runtime.sendAndWait({ message: 'first, edited', truncateAt: 0 });
-    // History before the edited message; the daemon appends the new user turn.
-    expect(persist).toHaveBeenCalledTimes(1);
-    expect(persist).toHaveBeenCalledWith([]);
+    expect(persist).not.toHaveBeenCalled();
+    expect(JSON.parse(String(vi.mocked(fetchImpl).mock.calls[0][1]?.body))).toMatchObject({
+      truncateAt: 0,
+      message: 'first, edited',
+    });
+  });
+
+  it('detaches on desktop teardown without cancelling the hosted turn', async () => {
+    const urls: string[] = [];
+    const runtime = new ConversationRuntime({
+      key,
+      loadMessages: async () => [],
+      persist: vi.fn(),
+      persistence: 'runner',
+      runTurn: createVpsConversationRunner(deps(async (url, init) => {
+        urls.push(String(url));
+        return new Response(new ReadableStream({
+          start(controller) {
+            init?.signal?.addEventListener('abort', () => controller.error(new Error('detached')));
+          },
+        }));
+      })),
+    });
+    await runtime.open();
+    const done = runtime.sendAndWait({ message: 'continue on host' });
+    await vi.waitFor(() => expect(urls).toHaveLength(1));
+    runtime.dispose();
+    await done;
+    expect(urls).toEqual(['http://vps/v1/agent/chat']);
   });
 
   it('asks the daemon to stop the run and reports the stopped reply', async () => {
@@ -178,5 +245,36 @@ describe('VPS conversation runner', () => {
     expect(done.response).toBe('Partial answer');
     expect(text).toEqual(['answer']);
     expect(results).toEqual(['t1']);
+  });
+
+  it('keeps history intact when the daemon rejects an edit', async () => {
+    const original = [user('old')];
+    const runtime = new ConversationRuntime({
+      key,
+      loadMessages: async () => original,
+      persist: async () => { throw new Error('unexpected write'); },
+      persistence: 'runner',
+      runTurn: createVpsConversationRunner(deps(async () => Response.json({ error: 'conflict' }, { status: 409 }))),
+    });
+    await runtime.open();
+    expect(await runtime.sendAndWait({ message: 'new', truncateAt: 0 })).toMatchObject({
+      code: 'CHAT_RECOVERY_REJECTED', error: 'conflict',
+    });
+    expect(runtime.getSnapshot().messages).toEqual([user('old')]);
+  });
+
+  it('seeds the desktop follower with the visible draft across a replay gap', async () => {
+    const active = {
+      runId: 'r', seq: 2, status: 'running', prompt: 'hi', text: 'First',
+      tools: [{ toolCallId: 't', name: 'ls', status: 'running' }],
+    };
+    const onText = vi.fn();
+    const onToolCall = vi.fn();
+    const attached = await attachRemoteRun(deps(async url => String(url).includes('/events')
+      ? sse([frame(9000, 'snapshot', { ...active, text: 'FirstNext', complete: { ok: true } })])
+      : Response.json({ active })), key, async () => [], { onText, onToolCall });
+    await attached!.done;
+    expect(onText.mock.calls).toEqual([['Next']]);
+    expect(onToolCall).not.toHaveBeenCalled();
   });
 });

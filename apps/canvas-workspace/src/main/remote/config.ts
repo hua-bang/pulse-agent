@@ -30,8 +30,8 @@ export interface RemoteVpsWorkspaceConfig {
   /**
    * Where Canvas Agent chat turns run. `'vps'` runs them on the daemon, so a
    * turn survives the desktop closing and every member sees one live run;
-   * `'local'` keeps the desktop agent (full local tools/MCP). Default: `'vps'`
-   * when both storage and runtime are on the VPS and the daemon has a model.
+   * `'local'` keeps the desktop agent (full local tools/MCP).
+   * Ordinary turns default to a configured on-device LAN daemon, never a third-party host.
    */
   chatRuntime?: 'vps' | 'local';
   /** Automatically push and start `vps-daemon` over SSH if the remote health check fails. */

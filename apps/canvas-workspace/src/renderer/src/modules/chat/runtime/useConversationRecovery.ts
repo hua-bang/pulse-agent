@@ -61,6 +61,13 @@ export function recoveryRequestContext(
   };
 }
 
+function editContext(messages: AgentChatMessage[], source: AgentChatMessage, fallback?: AgentRequestContext) {
+  return {
+    ...recoveryRequestContext(source, fallback),
+    editBase: { messageCount: messages.length, lastRunId: messages.at(-1)?.runId },
+  };
+}
+
 /**
  * Edit and regenerate replace a user turn in the same conversation: the
  * runtime drops history from that turn and runs it again, keeping the
@@ -72,9 +79,10 @@ export function useConversationRecovery(key: ConversationKey, sendMessage: SendM
     newContent: string,
     requestContext?: AgentRequestContext,
   ): Promise<boolean> => {
-    const source = readConversationSnapshot(key).messages[index];
+    const messages = readConversationSnapshot(key).messages;
+    const source = messages[index];
     if (source?.role !== 'user' || !newContent.trim()) return Promise.resolve(false);
-    return sendMessage(newContent, recoveryRequestContext(source, requestContext), source.attachments ?? [], index);
+    return sendMessage(newContent, editContext(messages, source, requestContext), source.attachments ?? [], index);
   }, [key, sendMessage]);
 
   const regenerateAssistantMessage = useCallback((
@@ -87,7 +95,7 @@ export function useConversationRecovery(key: ConversationKey, sendMessage: SendM
     if (!source) return Promise.resolve(false);
     return sendMessage(
       source.content,
-      recoveryRequestContext(source, requestContext),
+      editContext(messages, source, requestContext),
       source.attachments ?? [],
       userIndex,
     );

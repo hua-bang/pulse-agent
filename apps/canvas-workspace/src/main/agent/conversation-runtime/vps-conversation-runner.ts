@@ -1,26 +1,23 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import type { AgentChatMessage } from '../../../shared/agent-chat';
-import type { ConversationKey, ConversationSnapshot } from '../../../shared/conversation-runtime';
+import type { AgentChatMessage, ChatImageAttachment } from '../../../shared/agent-chat';
+import type { ConversationKey, ConversationSendInput, ConversationSnapshot } from '../../../shared/conversation-runtime';
 import {
   abortVpsRun,
   answerVpsClarification,
-  conversationSnapshotFromVpsRun,
-  fetchVpsActiveRun,
   followVpsRun,
   VpsRunStartError,
   type VpsRunHandlers,
   type VpsRunResult,
+  type VpsRunStartBody,
 } from '../../../shared/vps-agent/run-stream';
+import { buildVpsTurn, prepareVpsAttachment } from '../../../shared/vps-agent/conversation-client';
 import type { ResolvedRemoteTarget } from '../../remote/client';
-import type { TurnRunnerContext, TurnRunnerResult } from './conversation-runtime';
+import { RUNTIME_DISPOSED, type TurnRunnerContext, type TurnRunnerResult } from './conversation-runtime';
 
-export interface VpsRunnerDeps {
-  /** Re-resolved per turn and per reconnect: an SSH tunnel can move. */
-  resolveTarget: () => Promise<ResolvedRemoteTarget | null>;
-  clientId: string;
-  senderName: () => string | undefined;
-  fetchImpl?: typeof fetch;
-}
+import type { VpsFollowerDeps, VpsRunnerDeps } from '../../remote/chat-room/execution';
+export type { VpsFollowerDeps, VpsRunnerDeps } from '../../remote/chat-room/execution';
 
 /** Runtime-built prompt prefix for shared workspaces; the daemon records the sender itself. */
 const stripSenderPrefix = (message: string, senderName: string | undefined) => {
@@ -28,7 +25,7 @@ const stripSenderPrefix = (message: string, senderName: string | undefined) => {
   return prefix && message.startsWith(prefix) ? message.slice(prefix.length) : message;
 };
 
-const refreshOf = (deps: VpsRunnerDeps) => async () => {
+const refreshOf = (deps: VpsFollowerDeps) => async () => {
   const target = await deps.resolveTarget();
   return target ? { endpoint: target.endpoint, token: target.token } : null;
 };
@@ -40,11 +37,16 @@ const refreshOf = (deps: VpsRunnerDeps) => async () => {
  */
 function bindAbort(
   signal: AbortSignal,
-  deps: VpsRunnerDeps,
+  deps: VpsFollowerDeps,
   run: { workspaceId: string; sessionId: string; runId: string },
   detach: AbortController,
 ): void {
   const onAbort = () => {
+    // Disposal closes the subscription. Only the stop command cancels a hosted run.
+    if (signal.reason === RUNTIME_DISPOSED) {
+      detach.abort();
+      return;
+    }
     void (async () => {
       const target = await deps.resolveTarget().catch(() => null);
       if (!target) throw new Error('VPS unreachable');
@@ -69,6 +71,7 @@ const handlersOf = (ctx: TurnRunnerContext): VpsRunHandlers => ({
   onToolInputStart: (chunk) => ctx.onToolInputStart?.(chunk),
   onToolInputDelta: (chunk) => ctx.onToolInputDelta?.(chunk),
   onToolInputEnd: (chunk) => ctx.onToolInputEnd?.(chunk),
+  onClarifyResolved: ctx.onClarificationResolved,
   onClarifyRequest: (req) => {
     void ctx.onClarificationRequest?.(req);
   },
@@ -82,11 +85,72 @@ function toTurnResult(result: VpsRunResult): TurnRunnerResult {
   return { response: result.response, runId: result.runId };
 }
 
+/** Desktop image-save mirrors generated images asynchronously. Never send a local path. */
+async function remoteAttachments(
+  target: ResolvedRemoteTarget,
+  attachments: ChatImageAttachment[],
+  fetchImpl: typeof fetch,
+): Promise<ChatImageAttachment[]> {
+  if (attachments.length > 8) throw new Error('A VPS turn supports up to eight images.');
+  const prefix = `pulse-remote:///${target.remoteWorkspaceId}/`;
+  const localPrefix = join(homedir(), '.pulse-coder', 'canvas', target.workspaceId, 'images', 'img-');
+  return Promise.all(attachments.map(async image => {
+    const relative = image.path.startsWith(prefix)
+      ? image.path.slice(prefix.length)
+      : image.path.startsWith(localPrefix)
+        ? `images/img-${image.path.slice(localPrefix.length)}`
+        : '';
+    if (!/^(images|assets)\/[^/\\?#%]+$/.test(relative) || relative.includes('..') ||
+        image.status === 'uploading' || image.status === 'failed') {
+      throw new Error('The image must be uploaded to this VPS workspace before sending.');
+    }
+    const path = prefix + relative;
+    // The raw endpoint verifies file access before returning headers. Skip downloading the image.
+    try {
+      const res = await fetchImpl(`${target.endpoint}/v1/files?uri=${encodeURIComponent(path)}&raw=1`, {
+        headers: { Authorization: `Bearer ${target.token}` },
+        signal: AbortSignal.timeout(5_000),
+      });
+      await res.body?.cancel();
+      if (!res.ok) throw new Error();
+    } catch {
+      throw new Error('The image is not available on this VPS yet. Check the upload and retry.');
+    }
+    return {
+      id: image.id,
+      path,
+      fileName: (image.fileName || relative).split(/[\\/]/).pop(),
+      mimeType: image.mimeType,
+      sizeBytes: image.sizeBytes,
+    };
+  }));
+}
+
+/** Queued and immediately started desktop turns use the same daemon request. */
+export async function buildDesktopVpsBody(
+  deps: VpsRunnerDeps,
+  target: ResolvedRemoteTarget,
+  sessionId: string,
+  input: ConversationSendInput,
+  runId: string = input.trace?.runId ?? randomUUID(),
+): Promise<VpsRunStartBody> {
+  const attachments = input.attachments?.length
+    ? await remoteAttachments(target, input.attachments, deps.fetchImpl ?? fetch)
+    : undefined;
+  const senderName = deps.senderName();
+  return {
+    ...buildVpsTurn({ ...input, attachments }, target.remoteWorkspaceId, sessionId, runId),
+    ...(target.cwd ? { cwd: target.cwd } : {}),
+    clientId: deps.clientId,
+    ...(senderName ? { senderName } : {}),
+  };
+}
+
 /**
  * Runner seam for workspaces whose chat runs on the VPS daemon. The daemon
  * owns the run, its queue, and persistence (pair with `persistence: 'runner'`);
  * the desktop follows the run's event log and survives stream drops.
- * Local-only inputs (attachments, MCP app context) are not sent.
+ * Only verified remote images are included.
  */
 export function createVpsConversationRunner(
   deps: VpsRunnerDeps,
@@ -96,43 +160,21 @@ export function createVpsConversationRunner(
     if (!target) return { response: '', error: 'The VPS for this workspace is not reachable.' };
     const sessionId = ctx.expectedSessionId;
     if (!sessionId) return { response: '', error: 'A VPS chat turn needs a conversation id.' };
-    const senderName = deps.senderName();
-    const runId = randomUUID();
-    const detach = new AbortController();
-    bindAbort(ctx.signal, deps, { workspaceId: target.remoteWorkspaceId, sessionId, runId }, detach);
-    const selectedNodes = ctx.requestContext?.selectedNodes?.map((n) => ({
-      id: n.id,
-      title: n.title,
-      type: n.type,
-      ...(n.workspaceId ? { workspaceId: n.workspaceId } : {}),
-    }));
-    const requestContext = ctx.requestContext
-      ? {
-          ...(ctx.requestContext.executionMode ? { executionMode: ctx.requestContext.executionMode } : {}),
-          ...(ctx.requestContext.scope ? { scope: ctx.requestContext.scope } : {}),
-          ...(selectedNodes && selectedNodes.length > 0 ? { selectedNodes } : {}),
-          ...(ctx.requestContext.quickAction ? { quickAction: ctx.requestContext.quickAction } : {}),
-          ...(ctx.requestContext.contextSnapshot ? { contextSnapshot: ctx.requestContext.contextSnapshot } : {}),
-        }
-      : undefined;
     try {
+      const body = await buildDesktopVpsBody(deps, target, sessionId, {
+        attachments: ctx.attachments,
+        message: stripSenderPrefix(ctx.message, deps.senderName()),
+        truncateAt: ctx.truncateAt,
+        requestContext: ctx.requestContext,
+        mentionedWorkspaceIds: ctx.mentionedWorkspaceIds,
+      }, ctx.performanceTiming?.runId);
+      if (ctx.signal.aborted) return { response: '', stopped: true };
+      const detach = new AbortController();
+      bindAbort(ctx.signal, deps, { workspaceId: target.remoteWorkspaceId, sessionId, runId: body.runId }, detach);
       const result = await followVpsRun({
         endpoint: target.endpoint,
         token: target.token,
-        start: {
-          kind: 'start',
-          body: {
-            workspaceId: target.remoteWorkspaceId,
-            sessionId,
-            runId,
-            message: stripSenderPrefix(ctx.message, senderName),
-            ...(target.cwd ? { cwd: target.cwd } : {}),
-            clientId: deps.clientId,
-            ...(senderName ? { senderName } : {}),
-            ...(requestContext && Object.keys(requestContext).length > 0 ? { requestContext } : {}),
-            ...(ctx.mentionedWorkspaceIds?.length ? { mentionedWorkspaceIds: ctx.mentionedWorkspaceIds } : {}),
-          },
-        },
+        start: { kind: 'start', body },
         signal: detach.signal,
         refreshEndpoint: refreshOf(deps),
         handlers: handlersOf(ctx),
@@ -157,7 +199,7 @@ export interface RemoteRunAttachment {
  * the daemon. Returns null when the conversation has no running run.
  */
 export async function attachRemoteRun(
-  deps: VpsRunnerDeps,
+  deps: VpsFollowerDeps,
   key: ConversationKey,
   loadMessages: () => Promise<AgentChatMessage[]>,
   handlers: VpsRunHandlers,
@@ -165,25 +207,24 @@ export async function attachRemoteRun(
 ): Promise<RemoteRunAttachment | null> {
   const target = await deps.resolveTarget();
   if (!target) return null;
-  const active = await fetchVpsActiveRun(
-    target.endpoint, target.token, target.remoteWorkspaceId, key.sessionId, deps.fetchImpl,
-  ).catch(() => null);
-  if (!active) return null;
-  const { snapshot, after } = conversationSnapshotFromVpsRun(key, await loadMessages(), active);
+  const attachment = await prepareVpsAttachment(
+    target, target.remoteWorkspaceId, key, loadMessages, deps.fetchImpl,
+  );
+  if (!attachment || signal?.aborted) return null;
   const done = followVpsRun({
     endpoint: target.endpoint,
     token: target.token,
-    start: { kind: 'follow', runId: active.runId, after },
+    start: attachment.start,
     signal,
     refreshEndpoint: refreshOf(deps),
     handlers,
     fetchImpl: deps.fetchImpl,
   });
-  return { snapshot, done };
+  return { snapshot: attachment.snapshot, done };
 }
 
 /** Ask the daemon to stop a conversation's running run. */
-export async function abortRemoteRun(deps: VpsRunnerDeps, sessionId: string, runId?: string): Promise<boolean> {
+export async function abortRemoteRun(deps: VpsFollowerDeps, sessionId: string, runId?: string): Promise<boolean> {
   const target = await deps.resolveTarget().catch(() => null);
   if (!target) return false;
   return await abortVpsRun(target.endpoint, target.token, {
@@ -195,42 +236,19 @@ export async function abortRemoteRun(deps: VpsRunnerDeps, sessionId: string, run
 
 /** Answer a pending daemon clarification prompt from Desktop. */
 export async function answerRemoteClarification(
-  deps: VpsRunnerDeps,
+  deps: VpsFollowerDeps,
   sessionId: string,
   requestId: string,
   answer: string,
+  runId?: string,
 ): Promise<boolean> {
   const target = await deps.resolveTarget().catch(() => null);
   if (!target) return false;
   const res = await answerVpsClarification(
     target.endpoint,
     target.token,
-    { workspaceId: target.remoteWorkspaceId, sessionId, requestId, answer },
+    { workspaceId: target.remoteWorkspaceId, sessionId, requestId, answer, runId },
     deps.fetchImpl,
   ).catch(() => ({ ok: false }));
   return res.ok;
-}
-
-/**
- * Runner deps when a workspace explicitly opts into `chatRuntime: 'vps'`, else null.
- * By default, Desktop runs its own full local Agent (models, MCP, plugins, skills)
- * and transparently proxies builtin file/bash tools and PTYs to the remote VPS.
- */
-export async function resolveVpsRunnerDeps(
-  workspaceId: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<VpsRunnerDeps | null> {
-  const [{ resolveVpsChatTarget, setVpsChatActive }, config] = await Promise.all([
-    import('../../remote/client'),
-    import('../../remote/config'),
-  ]);
-  const target = await resolveVpsChatTarget(workspaceId).catch(() => null);
-  setVpsChatActive(workspaceId, Boolean(target));
-  if (!target) return null;
-  return {
-    resolveTarget: () => resolveVpsChatTarget(workspaceId),
-    clientId: config.REMOTE_PROCESS_CLIENT_ID,
-    senderName: () => config.resolveRemoteWorkspaceSenderName(workspaceId),
-    fetchImpl,
-  };
 }

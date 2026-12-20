@@ -8,7 +8,6 @@ import type { CanvasSaveData, CanvasSummary } from '../../../../shared/canvas';
 import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
 import { createWebRemoteVpsApi } from './chatRoomClient';
 import {
-  extractConversationMessages,
   normalizeCanvasData,
   toRemoteFileUri,
   toSummaryBox,
@@ -408,18 +407,20 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): MobileApi {
   (globalThis as Record<string, unknown>).__pulseMcpAppSandboxUrlResolver__ = (csp: string) =>
     `${session.endpoint}/v1/mcp-app-sandbox?csp=${encodeURIComponent(csp)}`;
 
+  const sessions = createWebSessionClient(
+    session,
+    getStorage,
+    () => currentWorkspaceId,
+    async () => (await workspaceList.manifest()).workspaces,
+  );
   const agent = createNoopNamespace<CanvasWorkspaceApi['agent']>({
     mcpApps: createWebMcpAppsClient(session, () => currentWorkspaceId),
     getStatus: async () => ({ ok: true, active: false, messageCount: 0 }),
-    ...createWebSessionClient(
-      session,
-      getStorage,
-      () => currentWorkspaceId,
-      async () => (await workspaceList.manifest()).workspaces,
-    ),
+    ...sessions,
     ...createWebAgentRuntime(session, () => currentWorkspaceId, async (workspaceId, sessionId) => {
-      const conv = await (await getStorage()).conversations.read(workspaceId, sessionId).catch(() => null);
-      return conv ? extractConversationMessages(conv as unknown as { messages?: unknown[] }) : [];
+      const history = await sessions.loadCrossWorkspaceSession(workspaceId, workspaceId, sessionId);
+      if (!history.ok) throw new Error(history.error);
+      return history.messages ?? [];
     }),
     warmScope: () => {},
     activate: async () => ({ ok: true }),

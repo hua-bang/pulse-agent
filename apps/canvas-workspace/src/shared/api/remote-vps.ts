@@ -1,3 +1,5 @@
+import type { ConversationSendInput } from '../conversation-runtime';
+
 export type RemoteVpsShareRole = 'viewer' | 'editor' | 'collaborator';
 
 export interface RemoteVpsWorkspaceConfigDto {
@@ -106,6 +108,7 @@ export interface RemoteVpsChatRoomActiveTurn {
   clientId: string;
   senderName: string;
   conversationId: string;
+  desktopRunId?: string;
   /** Set when the daemon runs the turn; surfaces can attach to its live stream. */
   runId?: string;
   prompt?: string;
@@ -119,6 +122,10 @@ export interface RemoteVpsChatRoomActiveTurn {
 }
 
 export interface RemoteVpsChatRoomQueuedItem {
+  /** Private payload returned only to the claiming desktop. */
+  input?: ConversationSendInput;
+  /** The daemon dispatches these items itself. */
+  runId?: string;
   id: string;
   clientId: string;
   senderName: string;
@@ -128,6 +135,8 @@ export interface RemoteVpsChatRoomQueuedItem {
 }
 
 export interface RemoteVpsChatRoomEvent {
+  /** Workspace-wide reconnect marker. Fetch the current room even if its stream is idle. */
+  reconnected?: true;
   workspaceId: string;
   conversationId: string;
   activeTurn: RemoteVpsChatRoomActiveTurn | null;
@@ -388,6 +397,7 @@ export interface RemoteVpsApi {
     workspaceId: string,
     conversationId: string,
     message: string,
+    input?: ConversationSendInput,
   ) => Promise<{
     ok: boolean;
     fallback?: boolean;

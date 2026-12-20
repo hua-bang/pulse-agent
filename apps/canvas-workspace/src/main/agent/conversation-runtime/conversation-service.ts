@@ -9,8 +9,8 @@ import { publishAgentTraceEvent } from '../../../plugins/main';
 import type { AgentScope, CanvasAgentMessage, ChatResponse } from '../types';
 import type { CanvasAgent } from '../canvas-agent';
 import { scopeSessionStoreId } from '../../../shared/agent-chat';
-import { conversationKey } from '../../../shared/conversation-runtime';
-import type { ConversationTurnExternal } from './conversation-runtime';
+import { conversationKey, conversationKeyId } from '../../../shared/conversation-runtime';
+import type { ConversationTurnExternal, TurnRunnerResult } from './conversation-runtime';
 import type { ConversationSendInput, ConversationSnapshot } from '../../../shared/conversation-runtime';
 import { ConversationRuntimeRegistry } from './conversation-runtime-registry';
 import { createConversationRunner } from './conversation-runner';
@@ -18,15 +18,19 @@ import {
   abortRemoteRun,
   answerRemoteClarification,
   attachRemoteRun,
+  buildDesktopVpsBody,
   createVpsConversationRunner,
   type RemoteRunAttachment,
   type VpsRunnerDeps,
+  type VpsFollowerDeps,
 } from './vps-conversation-runner';
 import {
   formatWorkerCompletionPrompt,
   sharedStructuredWorkerManager,
 } from '@pulse-coder/canvas-agent-tools';
-import type { VpsRunHandlers } from '../../../shared/vps-agent/run-stream';
+import { enqueueVpsTurn } from '../../../shared/vps-agent/conversation-client';
+import { fetchVpsActiveRun, fetchVpsRunningSessions, type VpsRunHandlers } from '../../../shared/vps-agent/run-stream';
+import { resolveChatRoomTarget, startLocalRoomTurn } from '../../remote/chat-room/local-turn';
 import { resolveRemoteWorkspaceSenderName } from '../../remote/config';
 
 /** Structural store surface the service drives (injectable for tests). */
@@ -48,7 +52,7 @@ export class ConversationRuntimeService {
   private readonly registries = new Map<string, ConversationRuntimeRegistry>();
   private readonly pendingRegistries = new Map<string, Promise<ConversationRuntimeRegistry>>();
   private readonly stores = new Map<string, ConversationStoreAdapter>();
-  /** Scopes whose chat turns run on the VPS daemon. */
+  /** Only the active turn chooses the owner of its controls. */
   private readonly vpsChat = new Map<string, VpsRunnerDeps>();
   private readonly scopeBySessionId = new Map<string, AgentScope>();
 
@@ -79,13 +83,15 @@ export class ConversationRuntimeService {
     private readonly activateScope?: (scope: AgentScope) => Promise<void>,
     private readonly assertScopeAvailable: (scope: AgentScope) => Promise<void> = async () => undefined,
     /** Resolves VPS runner deps when a workspace's chat runs on its daemon. */
-    private readonly resolveVpsChat: (scope: AgentScope) => Promise<VpsRunnerDeps | null> = async () => null,
+    private readonly resolveVpsChat: (
+      scope: AgentScope, input: ConversationSendInput,
+    ) => Promise<VpsRunnerDeps | null> = async () => null,
   ) {
     sharedStructuredWorkerManager.onDidFinish((snapshot) => {
       const sid = snapshot.sessionId;
       if (!sid) return;
       const scope = this.scopeBySessionId.get(sid);
-      if (!scope || this.vpsChat.has(scopeKey(scope))) return;
+      if (!scope || this.vpsChat.has(conversationKeyId(conversationKey(scope, sid)))) return;
       if (!sharedStructuredWorkerManager.consumeAutoRelayBudget(sid, 5)) return;
       void this.chat(scope, sid, formatWorkerCompletionPrompt(snapshot)).then(async (res) => {
         if (!res.ok || this.backgroundUpdateListeners.size === 0) return;
@@ -138,13 +144,10 @@ export class ConversationRuntimeService {
     const storeId = scopeSessionStoreId(scope);
     const storeAdapter = this.storeAdapterFactory(storeId, scope);
     this.stores.set(key, storeAdapter);
-    const vps = await this.resolveVpsChat(scope).catch(() => null);
-    if (vps) this.vpsChat.set(key, vps);
     const registry = new ConversationRuntimeRegistry({
       create: (conversationKey) => {
-        const runTurn = vps ? createVpsConversationRunner(vps) : createConversationRunner(agent);
+        const id = conversationKeyId(conversationKey);
         return {
-          ...(vps ? { persistence: 'runner' as const, checkpointMs: 0 } : {}),
           key: conversationKey,
           loadMessages: async () => (
             await storeAdapter.loadMessages(conversationKey.sessionId) ?? []
@@ -152,11 +155,22 @@ export class ConversationRuntimeService {
           persist: (messages) => storeAdapter.persist(conversationKey.sessionId, messages),
           resolveSenderName: () =>
             scope.kind === 'workspace' ? resolveRemoteWorkspaceSenderName(scope.workspaceId) : undefined,
-          runTurn,
+          runTurn: createConversationRunner(agent),
+          remoteRunner: async input => {
+            if (input.message.startsWith('[Worker Event]')) return null;
+            const vps = await this.resolveVpsChat(scope, input);
+            if (!vps) return null;
+            this.vpsChat.set(id, vps);
+            return createVpsConversationRunner(vps);
+          },
           withTurnLease: async (operation) => {
             const guarded = async () => {
               await this.assertScopeAvailable(scope);
-              return operation();
+              try {
+                return await operation();
+              } finally {
+                this.vpsChat.delete(id);
+              }
             };
             if (!this.runConversation) return guarded();
             const result = await this.runConversation(
@@ -223,6 +237,24 @@ export class ConversationRuntimeService {
     }
   }
 
+  async enqueue(scope: AgentScope, sessionId: string, input: ConversationSendInput) {
+    const expected = input.requestContext?.expectedConversationSessionId;
+    if (!sessionId || (expected && sessionId !== expected) || input.truncateAt !== undefined) {
+      return { ok: false, error: 'Invalid queued conversation turn.' };
+    }
+    try {
+      await this.assertScopeAvailable(scope);
+      const deps = await this.resolveVpsChat(scope, input);
+      if (!deps) return { ok: false, fallback: true };
+      const target = await deps.resolveTarget();
+      if (!target) return { ok: false, error: 'The conversation host is unavailable.' };
+      const body = await buildDesktopVpsBody(deps, target, sessionId, input);
+      return enqueueVpsTurn(target, body, deps.fetchImpl);
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
   /** Run one turn against a conversation. The runtime owns the queue. */
   async chat(
     scope: AgentScope,
@@ -243,12 +275,28 @@ export class ConversationRuntimeService {
         milestone: 'ui.request-dispatched', owner: 'renderer',
       });
     }
+    let outcome: TurnRunnerResult | undefined;
+    const finishRoomTurn = scope.kind !== 'scheduled' && !message.startsWith('[Worker Event]')
+      ? startLocalRoomTurn(scopeSessionStoreId(scope), sessionId, {
+        read: () => this.liveSnapshot(scope, sessionId),
+        abort: () => this.abort(scope, sessionId),
+        answer: (id, answer) => {
+          const accepted = this.answerClarification(scope, sessionId, id, answer);
+          if (accepted) external?.onClarificationResolved?.(id);
+          return accepted;
+        },
+      })
+      : undefined;
     try {
       const registry = await traceCanvasScopeActivation(timing, () => this.registryFor(scope));
       markCanvasHostScopeReady(timing);
       const runtime = await registry.open(conversationKey(scope, sessionId));
-      const operation = () => runtime.sendAndWait({ message, ...input }, { ...external, performanceTiming: timing });
-      const result = await operation();
+      const result = await runtime.sendAndWait({ message, ...input }, {
+        ...external,
+        performanceTiming: timing,
+        localLease: Boolean(finishRoomTurn),
+      });
+      outcome = result;
       publishAgentTraceEvent({
         type: 'run.completed', runId: timing.runId, timestamp: Date.now(),
         status: result?.error || !result ? 'error' : result.stopped ? 'stopped' : 'success',
@@ -269,6 +317,9 @@ export class ConversationRuntimeService {
     } catch (err) {
       failCanvasHostRun(timing, err);
       return { ok: false, runId: timing.runId, error: err instanceof Error ? err.message : String(err) };
+    } finally {
+      // A slow LAN request must not delay chat-complete or the next local turn.
+      void finishRoomTurn?.(outcome);
     }
   }
 
@@ -290,8 +341,29 @@ export class ConversationRuntimeService {
     return snapshot?.status === 'running' ? snapshot : null;
   }
 
-  runningSessionIds(scope: AgentScope): string[] {
-    return this.registries.get(scopeKey(scope))?.runningSessionIds() ?? [];
+  async runningSessionIds(scope: AgentScope): Promise<string[]> {
+    const local = this.registries.get(scopeKey(scope))?.runningSessionIds() ?? [];
+    if (scope.kind === 'scheduled') return local;
+    try {
+      const target = await resolveChatRoomTarget(scopeSessionStoreId(scope));
+      if (!target) return local;
+      const remote = await fetchVpsRunningSessions(target.endpoint, target.token, target.remoteWorkspaceId);
+      return [...new Set([...local, ...remote])];
+    } catch {
+      return local;
+    }
+  }
+
+  async runStatus(scope: AgentScope, sessionId: string) {
+    const local = this.liveSnapshot(scope, sessionId);
+    if (local) return { runId: local.runId, clarification: local.clarification };
+    const deps = this.followerFor(scope, sessionId);
+    const target = await deps?.resolveTarget().catch(() => null);
+    if (!target) return null;
+    const active = await fetchVpsActiveRun(
+      target.endpoint, target.token, target.remoteWorkspaceId, sessionId, deps?.fetchImpl,
+    ).catch(() => null);
+    return active ? { runId: active.runId, clarification: active.pendingClarification } : null;
   }
 
   /**
@@ -306,15 +378,21 @@ export class ConversationRuntimeService {
 
   /** Answer a pending clarification in a conversation. */
   answerClarification(scope: AgentScope, sessionId: string, requestId: string, answer: string): boolean {
+    if (this.vpsChat.has(conversationKeyId(conversationKey(scope, sessionId)))) return false;
     const registry = this.registries.get(scopeKey(scope));
     const runtime = registry?.get(conversationKey(scope, sessionId));
     return runtime?.answerClarification(requestId, answer) ?? false;
   }
 
-  /**
-   * Follow a conversation's run that the VPS daemon started for someone
-   * else. Null when the scope's chat is local or nothing is running there.
-   */
+  // A local desktop can follow a phone's daemon run without changing where
+  // the desktop executes its own turns.
+  private followerFor(scope: AgentScope, sessionId: string): VpsFollowerDeps | undefined {
+    if (scope.kind === 'scheduled') return undefined;
+    return this.vpsChat.get(conversationKeyId(conversationKey(scope, sessionId))) ?? {
+      resolveTarget: () => resolveChatRoomTarget(scopeSessionStoreId(scope)),
+    };
+  }
+
   async attachRemoteRun(
     scope: AgentScope,
     sessionId: string,
@@ -322,7 +400,7 @@ export class ConversationRuntimeService {
     signal?: AbortSignal,
   ): Promise<RemoteRunAttachment | null> {
     await this.registryFor(scope);
-    const vps = this.vpsChat.get(scopeKey(scope));
+    const vps = this.followerFor(scope, sessionId);
     const store = this.stores.get(scopeKey(scope));
     if (!vps || !store) return null;
     return attachRemoteRun(
@@ -336,7 +414,7 @@ export class ConversationRuntimeService {
 
   /** Stop a daemon run this process only follows. */
   async abortRemoteRun(scope: AgentScope, sessionId: string, runId?: string): Promise<boolean> {
-    const vps = this.vpsChat.get(scopeKey(scope));
+    const vps = this.followerFor(scope, sessionId);
     return vps ? abortRemoteRun(vps, sessionId, runId) : false;
   }
 
@@ -346,9 +424,16 @@ export class ConversationRuntimeService {
     sessionId: string,
     requestId: string,
     answer: string,
+    followedRunId?: string,
   ): Promise<boolean> {
-    const vps = this.vpsChat.get(scopeKey(scope));
-    return vps ? answerRemoteClarification(vps, sessionId, requestId, answer) : false;
+    const vps = followedRunId ? this.followerFor(scope, sessionId) : this.vpsChat.get(conversationKeyId(conversationKey(scope, sessionId)));
+    if (!vps) return false;
+    const ok = await answerRemoteClarification(vps, sessionId, requestId, answer, followedRunId);
+    if (ok) {
+      const runtime = this.registries.get(scopeKey(scope))?.get(conversationKey(scope, sessionId));
+      runtime?.answerClarification(requestId, answer);
+    }
+    return ok;
   }
 
   /** Dispose all runtimes (app shutdown). */

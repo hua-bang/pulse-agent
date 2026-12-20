@@ -16,11 +16,12 @@ import {
 import type { CanvasAgentPerformanceTiming } from '../observability/debug-trace';
 import { markConversationLaneEntered, observeConversationPersistence } from '../observability/host-run';
 import { ClarificationRegistry } from '../run/clarification-registry';
-import { workerTurn } from '../tools/workers/turn';
 import { TurnToolTracker } from './turn-tools';
+import { workerTurn } from '../tools/workers/turn';
 
 /** How often an in-flight reply is saved, so a crash keeps the partial text. */
 export const DRAFT_CHECKPOINT_MS = 5_000;
+export const RUNTIME_DISPOSED = Symbol('conversation runtime disposed');
 
 /** Tool-call start emitted by the engine while a turn streams. */
 export interface TurnToolCall {
@@ -47,26 +48,17 @@ export interface TurnToolResult {
  * callbacks. `onClarificationRequest` may return a promise that resolves with
  * the user's answer — matching the engine's `PendingClarificationRequest` wait.
  */
-export interface TurnRunnerContext {
-  performanceTiming?: CanvasAgentPerformanceTiming;
+export interface TurnRunnerContext extends ConversationTurnExternal {
   message: string;
   history: AgentChatMessage[];
   signal: AbortSignal;
   /** The conversation session id this turn anchors to (engine read-back). */
   expectedSessionId?: string;
+  truncateAt?: number;
   mentionedWorkspaceIds?: string[];
   requestContext?: AgentRequestContext;
   attachments?: ChatImageAttachment[];
-  onText?: (delta: string) => void;
-  onReasoning?: (delta: string) => void;
-  onToolCall?: (data: TurnToolCall) => void;
-  onToolResult?: (data: TurnToolResult) => void;
-  onToolInputStart?: (data: { id: string; toolName: string }) => void;
-  onToolInputDelta?: (data: { id: string; delta: string }) => void;
-  onToolInputEnd?: (data: { id: string }) => void;
   onClarificationRequest?: (req: AgentClarificationRequest) => Promise<string> | void;
-  onRoleTurnStart?: (event: RoleTurnStartEvent) => void;
-  onRoleTurnEnd?: (event: RoleTurnEndEvent) => void;
 }
 
 export interface TurnRunnerResult {
@@ -93,12 +85,10 @@ export interface ConversationRuntimeDeps {
   resolveSenderName?: () => string | undefined;
   /** Draft checkpoint interval; 0 disables checkpoints. */
   checkpointMs?: number;
-  /**
-   * `runner`: the turn runner persists the turn itself (the VPS daemon). The
-   * runtime then writes only a recovery cut, never the turn, so the two never
-   * double-append.
-   */
+  /** Runner persistence includes the edit and its replacement as one write. */
   persistence?: 'local' | 'runner';
+  /** Select once per turn, before any local write. Remote execution also owns persistence. */
+  remoteRunner?: (input: ConversationSendInput) => Promise<ConversationRuntimeDeps['runTurn'] | null>;
 }
 
 /**
@@ -108,6 +98,8 @@ export interface ConversationRuntimeDeps {
  * can be driven through the conversation runtime without losing events.
  */
 export interface ConversationTurnExternal {
+  /** The caller already holds an external room lease for this local turn. */
+  localLease?: boolean;
   performanceTiming?: CanvasAgentPerformanceTiming;
   onText?: (delta: string) => void;
   onReasoning?: (delta: string) => void;
@@ -117,6 +109,7 @@ export interface ConversationTurnExternal {
   onToolInputDelta?: (data: { id: string; delta: string }) => void;
   onToolInputEnd?: (data: { id: string }) => void;
   onClarificationRequest?: (req: AgentClarificationRequest) => void;
+  onClarificationResolved?: (requestId: string) => void;
   onRoleTurnStart?: (event: RoleTurnStartEvent) => void;
   onRoleTurnEnd?: (event: RoleTurnEndEvent) => void;
 }
@@ -245,7 +238,7 @@ export class ConversationRuntime {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.controller?.abort();
+    this.controller?.abort(RUNTIME_DISPOSED);
     this.listeners.clear();
     for (const queued of this.queue.splice(0)) queued._resolve?.({ response: '', stopped: true });
   }
@@ -256,7 +249,7 @@ export class ConversationRuntime {
   ): Promise<TurnRunnerResult> {
     this.status = 'running';
     this.error = null;
-    this.runId = null;
+    this.runId = external?.performanceTiming?.runId ?? input.trace?.runId ?? null;
     this.controller = new AbortController();
     try {
       const operation = () => this.executeTurn(input, external);
@@ -268,6 +261,7 @@ export class ConversationRuntime {
       this.status = 'idle';
       this.tools.reset();
       this.draft = null;
+      this.clarifications.cancelAll();
       this.clarification = null;
       this.controller = null;
       this.runId = null;
@@ -286,6 +280,8 @@ export class ConversationRuntime {
       this.error = error;
       return { response: '', code: CHAT_RECOVERY_REJECTED, error };
     };
+    const remote = !external?.localLease && this.deps.remoteRunner ? await this.deps.remoteRunner(input) : null;
+    const runnerPersists = Boolean(remote) || this.deps.persistence === 'runner';
     let beforeRecovery: AgentChatMessage[] | null = null;
     if (input.truncateAt !== undefined) {
       // Edit/regenerate replace a user turn in place; refuse a stale index
@@ -297,7 +293,7 @@ export class ConversationRuntime {
       this.messages.length = input.truncateAt;
     }
     const senderName = this.deps.resolveSenderName?.()?.trim() || undefined;
-    if (senderName && input.truncateAt === undefined) {
+    if ((senderName || external?.localLease) && input.truncateAt === undefined) {
       const latest = await this.deps.loadMessages();
       if (latest.length > 0) this.messages = latest;
     }
@@ -316,11 +312,8 @@ export class ConversationRuntime {
     // Materialize the user turn before invoking the model. This makes a new
     // conversation durable/listable as soon as the user sends, so switching
     // away during generation cannot hide the session from the rail.
-    const runnerPersists = this.deps.persistence === 'runner';
     try {
       if (!runnerPersists) await this.deps.persist([...this.messages]);
-      // The runner appends the new user turn; commit only the recovery cut.
-      else if (beforeRecovery) await this.deps.persist(this.messages.slice(0, -1));
     } catch (err) {
       if (!beforeRecovery) throw err;
       // The replacement was never committed: a later send must not persist the cut.
@@ -337,12 +330,13 @@ export class ConversationRuntime {
     };
     let result: TurnRunnerResult = { response: '' };
     try {
-      result = await workerTurn.run(this.key, () => this.deps.runTurn({
+      result = await workerTurn.run(this.key, () => (remote ?? this.deps.runTurn)({
         performanceTiming: external?.performanceTiming,
         message: senderName ? `[${senderName}]: ${input.message}` : input.message,
         history: this.messages.slice(0, -1),
         signal: this.controller!.signal,
         expectedSessionId: this.key.sessionId,
+        truncateAt: input.truncateAt,
         mentionedWorkspaceIds: input.mentionedWorkspaceIds,
         requestContext: input.requestContext,
         attachments: input.attachments,
@@ -384,6 +378,10 @@ export class ConversationRuntime {
           external?.onToolInputEnd?.(data);
           this.publish();
         },
+        onClarificationResolved: (requestId) => {
+          this.answerClarification(requestId, '');
+          external?.onClarificationResolved?.(requestId);
+        },
         onClarificationRequest: (req) => {
           return this.clarifications.wait(
             req,
@@ -420,6 +418,10 @@ export class ConversationRuntime {
     const checkpointWrite = checkpoints.stop();
     if (checkpointWrite) await checkpointWrite;
     this.draft = null;
+    if (beforeRecovery && runnerPersists && (result.code === CHAT_RECOVERY_REJECTED || (result.error && !result.runId))) {
+      this.messages = beforeRecovery;
+      return rejectRecovery(result.error ?? 'Edit rejected');
+    }
     assistant.toolCalls = this.tools.settled(assistant.turnStatus === 'stopped');
     if (result.assistantMessages?.length) {
       this.messages.push(...result.assistantMessages);

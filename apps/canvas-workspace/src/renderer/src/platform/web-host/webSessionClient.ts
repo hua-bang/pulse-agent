@@ -7,7 +7,7 @@ import type {
   SessionSearchHit,
 } from '../../../../shared/agent-chat';
 import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
-import { readSavedWebWorkspaces } from './authGate';
+import { readSavedWebWorkspaces, webConversationConnection } from './webWorkspaceList';
 import { extractConversationMessages, scopeIdFromRef } from './remotePaths';
 import type { WebHostAuthSession } from './types';
 
@@ -66,11 +66,7 @@ export function createWebSessionClient(
   const findSavedWorkspace = (scopeId: string) =>
     readSavedWebWorkspaces().find((w) => w.workspaceId === scopeId && w.endpoint && w.token);
   const getStorageForScope = async (scopeId: string): Promise<PulseStorage> => {
-    if (scopeId === '__global_chat__' || (session.workspaceId && scopeId === session.workspaceId)) {
-      return getStorage();
-    }
-    const saved = findSavedWorkspace(scopeId);
-    if (!saved) return getStorage();
+    const saved = webConversationConnection(session, scopeId);
     const savedEp = saved.endpoint.replace(/\/+$/, '');
     const sessionEp = session.endpoint.replace(/\/+$/, '');
     if (savedEp === sessionEp && saved.token === session.token) return getStorage();

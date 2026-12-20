@@ -46,6 +46,7 @@ function makeAgent(attach: (emit: (name: string, payload: unknown) => void) => P
       onToolInputEnd: listen('tool-input-end'),
       onCompaction: listen('compaction'),
       onClarifyRequest: listen('clarify'),
+      onClarifyResolved: listen('resolved'),
       onChatComplete: listen('complete'),
       onRoleTurnStart: listen('role-start'),
       onRoleTurnEnd: listen('role-end'),
@@ -117,6 +118,29 @@ describe('conversation turn reattach', () => {
 
     expect(latest?.loading).toBe(false);
     expect(readConversationSnapshot(key).messages.map(message => message.content)).toEqual(['hello', 'Partial']);
+  });
+
+  it('applies early daemon events after the snapshot and clears only matching clarifications', async () => {
+    const { agent, emit } = makeAgent(async send => {
+      send('text', 'Next');
+      send('clarify', { id: 'new', question: 'Continue?' });
+      send('resolved', 'old');
+      return {
+        ok: true, running: true, eventsAfterSnapshot: true,
+        snapshot: {
+          key, status: 'running', messages: [], streamingTools: [], runId: 'r', sequence: 7,
+          draft: { role: 'assistant', content: 'First', contentBlocks: [{ type: 'text', text: 'First' }] },
+        },
+      };
+    });
+    (window as unknown as { canvasWorkspace: unknown }).canvasWorkspace = { agent };
+    await mount();
+    expect(readConversationSnapshot(key).clarification?.id).toBe('new');
+    act(() => emit('resolved', 'new'));
+    expect(readConversationSnapshot(key).clarification).toBeNull();
+    act(() => emit('complete', { ok: true }));
+    expect(readConversationSnapshot(key).messages.at(-1)?.content).toBe('FirstNext');
+    expect(latest?.loading).toBe(false);
   });
 
   it('shows compaction until it ends or the reply streams again', async () => {

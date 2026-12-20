@@ -64,6 +64,8 @@ export const createAgentApi = (ipcRenderer: IpcRenderer): AgentApi => ({
       attachments
     }),
 
+  conversationEnqueue: (scope, sessionId, input) =>
+    ipcRenderer.invoke('canvas-agent:conversation-enqueue', { scope, sessionId, input }),
   conversationChat: (scope, sessionId, message, mentionedWorkspaceIds, requestContext, attachments, truncateAt, trace) =>
     ipcRenderer.invoke("canvas-agent:conversation-chat", {
       scope,
@@ -135,6 +137,8 @@ export const createAgentApi = (ipcRenderer: IpcRenderer): AgentApi => ({
   onVisualStream: (callback) =>
     subscribe(ipcRenderer, "canvas-agent:visual-stream", callback),
 
+  onClarifyResolved: (sessionId, callback) =>
+    subscribe(ipcRenderer, `canvas-agent:clarify-resolved:${sessionId}`, callback),
   onClarifyRequest: (sessionId, callback) =>
     subscribe(ipcRenderer, `canvas-agent:clarify-request:${sessionId}`, callback),
 

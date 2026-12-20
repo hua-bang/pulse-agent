@@ -1,19 +1,16 @@
 import { hasPendingReference } from '../../utils/hasPendingReference';
-import { isMobileWebViewport } from '../../../../../shared/canvasMotion';
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEventHandler } from 'react';
+import type { ConversationSendInput } from '../../../../../../../shared/conversation-runtime';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEventHandler } from 'react';
 import type {
   RemoteVpsChatRoomActiveTurn,
   RemoteVpsChatRoomQueuedItem,
-  RemoteVpsChatRoomToolPreview,
 } from '../../../../../../../shared/api/remote-vps';
 import type { AgentChatMessage, ToolCallStatus } from '../../../../../types';
 import { useAppShell } from '../../../../../shared/appShell';
 import { setSelfSenderName } from '../../../../../shared/remotePresence';
 import { useI18n } from '../../../../../i18n';
-import { isImeComposing } from '../../../../../utils/ime';
 import { requestConversationAttach } from '../../../runtime/conversationAttachRequest';
-import { buildSharedDisplayMessages, findRunningToolName, toContentBlockPreviews, toToolPreviews } from './sharedChatRoomHelpers';
-import type { AgentChatContentBlock } from '../../../../../../../shared/agent-chat';
+import { buildSharedDisplayMessages } from './sharedChatRoomHelpers';
 
 interface UseSharedChatRoomOptions {
   editableRef?: React.RefObject<HTMLDivElement>;
@@ -26,8 +23,7 @@ interface UseSharedChatRoomOptions {
   mentionOpen: boolean;
   onSubmit: () => Promise<boolean>;
   onKeyDown: KeyboardEventHandler<HTMLDivElement>;
-  sendMessage: (message: string) => Promise<boolean> | boolean | void;
-  clearInput: () => void;
+  sendMessage: (message: string, input?: ConversationSendInput) => Promise<boolean> | boolean | void;
   reloadSession: (sessionId?: string) => Promise<unknown> | void;
 }
 
@@ -49,14 +45,11 @@ export function useSharedChatRoom({
   workspaceId,
   conversationId,
   messages,
-  streamingTools,
   loading,
   input,
-  mentionOpen,
   onSubmit,
   onKeyDown,
   sendMessage,
-  clearInput,
   reloadSession,
 }: UseSharedChatRoomOptions): SharedChatRoomState {
   const { t } = useI18n();
@@ -68,30 +61,34 @@ export function useSharedChatRoom({
   const [typingPeers, setTypingPeers] = useState<string[]>([]);
 
   const loadingRef = useRef(loading);
-  loadingRef.current = loading;
   const activeTurnRef = useRef(activeTurn);
-  activeTurnRef.current = activeTurn;
   const reloadSessionRef = useRef(reloadSession);
-  reloadSessionRef.current = reloadSession;
   const sendMessageRef = useRef(sendMessage);
-  sendMessageRef.current = sendMessage;
-  const claimingRef = useRef(false);
+  useLayoutEffect(() => {
+    loadingRef.current = loading;
+    activeTurnRef.current = activeTurn;
+    reloadSessionRef.current = reloadSession;
+    sendMessageRef.current = sendMessage;
+  }, [activeTurn, loading, reloadSession, sendMessage]);
   const peerEndedWhileBusyRef = useRef(false);
-  const heldTurnRef = useRef(false);
-  const claimedConvIdRef = useRef<string | null>(null);
-
-  const lastAssistantMsg = messages.length > 0 && messages[messages.length - 1].role === 'assistant'
-    ? messages[messages.length - 1]
-    : null;
-  const lastAssistant = lastAssistantMsg?.content ?? '';
-  const latestTextRef = useRef(lastAssistant);
-  latestTextRef.current = lastAssistant;
-  const latestToolRef = useRef<string | undefined>(undefined);
-  latestToolRef.current = findRunningToolName(streamingTools);
-  const latestToolsRef = useRef<RemoteVpsChatRoomToolPreview[] | undefined>(undefined);
-  latestToolsRef.current = toToolPreviews(streamingTools);
-  const latestBlocksRef = useRef<AgentChatContentBlock[] | undefined>(undefined);
-  latestBlocksRef.current = toContentBlockPreviews(lastAssistantMsg?.contentBlocks);
+  const reloadPending = useRef<Promise<unknown> | undefined>(undefined);
+  const reloadHistory = useCallback(() => {
+    const pending = reloadSessionRef.current(conversationId);
+    reloadPending.current = pending || undefined;
+    return reloadPending.current;
+  }, [conversationId]);
+  const room = useMemo(() => ({ workspaceId, conversationId }), [workspaceId, conversationId]);
+  const currentRoom = useRef<typeof room | null>(null);
+  const failedItems = useRef(new Set<string>());
+  useLayoutEffect(() => {
+    currentRoom.current = room;
+    reloadPending.current = undefined;
+    peerEndedWhileBusyRef.current = false;
+    failedItems.current.clear();
+    return () => {
+      currentRoom.current = null;
+    };
+  }, [room]);
 
   useEffect(() => {
     const api = window.canvasWorkspace?.remoteVps;
@@ -132,32 +129,6 @@ export function useSharedChatRoom({
     };
   }, [workspaceId]);
 
-  const tryClaimNext = useCallback(
-    (nextQueue: RemoteVpsChatRoomQueuedItem[], waitReload?: Promise<unknown>) => {
-      const api = window.canvasWorkspace?.remoteVps;
-      if (!api?.claimChatRoom || !workspaceId || !conversationId) return;
-      if (claimingRef.current || loadingRef.current) return;
-      if (!nextQueue[0]?.self) return;
-      claimingRef.current = true;
-      void Promise.resolve(waitReload).catch(() => undefined).then(() => {
-        window.setTimeout(() => {
-          void api.claimChatRoom?.(workspaceId, conversationId, { popNext: true }).then((res) => {
-            claimingRef.current = false;
-            if (!res?.ok || !res.claimed || !res.nextItem) return;
-            heldTurnRef.current = true;
-            claimedConvIdRef.current = conversationId;
-            if (res.activeTurn !== undefined) setActiveTurn(res.activeTurn);
-            if (res.queue) setQueue(res.queue);
-            void sendMessageRef.current(res.nextItem.message);
-          }).catch(() => {
-            claimingRef.current = false;
-          });
-        }, 120);
-      });
-    },
-    [conversationId, workspaceId],
-  );
-
   useEffect(() => {
     const api = window.canvasWorkspace?.remoteVps;
     if (!isRemote || !workspaceId || !conversationId || !api?.subscribeChatRoom || !api?.onChatRoomEvent) {
@@ -180,24 +151,24 @@ export function useSharedChatRoom({
     setQueue((prev) => (prev.length === 0 ? prev : []));
     setTypingPeers((prev) => (prev.length === 0 ? prev : []));
 
+    let revision = 0;
     const syncRoomState = (reconcileMissedEnd: boolean) => {
+      const request = ++revision;
       void api.getChatRoomState?.(workspaceId, conversationId).then((res) => {
-        if (cancelled || !res) return;
+        if (cancelled || !res || request !== revision) return;
         if (res.selfName) setSelfSenderName(workspaceId, res.selfName);
         if (res.fallback) {
           setSupported(false);
           return;
         }
         if (res.ok) {
+          setSupported(true);
           setActiveTurn(res.activeTurn);
           setQueue(res.queue);
-          if (res.activeTurn?.runId && !res.activeTurn.self && !loadingRef.current) {
-            requestConversationAttach(conversationId);
-          }
           // Reload persisted history on wake/focus/reconnect so messages completed while SSE
           // was asleep or throttled (including idle peers and auto-woken worker relays) sync cleanly.
           if (reconcileMissedEnd && !res.activeTurn && !loadingRef.current) {
-            void reloadSessionRef.current(conversationId);
+            void reloadHistory()?.catch(() => undefined);
           }
         }
       }).catch(() => undefined);
@@ -216,18 +187,22 @@ export function useSharedChatRoom({
 
     const unsubscribe = api.onChatRoomEvent((event) => {
       if (cancelled) return;
-      if (event.workspaceId !== workspaceId || event.conversationId !== conversationId) return;
+      if (event.workspaceId !== workspaceId) return;
+      if (event.reconnected) {
+        syncRoomState(true);
+        return;
+      }
+      if (event.conversationId !== conversationId) return;
+      revision += 1;
+      setSupported(true);
       if (event.activeTurn) clearSettleTimer();
       setQueue(event.queue);
       if (event.typingPeers !== undefined) setTypingPeers(event.typingPeers);
-      if (event.activeTurn?.runId && !event.activeTurn.self && !loadingRef.current) {
-        requestConversationAttach(conversationId);
-      }
       if (event.turnEnded) {
-        let reloadPromise: Promise<unknown> | undefined;
-        if (!event.endedBySelf && !loadingRef.current) {
-          const r = reloadSessionRef.current(event.conversationId);
-          if (r && typeof (r as Promise<unknown>).then === 'function') reloadPromise = r as Promise<unknown>;
+        // A short queued daemon run can finish before this client attaches to its stream.
+        const reconcile = !event.endedBySelf || Boolean(activeTurnRef.current?.runId);
+        if (reconcile && !loadingRef.current) {
+          const reloadPromise = reloadHistory();
           // Hold the last streamed peer bubble briefly until reloadSession finishes so the reply
           // does not flash away if the sender's final storage commit lands slightly after release.
           const endedTurn = activeTurnRef.current;
@@ -236,6 +211,7 @@ export function useSharedChatRoom({
               if (!cancelled && activeTurnRef.current === endedTurn) setActiveTurn(null);
             });
           } else {
+            void reloadPromise?.catch(() => undefined);
             setActiveTurn(event.activeTurn);
           }
           clearSettleTimer();
@@ -247,12 +223,9 @@ export function useSharedChatRoom({
           }, 600);
         } else {
           setActiveTurn(event.activeTurn);
-          if (!event.endedBySelf) {
+          if (reconcile) {
             peerEndedWhileBusyRef.current = true;
           }
-        }
-        if (!event.activeTurn && event.queue[0]?.self) {
-          tryClaimNext(event.queue, reloadPromise);
         }
         return;
       }
@@ -268,7 +241,19 @@ export function useSharedChatRoom({
       unsubscribe();
       void api.unsubscribeChatRoom?.(workspaceId);
     };
-  }, [conversationId, isRemote, tryClaimNext, workspaceId]);
+  }, [conversationId, isRemote, reloadHistory, workspaceId]);
+
+  // The room may advance to the next daemon run before this surface gets chat-complete.
+  // Attach even when we queued the run ourselves, after the previous observer settles.
+  useEffect(() => {
+    if (loading || activeTurn?.conversationId !== conversationId) return;
+    const runId = activeTurn.runId ?? (activeTurn.self ? undefined : activeTurn.desktopRunId);
+    if (!runId) return;
+    const attach = () => requestConversationAttach(workspaceId, conversationId, runId);
+    attach();
+    const retry = window.setInterval(attach, 3_000);
+    return () => window.clearInterval(retry);
+  }, [activeTurn?.conversationId, activeTurn?.desktopRunId, activeTurn?.runId, activeTurn?.self, conversationId, loading, workspaceId]);
 
   const lastTypingPingRef = useRef(0);
   const wasTypingRef = useRef(false);
@@ -299,125 +284,84 @@ export function useSharedChatRoom({
   }, [conversationId, input, isRemote, supported, workspaceId]);
 
   useEffect(() => {
+    if (!loading && peerEndedWhileBusyRef.current) {
+      peerEndedWhileBusyRef.current = false;
+      void reloadHistory()?.catch(() => undefined);
+    }
+  }, [loading, reloadHistory]);
+
+  const head = queue[0];
+  const claiming = useRef<typeof room | null>(null);
+  const reportFailure = useRef(() => {});
+  reportFailure.current = () => notify({ tone: 'error', title: t('chat.queue.failed') });
+  useEffect(() => {
     const api = window.canvasWorkspace?.remoteVps;
-    if (!isRemote || !supported || !workspaceId || !conversationId || !api?.streamChatRoom) return;
-
-    if (!loading) {
-      if (peerEndedWhileBusyRef.current) {
-        peerEndedWhileBusyRef.current = false;
-        void reloadSessionRef.current(conversationId);
+    if (!isRemote || !supported || !api?.claimChatRoom || !conversationId || !workspaceId) return;
+    if (loading || activeTurn || !head?.self || head.runId || failedItems.current.has(head.id)) return;
+    let cancelled = false;
+    const claim = async () => {
+      try {
+        await reloadPending.current;
+      } catch {
+        // Leave the item queued when the preceding history could not be loaded.
+        if (!cancelled) reportFailure.current();
+        return;
       }
-      if (heldTurnRef.current && (!claimedConvIdRef.current || claimedConvIdRef.current === conversationId)) {
-        const releaseConvId = claimedConvIdRef.current ?? conversationId;
-        heldTurnRef.current = false;
-        claimedConvIdRef.current = null;
-        void api.releaseChatRoom?.(workspaceId, releaseConvId).catch(() => undefined);
+      if (cancelled) return;
+      if (currentRoom.current !== room || claiming.current === room || loadingRef.current) return;
+      claiming.current = room;
+      try {
+        const res = await api.claimChatRoom?.(workspaceId, conversationId, { popNext: true });
+        if (!res?.ok || !res.claimed || !res.nextItem) return;
+        const item = res.nextItem;
+        if (currentRoom.current === room && !loadingRef.current && item.id === head.id) {
+          if (res.activeTurn !== undefined) setActiveTurn(res.activeTurn);
+          if (res.queue) setQueue(res.queue);
+          try {
+            const accepted = await sendMessageRef.current(item.message, item.input);
+            if (accepted !== false) return;
+          } catch {
+            // A rejected send needs the same lease cleanup as a refused send.
+          }
+        }
+
+        // popNext removed the item. Put it back under the original lease before releasing.
+        try {
+          const restored = await api.enqueueChatRoom?.(workspaceId, conversationId, item.message, item.input);
+          if (currentRoom.current === room && restored?.queuedItem) {
+            failedItems.current.add(restored.queuedItem.id);
+          }
+          if (!restored?.queuedItem || currentRoom.current === room) reportFailure.current();
+        } finally {
+          await api.releaseChatRoom?.(workspaceId, conversationId);
+        }
+      } catch {
+        reportFailure.current();
+      } finally {
+        if (claiming.current === room) claiming.current = null;
       }
-      return;
-    }
-
-    if (claimedConvIdRef.current && claimedConvIdRef.current !== conversationId) {
-      void api.releaseChatRoom?.(workspaceId, claimedConvIdRef.current).catch(() => undefined);
-    }
-    heldTurnRef.current = true;
-    claimedConvIdRef.current = conversationId;
-    let lastSent = '';
-    let lastTool: string | undefined;
-    let lastToolsSig = '';
-    let lastBlocksSig = '';
-    let lastPushAt = 0;
-
-    const push = (force = false) => {
-      const preview = latestTextRef.current.slice(-4000);
-      const toolName = latestToolRef.current;
-      const tools = latestToolsRef.current;
-      const contentBlocks = latestBlocksRef.current;
-      const toolsSig = tools ? JSON.stringify(tools) : '';
-      const blocksSig = contentBlocks ? JSON.stringify(contentBlocks) : '';
-      const now = Date.now();
-      if (
-        !force
-        && preview === lastSent
-        && toolName === lastTool
-        && toolsSig === lastToolsSig
-        && blocksSig === lastBlocksSig
-        && now - lastPushAt < 8_000
-      ) return;
-      lastSent = preview;
-      lastTool = toolName;
-      lastToolsSig = toolsSig;
-      lastBlocksSig = blocksSig;
-      lastPushAt = now;
-      void api.streamChatRoom?.(workspaceId, conversationId, preview, toolName, tools, contentBlocks).catch(() => undefined);
     };
-
-    push(true);
-    const timer = window.setInterval(() => push(false), 150);
-    return () => window.clearInterval(timer);
-  }, [conversationId, isRemote, loading, supported, workspaceId]);
+    const timer = window.setTimeout(() => void claim(), 120);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [activeTurn, conversationId, head?.id, head?.runId, head?.self, isRemote, loading, room, supported, workspaceId]);
 
   const wrappedOnSubmit = useCallback(async () => {
     if (hasPendingReference(editableRef?.current)) return false;
-    const api = window.canvasWorkspace?.remoteVps;
-    const trimmed = input.trim();
-    if (!isRemote || !supported || !workspaceId || !conversationId || !trimmed || !api?.enqueueChatRoom) {
-      return await onSubmit();
-    }
     if (wasTypingRef.current) {
       wasTypingRef.current = false;
-      void api.setChatRoomTyping?.(workspaceId, conversationId, false).catch(() => undefined);
+      void window.canvasWorkspace.remoteVps?.setChatRoomTyping?.(workspaceId, conversationId, false).catch(() => undefined);
     }
-    const res = await api.enqueueChatRoom(workspaceId, conversationId, trimmed);
-    if (res.fallback) return await onSubmit();
-    if (res.forbidden) {
-      notify({ tone: 'info', title: t('chatRoom.viewerReadOnly'), autoCloseMs: 2600 });
-      return false;
-    }
-    if (res.activeTurn !== undefined) setActiveTurn(res.activeTurn);
-    if (res.queue) setQueue(res.queue);
-    if (res.claimed) {
-      heldTurnRef.current = true;
-      claimedConvIdRef.current = conversationId;
-      try {
-        const ok = await onSubmit();
-        if (!ok && !loadingRef.current) {
-          heldTurnRef.current = false;
-          claimedConvIdRef.current = null;
-          void api.releaseChatRoom?.(workspaceId, conversationId).catch(() => undefined);
-        }
-        return ok;
-      } catch (error) {
-        if (!loadingRef.current) {
-          heldTurnRef.current = false;
-          claimedConvIdRef.current = null;
-          void api.releaseChatRoom?.(workspaceId, conversationId).catch(() => undefined);
-        }
-        throw error;
-      }
-    }
-    clearInput();
-    return true;
-  }, [clearInput, conversationId, editableRef, input, isRemote, notify, onSubmit, supported, t, workspaceId]);
-
-  const wrappedOnKeyDown = useCallback<KeyboardEventHandler<HTMLDivElement>>(
-    (event) => {
-      if (
-        isRemote && supported && workspaceId && conversationId
-        && !mentionOpen && input.trim() && !isMobileWebViewport() && event.key === 'Enter' && !event.shiftKey && !isImeComposing(event)
-      ) {
-        event.preventDefault();
-        void wrappedOnSubmit();
-        return;
-      }
-      onKeyDown(event);
-    },
-    [conversationId, input, isRemote, mentionOpen, onKeyDown, supported, workspaceId, wrappedOnSubmit],
-  );
+    return onSubmit();
+  }, [conversationId, editableRef, onSubmit, workspaceId]);
 
   const cancelQueued = useCallback(
     (itemId: string) => {
       const api = window.canvasWorkspace?.remoteVps;
       if (!api?.cancelChatRoomQueued || !workspaceId || !conversationId) return;
+      failedItems.current.delete(itemId);
       void api.cancelChatRoomQueued(workspaceId, conversationId, itemId).catch(() => undefined);
     },
     [conversationId, workspaceId],
@@ -455,6 +399,6 @@ export function useSharedChatRoom({
     peerStreaming,
     cancelQueued,
     onSubmit: wrappedOnSubmit,
-    onKeyDown: wrappedOnKeyDown,
+    onKeyDown,
   };
 }

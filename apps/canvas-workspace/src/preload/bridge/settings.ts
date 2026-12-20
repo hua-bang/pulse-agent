@@ -270,8 +270,8 @@ export const createRemoteVpsApi = (ipcRenderer: IpcRenderer): RemoteVpsApi => ({
     ipcRenderer.invoke("remote-vps:consumePendingJoinLinks"),
   getChatRoomState: (workspaceId, conversationId) =>
     ipcRenderer.invoke("remote-vps:chatRoomState", { workspaceId, conversationId }),
-  enqueueChatRoom: (workspaceId, conversationId, message) =>
-    ipcRenderer.invoke("remote-vps:chatRoomEnqueue", { workspaceId, conversationId, message }),
+  enqueueChatRoom: (workspaceId, conversationId, message, input) =>
+    ipcRenderer.invoke("remote-vps:chatRoomEnqueue", { workspaceId, conversationId, message, input }),
   claimChatRoom: (workspaceId, conversationId, options) =>
     ipcRenderer.invoke("remote-vps:chatRoomClaim", { workspaceId, conversationId, ...options }),
   streamChatRoom: (workspaceId, conversationId, text, toolName, tools, contentBlocks) =>

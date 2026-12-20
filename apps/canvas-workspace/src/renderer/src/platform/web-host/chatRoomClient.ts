@@ -13,6 +13,7 @@ import {
   saveWebHostCredentials,
 } from './authGate';
 import { WEB_HOST_ACTIVE_WS_KEY, type WebHostAuthSession } from './types';
+import { webConversationConnection } from './webWorkspaceList';
 import { joinShareFromWeb } from './webJoinShare';
 import { reportRemoteConnectionState } from './mobile/remoteConnectionState';
 
@@ -63,9 +64,10 @@ export function createWebRemoteVpsApi(session: WebHostAuthSession): RemoteVpsApi
     path: string,
     payload: Record<string, unknown>,
   ): Promise<{ status: number; body: Record<string, unknown> }> {
-    const res = await fetch(`${endpoint}/v1/chat-room/${path}`, {
+    const host = webConversationConnection(session, workspaceId);
+    const res = await fetch(`${host.endpoint}/v1/chat-room/${path}`, {
       method: 'POST',
-      headers: jsonHeaders,
+      headers: { ...jsonHeaders, Authorization: `Bearer ${host.token}` },
       body: JSON.stringify({
         workspaceId,
         clientId,
@@ -79,13 +81,15 @@ export function createWebRemoteVpsApi(session: WebHostAuthSession): RemoteVpsApi
   }
 
   async function runChatRoomSse(workspaceId: string, abort: AbortController): Promise<void> {
+    let connected = false;
     try {
       while (!abort.signal.aborted) {
         try {
+          const host = webConversationConnection(session, workspaceId);
           const res = await fetch(
-            `${endpoint}/v1/chat-room/events?workspaceId=${encodeURIComponent(workspaceId)}`,
+            `${host.endpoint}/v1/chat-room/events?workspaceId=${encodeURIComponent(workspaceId)}`,
             {
-              headers: { ...authHeader, Accept: 'text/event-stream' },
+              headers: { Authorization: `Bearer ${host.token}`, Accept: 'text/event-stream' },
               signal: abort.signal,
             },
           );
@@ -100,6 +104,10 @@ export function createWebRemoteVpsApi(session: WebHostAuthSession): RemoteVpsApi
             continue;
           }
           reportRemoteConnectionState('chat-room-sse', 'connected');
+          if (connected && !abort.signal.aborted) {
+            emit({ workspaceId, conversationId: '', reconnected: true, activeTurn: null, queue: [] });
+          }
+          connected = true;
           const reader = res.body.getReader();
           const decoder = new TextDecoder();
           let buffer = '';
@@ -366,9 +374,10 @@ export function createWebRemoteVpsApi(session: WebHostAuthSession): RemoteVpsApi
 
     getChatRoomState: async (workspaceId, conversationId) => {
       try {
+        const host = webConversationConnection(session, workspaceId);
         const res = await fetch(
-          `${endpoint}/v1/chat-room/state?workspaceId=${encodeURIComponent(workspaceId)}&conversationId=${encodeURIComponent(conversationId)}`,
-          { headers: authHeader, signal: AbortSignal.timeout(5_000) },
+          `${host.endpoint}/v1/chat-room/state?workspaceId=${encodeURIComponent(workspaceId)}&conversationId=${encodeURIComponent(conversationId)}`,
+          { headers: { Authorization: `Bearer ${host.token}` }, signal: AbortSignal.timeout(5_000) },
         );
         if (!res.ok) return { ok: false, fallback: true, activeTurn: null, queue: [] };
         const body = (await res.json()) as {

@@ -13,8 +13,7 @@ import { isExternalOnlyRoleMessage } from '../../mentions/roleMentionItems';
 import { useComposerRequest } from './hooks/useComposerRequest';
 import { useH5NodeAsk, useMentionRegistration } from './hooks/usePanelMentions';
 import { useAppShell } from '../../../../shared/appShell';
-import type { AgentRequestContext } from '../../../../types';
-import type { AgentScope } from '../../../../types';
+import type { AgentRequestContext, AgentScope } from '../../../../types';
 import type { ChatPanelProps } from './types';
 import { useI18n } from '../../../../i18n';
 import { isImeComposing } from '../../../../utils/ime';
@@ -65,7 +64,7 @@ export const useChatPanelController = ({
   sessionRefreshKey,
   requestedSessionId,
   onOpenSessionInScope,
-}: ChatPanelProps): ChatViewProps & { chatRoom: { reloadSession: (sessionId?: string) => Promise<unknown> | void; sendMessage: (message: string) => Promise<boolean>; clearInput: () => void } } => {
+}: ChatPanelProps): ChatViewProps & Pick<ReturnType<typeof useChatComposerController>, 'chatRoom'> => {
   const { t } = useI18n();
   const { notify } = useAppShell();
   const executionMode = 'auto' as const;
@@ -155,6 +154,7 @@ export const useChatPanelController = ({
     replaceInput,
     selectMention,
     sendMessage,
+    chatRoom,
     conversationSessionId,
     sessionMenuOpen,
     sessionMenuRef,
@@ -495,6 +495,6 @@ export const useChatPanelController = ({
         modelLabel: canvasModels.selectedLabel, onSelectModel: canvasModels.selectModel,
         onOpenModelSettings: openModelSettingsFromSwitcher, contextComposer: true,
     },
-    chatRoom: { reloadSession: (targetSessionId?: string) => { const sid = targetSessionId && targetSessionId !== workspaceId ? targetSessionId : activeSessionId; return sid ? handleLoadSession(sid, undefined, true) : retrySession(); }, sendMessage: (message: string) => sendMessage(message, requestContext), clearInput },
+    chatRoom,
   };
 };

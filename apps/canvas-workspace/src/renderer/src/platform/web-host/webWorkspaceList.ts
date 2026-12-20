@@ -46,6 +46,14 @@ export function readSavedWebWorkspaces(): WebHostSavedWorkspace[] {
   }
 }
 
+export function webConversationConnection(session: WebHostAuthSession, workspaceId?: string) {
+  if (workspaceId && workspaceId !== '__global_chat__' && workspaceId !== session.workspaceId) {
+    const saved = readSavedWebWorkspaces().find(entry => entry.workspaceId === workspaceId);
+    if (saved) return { endpoint: saved.endpoint, token: saved.token };
+  }
+  return { endpoint: session.endpoint, token: session.token };
+}
+
 function writeSavedWebWorkspaces(list: WebHostSavedWorkspace[]): void {
   try {
     window.localStorage.setItem(WEB_HOST_WORKSPACES_KEY, JSON.stringify(list));

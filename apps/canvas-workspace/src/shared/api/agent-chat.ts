@@ -222,6 +222,12 @@ export interface AgentApi {
     requestContext?: AgentRequestContext,
     attachments?: ChatImageAttachment[],
   ) => Promise<{ ok: boolean; sessionId?: string; code?: string; error?: string }>;
+  /** Submit a follow-up without detaching the active stream. Only local execution may fall back. */
+  conversationEnqueue?: (
+    scope: AgentScope,
+    sessionId: string,
+    input: ConversationSendInput,
+  ) => Promise<{ ok: boolean; fallback?: boolean; runId?: string; error?: string }>;
   /**
    * Conversation-runtime chat (phase-2/4). Drives a conversation by key
    * (scope + sessionId); main owns the per-conversation queue/state and
@@ -246,7 +252,7 @@ export interface AgentApi {
   conversationAttach: (
     scope: AgentScope,
     sessionId: string,
-  ) => Promise<{ ok: boolean; running: boolean; snapshot?: ConversationSnapshot }>;
+  ) => Promise<{ ok: boolean; running: boolean; snapshot?: ConversationSnapshot; eventsAfterSnapshot?: boolean }>;
   /** Abort a conversation's active turn. */
   conversationAbort: (
     scope: AgentScope,
@@ -337,6 +343,7 @@ export interface AgentApi {
       done?: boolean;
     }) => void,
   ) => () => void;
+  onClarifyResolved?: (sessionId: string, callback: (requestId: string) => void) => () => void;
   onClarifyRequest: (
     sessionId: string,
     callback: (data: AgentClarificationRequest) => void,

@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { conversationSnapshotFromVpsRun, followVpsRun, type VpsActiveRun, VpsRunStartError } from './run-stream';
+import { describe, expect, it, vi } from 'vitest';
+import { conversationSnapshotFromVpsRun } from './conversation-client';
+import { followVpsRun, type VpsActiveRun, VpsRunStartError } from './run-stream';
 
 const frame = (id: number, event: string, data: unknown) => `id: ${id}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 
@@ -183,6 +184,34 @@ describe('followVpsRun', () => {
       expect(result).toMatchObject({ ok: true, runId: 'r1', response: 'recovered' });
     } finally {
       Date.now = origNow;
+    }
+  });
+
+  it('reconciles a clarification answered during a replay gap and preserves edit rejection codes', async () => {
+    const onClarifyResolved = vi.fn();
+    const result = await followVpsRun({
+      endpoint: 'http://vps', token: 't', start,
+      fetchImpl: async () => sse([
+        frame(1, 'clarify_request', { id: 'q', question: 'Ready?' }),
+        frame(9000, 'snapshot', { text: '', tools: [], pendingClarification: null }),
+        frame(9001, 'complete', { ok: false, error: 'changed', code: 'CHAT_RECOVERY_REJECTED' }),
+      ]),
+      handlers: { onClarifyResolved },
+    });
+    expect(onClarifyResolved).toHaveBeenCalledWith('q');
+    expect(result.code).toBe('CHAT_RECOVERY_REJECTED');
+  });
+
+  it('bounds repeated HTTP success with empty streams', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchImpl = vi.fn(async () => sse([]));
+      const pending = followVpsRun({ endpoint: 'http://vps', token: 't', start, fetchImpl, reconnectWindowMs: 100 });
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(fetchImpl).toHaveBeenCalledTimes(3);
+      expect(await pending).toMatchObject({ code: 'vps_unreachable' });
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

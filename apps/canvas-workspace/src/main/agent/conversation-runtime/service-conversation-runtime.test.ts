@@ -456,3 +456,89 @@ describe('conversation timing', () => {
     ]);
   });
 });
+
+it('keeps a VPS clarification pending until the daemon accepts an answer', async () => {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const stream = new ReadableStream<Uint8Array>({ start(c) { controller = c; } });
+  const emit = (event: string, data: unknown) => controller.enqueue(
+    new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`),
+  );
+  const answers: unknown[] = [];
+  const service = new ConversationRuntimeService(
+    () => mockAgent.agent as never, () => makeStoreAdapter(), undefined, undefined, undefined,
+    async () => ({
+      clientId: 'desktop',
+      senderName: () => 'Me',
+      resolveTarget: async () => ({
+        endpoint: 'http://vps', token: 'test', remoteWorkspaceId: 'remote', workspaceId: 'ws-a', cwd: '/',
+      }),
+      fetchImpl: async (url, init) => {
+        if (String(url).endsWith('/chat')) return new Response(stream);
+        answers.push(JSON.parse(String(init?.body)));
+        return Response.json({ ok: answers.length === 2 });
+      },
+    }),
+  );
+  const onClarificationResolved = vi.fn();
+  const result = service.chat(scope, 'session-a', 'hello', { onClarificationResolved });
+  emit('clarify_request', { id: 'q1', question: 'Continue?' });
+  const pending = () => service.liveSnapshot(scope, 'session-a')?.clarification?.id;
+  await vi.waitFor(() => expect(pending()).toBe('q1'));
+  expect(service.answerClarification(scope, 'session-a', 'q1', 'yes')).toBe(false);
+  expect(await service.answerRemoteClarification(scope, 'session-a', 'q1', 'yes')).toBe(false);
+  expect(pending()).toBe('q1');
+  expect(await service.answerRemoteClarification(scope, 'session-a', 'q1', 'yes')).toBe(true);
+  expect(answers[1]).toMatchObject({ workspaceId: 'remote', sessionId: 'session-a', requestId: 'q1', answer: 'yes' });
+  expect(pending()).toBeUndefined();
+  emit('clarify_request', { id: 'q2', question: 'Again?' });
+  emit('clarify_resolved', { id: 'q2' });
+  await vi.waitFor(() => expect(onClarificationResolved).toHaveBeenCalledWith('q2'));
+  expect(pending()).toBeUndefined();
+  emit('complete', { ok: true });
+  await result;
+  service.disposeAll();
+});
+
+it('switches execution and persistence per turn in a previously opened conversation', async () => {
+  const adapter = makeStoreAdapter();
+  const bodies: Array<Record<string, unknown>> = [];
+  mockAgent.agent.chat.mockResolvedValueOnce({ response: 'local answer' });
+  const deps = {
+    clientId: 'desktop',
+    senderName: () => undefined,
+    resolveTarget: async () => ({
+      workspaceId: 'ws-a', remoteWorkspaceId: 'remote', endpoint: 'http://localhost', token: 'test',
+    }),
+    fetchImpl: async (_: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      bodies.push(body);
+      if (new Headers(init?.headers).get('Accept') === 'application/json') {
+        return Response.json({ ok: true, runId: body.runId });
+      }
+      return new Response('event: complete\ndata: {"ok":true,"response":"hosted"}\n\n');
+    },
+  };
+  const service = new ConversationRuntimeService(
+    () => mockAgent.agent as never, () => adapter, undefined, undefined, undefined,
+    async (_, input) => input.requestContext?.plugins?.length ? null : deps,
+  );
+  const privateContext = { plugins: [{ id: 'plugin', name: 'Local' }] };
+  try {
+    expect(await service.chat(scope, 'session-a', 'one')).toMatchObject({ response: 'hosted' });
+    expect(adapter.writes).toHaveLength(0);
+    expect(await service.chat(scope, 'session-a', 'two', {}, { requestContext: privateContext }))
+      .toMatchObject({ response: 'local answer' });
+    expect(adapter.writes).toHaveLength(2);
+    expect(await service.chat(scope, 'session-a', 'three')).toMatchObject({ response: 'hosted' });
+    expect(await service.enqueue(scope, 'session-a', {
+      message: 'four', trace: { runId: 'next', submittedAt: 1 },
+    })).toEqual({ ok: true, runId: 'next' });
+    expect(await service.enqueue(scope, 'session-a', { message: 'private', requestContext: privateContext }))
+      .toMatchObject({ fallback: true });
+    expect(adapter.writes).toHaveLength(2);
+    expect(bodies.map(body => body.message)).toEqual(['one', 'three', 'four']);
+    expect(mockAgent.agent.chat).toHaveBeenCalledTimes(1);
+  } finally {
+    service.disposeAll();
+  }
+});

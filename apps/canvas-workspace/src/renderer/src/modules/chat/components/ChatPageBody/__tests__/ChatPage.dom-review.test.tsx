@@ -22,6 +22,7 @@ vi.mock('../../ChatComposer/useChatComposerController', () => ({
     attachmentSendBlocked: false,
     attachments: [],
     busyElsewhere: false,
+    chatRoom: { sendMessage: vi.fn(), reloadSession: vi.fn() },
     canvasModels: {
       status: { apiKeyPresent: true },
       selectedLabel: 'Test model',

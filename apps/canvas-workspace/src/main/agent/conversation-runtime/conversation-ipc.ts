@@ -10,13 +10,13 @@ import type { AgentScope, AgentScopeRef, ChatResponse } from '../types';
 import type { CanvasAgent } from '../canvas-agent';
 import type { CanvasAgentService } from '../service';
 import { ConversationRuntimeService } from './conversation-service';
-import type { AgentRequestContext, ChatImageAttachment } from '../../../shared/agent-chat';
+import { scopeSessionStoreId, type AgentRequestContext, type ChatImageAttachment } from '../../../shared/agent-chat';
 import { isPerfChatReplayRequest, replayPerfChatStream } from '../run/perf-chat-replay';
 import { onCompactionPhase } from '../run/compaction-status';
 import { tracedAssertWorkspaceAvailable } from '../workspace/traced-workspace-availability';
 import { trackTelemetry } from '../../telemetry/ipc';
 import { startAgentTurnTelemetry, type AgentTurnTrigger } from '../../telemetry/agent-turn';
-import { resolveVpsRunnerDeps } from './vps-conversation-runner';
+import { resolveTurnExecution } from '../../remote/chat-room/execution';
 import { setWorkspaceDelegationRunner } from '../tools/agents';
 
 let service: ConversationRuntimeService | null = null;
@@ -52,7 +52,7 @@ export function getConversationRuntimeService(
       ),
       async (scope) => (await load()).activateScope(scope),
       tracedAssertWorkspaceAvailable,
-      async (scope) => (scope.kind === 'workspace' ? resolveVpsRunnerDeps(scope.workspaceId) : null),
+      async (scope, input) => scope.kind === 'scheduled' ? null : resolveTurnExecution(scopeSessionStoreId(scope), input),
     );
     const activeService = service;
     activeService.onBackgroundUpdate?.((scope, sessionId, messages) => {
@@ -175,6 +175,7 @@ export async function chatToSubscribers(
       onToolInputStart: (data) => send(subscribers, 'tool-input-start', sessionId, data),
       onToolInputDelta: (data) => send(subscribers, 'tool-input-delta', sessionId, data),
       onToolInputEnd: (data) => send(subscribers, 'tool-input-end', sessionId, data),
+      onClarificationResolved: (id) => send(subscribers, 'clarify-resolved', sessionId, id),
       onClarificationRequest: (req) => send(subscribers, 'clarify-request', sessionId, req),
       onRoleTurnStart: (ev) => send(subscribers, 'role-turn-start', sessionId, ev),
       onRoleTurnEnd: (ev) => send(subscribers, 'role-turn-end', sessionId, ev),
@@ -210,9 +211,10 @@ async function attachRemoteRunToWindow(
   sender: WebContents,
   scope: AgentScope,
   sessionId: string,
-): Promise<{ ok: boolean; running: boolean; snapshot?: ConversationSnapshot }> {
+): Promise<{ ok: boolean; running: boolean; snapshot?: ConversationSnapshot; eventsAfterSnapshot?: boolean }> {
   const id = `${conversationKeyId(conversationKey(scope, sessionId))}\u0000${sender.id}`;
   remoteFollowers.get(id)?.detach.abort();
+  remoteFollowers.delete(id);
   const detach = new AbortController();
   const subscribers = new Set([sender]);
   try {
@@ -224,22 +226,27 @@ async function attachRemoteRunToWindow(
       onToolInputStart: (chunk) => send(subscribers, 'tool-input-start', sessionId, chunk),
       onToolInputDelta: (chunk) => send(subscribers, 'tool-input-delta', sessionId, chunk),
       onToolInputEnd: (chunk) => send(subscribers, 'tool-input-end', sessionId, chunk),
+      onClarifyResolved: (id) => send(subscribers, 'clarify-resolved', sessionId, id),
       onClarifyRequest: (req) => send(subscribers, 'clarify-request', sessionId, req),
     }, detach.signal);
     if (!attached || detach.signal.aborted) return { ok: true, running: false };
+    if (sender.isDestroyed()) {
+      detach.abort();
+      return { ok: true, running: false };
+    }
     const runId = attached.snapshot.runId ?? '';
     remoteFollowers.set(id, { runId, detach, sender });
     void attached.done.then((result) => {
-      if (remoteFollowers.get(id)?.runId !== runId) return;
+      if (remoteFollowers.get(id)?.detach !== detach) return;
       remoteFollowers.delete(id);
       const response: ChatResponse = result.ok || result.stopped
         ? { ok: true, response: result.response, runId: result.runId, stopped: result.stopped }
         : { ok: false, runId: result.runId, error: result.error };
       send(subscribers, 'chat-complete', sessionId, response);
     }, () => {
-      if (remoteFollowers.get(id)?.runId === runId) remoteFollowers.delete(id);
+      if (remoteFollowers.get(id)?.detach === detach) remoteFollowers.delete(id);
     });
-    return { ok: true, running: true, snapshot: attached.snapshot };
+    return { ok: true, running: true, snapshot: attached.snapshot, eventsAfterSnapshot: true };
   } catch {
     return { ok: true, running: false };
   }
@@ -264,6 +271,12 @@ export interface ConversationRuntimeChatPayload {
  */
 export function setupConversationRuntimeIpc(loadService: () => Promise<CanvasAgentService>): void {
   const ensure = (): ConversationRuntimeService => getConversationRuntimeService(loadService);
+
+  ipcMain.handle(
+    'canvas-agent:conversation-enqueue',
+    (_event, payload: { scope: AgentScope; sessionId: string; input: ConversationSendInput }) =>
+      ensure().enqueue(payload.scope, payload.sessionId, payload.input),
+  );
 
   ipcMain.handle(
     'canvas-agent:conversation-chat',
@@ -305,8 +318,8 @@ export function setupConversationRuntimeIpc(loadService: () => Promise<CanvasAge
     (event, payload: { scope: AgentScope; sessionId: string }) => {
       const snapshot = ensure().liveSnapshot(payload.scope, payload.sessionId);
       if (!snapshot) {
-        // Only VPS-bound workspaces can have a daemon run to follow; others stay synchronous.
-        return payload.scope.kind === 'workspace'
+        // LAN peers can start a daemon run even when this desktop executes locally.
+        return payload.scope.kind !== 'scheduled'
           ? attachRemoteRunToWindow(ensure(), event.sender, payload.scope, payload.sessionId)
           : { ok: true, running: false };
       }
@@ -327,9 +340,9 @@ export function setupConversationRuntimeIpc(loadService: () => Promise<CanvasAge
 
   ipcMain.handle(
     'canvas-agent:conversation-running-sessions',
-    (_event, payload: { scope: AgentScope }) => ({
+    async (_event, payload: { scope: AgentScope }) => ({
       ok: true,
-      conversationSessionIds: ensure().runningSessionIds(resolveScope(payload)),
+      conversationSessionIds: await ensure().runningSessionIds(resolveScope(payload)),
     }),
   );
 
@@ -352,6 +365,7 @@ export function setupConversationRuntimeIpc(loadService: () => Promise<CanvasAge
         payload.sessionId,
         payload.requestId,
         payload.answer,
+        remoteFollowerFor(payload.scope, payload.sessionId)?.runId,
       );
       return { ok: remoteOk };
     },

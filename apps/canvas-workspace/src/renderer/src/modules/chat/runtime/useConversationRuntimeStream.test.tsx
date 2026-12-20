@@ -600,3 +600,68 @@ it('rolls back refused queue echoes and verifies a lost retry only against the o
   expect(latest!.runQueue.queuedInputs.map(row => row.text)).toEqual(['later']);
   expect(conversationChat).toHaveBeenCalledTimes(2);
 });
+
+const image = { id: 'img', path: '/tmp/file.png', fileName: 'file.png', mimeType: 'image/png', status: 'ready' as const };
+
+it('queues complete input on the host without replacing the current observer or sending again on idle', async () => {
+  const key = conversationKey(scope, 'host-queue');
+  const conversationEnqueue = vi.fn().mockResolvedValue({ ok: true, runId: 'next' });
+  const conversationChat = vi.fn();
+  const enqueueChatRoom = vi.fn();
+  (window as unknown as { canvasWorkspace: unknown }).canvasWorkspace = {
+    agent: { conversationEnqueue, conversationChat },
+    remoteVps: { enqueueChatRoom },
+  };
+  setConversationLoading(key, true, 'first');
+  mount(key);
+  await act(async () => {
+    expect(await latest!.submitRunInput('follow-up', 'next', { executionMode: 'ask' }, [image])).toBe(true);
+  });
+  expect(conversationEnqueue).toHaveBeenCalledWith(scope, key.sessionId, {
+    message: 'next',
+    attachments: [image],
+    mentionedWorkspaceIds: [],
+    requestContext: { executionMode: 'ask', expectedConversationSessionId: key.sessionId },
+    trace: { runId: expect.any(String), submittedAt: expect.any(Number) },
+  });
+  expect(readConversationSnapshot(key).runId).toBe('first');
+  expect(latest!.runQueue.queuedInputs).toHaveLength(0);
+  rerender(keyB);
+  act(() => setConversationLoading(key, false));
+  rerender(key);
+  expect(conversationChat).not.toHaveBeenCalled();
+  expect(enqueueChatRoom).not.toHaveBeenCalled();
+});
+
+it('preserves the attachment-only local fallback and does not reserve an already claimed room twice', async () => {
+  const key = conversationKey(scope, 'local-queue');
+  const conversationEnqueue = vi.fn().mockResolvedValue({ ok: true, fallback: true });
+  const conversationChat = vi.fn().mockResolvedValue({ ok: true });
+  const enqueueChatRoom = vi.fn().mockResolvedValue({ ok: true, queuedItem: { id: 'queued' } });
+  const noop = () => () => undefined;
+  (window as unknown as { canvasWorkspace: unknown }).canvasWorkspace = {
+    agent: {
+      conversationEnqueue, conversationChat, onTextDelta: noop, onToolCall: noop, onToolResult: noop,
+      onToolInputStart: noop, onToolInputDelta: noop, onToolInputEnd: noop, onCompaction: noop,
+      onClarifyRequest: noop, onRoleTurnStart: noop, onRoleTurnEnd: noop, onChatComplete: noop,
+    },
+    remoteVps: { enqueueChatRoom },
+  };
+  setConversationLoading(key, true, 'first');
+  mount(key);
+  await act(async () => {
+    expect(await latest!.submitRunInput('follow-up', '', { executionMode: 'ask' }, [image])).toBe(true);
+    setConversationLoading(key, false);
+  });
+  expect(conversationChat).not.toHaveBeenCalled();
+  expect(enqueueChatRoom).toHaveBeenCalledWith(key.storeId, key.sessionId, '', expect.objectContaining({
+    attachments: [image],
+    requestContext: { executionMode: 'ask', expectedConversationSessionId: key.sessionId },
+  }));
+  const input = enqueueChatRoom.mock.calls[0][3];
+  await act(async () => {
+    expect(await latest!.sendClaimedMessage('preview', input)).toBe(true);
+  });
+  expect(enqueueChatRoom).toHaveBeenCalledTimes(1);
+  expect(conversationChat).toHaveBeenCalledWith(scope, key.sessionId, '', [], input.requestContext, [image], undefined, input.trace);
+});
