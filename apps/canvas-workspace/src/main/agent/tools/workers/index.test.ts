@@ -40,7 +40,7 @@ describe('main createWorkerTools', () => {
     const dispatch = (sessionId: string) => workerTurn.run({ storeId: 'ws-1', sessionId }, async () => {
       await Promise.resolve();
       const response = await tools.worker_dispatch.execute({
-        agentType: 'codex', title: 'Review', prompt: 'check the total',
+        agentType: 'codex', title: 'Review', prompt: 'check the total', mode: 'structured',
       });
       return JSON.parse(String(response));
     });

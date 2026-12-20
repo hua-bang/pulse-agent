@@ -42,7 +42,7 @@ describe('createVpsWorkerTools', () => {
       };
       const tools = createVpsWorkerTools(context);
       const prompt = 'inspect "checkout" & report';
-      const result = JSON.parse(String(await tools.worker_dispatch.execute({ agentType, title: 'Demo', prompt })));
+      const result = JSON.parse(String(await tools.worker_dispatch.execute({ agentType, title: 'Demo', prompt, mode: 'structured' })));
       expect(result).toMatchObject({ ok: true, mode: 'terminal' });
       const { ptySessionId } = result;
       expect(launches[0].shell).toBe(command);

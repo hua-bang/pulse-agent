@@ -87,7 +87,7 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
         const agentType = (input.agentType as WorkerAgentType | undefined) ?? 'claude-code';
         const title = String(input.title ?? '').trim() || `${agentType} task`;
         const prompt = String(input.prompt ?? '').trim();
-        const mode = input.mode ?? (ctx.interactiveWorkers ? 'terminal' : 'structured');
+        const mode = ctx.interactiveWorkers ? 'terminal' : (input.mode ?? 'structured');
         const notifyOnComplete = input.notifyOnComplete !== false;
         if (!prompt) {
           return JSON.stringify({ ok: false, error: 'prompt is required' });

@@ -68,7 +68,7 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
         if (input.mode !== undefined && input.mode !== 'structured' && input.mode !== 'terminal') {
           return JSON.stringify({ ok: false, error: 'Invalid Worker mode' });
         }
-        const mode = input.mode ?? (sessionId ? 'terminal' : 'structured');
+        const mode = sessionId ? 'terminal' : (input.mode ?? 'structured');
         if (!isWorkerAgentType(agentType)) return JSON.stringify({ ok: false, error: 'Invalid Worker type' });
         const notifyOnComplete = input.notifyOnComplete !== false;
         if (!prompt) return JSON.stringify({ ok: false, error: 'prompt is required' });
