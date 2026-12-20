@@ -751,16 +751,22 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
           }
           const dir = resolve(body.cwd?.trim() || effectiveWorkDir);
           if (principal.kind === 'share') {
+            if (!isPathWithin(effectiveWorkDir, dir)) {
+              sendJson(res, 403, { ok: false, code: 'forbidden', message: 'Share token cannot write workspace doc outside workDir' });
+              return;
+            }
+            await mkdir(dir, { recursive: true });
             const [realWorkDir, realDir] = await Promise.all([
               realpath(effectiveWorkDir).catch(() => effectiveWorkDir),
               realpath(dir).catch(() => dir),
             ]);
-            if (!isPathWithin(effectiveWorkDir, dir) || !isPathWithin(realWorkDir, realDir)) {
+            if (!isPathWithin(realWorkDir, realDir)) {
               sendJson(res, 403, { ok: false, code: 'forbidden', message: 'Share token cannot write workspace doc outside workDir' });
               return;
             }
+          } else {
+            await mkdir(dir, { recursive: true });
           }
-          await mkdir(dir, { recursive: true });
           const docPath = join(dir, 'pulse-workspace.md');
           await writeFile(docPath, body.content, 'utf8');
           sendJson(res, 200, { ok: true, path: docPath });

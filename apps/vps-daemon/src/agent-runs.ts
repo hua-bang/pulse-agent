@@ -106,6 +106,7 @@ interface AgentRun {
 export interface AgentRunHubOptions {
   /** Check the Desktop lease synchronously before taking ownership. */
   externalLeaseDelay?: (workspaceId: string, sessionId: string, initial?: AgentRunInfo) => number;
+  onFinish?: (info: AgentRunInfo) => void;
   /** Called when a session's active run or queue changes. */
   onSessionChange?: (workspaceId: string, sessionId: string, active: AgentRunInfo | null, queue: AgentRunInfo[]) => void;
 }
@@ -129,6 +130,7 @@ export class AgentRunHub {
   private readonly leaseTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly retention = new Map<string, ReturnType<typeof setTimeout>>();
   private closed = false;
+  private preserveDurableOnClose = false;
 
   constructor(private readonly options: AgentRunHubOptions = {}) {}
 
@@ -329,6 +331,7 @@ export class AgentRunHub {
 
   close(): void {
     this.closed = true;
+    this.preserveDurableOnClose = true;
     for (const timer of this.leaseTimers.values()) clearTimeout(timer);
     this.leaseTimers.clear();
     for (const queue of this.queues.values()) {
@@ -416,6 +419,7 @@ export class AgentRunHub {
     run.info.status = 'done';
     run.complete = complete;
     this.record(run, 'complete', complete);
+    if (!this.preserveDurableOnClose) this.options.onFinish?.(run.info);
     for (const res of run.subscribers) {
       try {
         res.end();

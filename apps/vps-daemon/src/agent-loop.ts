@@ -33,6 +33,12 @@ import {
 import type { WorkspaceDirRegistry } from './agent-workdir.js';
 import { DesktopRuns } from './desktop-runs.js';
 import { AgentRunHub, type AgentRunContext } from './agent-runs.js';
+import {
+  loadPersistedAgentRuns,
+  persistAgentRun,
+  removePersistedAgentRun,
+  type DurableAgentRunRecord,
+} from './agent-run-persistence.js';
 import { summarizeCanvasForPrompt } from './agent-canvas-tools.js';
 import { createReplyImageTool } from './agent-reply-image.js';
 import { createVpsEngineTools } from './agent-engine-tools.js';
@@ -80,6 +86,7 @@ import {
   resolvePrincipalName,
   resolveStorageScopeId,
   scopeClientId,
+  type ShareTokenRecord,
   type AuthPrincipal,
 } from './shares.js';
 
@@ -156,6 +163,7 @@ export function createVpsAgentController(options: {
   const desktop = new DesktopRuns(chatRoomHub);
   const runs = new AgentRunHub({
     externalLeaseDelay: (workspaceId, sessionId, initial) => chatRoomHub.externalLeaseDelay(workspaceId, sessionId, initial),
+    onFinish: (info) => { void removePersistedAgentRun(storage, info).catch(() => undefined); },
     onSessionChange: (workspaceId, sessionId, active, queued) => {
       chatRoomHub.setRun(workspaceId, sessionId, active, queued);
     },
@@ -476,6 +484,7 @@ export function createVpsAgentController(options: {
       role: 'user',
       content: userText,
       timestamp: Date.now(),
+      runId,
       senderName,
       ...(storedAttachments ? { attachments: storedAttachments } : {}),
       ...(turnInput.requestContext?.contextSnapshot ? { contextSnapshot: turnInput.requestContext.contextSnapshot } : {}),
@@ -491,7 +500,8 @@ export function createVpsAgentController(options: {
       }
     } else {
       storedHistory = extractStoredMessages(await storage.conversations.read(workspaceId, sessionId));
-      await appendConversationMessages(storage, workspaceId, sessionId, [userMessage], titleHint);
+      const alreadyDurable = storedHistory.at(-1)?.role === 'user' && storedHistory.at(-1)?.runId === runId;
+      if (!alreadyDurable) await appendConversationMessages(storage, workspaceId, sessionId, [userMessage], titleHint);
     }
     onMutation?.();
 
@@ -1025,10 +1035,38 @@ export function createVpsAgentController(options: {
       }
       edit = { truncateAt, revision: base.revision, generation: base.generation };
     }
+    const durableRecord: DurableAgentRunRecord = {
+      runId,
+      workspaceId: storageScopeId,
+      sessionId,
+      clientId: scopedClientId,
+      senderName: resolvePrincipalName(principal, body.senderName),
+      prompt: userText,
+      createdAt: Date.now(),
+      request: JSON.parse(JSON.stringify({
+        cwd: body.cwd,
+        interactiveWorkers: body.interactiveWorkers === true,
+        requestContext: body.requestContext,
+        mentionedWorkspaceIds: body.mentionedWorkspaceIds,
+        attachments,
+        truncateAt: body.truncateAt,
+        edit,
+        isGlobalScope: wantsGlobal,
+        principal: principal.kind === 'admin'
+          ? { kind: 'admin' }
+          : { kind: 'share', share: { ...principal.share, token: undefined } },
+      })),
+    };
     const runDir = await workspaceDirs.resolve(wantsGlobal && tokenWs ? tokenWs : workspaceId, body.cwd, principal);
     const sessionKey = `${storageScopeId}:${sessionId}`;
     if (principal.kind === 'admin') {
       await triggers.cancelSessionFollowups(storageScopeId, sessionId).catch(() => undefined);
+    }
+    try {
+      await persistAgentRun(storage, durableRecord);
+    } catch (error) {
+      sendJson(res, 503, { ok: false, code: 'run_persistence_failed', error: error instanceof Error ? error.message : String(error) });
+      return;
     }
     // No await between the final ownership checks and submit.
     if (reattach()) return;
@@ -1069,6 +1107,7 @@ export function createVpsAgentController(options: {
         : {}),
     }));
     if ('error' in submitted) {
+      await removePersistedAgentRun(storage, durableRecord).catch(() => undefined);
       sendJson(res, 429, { ok: false, code: 'queue_full', error: submitted.error });
       return;
     }
@@ -1086,6 +1125,38 @@ export function createVpsAgentController(options: {
       isGlobalScope: boolean;
     }
   >();
+
+  const restorePersistedRuns = async (): Promise<void> => {
+    const llmConfig = resolveAgentLlmConfig();
+    if (!llmConfig) return;
+    const records = await loadPersistedAgentRuns(storage).catch(() => []);
+    for (const record of records) {
+      if (runs.get(record.runId)) continue;
+      const request = record.request;
+      const rawPrincipal = request.principal as { kind?: unknown; share?: Record<string, unknown> } | undefined;
+      const principal: AuthPrincipal = rawPrincipal?.kind === 'share'
+        ? { kind: 'share', share: { ...(rawPrincipal.share ?? {}), token: '' } as ShareTokenRecord }
+        : { kind: 'admin' };
+      const runDir = await workspaceDirs.resolve(record.workspaceId, typeof request.cwd === 'string' ? request.cwd : undefined, principal).catch(() => workDir);
+      runs.submit({
+        runId: record.runId,
+        workspaceId: record.workspaceId,
+        sessionId: record.sessionId,
+        clientId: record.clientId,
+        senderName: record.senderName,
+        prompt: record.prompt,
+      }, (ctx) => executeRun(ctx, llmConfig, runDir, {
+        interactiveWorkers: request.interactiveWorkers === true,
+        requestContext: request.requestContext as VpsTurnRequestContext | undefined,
+        mentionedWorkspaceIds: request.mentionedWorkspaceIds as string[] | undefined,
+        attachments: request.attachments as StoredChatAttachment[] | undefined,
+        edit: request.edit as ConversationEdit | undefined,
+        principal,
+        isGlobalScope: request.isGlobalScope === true,
+      }));
+    }
+  };
+  void restorePersistedRuns();
 
   const unsubscribeWorkerFinish = sharedStructuredWorkerManager.onDidFinish((snapshot) => {
     if (!snapshot.sessionId) return;
