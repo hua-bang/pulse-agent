@@ -272,7 +272,7 @@ html[data-pulse-web='true'] .canvas-container {
     right: 0 !important;
     bottom: auto !important;
     padding-top: calc(56px + env(safe-area-inset-top)) !important;
-    height: calc(var(--h5-vv-height, 100dvh) - 70px - env(safe-area-inset-bottom)) !important;
+    height: var(--h5-vv-height, 100dvh) !important;
     width: 100vw !important;
     box-sizing: border-box !important;
     background: var(--bg) !important;
@@ -353,7 +353,7 @@ html[data-pulse-web='true'] .canvas-container {
 
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'][data-pulse-h5-canvas-chat='half'] .right-dock {
     top: 38dvh !important;
-    height: calc(var(--h5-vv-height, 100dvh) - 38dvh - 70px - env(safe-area-inset-bottom)) !important;
+    height: calc(var(--h5-vv-height, 100dvh) - 38dvh) !important;
     padding-top: 0 !important;
     border-radius: var(--radius-lg) var(--radius-lg) var(--radius-none) var(--radius-none) !important;
     border-top: 1px solid var(--border) !important;
@@ -364,7 +364,7 @@ html[data-pulse-web='true'] .canvas-container {
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'][data-pulse-h5-canvas-chat='full'] .right-dock {
     top: var(--h5-vv-offset-top, 0px) !important;
     padding-top: calc(56px + env(safe-area-inset-top)) !important;
-    height: calc(var(--h5-vv-height, 100dvh) - 70px - env(safe-area-inset-bottom)) !important;
+    height: var(--h5-vv-height, 100dvh) !important;
   }
 
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'][data-pulse-h5-canvas-chat][data-pulse-h5-keyboard='true'] .right-dock {
@@ -423,12 +423,12 @@ html[data-pulse-web='true'] .canvas-container {
   /* Reuse only the rightmost NodeCreationGroup from Desktop FloatingToolbar as a single-row pill on H5 Canvas tab */
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .floating-toolbar {
     position: fixed !important;
-    left: 50% !important;
+    left: 14px !important;
     right: auto !important;
-    bottom: calc(82px + env(safe-area-inset-bottom)) !important;
-    transform: translateX(-50%) !important;
+    bottom: calc(20px + env(safe-area-inset-bottom)) !important;
+    transform: none !important;
     width: fit-content !important;
-    max-width: calc(100vw - 24px) !important;
+    max-width: calc(100vw - 82px) !important;
     overflow-x: auto !important;
     overflow-y: hidden !important;
     flex-wrap: nowrap !important;
@@ -543,7 +543,7 @@ html[data-pulse-web='true'] .canvas-container {
     right: 0 !important;
     bottom: auto !important;
     padding-top: calc(56px + env(safe-area-inset-top)) !important;
-    height: calc(var(--h5-vv-height, 100dvh) - 70px - env(safe-area-inset-bottom)) !important;
+    height: var(--h5-vv-height, 100dvh) !important;
     width: 100vw !important;
     max-width: 100vw !important;
     box-sizing: border-box !important;

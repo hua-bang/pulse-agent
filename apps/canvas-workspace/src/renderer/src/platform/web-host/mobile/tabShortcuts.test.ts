@@ -16,7 +16,7 @@ function mount(showToday = true) {
   host.innerHTML = renderMobileTabbarHtml(showToday);
   document.body.append(host);
   cleanup = installTabShortcuts(host);
-  return Array.from(host.querySelectorAll<HTMLButtonElement>('button'));
+  return Array.from(host.querySelectorAll<HTMLButtonElement>('button.pulse-h5-tab'));
 }
 
 afterEach(() => {
@@ -118,5 +118,29 @@ describe('mobile navigation', () => {
         click.mockClear();
       }
     }
+  });
+
+  it('expands the Pulse logo floating orb on tap and auto-collapses on tab selection or scrim tap', () => {
+    const tabs = mount();
+    const orb = host.querySelector<HTMLElement>('[data-h5-nav-orb]')!;
+    const trigger = host.querySelector<HTMLButtonElement>('[data-h5-orb-trigger]')!;
+    const scrim = host.querySelector<HTMLElement>('[data-h5-orb-scrim]')!;
+
+    expect(trigger.querySelector('img')?.getAttribute('src')).toBe('/icon.png');
+    expect(orb.classList.contains('is-expanded')).toBe(false);
+
+    trigger.click();
+    expect(orb.classList.contains('is-expanded')).toBe(true);
+    expect(scrim.classList.contains('is-open')).toBe(true);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+
+    tabs[0].click();
+    expect(orb.classList.contains('is-expanded')).toBe(false);
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+
+    trigger.click();
+    expect(orb.classList.contains('is-expanded')).toBe(true);
+    scrim.click();
+    expect(orb.classList.contains('is-expanded')).toBe(false);
   });
 });

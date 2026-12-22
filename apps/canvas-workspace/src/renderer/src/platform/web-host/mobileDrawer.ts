@@ -281,7 +281,7 @@ function renderTabTopbar(tab: MobileTab, opts: ShellOptions): string {
     <div class="pulse-h5-float-topbar" data-h5-${tab}-topbar ${tab === 'cards' ? '' : 'hidden'}>
       <button type="button" class="pulse-h5-context-pill" data-h5-action="open-drawer" aria-haspopup="dialog" aria-description="打开会话与工作区">
         ${H5_ICONS.drawer}
-        <span class="pulse-h5-dot" ${chat ? 'data-h5-chat-dot' : ''}></span>
+        ${chat ? '<img src="/icon.png" class="pulse-h5-topbar-logo" alt="" draggable="false" />' : '<span class="pulse-h5-dot"></span>'}
         ${chat ? `<span class="pulse-h5-chat-context">
           <span data-h5-chat-title hidden></span>
           <span class="pulse-h5-context-label" data-h5-chat-scope-label>Pulse Agent</span>

@@ -30,20 +30,49 @@ export function renderMobileTabbarHtml(showToday: boolean): string {
     return `<button type="button" class="pulse-h5-tab" ${action}>${ICONS[id]}<span>${copy[id]}</span>${badge}</button>`;
   };
   return `
-    <nav class="pulse-h5-tabbar" aria-label="${copy.navigation}">
-      ${tab('chat')}
-      ${showToday ? tab('today') : ''}
-      ${tab('cards')}
-      ${tab('canvas')}
+    <div class="pulse-h5-orb-scrim" data-h5-orb-scrim></div>
+    <nav class="pulse-h5-tabbar pulse-h5-nav-orb" data-h5-nav-orb aria-label="${copy.navigation}">
+      <button type="button" class="pulse-h5-orb-trigger" data-h5-orb-trigger aria-label="${copy.navigation}" aria-expanded="false">
+        <img src="/icon.png" alt="Pulse" draggable="false" />
+        <span class="pulse-h5-orb-dot" data-h5-orb-badge hidden></span>
+      </button>
+      <div class="pulse-h5-orb-items">
+        ${tab('chat')}
+        ${showToday ? tab('today') : ''}
+        ${tab('cards')}
+        ${tab('canvas')}
+      </div>
     </nav>`;
 }
 
-// Keep the shell's mount hook. Native buttons handle taps and keyboard activation.
+// Wires i18n labels, Pulse Logo orb expand/collapse, vertical edge-drag, and badge mirroring.
 export function installTabShortcuts(host: HTMLElement): () => void {
   const bar = host.querySelector<HTMLElement>('.pulse-h5-tabbar');
   if (!bar) return () => {};
   const today = bar.querySelector('[data-h5-today-tab]');
+  const todayBadge = bar.querySelector<HTMLElement>('[data-h5-today-badge]');
+  const orbBadge = bar.querySelector<HTMLElement>('[data-h5-orb-badge]');
+  const trigger = bar.querySelector<HTMLButtonElement>('[data-h5-orb-trigger]');
+  const scrim = host.querySelector<HTMLElement>('[data-h5-orb-scrim]');
   let copy = initialCopy();
+
+  const setExpanded = (expanded: boolean) => {
+    bar.classList.toggle('is-expanded', expanded);
+    scrim?.classList.toggle('is-open', expanded);
+    trigger?.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+  };
+
+  const syncOrbPosition = () => {
+    const isChat = document.documentElement.dataset.pulseH5Tab === 'chat';
+    bar.classList.toggle('is-above-composer', isChat);
+    bar.style.bottom = '';
+    setExpanded(false);
+  };
+
+  const syncOrbBadge = () => {
+    if (!orbBadge || !todayBadge) return;
+    orbBadge.hidden = todayBadge.hidden;
+  };
 
   function syncTodayLabel() {
     // attention.ts can refresh before React sets lang. Its accessible label
@@ -59,6 +88,7 @@ export function installTabShortcuts(host: HTMLElement): () => void {
 
   const syncLabels = () => {
     bar.setAttribute('aria-label', copy.navigation);
+    trigger?.setAttribute('aria-label', copy.navigation);
     for (const button of bar.querySelectorAll<HTMLButtonElement>('.pulse-h5-tab')) {
       const id = (button.dataset.h5Tab ?? 'today') as Tab;
       const label = button.querySelector('span');
@@ -66,16 +96,79 @@ export function installTabShortcuts(host: HTMLElement): () => void {
     }
     syncTodayLabel();
   };
+
+  let dragStartY: number | null = null;
+  let dragStartBottom = 0;
+  let didDrag = false;
+
+  const onPointerDown = (event: PointerEvent) => {
+    dragStartY = event.clientY;
+    didDrag = false;
+    dragStartBottom = window.innerHeight - bar.getBoundingClientRect().bottom;
+    bar.classList.add('is-dragging');
+    trigger?.setPointerCapture?.(event.pointerId);
+  };
+  const onPointerMove = (event: PointerEvent) => {
+    if (dragStartY === null) return;
+    const dy = dragStartY - event.clientY;
+    if (Math.abs(dy) > 6) didDrag = true;
+    if (!didDrag) return;
+    const nextBottom = Math.max(20, Math.min(window.innerHeight - 120, dragStartBottom + dy));
+    bar.style.bottom = `${Math.round(nextBottom)}px`;
+  };
+  const endDrag = () => {
+    if (dragStartY === null) return;
+    dragStartY = null;
+    bar.classList.remove('is-dragging');
+  };
+  const onTriggerClick = () => {
+    if (didDrag) {
+      didDrag = false;
+      return;
+    }
+    setExpanded(true);
+  };
+  const onScrimClick = () => setExpanded(false);
+  const onTabClick = (event: Event) => {
+    if ((event.target as Element | null)?.closest('.pulse-h5-tab')) {
+      setExpanded(false);
+    }
+  };
+
+  trigger?.addEventListener('pointerdown', onPointerDown);
+  trigger?.addEventListener('pointermove', onPointerMove);
+  trigger?.addEventListener('pointerup', endDrag);
+  trigger?.addEventListener('pointercancel', endDrag);
+  trigger?.addEventListener('click', onTriggerClick);
+  scrim?.addEventListener('click', onScrimClick);
+  bar.addEventListener('click', onTabClick);
+  window.addEventListener('pulse-h5-tab-change', syncOrbPosition);
+
   syncLabels();
+  syncOrbPosition();
+  syncOrbBadge();
+
   const observer = new MutationObserver(records => {
     if (records.some(record => record.attributeName === 'lang')) {
       copy = h5Copy();
       syncLabels();
     } else {
       syncTodayLabel();
+      syncOrbBadge();
     }
   });
   observer.observe(document.documentElement, { attributeFilter: ['lang'] });
   if (today) observer.observe(today, { attributeFilter: ['aria-label'] });
-  return () => observer.disconnect();
+  if (todayBadge) observer.observe(todayBadge, { attributeFilter: ['hidden'] });
+  return () => {
+    observer.disconnect();
+    trigger?.removeEventListener('pointerdown', onPointerDown);
+    trigger?.removeEventListener('pointermove', onPointerMove);
+    trigger?.removeEventListener('pointerup', endDrag);
+    trigger?.removeEventListener('pointercancel', endDrag);
+    trigger?.removeEventListener('click', onTriggerClick);
+    scrim?.removeEventListener('click', onScrimClick);
+    bar.removeEventListener('click', onTabClick);
+    window.removeEventListener('pulse-h5-tab-change', syncOrbPosition);
+  };
 }

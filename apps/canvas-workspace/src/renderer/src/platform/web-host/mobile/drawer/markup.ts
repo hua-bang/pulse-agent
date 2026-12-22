@@ -84,7 +84,7 @@ export function renderDrawer(opts: MobileDrawerOptions): string {
       <div class="pulse-h5-drawer-section" id="pulse-h5-projects" hidden>
         ${
           opts.usesGlobalChat
-            ? `<button type="button" class="pulse-h5-drawer-item pulse-h5-drawer-item--global${opts.isGlobalActive ? ' is-active' : ''}" data-drawer-action="global"><span>${escapeHtml(opts.globalLabel ?? (agent ? 'Pulse Agent' : '◎ Pulse Agent'))}</span></button>`
+            ? `<button type="button" class="pulse-h5-drawer-item pulse-h5-drawer-item--global${opts.isGlobalActive ? ' is-active' : ''}" data-drawer-action="global"><span class="pulse-h5-drawer-item-inner"><img src="/icon.png" class="pulse-h5-drawer-item-logo" alt="" draggable="false" /><span>${escapeHtml(opts.globalLabel ?? 'Pulse Agent')}</span></span></button>`
             : ''
         }
         ${agent ? '' : today}
