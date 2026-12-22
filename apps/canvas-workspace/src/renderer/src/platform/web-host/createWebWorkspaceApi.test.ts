@@ -182,11 +182,14 @@ describe('createWebWorkspaceApi', () => {
             headers: { 'Content-Type': 'application/json' },
           });
         }
-        if (parsed.method === 'conversations.read') {
-          return new Response(JSON.stringify({ ok: true, result: { messages: [] } }), {
-            status: 200,
-            headers: { 'Content-Type': 'application/json' },
-          });
+        if (parsed.method === 'conversations.readTail') {
+          return new Response(
+            JSON.stringify({ ok: true, result: { messages: [], totalMessages: 0, hasMore: false } }),
+            {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            },
+          );
         }
       }
       return new Response(JSON.stringify({ ok: true, result: null }), {
@@ -200,7 +203,10 @@ describe('createWebWorkspaceApi', () => {
     const history = await api.agent.getHistory({ scope: { kind: 'workspace', workspaceId: 'ws-1' } });
     expect(history.ok).toBe(true);
     expect(rpcCalls[0]).toEqual({ method: 'conversationScopes.read', args: ['ws-1'] });
-    expect(rpcCalls[1]).toEqual({ method: 'conversations.read', args: ['ws-1', 'sess-1'] });
+    expect(rpcCalls[1]).toEqual({
+      method: 'conversations.readTail',
+      args: ['ws-1', 'sess-1', { tailLimit: 40, compactToolsMaxChars: 2048 }],
+    });
   });
 
   it('streams /v1/agent/chat SSE events into onTextDelta, onToolCall, onToolResult, and onChatComplete', async () => {
