@@ -202,6 +202,17 @@ export function pushConversationMessage(key: ConversationKey, message: AgentChat
   publish(key);
 }
 
+/** Prepend older paginated history without disturbing any running tail turn. */
+export function prependConversationMessages(
+  key: ConversationKey,
+  older: AgentChatMessage[],
+): void {
+  if (older.length === 0) return;
+  const state = getState(key);
+  state.messages = [...older, ...state.messages];
+  publish(key);
+}
+
 /** Append the user's message and mark the turn running in one published change. */
 export function startConversationTurn(key: ConversationKey, message: AgentChatMessage, runId?: string): void {
   const state = getState(key);

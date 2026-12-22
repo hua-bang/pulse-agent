@@ -1,4 +1,4 @@
-import { useCallback, useRef, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import './index.css';
 import type { AgentChatMessage, CanvasNode } from '../../../../types';
 import { BotAvatarIcon } from '../../../../components/icons';
@@ -14,6 +14,10 @@ import { useChatMessagesController } from './useChatMessagesController';
 import { useStableRowHandlers } from './useStableRowHandlers';
 import { countLaterMessages } from '../../runtime/useConversationRecovery';
 import { useConversationCompactingSince } from '../../runtime/conversationCompaction';
+import {
+  loadEarlierRemoteHistory,
+  useRemoteHistoryWindow,
+} from '../../sessions/remoteHistoryWindow';
 import { askedNodeIds, type AddReplyToCanvas } from '../../runtime/useAddReplyToCanvas';
 
 interface ChatMessagesProps {
@@ -57,6 +61,9 @@ interface ChatMessagesProps {
   /** Optional surface qualifier ('page' | 'dock') so anchor DOM IDs stay unique. */
   anchorSurface?: string;
 }
+
+const INITIAL_VISIBLE_MESSAGES = 40;
+const LOAD_EARLIER_STEP = 40;
 
 const LoadingPlaceholder = ({ label, startedAt }: { label?: string; startedAt?: number }) => (
   <div className="chat-message chat-message-assistant" aria-hidden="true">
@@ -182,6 +189,45 @@ export const ChatMessages = ({
     (index: number) => countLaterMessages(messagesRef.current, index),
     [],
   );
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_MESSAGES);
+  const pendingPrependScrollHeightRef = useRef<number | null>(null);
+  const remoteWindow = useRemoteHistoryWindow(conversationKey);
+  useEffect(() => {
+    setVisibleCount(INITIAL_VISIBLE_MESSAGES);
+    pendingPrependScrollHeightRef.current = null;
+  }, [conversationKey]);
+  const startIndex = Math.max(0, messages.length - visibleCount);
+  const visibleMessages = startIndex > 0 ? messages.slice(startIndex) : messages;
+  const totalEarlierCount = startIndex + (remoteWindow?.hasMore ? remoteWindow.firstPosition : 0);
+  const handleShowEarlier = useCallback(() => {
+    const element = containerRef.current;
+    if (element) {
+      pendingPrependScrollHeightRef.current = element.scrollHeight;
+    }
+    if (startIndex > 0) {
+      setVisibleCount((prev) => prev + LOAD_EARLIER_STEP);
+      return;
+    }
+    if (conversationKey && remoteWindow?.hasMore) {
+      void loadEarlierRemoteHistory(conversationKey, LOAD_EARLIER_STEP).then((added) => {
+        if (added > 0) {
+          setVisibleCount((prev) => prev + added);
+        } else {
+          pendingPrependScrollHeightRef.current = null;
+        }
+      });
+    }
+  }, [containerRef, conversationKey, remoteWindow?.hasMore, startIndex]);
+  useLayoutEffect(() => {
+    const prevHeight = pendingPrependScrollHeightRef.current;
+    const element = containerRef.current;
+    if (prevHeight === null || !element) return;
+    pendingPrependScrollHeightRef.current = null;
+    const delta = element.scrollHeight - prevHeight;
+    if (delta > 0) {
+      element.scrollTop += delta;
+    }
+  }, [containerRef, visibleCount, messages.length]);
   return (
     <ChatCompactionContext.Provider value={loading ? compactingSince : null}>
       <div className="chat-messages-wrap">
@@ -217,7 +263,18 @@ export const ChatMessages = ({
             aria-busy={sessionLoading || undefined}
           >
             {skeletonVisible ? <ChatThreadSkeleton /> : <>
-            {messages.map((message, index) => {
+            {totalEarlierCount > 0 && (
+              <button
+                type="button"
+                className="chat-load-earlier"
+                disabled={Boolean(remoteWindow?.loading)}
+                onClick={handleShowEarlier}
+              >
+                {t('chat.showEarlierMessages', { count: totalEarlierCount })}
+              </button>
+            )}
+            {visibleMessages.map((message, offset) => {
+              const index = startIndex + offset;
               const isStreaming = effectiveLoading && message.role === 'assistant' && index === messages.length - 1;
               const tools = isStreaming
                 ? (loading ? streamingTools : message.toolCalls)

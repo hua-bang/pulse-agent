@@ -1,7 +1,8 @@
 export type {
   JsonValue, JsonObject, EntityRecord, PageRequest, Page, RecordChanges,
   CanvasSnapshot, CanvasCommit, CanvasRepository, CommitReceipt,
-  ConversationSnapshot, ConversationCommit, ConversationRepository,
+  ConversationSnapshot, ConversationReadOptions, ConversationTailSnapshot,
+  ConversationCommit, ConversationRepository,
   StorageChange, ChangeRepository, StorageIntegrity, PulseStorage,
 } from './contracts.js';
 export { StorageError, RevisionConflictError, isStorageError } from './errors.js';

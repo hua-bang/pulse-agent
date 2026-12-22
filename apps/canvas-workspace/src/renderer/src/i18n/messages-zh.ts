@@ -1115,6 +1115,7 @@ export const zhMessages: MessageCatalog = {
   'chat.copyMessage': '复制消息',
   'chat.copyMessageMarkdown': '复制消息（Markdown 源文）',
   'chat.jumpToLatest': '回到最新',
+  'chat.showEarlierMessages': '查看更早消息（剩余 {count} 条）',
   'chat.anchors': '锚点 · {count}',
   'chat.anchorsMenuLabel': '聊天锚点',
   'chat.anchorOption': '跳转到{label}',

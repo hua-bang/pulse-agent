@@ -244,6 +244,18 @@ async function dispatchRpc(
       }
       return normalized;
     }
+    case 'conversations.readTail': {
+      const requestedScope = typeof a[0] === 'string' ? a[0] : '';
+      const storageScope = resolveStorageScopeId(principal, requestedScope);
+      const snap = storage.conversations.readTail
+        ? await storage.conversations.readTail(storageScope, a[1], a[2])
+        : await storage.conversations.read(storageScope, a[1]);
+      const normalized = normalizeConversationSessionMeta(snap, requestedScope);
+      if (normalized && storageScope !== requestedScope) {
+        return { ...normalized, scopeId: requestedScope };
+      }
+      return normalized;
+    }
     case 'conversations.list': {
       const requestedScope = typeof a[0] === 'string' ? a[0] : '';
       const storageScope = resolveStorageScopeId(principal, requestedScope);

@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { isAbsolute, relative, resolve } from 'node:path';
+import { gzip, gzipSync } from 'node:zlib';
 
 export function isPathWithin(baseDir: string, candidatePath: string): boolean {
   const rel = relative(resolve(baseDir), resolve(candidatePath));
@@ -55,14 +56,61 @@ export async function readJsonBody<T = unknown>(
   return JSON.parse(text) as T;
 }
 
+const JSON_GZIP_MIN_BYTES = 1024;
+const JSON_GZIP_ASYNC_THRESHOLD_BYTES = 64 * 1024;
+
+function appendVaryAcceptEncoding(res: ServerResponse): void {
+  const existing = res.getHeader('Vary');
+  if (!existing) {
+    res.setHeader('Vary', 'Accept-Encoding');
+    return;
+  }
+  const str = Array.isArray(existing) ? existing.join(', ') : String(existing);
+  if (!/\baccept-encoding\b/i.test(str)) {
+    res.setHeader('Vary', `${str}, Accept-Encoding`);
+  }
+}
+
 export function sendJson(res: ServerResponse, status: number, body: unknown): void {
-  const payload = JSON.stringify(body);
-  res.writeHead(status, {
+  const raw = Buffer.from(JSON.stringify(body), 'utf8');
+  const acceptEncoding = String(res.req?.headers?.['accept-encoding'] ?? '');
+  const useGzip = raw.byteLength >= JSON_GZIP_MIN_BYTES && /\bgzip\b/i.test(acceptEncoding);
+  const baseHeaders: Record<string, string | number> = {
     'Content-Type': 'application/json; charset=utf-8',
-    'Content-Length': Buffer.byteLength(payload),
     'Cache-Control': 'no-store',
+  };
+
+  if (!useGzip) {
+    res.writeHead(status, { ...baseHeaders, 'Content-Length': raw.byteLength });
+    res.end(raw);
+    return;
+  }
+
+  const sendCompressed = (compressed: Buffer) => {
+    if (res.destroyed || res.writableEnded) return;
+    appendVaryAcceptEncoding(res);
+    res.writeHead(status, {
+      ...baseHeaders,
+      'Content-Encoding': 'gzip',
+      'Content-Length': compressed.byteLength,
+    });
+    res.end(compressed);
+  };
+
+  if (raw.byteLength < JSON_GZIP_ASYNC_THRESHOLD_BYTES) {
+    sendCompressed(gzipSync(raw, { level: 6 }));
+    return;
+  }
+
+  gzip(raw, { level: 6 }, (err, compressed) => {
+    if (res.destroyed || res.writableEnded) return;
+    if (err || !compressed) {
+      res.writeHead(status, { ...baseHeaders, 'Content-Length': raw.byteLength });
+      res.end(raw);
+      return;
+    }
+    sendCompressed(compressed);
   });
-  res.end(payload);
 }
 
 /** Pending bytes after which an SSE reader counts as stalled. */

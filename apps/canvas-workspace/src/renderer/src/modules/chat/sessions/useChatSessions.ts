@@ -18,6 +18,7 @@ import {
 } from './chatConversationMutation';
 import { partitionSessionGroups } from './sessionListGroups';
 import { deliverLoadedConversation, type LoadedConversation } from './loadedConversationSink';
+import { setRemoteHistoryWindow } from './remoteHistoryWindow';
 import { useLiveSessionLists } from './useLiveSessionLists';
 import {
   hasSessionsCache,
@@ -43,6 +44,8 @@ interface ThreadFetchResult {
   ok: boolean;
   messages?: AgentChatMessage[];
   activeSessionId?: string | null;
+  firstPosition?: number;
+  hasMore?: boolean;
   code?: string;
   error?: string;
 }
@@ -170,6 +173,7 @@ export function useChatSessions({
       }
       if (result.ok && result.messages) {
         const sessionId = result.activeSessionId ?? expectedSessionId;
+        if (sessionId) setRemoteHistoryWindow(sessionId, agentScopeRef.current, result);
         deliverLoadedConversation({ scope: agentScopeRef.current, sessionId, messages: result.messages, expectedSequence: sessionId && expectedSequences ? expectedSequences.get(sessionId) ?? 0 : undefined, onMessagesLoaded, onConversationLoaded });
       }
       return true;

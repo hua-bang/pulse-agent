@@ -40,6 +40,7 @@ const READ_ONLY_RPC_METHODS = new Set([
   'canvas.listNodes',
   'workspaces.getTrashed',
   'conversations.read',
+  'conversations.readTail',
   'conversations.list',
   'conversationScopes.read',
   'changes.read',
@@ -310,6 +311,7 @@ export function isRpcCallAllowed(
   }
   if (
     method === 'conversations.read' ||
+    method === 'conversations.readTail' ||
     method === 'conversations.list' ||
     method === 'conversations.remove' ||
     method === 'conversationScopes.read'
