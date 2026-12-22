@@ -5,8 +5,10 @@ import type {
   ChangeRepository,
   CommitReceipt,
   ConversationCommit,
+  ConversationReadOptions,
   ConversationRepository,
   ConversationSnapshot,
+  ConversationTailSnapshot,
   EntityRecord,
   JsonObject,
   Page,
@@ -246,6 +248,8 @@ export async function openRemoteStorage(options: RemoteStorageOptions): Promise<
   const conversations: ConversationRepository = {
     read: (scopeId: string, sessionId: string) =>
       call<ConversationSnapshot | null>('conversations.read', scopeId, sessionId),
+    readTail: (scopeId: string, sessionId: string, options?: ConversationReadOptions) =>
+      call<ConversationTailSnapshot | null>('conversations.readTail', scopeId, sessionId, options),
     list: (scopeId: string, request?: PageRequest) =>
       call<Page<Omit<ConversationSnapshot, 'messages'>>>('conversations.list', scopeId, request),
     commit: (input: ConversationCommit) => call<CommitReceipt>('conversations.commit', input),

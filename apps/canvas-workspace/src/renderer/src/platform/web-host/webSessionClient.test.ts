@@ -329,4 +329,122 @@ describe('createWebSessionClient', () => {
       mockReadSavedWebWorkspaces.mockReturnValue([]);
     }
   });
+
+  it('uses readTail with compactToolsMaxChars and caches unchanged revisions across loads', async () => {
+    const { storage } = makeMockStorage();
+    const readTail = vi
+      .fn()
+      .mockResolvedValueOnce({
+        generation: 'gen-1',
+        scopeId: 'ws-1',
+        sessionId: 'vps-old',
+        revision: 7,
+        metadata: {},
+        totalMessages: 2,
+        hasMore: false,
+        messages: [
+          { id: 'm-1', role: 'user', content: 'hello', timestamp: 900 },
+          { id: 'm-2', role: 'assistant', content: 'hi', timestamp: 1000 },
+        ],
+      })
+      .mockResolvedValueOnce({
+        generation: 'gen-1',
+        scopeId: 'ws-1',
+        sessionId: 'vps-old',
+        revision: 7,
+        metadata: {},
+        totalMessages: 2,
+        hasMore: false,
+        unchanged: true,
+        messages: [],
+      });
+    (storage.conversations as unknown as { readTail: typeof readTail }).readTail = readTail;
+
+    const client = createWebSessionClient(
+      { endpoint: 'https://vps.example', token: 'tok', role: 'admin', clientId: 'c1', senderName: 'Alice' },
+      async () => storage,
+      () => 'ws-1',
+    );
+    const scopeRef = { scope: { kind: 'workspace' as const, workspaceId: 'ws-1' } };
+
+    const first = await client.loadSession(scopeRef, 'vps-old');
+    expect(first.ok).toBe(true);
+    expect(first.messages).toHaveLength(2);
+    expect(readTail).toHaveBeenNthCalledWith(1, 'ws-1', 'vps-old', {
+      tailLimit: 40,
+      compactToolsMaxChars: 2048,
+    });
+
+    const second = await client.loadSession(scopeRef, 'vps-old');
+    expect(second.ok).toBe(true);
+    expect(second.messages).toHaveLength(2);
+    expect(readTail).toHaveBeenNthCalledWith(2, 'ws-1', 'vps-old', {
+      tailLimit: 40,
+      compactToolsMaxChars: 2048,
+      knownRevision: 7,
+    });
+    expect(storage.conversations.read).not.toHaveBeenCalled();
+  });
+
+  it('loads earlier paginated messages and translates branch/rewind indices by window offset', async () => {
+    const { storage, commitConversation } = makeMockStorage();
+    const readTail = vi
+      .fn()
+      .mockResolvedValueOnce({
+        generation: 'gen-1',
+        scopeId: 'ws-1',
+        sessionId: 'vps-old',
+        revision: 9,
+        metadata: {},
+        totalMessages: 100,
+        firstPosition: 60,
+        hasMore: true,
+        messages: [
+          { id: 'm-60', role: 'user', content: 'msg 60', timestamp: 100 },
+          { id: 'm-61', role: 'assistant', content: 'msg 61', timestamp: 101 },
+        ],
+      })
+      .mockResolvedValueOnce({
+        generation: 'gen-1',
+        scopeId: 'ws-1',
+        sessionId: 'vps-old',
+        revision: 9,
+        metadata: {},
+        totalMessages: 100,
+        firstPosition: 20,
+        hasMore: true,
+        messages: [
+          { id: 'm-20', role: 'user', content: 'msg 20', timestamp: 50 },
+        ],
+      });
+    (storage.conversations as unknown as { readTail: typeof readTail }).readTail = readTail;
+
+    const client = createWebSessionClient(
+      { endpoint: 'https://vps.example', token: 'tok', role: 'admin', clientId: 'c1', senderName: 'Alice' },
+      async () => storage,
+      () => 'ws-1',
+    );
+    const scopeRef = { scope: { kind: 'workspace' as const, workspaceId: 'ws-1' } };
+
+    const loaded = await client.loadSession(scopeRef, 'vps-old');
+    expect(loaded.ok).toBe(true);
+    expect(loaded.firstPosition).toBe(60);
+    expect(loaded.hasMore).toBe(true);
+
+    const earlier = await client.loadEarlierMessages?.(scopeRef, 'vps-old', 60, 40);
+    expect(earlier?.ok).toBe(true);
+    expect(earlier?.firstPosition).toBe(20);
+    expect(earlier?.hasMore).toBe(true);
+    expect(earlier?.messages).toHaveLength(1);
+    expect(readTail).toHaveBeenNthCalledWith(2, 'ws-1', 'vps-old', {
+      tailLimit: 40,
+      beforePosition: 60,
+      compactToolsMaxChars: 2048,
+    });
+
+    // Window offset is now 20, so branching at visible index 1 targets absolute index 21 (clamped to full length 2 in mock).
+    const branched = await client.branchSession(scopeRef, 1, 'vps-old');
+    expect(branched.ok).toBe(true);
+    expect(commitConversation).toHaveBeenCalled();
+  });
 });

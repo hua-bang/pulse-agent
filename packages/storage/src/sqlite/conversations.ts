@@ -1,10 +1,13 @@
 import type {
   CommitReceipt,
   ConversationCommit,
+  ConversationReadOptions,
   ConversationRepository,
   ConversationSnapshot,
+  ConversationTailSnapshot,
   EntityRecord,
   JsonObject,
+  JsonValue,
   Page,
   PageRequest,
 } from '../contracts.js';
@@ -25,9 +28,87 @@ interface MessageRow {
   body: string;
 }
 
+interface PositionedMessageRow extends MessageRow {
+  position: number;
+}
+
 interface EncodedMessage {
   id: string;
   body: string;
+}
+
+function truncateText(value: string, maxChars: number): string {
+  if (value.length <= maxChars) return value;
+  return `${value.slice(0, maxChars)}\n… [truncated ${value.length - maxChars} chars]`;
+}
+
+function compactToolArgs(args: JsonValue | undefined, maxChars: number): JsonValue | undefined {
+  if (typeof args === 'string') {
+    return args.length > maxChars ? truncateText(args, maxChars) : args;
+  }
+  if (!args || typeof args !== 'object' || Array.isArray(args)) {
+    return args;
+  }
+  let changed = false;
+  const next: JsonObject = {};
+  for (const [key, val] of Object.entries(args)) {
+    if (typeof val === 'string' && val.length > maxChars) {
+      next[key] = truncateText(val, maxChars);
+      changed = true;
+    } else {
+      next[key] = val;
+    }
+  }
+  return changed ? next : args;
+}
+
+function compactMessageToolCalls(message: EntityRecord, maxChars: number): EntityRecord {
+  const rawTools = message.toolCalls;
+  if (!Array.isArray(rawTools) || rawTools.length === 0) return message;
+  let changed = false;
+  const compacted = rawTools.map(entry => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
+    const tool = entry as JsonObject;
+    let toolChanged = false;
+    const next: JsonObject = { ...tool };
+    if (typeof tool.result === 'string' && tool.result.length > maxChars) {
+      next.result = truncateText(tool.result, maxChars);
+      toolChanged = true;
+    }
+    if (typeof tool.streamedContent === 'string' && tool.streamedContent.length > maxChars) {
+      next.streamedContent = truncateText(tool.streamedContent, maxChars);
+      toolChanged = true;
+    }
+    if (tool.args !== undefined) {
+      const nextArgs = compactToolArgs(tool.args, maxChars);
+      if (nextArgs !== tool.args && nextArgs !== undefined) {
+        next.args = nextArgs;
+        toolChanged = true;
+      }
+    }
+    if (toolChanged) {
+      changed = true;
+      return next;
+    }
+    return entry;
+  });
+  return changed ? { ...message, toolCalls: compacted } : message;
+}
+
+function validateOptionalPositiveInt(value: number | undefined, label: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new StorageError('invalid_argument', `${label} must be a positive safe integer`);
+  }
+  return value;
+}
+
+function validateOptionalNonNegativeInt(value: number | undefined, label: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new StorageError('invalid_argument', `${label} must be a non-negative safe integer`);
+  }
+  return value;
 }
 
 function validateRevision(revision: number | null, allowCreate: boolean): void {
@@ -65,6 +146,7 @@ function metadataFromRow(row: ConversationRow, generation: string): Omit<Convers
 /** Synchronous adapter operations; mutations require an existing database transaction. */
 export interface ConversationOperations {
   read(scopeId: string, sessionId: string): ConversationSnapshot | null;
+  readTail(scopeId: string, sessionId: string, options?: ConversationReadOptions): ConversationTailSnapshot | null;
   list(scopeId: string, request?: PageRequest): Page<Omit<ConversationSnapshot, 'messages'>>;
   commit(input: ConversationCommit): CommitReceipt;
   remove(scopeId: string, sessionId: string, expectedRevision: number): CommitReceipt;
@@ -80,6 +162,20 @@ export function createConversationOperations(ctx: SqliteContext): ConversationOp
   const findMessages = db.prepare(`
     SELECT id, body FROM conversation_messages
     WHERE scope_id = ? AND session_id = ? ORDER BY position
+  `);
+  const countMessages = db.prepare(`
+    SELECT COUNT(*) AS count FROM conversation_messages
+    WHERE scope_id = ? AND session_id = ?
+  `);
+  const findTailMessages = db.prepare(`
+    SELECT id, position, body FROM conversation_messages
+    WHERE scope_id = ? AND session_id = ? AND (? IS NULL OR position < ?)
+    ORDER BY position DESC LIMIT ?
+  `);
+  const findMessagesBefore = db.prepare(`
+    SELECT id, position, body FROM conversation_messages
+    WHERE scope_id = ? AND session_id = ? AND (? IS NULL OR position < ?)
+    ORDER BY position
   `);
   const findMessageIds = db.prepare(`
     SELECT id FROM conversation_messages
@@ -100,7 +196,9 @@ export function createConversationOperations(ctx: SqliteContext): ConversationOp
   const insertMessage = db.prepare(`
     INSERT INTO conversation_messages (scope_id, session_id, id, position, body) VALUES (?, ?, ?, ?, ?)
   `);
-  const deleteMessages = db.prepare('DELETE FROM conversation_messages WHERE scope_id = ? AND session_id = ?');
+  const deleteMessagesFrom = db.prepare(
+    'DELETE FROM conversation_messages WHERE scope_id = ? AND session_id = ? AND position >= ?',
+  );
   const deleteConversation = db.prepare('DELETE FROM conversations WHERE scope_id = ? AND session_id = ?');
   const listConversations = db.prepare(`
     SELECT scope_id, session_id, revision, metadata FROM conversations
@@ -119,6 +217,56 @@ export function createConversationOperations(ctx: SqliteContext): ConversationOp
       messages: messages.map(message => decodeJson<EntityRecord>(message.body)),
     };
   });
+
+  const readTailTransaction = db.transaction(
+    (scopeId: string, sessionId: string, options: ConversationReadOptions = {}): ConversationTailSnapshot | null => {
+      if (visibility.isTrashed(scopeId)) return null;
+      const row = findConversation.get(scopeId, sessionId) as ConversationRow | undefined;
+      if (!row) return null;
+      const totalMessages = (countMessages.get(scopeId, sessionId) as { count: number }).count;
+      if (options.knownRevision !== undefined && options.knownRevision === row.revision) {
+        return {
+          ...metadataFromRow(row, ctx.generation),
+          messages: [],
+          totalMessages,
+          hasMore: false,
+          unchanged: true,
+        };
+      }
+      const tailLimit = validateOptionalPositiveInt(options.tailLimit, 'tailLimit');
+      const beforePosition = validateOptionalNonNegativeInt(options.beforePosition, 'beforePosition') ?? null;
+      const compactMax = validateOptionalPositiveInt(options.compactToolsMaxChars, 'compactToolsMaxChars');
+
+      let slice: PositionedMessageRow[];
+      let hasMore = false;
+      if (tailLimit !== undefined) {
+        const rows = findTailMessages.all(
+          scopeId,
+          sessionId,
+          beforePosition,
+          beforePosition,
+          tailLimit + 1,
+        ) as PositionedMessageRow[];
+        hasMore = rows.length > tailLimit;
+        slice = rows.slice(0, tailLimit).reverse();
+      } else {
+        slice = findMessagesBefore.all(scopeId, sessionId, beforePosition, beforePosition) as PositionedMessageRow[];
+      }
+
+      const messages = slice.map(message => {
+        const decoded = decodeJson<EntityRecord>(message.body);
+        return compactMax !== undefined ? compactMessageToolCalls(decoded, compactMax) : decoded;
+      });
+      const firstPosition = slice.length > 0 ? slice[0].position : undefined;
+      return {
+        ...metadataFromRow(row, ctx.generation),
+        messages,
+        totalMessages,
+        ...(firstPosition !== undefined ? { firstPosition } : {}),
+        hasMore,
+      };
+    },
+  );
 
   const commitMutation = (
     input: ConversationCommit,
@@ -145,13 +293,32 @@ export function createConversationOperations(ctx: SqliteContext): ConversationOp
     }
 
     const changedIds = new Set<string>();
+    let messagesToInsert = messages;
+    let position: number;
     if (input.replaceMessages !== undefined) {
-      for (const row of findMessageIds.all(scopeId, sessionId) as Array<{ id: string }>) changedIds.add(row.id);
-      deleteMessages.run(scopeId, sessionId);
+      const existing = findMessages.all(scopeId, sessionId) as MessageRow[];
+      let prefixLen = 0;
+      while (
+        prefixLen < existing.length &&
+        prefixLen < messages.length &&
+        existing[prefixLen].id === messages[prefixLen].id &&
+        existing[prefixLen].body === messages[prefixLen].body
+      ) {
+        prefixLen += 1;
+      }
+      if (prefixLen < existing.length) {
+        for (let i = prefixLen; i < existing.length; i += 1) {
+          changedIds.add(existing[i].id);
+        }
+        deleteMessagesFrom.run(scopeId, sessionId, prefixLen);
+      }
+      messagesToInsert = messages.slice(prefixLen);
+      position = prefixLen;
+    } else {
+      const last = findLastPosition.get(scopeId, sessionId) as { position: number | null };
+      position = (last.position ?? -1) + 1;
     }
-    const last = findLastPosition.get(scopeId, sessionId) as { position: number | null };
-    let position = (last.position ?? -1) + 1;
-    for (const message of messages) {
+    for (const message of messagesToInsert) {
       if (findMessage.get(scopeId, sessionId, message.id)) {
         throw new StorageError('invalid_argument', `Duplicate message id: ${message.id}`);
       }
@@ -189,6 +356,12 @@ export function createConversationOperations(ctx: SqliteContext): ConversationOp
       validateId(scopeId, 'scope id');
       validateId(sessionId, 'session id');
       return readTransaction(scopeId, sessionId);
+    },
+
+    readTail(scopeId, sessionId, options) {
+      validateId(scopeId, 'scope id');
+      validateId(sessionId, 'session id');
+      return readTailTransaction(scopeId, sessionId, options);
     },
 
     list(scopeId, request = {}) {
@@ -240,6 +413,9 @@ export function createConversationRepository(ctx: SqliteContext): ConversationRe
   return {
     async read(scopeId, sessionId) {
       return ctx.guard(() => operations.read(scopeId, sessionId));
+    },
+    async readTail(scopeId, sessionId, options) {
+      return ctx.guard(() => operations.readTail(scopeId, sessionId, options));
     },
     async list(scopeId, request) {
       return ctx.guard(() => operations.list(scopeId, request));

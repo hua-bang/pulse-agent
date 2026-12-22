@@ -84,8 +84,35 @@ export interface ConversationCommit {
   appendMessages?: readonly EntityRecord[];
 }
 
+export interface ConversationReadOptions {
+  /** Return at most the last `tailLimit` messages (ordered chronologically). */
+  tailLimit?: number;
+  /** Return messages strictly before this 0-based position (for upward pagination). */
+  beforePosition?: number;
+  /** Truncate large tool-call string payloads above this char limit for UI display reads. */
+  compactToolsMaxChars?: number;
+  /** When matching the stored revision, omit `messages` and set `unchanged: true`. */
+  knownRevision?: number;
+}
+
+export interface ConversationTailSnapshot extends ConversationSnapshot {
+  /** Total persisted messages in this conversation. */
+  totalMessages: number;
+  /** 0-based position of the first returned message (omitted when empty or unchanged). */
+  firstPosition?: number;
+  /** True when earlier messages exist before `firstPosition`. */
+  hasMore: boolean;
+  /** True when `knownRevision` matched the stored revision (`messages` is empty). */
+  unchanged?: boolean;
+}
+
 export interface ConversationRepository {
   read(scopeId: string, sessionId: string): Promise<ConversationSnapshot | null>;
+  readTail?(
+    scopeId: string,
+    sessionId: string,
+    options?: ConversationReadOptions,
+  ): Promise<ConversationTailSnapshot | null>;
   list(scopeId: string, request?: PageRequest): Promise<Page<Omit<ConversationSnapshot, 'messages'>>>;
   commit(input: ConversationCommit): Promise<CommitReceipt>;
   remove(scopeId: string, sessionId: string, expectedRevision: number): Promise<CommitReceipt>;

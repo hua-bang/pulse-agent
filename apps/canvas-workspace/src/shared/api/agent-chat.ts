@@ -371,6 +371,9 @@ export interface AgentApi {
     ok: boolean;
     messages?: AgentChatMessage[];
     activeSessionId?: string | null;
+    totalMessages?: number;
+    firstPosition?: number;
+    hasMore?: boolean;
   }>;
   listSessions: (
     scopeRef: AgentScopeRef,
@@ -401,7 +404,23 @@ export interface AgentApi {
     ok: boolean;
     messages?: AgentChatMessage[];
     activeSessionId?: string | null;
+    totalMessages?: number;
+    firstPosition?: number;
+    hasMore?: boolean;
     code?: string;
+    error?: string;
+  }>;
+  /** Optional paginated fetch for older messages before `beforePosition` (used by remote Web/H5 host). */
+  loadEarlierMessages?: (
+    scopeRef: AgentScopeRef,
+    sessionId: string,
+    beforePosition: number,
+    limit?: number,
+  ) => Promise<{
+    ok: boolean;
+    messages?: AgentChatMessage[];
+    firstPosition?: number;
+    hasMore?: boolean;
     error?: string;
   }>;
   renameSession: (

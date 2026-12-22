@@ -1129,6 +1129,7 @@ export const enMessages = {
   'chat.copyMessage': 'Copy message',
   'chat.copyMessageMarkdown': 'Copy message (Markdown source)',
   'chat.jumpToLatest': 'Jump to latest',
+  'chat.showEarlierMessages': 'Show earlier messages ({count})',
   'chat.anchors': 'Anchors · {count}',
   'chat.anchorsMenuLabel': 'Chat anchors',
   'chat.anchorOption': 'Jump to {label}',

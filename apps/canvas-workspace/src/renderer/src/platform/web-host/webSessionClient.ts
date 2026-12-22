@@ -4,10 +4,11 @@ import type {
   AgentChatMessage,
   AgentSessionInfo,
   CrossWorkspaceSessionGroup,
-  SessionSearchHit,
 } from '../../../../shared/agent-chat';
 import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
 import { readSavedWebWorkspaces } from './authGate';
+import { createSessionDisplayReader } from './clients/sessionDisplayRead';
+import { searchWebSessions } from './clients/webSessionSearch';
 import { extractConversationMessages, scopeIdFromRef } from './remotePaths';
 import type { WebHostAuthSession } from './types';
 
@@ -18,6 +19,7 @@ type WebSessionMethods = Pick<
   | 'getCurrentSession'
   | 'getHistory'
   | 'loadSession'
+  | 'loadEarlierMessages'
   | 'renameSession'
   | 'setSessionPinned'
   | 'deleteSession'
@@ -48,6 +50,7 @@ export function createWebSessionClient(
   getCurrentWorkspaceId: () => string | undefined,
   listWorkspaces: () => Promise<Array<{ id: string; name: string }>> = async () => [],
 ): WebSessionMethods {
+  const displayReader = createSessionDisplayReader({ namespace: session.endpoint });
   const draftSessionByScope = new Map<string, string>();
   const getOrMintDraftSession = (scopeId: string): string => {
     let id = draftSessionByScope.get(scopeId);
@@ -247,12 +250,8 @@ export function createWebSessionClient(
           activeId = page.items[0]?.sessionId ?? null;
         }
         if (!activeId) return { ok: true, messages: [], activeSessionId: getOrMintDraftSession(scopeId) };
-        const conv = await storage.conversations.read(scopeId, activeId);
-        return {
-          ok: true,
-          messages: conv ? extractConversationMessages(conv as unknown as { messages?: unknown[] }) : [],
-          activeSessionId: activeId,
-        };
+        const page = await displayReader.read(storage, scopeId, activeId);
+        return { ok: true, ...page, activeSessionId: activeId };
       } catch {
         return { ok: true, messages: [], activeSessionId: null };
       }
@@ -264,16 +263,29 @@ export function createWebSessionClient(
           return { ok: true, messages: [], activeSessionId: sessionId };
         }
         const storage = await getStorageForScope(scopeId);
-        const [conv, scope] = await Promise.all([
-          storage.conversations.read(scopeId, sessionId),
-          storage.conversationScopes.read(scopeId),
+        const [page, scope] = await Promise.all([
+          displayReader.read(storage, scopeId, sessionId),
+          session.role !== 'viewer'
+            ? storage.conversationScopes.read(scopeId).catch(() => null)
+            : Promise.resolve(null),
         ]);
-        if (conv && session.role !== 'viewer') await commitScopePointer(storage, scopeId, sessionId, scope);
-        return {
-          ok: true,
-          messages: conv ? extractConversationMessages(conv as unknown as { messages?: unknown[] }) : [],
-          activeSessionId: sessionId,
-        };
+        if (page.totalMessages !== undefined && session.role !== 'viewer') {
+          await commitScopePointer(storage, scopeId, sessionId, scope);
+        }
+        return { ok: true, ...page, activeSessionId: sessionId };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+    loadEarlierMessages: async (scopeRef, sessionId, beforePosition, limit) => {
+      try {
+        const scopeId = scopeIdFromRef(scopeRef, getCurrentWorkspaceId());
+        if (!canAccessScope(scopeId)) {
+          return { ok: true, messages: [], firstPosition: 0, hasMore: false };
+        }
+        const storage = await getStorageForScope(scopeId);
+        const page = await displayReader.readEarlier(storage, scopeId, sessionId, beforePosition, limit);
+        return { ok: true, ...page };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
@@ -315,14 +327,17 @@ export function createWebSessionClient(
         if (existing) {
           await storage.conversations.remove(scopeId, sessionId, existing.revision);
         }
+        displayReader.invalidate(scopeId, sessionId);
         const remaining = await listScopeSessions(storage, scopeId);
         const nextActive = remaining[0]?.sessionId ?? null;
         await commitScopePointer(storage, scopeId, nextActive);
-        const nextConv = nextActive ? await storage.conversations.read(scopeId, nextActive).catch(() => null) : null;
+        const page = nextActive
+          ? await displayReader.read(storage, scopeId, nextActive).catch(() => ({ messages: [], hasMore: false }))
+          : { messages: [], hasMore: false };
         return {
           ok: true,
           activeSessionId: nextActive ?? getOrMintDraftSession(scopeId),
-          messages: nextConv ? extractConversationMessages(nextConv as unknown as { messages?: unknown[] }) : [],
+          ...page,
         };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -345,7 +360,8 @@ export function createWebSessionClient(
         }
         const source = await storage.conversations.read(scopeId, resolvedSourceId);
         const sourceMessages = source ? extractConversationMessages(source as unknown as { messages?: unknown[] }) : [];
-        const cutoff = Math.max(0, Math.min(fromIndex, sourceMessages.length));
+        const absoluteIndex = displayReader.getWindowOffset(scopeId, resolvedSourceId) + fromIndex;
+        const cutoff = Math.max(0, Math.min(absoluteIndex, sourceMessages.length));
         const branchedMessages = sourceMessages.slice(0, cutoff);
         const newId = mintSessionId();
         const now = Date.now();
@@ -397,7 +413,8 @@ export function createWebSessionClient(
         const conv = await storage.conversations.read(scopeId, activeId);
         if (!conv) return { ok: true };
         const messages = extractConversationMessages(conv as unknown as { messages?: unknown[] });
-        const kept = messages.slice(0, Math.max(0, Math.min(fromIndex, messages.length)));
+        const absoluteIndex = displayReader.getWindowOffset(scopeId, activeId) + fromIndex;
+        const kept = messages.slice(0, Math.max(0, Math.min(absoluteIndex, messages.length)));
         const prevMeta = (conv.metadata ?? {}) as Record<string, unknown>;
         await storage.conversations.commit({
           scopeId,
@@ -411,87 +428,34 @@ export function createWebSessionClient(
           } as JsonObject,
           replaceMessages: toEntityRecords(kept),
         });
+        displayReader.invalidate(scopeId, activeId);
         return { ok: true };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
     },
-    searchSessions: async (query, limit = 10, mode = 'title') => {
-      const q = query.trim().toLowerCase();
-      if (!q) return { ok: true, hits: [] };
-      try {
-        const activeWs = getCurrentWorkspaceId();
-        const known = await listWorkspaces().catch(() => []);
-        const wsMap = new Map<string, string>(known.map((w) => [w.id, w.name]));
-        if (session.workspaceId) {
-          wsMap.clear();
-          wsMap.set(session.workspaceId, session.workspaceName || session.workspaceId);
-          if (canAccessGlobal) wsMap.set('__global_chat__', 'All workspaces');
-        } else if (activeWs && !wsMap.has(activeWs)) {
-          wsMap.set(activeWs, activeWs);
-        }
-        for (const saved of readSavedWebWorkspaces()) {
-          if (saved.workspaceId && !wsMap.has(saved.workspaceId)) {
-            wsMap.set(saved.workspaceId, saved.workspaceName || saved.workspaceId);
-          }
-        }
-        const hits: Array<SessionSearchHit & { updatedAt: number }> = [];
-        for (const [wsId, wsName] of wsMap.entries()) {
-          let scopeStorage: PulseStorage;
-          let sessions: AgentSessionInfo[];
-          try {
-            scopeStorage = await getStorageForScope(wsId);
-            sessions = await listScopeSessions(scopeStorage, wsId);
-          } catch {
-            continue;
-          }
-          for (const entry of sessions) {
-            const titleText = `${entry.title ?? ''} ${entry.preview ?? ''} ${wsName}`.toLowerCase();
-            let matched = titleText.includes(q);
-            let preview = entry.title || entry.preview || '';
-            if (!matched && mode === 'content') {
-              const conv = await scopeStorage.conversations.read(wsId, entry.sessionId).catch(() => null);
-              const messages = conv ? extractConversationMessages(conv as unknown as { messages?: unknown[] }) : [];
-              const hitMsg = messages.find((m) => typeof m.content === 'string' && m.content.toLowerCase().includes(q));
-              if (hitMsg) {
-                matched = true;
-                preview = hitMsg.content.trim().slice(0, 120);
-              }
-            }
-            if (matched) {
-              hits.push({
-                sessionId: entry.sessionId,
-                workspaceId: wsId,
-                workspaceName: wsName,
-                date: entry.date,
-                isCurrent: entry.isCurrent,
-                messageCount: entry.messageCount,
-                preview: preview || entry.sessionId,
-                updatedAt: entry.updatedAt ?? 0,
-              });
-            }
-          }
-        }
-        hits.sort((a, b) => b.updatedAt - a.updatedAt);
-        return {
-          ok: true,
-          hits: hits.slice(0, Math.max(1, limit)).map(({ updatedAt: _u, ...rest }) => rest),
-        };
-      } catch (err) {
-        return { ok: false, hits: [], error: err instanceof Error ? err.message : String(err) };
-      }
-    },
+    searchSessions: (query, limit = 10, mode = 'title') =>
+      searchWebSessions(
+        {
+          session,
+          canAccessGlobal,
+          getCurrentWorkspaceId,
+          listWorkspaces,
+          getStorageForScope,
+          listScopeSessions,
+        },
+        query,
+        limit,
+        mode,
+      ),
     loadCrossWorkspaceSession: async (_targetWorkspaceId, sourceWorkspaceId, sessionId) => {
       try {
         if (!canAccessScope(sourceWorkspaceId) && !findSavedWorkspace(sourceWorkspaceId)) {
           return { ok: false, error: 'Source workspace is outside the current sign-in.' };
         }
         const scopeStorage = await getStorageForScope(sourceWorkspaceId);
-        const conv = await scopeStorage.conversations.read(sourceWorkspaceId, sessionId);
-        return {
-          ok: true,
-          messages: conv ? extractConversationMessages(conv as unknown as { messages?: unknown[] }) : [],
-        };
+        const page = await displayReader.read(scopeStorage, sourceWorkspaceId, sessionId);
+        return { ok: true, ...page };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }

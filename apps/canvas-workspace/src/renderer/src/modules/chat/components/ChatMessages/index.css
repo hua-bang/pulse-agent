@@ -105,6 +105,26 @@ html[data-pulse-h5-worker-sheet='true'] .chat-jump-latest {
   pointer-events: none;
 }
 
+.chat-load-earlier {
+  align-self: center;
+  margin: 0 0 14px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(var(--ink-rgb), 0.12);
+  background: var(--surface);
+  color: var(--text-muted, var(--text));
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.chat-load-earlier:hover {
+  background: rgba(var(--ink-rgb), 0.05);
+  color: var(--ink);
+  border-color: rgba(var(--ink-rgb), 0.22);
+}
+
 .chat-message {
   display: flex;
   gap: 8px;

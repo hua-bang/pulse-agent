@@ -212,4 +212,124 @@ describe('SQLite conversation repository', () => {
     await expect(storage.conversations.remove('scope-a', 'missing', null)).rejects.toMatchObject({ code: 'invalid_argument' });
     expect(await storage.conversations.read('scope-a', 'session-a')).toEqual(before);
   });
+
+  it('reads conversation tails with pagination, tool compaction, and revision skipping without mutating stored data', async () => {
+    const bigResult = 'x'.repeat(5000);
+    const bigArg = 'y'.repeat(4000);
+    await create('session-tail', 'scope-a', [
+      message('m-0', 'zero'),
+      message('m-1', 'one'),
+      message('m-2', 'two'),
+      {
+        id: 'm-3',
+        role: 'assistant',
+        content: 'three',
+        toolCalls: [
+          {
+            id: 1,
+            name: 'bash',
+            status: 'succeeded',
+            args: { description: 'run build', payload: bigArg },
+            result: bigResult,
+            mcpApp: { serverName: 'demo', toolName: 'view', resourceUri: 'ui://demo', result: { ok: true } },
+          },
+        ],
+      },
+      message('m-4', 'four'),
+    ]);
+
+    const page1 = await storage.conversations.readTail?.('scope-a', 'session-tail', {
+      tailLimit: 2,
+      compactToolsMaxChars: 64,
+    });
+    expect(page1).toMatchObject({
+      revision: 1,
+      totalMessages: 5,
+      firstPosition: 3,
+      hasMore: true,
+    });
+    expect(page1?.messages.map(m => m.id)).toEqual(['m-3', 'm-4']);
+    const compactedTool = (page1?.messages[0]?.toolCalls as Array<Record<string, unknown>>)[0];
+    expect(String(compactedTool.result)).toContain('truncated');
+    expect((compactedTool.args as Record<string, unknown>).description).toBe('run build');
+    expect(String((compactedTool.args as Record<string, unknown>).payload)).toContain('truncated');
+    expect(compactedTool.mcpApp).toEqual({
+      serverName: 'demo',
+      toolName: 'view',
+      resourceUri: 'ui://demo',
+      result: { ok: true },
+    });
+
+    const page2 = await storage.conversations.readTail?.('scope-a', 'session-tail', {
+      tailLimit: 2,
+      beforePosition: page1?.firstPosition,
+    });
+    expect(page2).toMatchObject({
+      totalMessages: 5,
+      firstPosition: 1,
+      hasMore: true,
+    });
+    expect(page2?.messages.map(m => m.id)).toEqual(['m-1', 'm-2']);
+
+    const page3 = await storage.conversations.readTail?.('scope-a', 'session-tail', {
+      tailLimit: 2,
+      beforePosition: page2?.firstPosition,
+    });
+    expect(page3).toMatchObject({
+      totalMessages: 5,
+      firstPosition: 0,
+      hasMore: false,
+    });
+    expect(page3?.messages.map(m => m.id)).toEqual(['m-0']);
+
+    const unchanged = await storage.conversations.readTail?.('scope-a', 'session-tail', {
+      knownRevision: 1,
+      compactToolsMaxChars: 64,
+    });
+    expect(unchanged).toMatchObject({
+      revision: 1,
+      totalMessages: 5,
+      hasMore: false,
+      unchanged: true,
+      messages: [],
+    });
+
+    // Full read still sees untouched original tool result.
+    const full = await storage.conversations.read('scope-a', 'session-tail');
+    const fullTool = (full?.messages[3]?.toolCalls as Array<Record<string, unknown>>)[0];
+    expect(fullTool.result).toBe(bigResult);
+  });
+
+  it('diffs unchanged prefix on replaceMessages so checkpoints only record modified tail ids', async () => {
+    const initial = [
+      message('m-0', 'zero'),
+      message('m-1', 'one'),
+      message('m-2', 'two'),
+      message('m-3', 'draft-v1'),
+    ];
+    await create('session-diff', 'scope-a', initial);
+    const receipt = await storage.conversations.commit({
+      scopeId: 'scope-a',
+      sessionId: 'session-diff',
+      expectedRevision: 1,
+      replaceMessages: [
+        message('m-0', 'zero'),
+        message('m-1', 'one'),
+        message('m-2', 'two'),
+        message('m-3', 'draft-v2'),
+      ],
+    });
+    const latestChange = (await storage.changes.read()).items.at(-1);
+    expect(latestChange).toMatchObject({
+      cursor: receipt.changeCursor,
+      revision: 2,
+      changedIds: ['m-3'],
+    });
+    expect((await storage.conversations.read('scope-a', 'session-diff'))?.messages).toEqual([
+      message('m-0', 'zero'),
+      message('m-1', 'one'),
+      message('m-2', 'two'),
+      message('m-3', 'draft-v2'),
+    ]);
+  });
 });
