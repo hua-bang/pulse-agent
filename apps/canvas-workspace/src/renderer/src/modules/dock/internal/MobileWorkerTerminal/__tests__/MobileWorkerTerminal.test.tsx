@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const writeMock = vi.fn();
 const killMock = vi.fn();
 const resizeMock = vi.fn();
+const scrollToBottomMock = vi.fn();
 const spawnMock = vi.fn(async () => ({ ok: true, leaseId: 'lease-1' }));
 
 vi.mock('@xterm/xterm', () => ({
@@ -20,7 +21,9 @@ vi.mock('@xterm/xterm', () => ({
     write() {}
     writeln() {}
     focus() {}
-    scrollToBottom() {}
+    scrollToBottom() {
+      scrollToBottomMock();
+    }
     dispose() {}
     onData(cb: (d: string) => void) {
       this.dataCb = cb;
@@ -79,7 +82,13 @@ describe('MobileWorkerTerminal (Orca UX)', () => {
   it('subscribes once across repeated Agent opens and detaches without launching or killing the session', async () => {
     const detach = vi.fn();
     const subscribe = vi.fn(() => detach);
-    const target = { dispatchId: 'node', ptySessionId: 'original', agentType: 'agy', title: 'AGY', subscribe };
+    const target = {
+      dispatchId: 'node',
+      ptySessionId: 'original',
+      agentType: 'agy',
+      title: 'AGY',
+      subscribe,
+    };
     const close = () => root.render(null);
     for (let click = 0; click < 2; click++) {
       await act(async () => {
@@ -136,13 +145,17 @@ describe('MobileWorkerTerminal (Orca UX)', () => {
     expect(document.body.textContent).toContain('pulse-agent');
 
     // Tap Esc in floating pill
-    const escBtn = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Esc');
+    const escBtn = Array.from(document.querySelectorAll('button')).find(
+      (b) => b.textContent === 'Esc',
+    );
     expect(escBtn).toBeTruthy();
     act(() => escBtn?.click());
     expect(writeMock).toHaveBeenCalledWith('worker:w-agy-1', '\x1b');
 
     // Arm Ctrl and tap C in subbar
-    const ctrlBtn = Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Ctrl');
+    const ctrlBtn = Array.from(document.querySelectorAll('button')).find(
+      (b) => b.textContent === 'Ctrl',
+    );
     act(() => ctrlBtn?.click());
     const cBtn = Array.from(
       document.querySelectorAll<HTMLButtonElement>('.orca-term__subbar-key'),
@@ -166,5 +179,66 @@ describe('MobileWorkerTerminal (Orca UX)', () => {
     const backBtn = document.querySelector<HTMLButtonElement>('.orca-term__circle-btn');
     act(() => backBtn?.click());
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('updates viewport geometry on keyboard open/close without auto-scrolling or spamming PTY resize', async () => {
+    const vvTarget = new EventTarget();
+    const vv = Object.assign(vvTarget, { height: 844, offsetTop: 0 });
+    const prevInnerHeight = window.innerHeight;
+    const prevVv = window.visualViewport;
+    Object.defineProperty(window, 'innerHeight', { value: 844, configurable: true });
+    Object.defineProperty(window, 'visualViewport', { value: vv, configurable: true });
+
+    try {
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <MobileWorkerTerminal
+              target={{
+                dispatchId: 'w-agy-2',
+                ptySessionId: 'worker:w-agy-2',
+                agentType: 'agy',
+                title: 'Coding Agent',
+                cwd: '/tmp/ai-network',
+              }}
+              onClose={vi.fn()}
+            />
+          </I18nProvider>,
+        );
+      });
+
+      const overlay = document.querySelector<HTMLElement>('.orca-term');
+      expect(overlay?.style.height).toBe('844px');
+      expect(overlay?.style.top).toBe('0px');
+
+      scrollToBottomMock.mockClear();
+      resizeMock.mockClear();
+
+      // Open keyboard: visualViewport shrinks and shifts offsetTop
+      act(() => {
+        vv.height = 510;
+        vv.offsetTop = 24;
+        vv.dispatchEvent(new Event('resize'));
+        vv.dispatchEvent(new Event('scroll'));
+      });
+      expect(overlay?.style.height).toBe('510px');
+      expect(overlay?.style.top).toBe('24px');
+
+      // Close keyboard: visualViewport restores
+      act(() => {
+        vv.height = 844;
+        vv.offsetTop = 0;
+        vv.dispatchEvent(new Event('resize'));
+        vv.dispatchEvent(new Event('scroll'));
+      });
+      expect(overlay?.style.height).toBe('844px');
+      expect(overlay?.style.top).toBe('0px');
+
+      expect(scrollToBottomMock).not.toHaveBeenCalled();
+      expect(resizeMock).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, 'innerHeight', { value: prevInnerHeight, configurable: true });
+      Object.defineProperty(window, 'visualViewport', { value: prevVv, configurable: true });
+    }
   });
 });
