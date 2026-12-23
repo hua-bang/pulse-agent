@@ -43,6 +43,7 @@ describe('Today cross-project return', () => {
     unmount = mountMobileWebShell(api, {
       role: 'admin', token: 'test', endpoint: 'https://example.test', clientId: 'test', senderName: 'test',
     });
+    get('[data-h5-tab="chat"]').click();
     window.addEventListener(H5_OPEN_SESSION_EVENT, opened);
     await vi.waitFor(() => expect(get('[data-h5-today-badge]:not([hidden])')).toBeTruthy());
     const thread = get('.chat-messages');

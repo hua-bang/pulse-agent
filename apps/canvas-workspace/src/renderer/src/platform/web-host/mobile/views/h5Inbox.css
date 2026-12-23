@@ -323,7 +323,7 @@
   }
 
   .pulse-h5-inbox-row.is-unread .pulse-h5-inbox-row-title {
-    font-weight: 600;
+    font-weight: 500;
   }
 
   .pulse-h5-inbox-row-time {
@@ -490,7 +490,7 @@
 
   .pulse-h5-devices-title {
     font-size: 16px;
-    font-weight: 600;
+    font-weight: 500;
   }
 
   .pulse-h5-pill-search {
@@ -599,7 +599,7 @@
 
   .pulse-h5-device-check {
     color: var(--accent);
-    font-weight: 700;
+    font-weight: 500;
     flex-shrink: 0;
   }
 
@@ -651,7 +651,7 @@
   .pulse-h5-new-hero-title {
     margin: 0;
     font-size: 24px;
-    font-weight: 700;
+    font-weight: 500;
     letter-spacing: -0.02em;
   }
 
@@ -726,7 +726,7 @@
   .pulse-h5-ws-picker-opt.is-selected {
     background: var(--accent-soft);
     color: var(--accent);
-    font-weight: 600;
+    font-weight: 500;
   }
 
   .pulse-h5-new-composer-wrap {
