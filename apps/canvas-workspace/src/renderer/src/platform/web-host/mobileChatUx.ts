@@ -3,7 +3,7 @@ import { H5_CHAT_HEADER_CHANGE } from './types';
 import { writeH5UrlState } from './mobile/h5UrlState';
 import { h5Copy } from './mobile/h5Copy';
 
-export type MobileTab = 'chat' | 'cards' | 'canvas';
+export type MobileTab = 'inbox' | 'chat' | 'cards' | 'canvas';
 
 /** Sync active H5 tab and chat scope onto document.documentElement dataset + event + URL. */
 export function syncMobileModeDataset(

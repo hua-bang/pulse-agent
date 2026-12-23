@@ -1157,11 +1157,12 @@ async function verifyWorkspaceTopbars(page, appUrl, width, outDir, browserName) 
       };
     });
     const { controls, title, textTop, font, ...appearance } = layout;
+    const menuControl = controls.find(button => button.action === 'open-drawer') ?? controls[0];
     if (tab === 'chat') {
       const session = await bar.locator('[data-h5-chat-title]').boundingBox();
-      assert.ok(session && session.width > 0 && session.y >= controls[0].top);
+      assert.ok(session && session.width > 0 && session.y >= menuControl.top);
       assert.ok(session.y + session.height <= title[1], 'Chat title overlaps the workspace name');
-      assert.ok(title[1] + title[3] <= controls[0].top + controls[0].height);
+      assert.ok(title[1] + title[3] <= menuControl.top + menuControl.height);
       assert.equal(font[0], '11px');
     } else {
       assert.equal(font[0], '15px');
@@ -1169,18 +1170,19 @@ async function verifyWorkspaceTopbars(page, appUrl, width, outDir, browserName) 
       assert.deepEqual({ title, textTop, font }, workspaceTitle);
     }
     const { action, ...primary } = controls.at(-1);
-    const reference = JSON.stringify({ ...appearance, menu: controls[0], primary });
-    // The two-line chat header uses a single 44px action. Cards and canvas share the compact layout.
+    const reference = JSON.stringify({ ...appearance, menu: menuControl, primary });
+    // The two-line chat header uses back-inbox + drawer pill + new chat. Cards and canvas share the compact layout.
     const isChat = tab === 'chat';
     if (isChat) {
-      assert.deepEqual(controls.map(button => button.action), ['open-drawer', 'chat-new']);
+      assert.deepEqual(controls.map(button => button.action), ['back-inbox', 'open-drawer', 'chat-new']);
       chatReference ??= reference;
     } else workspaceReference ??= reference;
     const expectedHeight = isChat ? 44 : 38;
-    const invalid = controls.some((item, index) => !item.hit || item.top + item.height / 2 !== 10 + expectedHeight / 2
-      || (index && controls[index - 1].left + controls[index - 1].width > item.left));
+    const invalid = controls.some((item, index) => !item.hit
+      || Math.abs((item.top + item.height / 2) - (menuControl.top + menuControl.height / 2)) > 2
+      || (index && controls[index - 1].left + controls[index - 1].width > item.left + 1));
     if (invalid || !layout.clipped || font[1] !== '500'
-      || controls[0].left !== 14 || controls[0].height !== expectedHeight || primary.width !== 44 || primary.height !== 44
+      || controls[0].left !== 14 || menuControl.height !== expectedHeight || primary.width !== 44 || primary.height !== 44
       || action !== { chat: 'chat-new', cards: 'more', canvas: 'quick-create' }[tab] || reference !== (isChat ? chatReference : workspaceReference)) {
       throw new Error(`[${browserName}/${width}/${tab}] Unexpected topbar geometry or actions: ${JSON.stringify(layout)}`);
     }
@@ -1288,8 +1290,35 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
 
   try {
     await navigateFixture(page, appUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
+    await page.waitForSelector('[data-h5-inbox]', { state: 'visible', timeout: timeoutMs });
+    await page.waitForSelector('[data-h5-inbox-session]', { state: 'visible', timeout: timeoutMs });
+    await page.waitForTimeout(500);
+
+    // --- 0. Inbox-First home, Devices sheet, New Session modal, Search overlay ---
+    await page.screenshot({ path: path.join(outDir, `${browserName}-h5-00-inbox.png`) });
+    await page.locator('[data-h5-device-pill]').click();
+    await page.waitForSelector('[data-h5-devices-sheet]', { state: 'visible', timeout: 5_000 });
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: path.join(outDir, `${browserName}-h5-00b-devices.png`) });
+    await page.locator('[data-h5-devices-close]').click();
+    await page.waitForSelector('[data-h5-devices-sheet]', { state: 'detached', timeout: 5_000 });
+
+    await page.locator('[data-h5-inbox-new]').click();
+    await page.waitForSelector('[data-h5-new-session-modal]', { state: 'visible', timeout: 5_000 });
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: path.join(outDir, `${browserName}-h5-00c-new-session.png`) });
+    await page.locator('[data-h5-new-close]').click();
+    await page.waitForSelector('[data-h5-new-session-modal]', { state: 'detached', timeout: 5_000 });
+
+    await page.locator('[data-h5-inbox-search]').click();
+    await page.waitForSelector('[data-h5-search-modal]', { state: 'visible', timeout: 5_000 });
+    await page.locator('[data-h5-search-modal] button', { hasText: /取消|Cancel/ }).click();
+    await page.waitForSelector('[data-h5-search-modal]', { state: 'detached', timeout: 5_000 });
+
+    // Enter Chat from Inbox by tapping a session row, then verify back-to-Inbox and re-enter Chat
+    await page.locator('[data-h5-inbox-session]').first().click();
     await page.waitForSelector('[data-h5-orb-trigger]', { state: 'visible', timeout: timeoutMs });
-    await page.waitForTimeout(900);
+    await page.waitForTimeout(400);
 
     const switchTab = async (tab) => {
       await ensureOrbTabVisible(page, `[data-h5-tab="${tab}"]`);
@@ -1619,11 +1648,12 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
     const drawerTaps = [];
     const taskReturn = [];
     const topbars = [];
+    const chatUrl = `${appUrl}&h5_tab=chat`;
     for (const width of [320, 390]) {
-      drawerTaps.push(await verifyDrawerTaps(browser, appUrl, width, browserName, outDir));
-      nodeAsk.push(await verifyNodeAsk(page, appUrl, width, outDir, browserName));
-      taskReturn.push(await verifyTaskReturn(page, appUrl, width, outDir, browserName));
-      topbars.push(await verifyWorkspaceTopbars(page, appUrl, width, outDir, browserName));
+      drawerTaps.push(await verifyDrawerTaps(browser, chatUrl, width, browserName, outDir));
+      nodeAsk.push(await verifyNodeAsk(page, chatUrl, width, outDir, browserName));
+      taskReturn.push(await verifyTaskReturn(page, chatUrl, width, outDir, browserName));
+      topbars.push(await verifyWorkspaceTopbars(page, chatUrl, width, outDir, browserName));
     }
     const previewDrag = await verifyPreviewGestures(page, browserName, outDir);
 

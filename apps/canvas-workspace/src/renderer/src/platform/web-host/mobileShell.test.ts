@@ -165,42 +165,48 @@ describe('mountMobileWebShell', () => {
       };
     });
     Object.assign(api, { agent: { listSessions } });
-    unmount = mountMobileWebShell(api, session);
-    await vi.waitFor(() => expect(document.querySelector('[data-h5-cards-ws-label]')?.textContent).toBe('Main'));
-    const click = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!.click();
-    click('[data-h5-chat-topbar] [data-h5-action="open-drawer"]');
-    const search = document.querySelector<HTMLInputElement>('.pulse-h5-drawer-search')!;
-    search.value = ' sEcOnD ';
-    search.dispatchEvent(new Event('input'));
-    await vi.waitFor(() => expect(document.querySelector('.pulse-h5-recent')?.textContent).toContain('重试'));
-    expect(document.querySelector('[data-drawer-ws="ws-1"]')?.parentElement?.hidden).toBe(true);
-    offline = false;
-    click('.pulse-h5-recent button');
-    await vi.waitFor(() => expect(document.querySelector('.pulse-h5-recent-row')?.textContent).toContain('<Review>'));
-    expect(document.querySelector('.pulse-h5-recent-row')?.textContent).toContain('Status Plan …');
-    expect(document.querySelector('.pulse-h5-recent-row')?.textContent).not.toContain('private-id');
-    expect(search.value).toBe(' sEcOnD ');
-    expect(listSessions).toHaveBeenCalledTimes(4);
-    search.value = 'status';
-    search.dispatchEvent(new Event('input'));
-    expect(document.querySelectorAll('.pulse-h5-recent-row')).toHaveLength(3);
-    const opened = vi.fn();
-    window.addEventListener(H5_OPEN_SESSION_EVENT, opened);
+    const origUrl = location.href;
+    history.replaceState(null, '', '/?h5_tab=chat');
     try {
-      click('.pulse-h5-recent-row');
-      click('.pulse-h5-recent-row');
-      expect(opened).toHaveBeenCalledOnce();
-      const detail = { workspaceId: 'ws-2', sessionId: 'same' };
-      expect(opened.mock.calls[0][0].detail).toEqual(detail);
-      window.dispatchEvent(new CustomEvent('pulse-h5-session-resolved', {
-        detail: { ...detail, workspaceId: 'ws-1' },
-      }));
-      expect(document.documentElement.dataset.pulseH5Modal).toBe('true');
-      window.dispatchEvent(new CustomEvent('pulse-h5-session-resolved', { detail }));
-      await vi.waitFor(() => expect(search.isConnected).toBe(false));
-      expect(api.store.save).not.toHaveBeenCalled();
+      unmount = mountMobileWebShell(api, session);
+      await vi.waitFor(() => expect(document.querySelector('[data-h5-cards-ws-label]')?.textContent).toBe('Main'));
+      const click = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!.click();
+      click('[data-h5-chat-topbar] [data-h5-action="open-drawer"]');
+      const search = document.querySelector<HTMLInputElement>('.pulse-h5-drawer-search')!;
+      search.value = ' sEcOnD ';
+      search.dispatchEvent(new Event('input'));
+      await vi.waitFor(() => expect(document.querySelector('.pulse-h5-recent')?.textContent).toContain('重试'));
+      expect(document.querySelector('[data-drawer-ws="ws-1"]')?.parentElement?.hidden).toBe(true);
+      offline = false;
+      click('.pulse-h5-recent button');
+      await vi.waitFor(() => expect(document.querySelector('.pulse-h5-recent-row')?.textContent).toContain('<Review>'));
+      expect(document.querySelector('.pulse-h5-recent-row')?.textContent).toContain('Status Plan …');
+      expect(document.querySelector('.pulse-h5-recent-row')?.textContent).not.toContain('private-id');
+      expect(search.value).toBe(' sEcOnD ');
+      expect(listSessions).toHaveBeenCalledTimes(4);
+      search.value = 'status';
+      search.dispatchEvent(new Event('input'));
+      expect(document.querySelectorAll('.pulse-h5-recent-row')).toHaveLength(3);
+      const opened = vi.fn();
+      window.addEventListener(H5_OPEN_SESSION_EVENT, opened);
+      try {
+        click('.pulse-h5-recent-row');
+        click('.pulse-h5-recent-row');
+        expect(opened).toHaveBeenCalledOnce();
+        const detail = { workspaceId: 'ws-2', sessionId: 'same' };
+        expect(opened.mock.calls[0][0].detail).toEqual(detail);
+        window.dispatchEvent(new CustomEvent('pulse-h5-session-resolved', {
+          detail: { ...detail, workspaceId: 'ws-1' },
+        }));
+        expect(document.documentElement.dataset.pulseH5Modal).toBe('true');
+        window.dispatchEvent(new CustomEvent('pulse-h5-session-resolved', { detail }));
+        await vi.waitFor(() => expect(search.isConnected).toBe(false));
+        expect(api.store.save).not.toHaveBeenCalled();
+      } finally {
+        window.removeEventListener(H5_OPEN_SESSION_EVENT, opened);
+      }
     } finally {
-      window.removeEventListener(H5_OPEN_SESSION_EVENT, opened);
+      history.replaceState(null, '', origUrl);
     }
   });
 
@@ -211,48 +217,54 @@ describe('mountMobileWebShell', () => {
       sessions: [{ sessionId: 'thread', messageCount: 1, title: 'Planning', date: '2026-01-01' }],
     }));
     Object.assign(api, { agent: { listSessions } });
-    unmount = mountMobileWebShell(api, session);
-    await vi.waitFor(() => expect(document.querySelector('[data-h5-cards-ws-label]')?.textContent).toBe('Main'));
-    document.querySelector<HTMLButtonElement>('[data-h5-action="open-drawer"]')!.click();
-    const search = document.querySelector<HTMLInputElement>('.pulse-h5-drawer-search')!;
-    search.value = 'Second';
-    search.dispatchEvent(new Event('input'));
-    await vi.waitFor(() => expect(document.querySelector('.pulse-h5-recent-row')).toBeTruthy());
-    const opened = vi.fn();
-    window.addEventListener(H5_OPEN_SESSION_EVENT, opened);
-    vi.useFakeTimers();
+    const origUrl = location.href;
+    history.replaceState(null, '', '/?h5_tab=chat');
     try {
-      document.querySelector<HTMLButtonElement>('.pulse-h5-recent-row')!.click();
-      const status = document.querySelector<HTMLElement>('.pulse-h5-recent-status')!;
-      const detail = { workspaceId: 'ws-2', sessionId: 'thread' };
-      expect(status.textContent).toBe('正在打开会话…');
-      expect(status.querySelector('button')).toBeNull();
-      if (outcome === 'failure') {
-        window.dispatchEvent(new CustomEvent('pulse-h5-session-failed', { detail }));
-        expect(status.textContent).toContain('无法打开会话');
+      unmount = mountMobileWebShell(api, session);
+      await vi.waitFor(() => expect(document.querySelector('[data-h5-cards-ws-label]')?.textContent).toBe('Main'));
+      document.querySelector<HTMLButtonElement>('[data-h5-action="open-drawer"]')!.click();
+      const search = document.querySelector<HTMLInputElement>('.pulse-h5-drawer-search')!;
+      search.value = 'Second';
+      search.dispatchEvent(new Event('input'));
+      await vi.waitFor(() => expect(document.querySelector('.pulse-h5-recent-row')).toBeTruthy());
+      const opened = vi.fn();
+      window.addEventListener(H5_OPEN_SESSION_EVENT, opened);
+      vi.useFakeTimers();
+      try {
+        document.querySelector<HTMLButtonElement>('.pulse-h5-recent-row')!.click();
+        const status = document.querySelector<HTMLElement>('.pulse-h5-recent-status')!;
+        const detail = { workspaceId: 'ws-2', sessionId: 'thread' };
+        expect(status.textContent).toBe('正在打开会话…');
+        expect(status.querySelector('button')).toBeNull();
+        if (outcome === 'failure') {
+          window.dispatchEvent(new CustomEvent('pulse-h5-session-failed', { detail }));
+          expect(status.textContent).toContain('无法打开会话');
+          window.dispatchEvent(new CustomEvent('pulse-h5-session-resolved', { detail }));
+          expect(document.documentElement.dataset.pulseH5Modal).toBe('true');
+        } else {
+          vi.advanceTimersByTime(2000);
+          expect(status.textContent).toContain('仍在打开会话');
+        }
+        expect(search.value).toBe('Second');
+        const retry = status.querySelector('button')!;
+        expect(retry.textContent).toBe('重试');
+        retry.click();
+        expect(status.textContent).toBe('正在打开会话…');
+        expect(search.value).toBe('Second');
+        expect(opened.mock.calls.map(([event]) => event.detail)).toEqual([
+          { workspaceId: 'ws-2', sessionId: 'thread' },
+          { workspaceId: 'ws-2', sessionId: 'thread' },
+        ]);
         window.dispatchEvent(new CustomEvent('pulse-h5-session-resolved', { detail }));
-        expect(document.documentElement.dataset.pulseH5Modal).toBe('true');
-      } else {
-        vi.advanceTimersByTime(2000);
-        expect(status.textContent).toContain('仍在打开会话');
+        vi.advanceTimersByTime(3000);
+        expect(search.isConnected).toBe(false);
+        expect(status.textContent).toBe('');
+      } finally {
+        vi.useRealTimers();
+        window.removeEventListener(H5_OPEN_SESSION_EVENT, opened);
       }
-      expect(search.value).toBe('Second');
-      const retry = status.querySelector('button')!;
-      expect(retry.textContent).toBe('重试');
-      retry.click();
-      expect(status.textContent).toBe('正在打开会话…');
-      expect(search.value).toBe('Second');
-      expect(opened.mock.calls.map(([event]) => event.detail)).toEqual([
-        { workspaceId: 'ws-2', sessionId: 'thread' },
-        { workspaceId: 'ws-2', sessionId: 'thread' },
-      ]);
-      window.dispatchEvent(new CustomEvent('pulse-h5-session-resolved', { detail }));
-      vi.advanceTimersByTime(3000);
-      expect(search.isConnected).toBe(false);
-      expect(status.textContent).toBe('');
     } finally {
-      vi.useRealTimers();
-      window.removeEventListener(H5_OPEN_SESSION_EVENT, opened);
+      history.replaceState(null, '', origUrl);
     }
   });
 
@@ -262,41 +274,47 @@ describe('mountMobileWebShell', () => {
       ok: true,
       sessions: [{ sessionId: 'same', title: 'Plan', messageCount: 1, date: '2026-01-01' }],
     }) } });
-    unmount = mountMobileWebShell(api, session);
-    await vi.waitFor(() => expect(document.querySelector('[data-h5-cards-ws-label]')?.textContent).toBe('Main'));
-    document.querySelector<HTMLButtonElement>('[data-h5-action="open-drawer"]')!.click();
-    const search = document.querySelector<HTMLInputElement>('.pulse-h5-drawer-search')!;
-    const status = document.querySelector<HTMLElement>('.pulse-h5-recent-status')!;
-    await vi.waitFor(() => expect(document.querySelectorAll('.pulse-h5-recent-row')).toHaveLength(3));
-    const rows = Array.from(document.querySelectorAll<HTMLButtonElement>('.pulse-h5-recent-row'));
-    const main = rows.find(row => row.textContent?.includes('Main'))!;
-    const second = rows.find(row => row.textContent?.includes('Second'))!;
-    const inform = (result: string, workspaceId: string, sessionId = 'same') => {
-      window.dispatchEvent(new CustomEvent('pulse-h5-session-' + result, { detail: { workspaceId, sessionId } }));
-    };
-    vi.useFakeTimers();
+    const origUrl = location.href;
+    history.replaceState(null, '', '/?h5_tab=chat');
     try {
-      main.click();
-      vi.advanceTimersByTime(2000);
-      second.click();
-      inform('failed', 'ws-1');
-      inform('resolved', 'ws-1');
-      inform('failed', 'ws-2', 'other');
-      expect(status.textContent).toBe('正在打开会话…');
-      search.value = 'Main';
-      search.dispatchEvent(new Event('input'));
-      inform('failed', 'ws-2');
-      inform('resolved', 'ws-2');
-      vi.advanceTimersByTime(2500);
-      expect(status.textContent).toBe('');
-      expect(search.isConnected).toBe(true);
-      document.querySelector<HTMLButtonElement>('.pulse-h5-recent-row')!.click();
-      vi.advanceTimersByTime(2500);
-      inform('resolved', 'ws-1');
-      vi.advanceTimersByTime(300);
-      expect(search.isConnected).toBe(false);
+      unmount = mountMobileWebShell(api, session);
+      await vi.waitFor(() => expect(document.querySelector('[data-h5-cards-ws-label]')?.textContent).toBe('Main'));
+      document.querySelector<HTMLButtonElement>('[data-h5-action="open-drawer"]')!.click();
+      const search = document.querySelector<HTMLInputElement>('.pulse-h5-drawer-search')!;
+      const status = document.querySelector<HTMLElement>('.pulse-h5-recent-status')!;
+      await vi.waitFor(() => expect(document.querySelectorAll('.pulse-h5-recent-row')).toHaveLength(3));
+      const rows = Array.from(document.querySelectorAll<HTMLButtonElement>('.pulse-h5-recent-row'));
+      const main = rows.find(row => row.textContent?.includes('Main'))!;
+      const second = rows.find(row => row.textContent?.includes('Second'))!;
+      const inform = (result: string, workspaceId: string, sessionId = 'same') => {
+        window.dispatchEvent(new CustomEvent('pulse-h5-session-' + result, { detail: { workspaceId, sessionId } }));
+      };
+      vi.useFakeTimers();
+      try {
+        main.click();
+        vi.advanceTimersByTime(2000);
+        second.click();
+        inform('failed', 'ws-1');
+        inform('resolved', 'ws-1');
+        inform('failed', 'ws-2', 'other');
+        expect(status.textContent).toBe('正在打开会话…');
+        search.value = 'Main';
+        search.dispatchEvent(new Event('input'));
+        inform('failed', 'ws-2');
+        inform('resolved', 'ws-2');
+        vi.advanceTimersByTime(2500);
+        expect(status.textContent).toBe('');
+        expect(search.isConnected).toBe(true);
+        document.querySelector<HTMLButtonElement>('.pulse-h5-recent-row')!.click();
+        vi.advanceTimersByTime(2500);
+        inform('resolved', 'ws-1');
+        vi.advanceTimersByTime(300);
+        expect(search.isConnected).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
     } finally {
-      vi.useRealTimers();
+      history.replaceState(null, '', origUrl);
     }
   });
 
@@ -304,13 +322,19 @@ describe('mountMobileWebShell', () => {
     const api = createMockApi();
     const listSessions = vi.fn(async () => ({ ok: true, sessions: [] }));
     Object.assign(api, { agent: { listSessions } });
-    unmount = mountMobileWebShell(api, { ...session, role, workspaceId: 'ws-1' });
-    await vi.waitFor(() => expect(document.querySelector('[data-h5-cards-ws-label]')?.textContent).toBe('Main'));
-    document.querySelector<HTMLButtonElement>('[data-h5-action="open-drawer"]')!.click();
-    expect(document.querySelector('[data-drawer-ws="ws-2"]')).toBeNull();
-    expect(document.querySelector('[data-drawer-remove-ws]')).toBeNull();
-    expect(listSessions).toHaveBeenCalledTimes(role === 'viewer' ? 0 : 2);
-    expect(listSessions).not.toHaveBeenCalledWith({ scope: { kind: 'workspace', workspaceId: 'ws-2' } });
+    const origUrl = location.href;
+    history.replaceState(null, '', '/?h5_tab=chat');
+    try {
+      unmount = mountMobileWebShell(api, { ...session, role, workspaceId: 'ws-1' });
+      await vi.waitFor(() => expect(document.querySelector('[data-h5-cards-ws-label]')?.textContent).toBe('Main'));
+      document.querySelector<HTMLButtonElement>('[data-h5-action="open-drawer"]')!.click();
+      expect(document.querySelector('[data-drawer-ws="ws-2"]')).toBeNull();
+      expect(document.querySelector('[data-drawer-remove-ws]')).toBeNull();
+      expect(listSessions).toHaveBeenCalledTimes(role === 'viewer' ? 0 : 2);
+      expect(listSessions).not.toHaveBeenCalledWith({ scope: { kind: 'workspace', workspaceId: 'ws-2' } });
+    } finally {
+      history.replaceState(null, '', origUrl);
+    }
   });
 
   it('isolates a failed selection, cancels stale reads and commits only a successful retry', async () => {
@@ -423,6 +447,7 @@ describe('mountMobileWebShell', () => {
       expect(Array.from(nav.querySelectorAll('[aria-current="page"]'))).toEqual([selected]);
       expect(panel.hidden).toBe(selected !== today);
     };
+    tab('chat').click();
     check(tab('chat'));
     expect(document.querySelectorAll('[data-h5-today-tab]')).toHaveLength(1);
     expect(today.closest('.pulse-h5-tabbar')).toBeTruthy();
@@ -780,6 +805,7 @@ describe('mountMobileWebShell', () => {
     try {
       unmount = mountMobileWebShell(createMockApi(), session);
       await new Promise((r) => setTimeout(r, 10));
+      document.querySelector<HTMLButtonElement>('[data-h5-tab="chat"]')!.click();
 
       const chatTopbar = document.querySelector<HTMLElement>('[data-h5-chat-topbar]')!;
       expect(chatTopbar.hidden).toBe(false);
@@ -977,6 +1003,8 @@ describe('mountMobileWebShell', () => {
       const tabs = document.querySelectorAll<HTMLElement>('.pulse-h5-tabbar .pulse-h5-tab');
       expect(Array.from(tabs, tab => tab.dataset.h5Tab ?? 'today')).toEqual(['chat', 'today', 'cards', 'canvas']);
       expect(tabs[1].hasAttribute('data-h5-today-tab')).toBe(true);
+      expect(document.documentElement.dataset.pulseH5Tab).toBe('inbox');
+      document.querySelector<HTMLButtonElement>('[data-h5-tab="chat"]')!.click();
       expect(document.documentElement.dataset.pulseH5Tab).toBe('chat');
       expect(events).toEqual(['open-global']);
 
@@ -1110,6 +1138,7 @@ describe('mountMobileWebShell', () => {
     try {
       unmount = mountMobileWebShell(createMockApi(), session);
       await vi.waitFor(() => expect(document.querySelector('[data-h5-cards-ws-label]')?.textContent).toBe('Main'));
+      document.querySelector<HTMLButtonElement>('[data-h5-tab="chat"]')!.click();
       document.querySelector<HTMLButtonElement>('[data-h5-chat-topbar] [data-h5-action="open-drawer"]')!.click();
       const picker = document.querySelector<HTMLButtonElement>('[data-drawer-projects]')!;
       const projects = document.querySelector<HTMLElement>('#pulse-h5-projects')!;
@@ -1166,16 +1195,16 @@ describe('mountMobileWebShell', () => {
       expect(document.querySelector('[data-drawer-ws="ws-2"]')?.getAttribute('aria-current')).toBe('true');
       document.querySelector<HTMLButtonElement>('[data-drawer-close]')!.click();
 
-      // Subsequent mount without pending nav defaults back to Pulse Agent global chat.
+      // Subsequent mount without pending nav defaults to Inbox with global chat scope.
       unmount();
       unmount = null;
       events.length = 0;
 
       unmount = mountMobileWebShell(createMockApi(), session);
       await new Promise((r) => setTimeout(r, 10));
+      expect(document.documentElement.dataset.pulseH5Tab).toBe('inbox');
       expect(document.documentElement.dataset.pulseH5Global).toBe('true');
       expect(document.querySelector('[data-h5-chat-scope-label]')?.textContent).toBe('Pulse Agent');
-      expect(events.some((ev) => ev.type === 'open-global')).toBe(true);
     } finally {
       window.removeEventListener(H5_OPEN_GLOBAL_CHAT_EVENT, onOpen);
       window.removeEventListener(H5_EXIT_GLOBAL_CHAT_EVENT, onExit);

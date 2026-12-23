@@ -269,9 +269,9 @@ export function openCanvasNodeSheet(opts: CanvasNodeSheetOptions): void {
   });
 }
 
-type ShellOptions = { canCreateWorkspace: boolean; canEdit: boolean; showDuty?: boolean };
+type ShellOptions = { canCreateWorkspace: boolean; canEdit: boolean; showDuty?: boolean; showInbox?: boolean };
 
-function renderTabTopbar(tab: MobileTab, opts: ShellOptions): string {
+function renderTabTopbar(tab: Exclude<MobileTab, 'inbox'>, opts: ShellOptions): string {
   const chat = tab === 'chat';
   const create = tab === 'canvas' && opts.canEdit;
   const action = chat ? 'chat-new' : create ? 'quick-create' : 'more';
@@ -279,6 +279,7 @@ function renderTabTopbar(tab: MobileTab, opts: ShellOptions): string {
   const title = chat ? 'chat-scope' : `${tab}-ws`;
   return `
     <div class="pulse-h5-float-topbar" data-h5-${tab}-topbar ${tab === 'cards' ? '' : 'hidden'}>
+      ${opts.showInbox ? `<button type="button" class="pulse-h5-back-inbox-btn" data-h5-action="back-inbox" aria-label="返回会话列表">${H5_ICONS.back}</button>` : ''}
       <button type="button" class="pulse-h5-context-pill" data-h5-action="open-drawer" aria-haspopup="dialog" aria-description="打开会话与工作区">
         ${H5_ICONS.drawer}
         ${chat ? '<img src="/icon.png" class="pulse-h5-topbar-logo" alt="" draggable="false" />' : '<span class="pulse-h5-dot"></span>'}

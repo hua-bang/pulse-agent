@@ -1,0 +1,879 @@
+/*
+ * Web-only H5 Inbox-First mobile views (Inbox home, Devices bottom sheet,
+ * New Session modal, Quick Search overlay).
+ *
+ * Governance invariants:
+ * - Default display: none outside @media (max-width: 768px) so PC Web is untouched.
+ * - Zero !important declarations; all colors, radii, and shadows use styles.css tokens.
+ * - Touch targets stay >= 44px while visual chrome remains compact and tactile.
+ */
+
+.pulse-h5-inbox-root {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  html[data-pulse-web="true"] .pulse-h5-inbox-root {
+    display: contents;
+  }
+
+  /* Hide floating nav orb on Inbox home so the bottom thumb bar owns the lower edge. */
+  html[data-pulse-web="true"][data-pulse-h5-tab="inbox"] .pulse-h5-nav-orb,
+  html[data-pulse-web="true"][data-pulse-h5-tab="inbox"] .pulse-h5-orb-scrim {
+    display: none;
+  }
+
+  /* Full-screen Inbox surface */
+  .pulse-h5-inbox {
+    position: fixed;
+    inset: 0;
+    z-index: 62;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    color: var(--text);
+    padding-top: max(env(safe-area-inset-top, 0px), var(--h5-vv-offset-top, 0px));
+    overflow: hidden;
+  }
+
+  .pulse-h5-inbox[hidden] {
+    display: none;
+  }
+
+  /* Topbar: Logo | Device Pill | Filter+Settings Twin Pill */
+  .pulse-h5-inbox-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 14px 10px;
+    flex-shrink: 0;
+  }
+
+  .pulse-h5-inbox-logo-btn {
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .pulse-h5-inbox-logo-btn:active {
+    background: var(--surface-alt);
+  }
+
+  .pulse-h5-inbox-logo-img {
+    width: 28px;
+    height: 28px;
+    border-radius: var(--radius-md);
+    object-fit: contain;
+  }
+
+  .pulse-h5-device-pill {
+    min-height: 44px;
+    max-width: 210px;
+    padding: 0 12px;
+    border: 4px solid transparent;
+    border-radius: var(--radius-pill);
+    background: var(--chrome-glass);
+    background-clip: padding-box;
+    box-shadow:
+      inset 0 0 0 1px var(--chrome-border),
+      var(--shadow-sm);
+    color: var(--text);
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13.5px;
+    font-weight: 500;
+    cursor: pointer;
+    min-width: 0;
+  }
+
+  .pulse-h5-device-pill:active {
+    background: var(--surface-hover);
+    background-clip: padding-box;
+  }
+
+  .pulse-h5-device-pill-icon {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .pulse-h5-device-status-dot {
+    position: absolute;
+    top: -2px;
+    right: -3px;
+    width: 7px;
+    height: 7px;
+    border-radius: var(--radius-pill);
+    background: var(--success);
+    box-shadow: 0 0 0 2px var(--surface);
+  }
+
+  .pulse-h5-device-pill-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .pulse-h5-inbox-twin {
+    display: inline-flex;
+    align-items: center;
+    height: 44px;
+    padding: 0 2px;
+    border: 4px solid transparent;
+    border-radius: var(--radius-pill);
+    background: var(--chrome-glass);
+    background-clip: padding-box;
+    box-shadow:
+      inset 0 0 0 1px var(--chrome-border),
+      var(--shadow-sm);
+    flex-shrink: 0;
+  }
+
+  .pulse-h5-inbox-icon-btn {
+    position: relative;
+    width: 38px;
+    height: 36px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
+  .pulse-h5-inbox-icon-btn:active {
+    background: var(--surface-alt);
+  }
+
+  .pulse-h5-inbox-icon-btn.is-active {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .pulse-h5-inbox-badge-dot {
+    position: absolute;
+    top: 7px;
+    right: 7px;
+    width: 7px;
+    height: 7px;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+  }
+
+  /* Filter banner */
+  .pulse-h5-inbox-filter-banner {
+    margin: 0 16px 8px;
+    padding: 8px 12px;
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    flex-shrink: 0;
+  }
+
+  .pulse-h5-inbox-filter-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .pulse-h5-inbox-link-btn {
+    border: 0;
+    background: transparent;
+    color: var(--accent);
+    font-size: 12.5px;
+    font-weight: 500;
+    padding: 4px 2px;
+    cursor: pointer;
+  }
+
+  /* Scrollable grouped session list */
+  .pulse-h5-inbox-scroll {
+    flex: 1;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 4px 16px calc(92px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .pulse-h5-inbox-group {
+    margin-bottom: 18px;
+  }
+
+  .pulse-h5-inbox-group-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 2px;
+  }
+
+  .pulse-h5-inbox-group-toggle {
+    flex: 1;
+    min-width: 0;
+    min-height: 36px;
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 2px;
+    font-size: 13px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .pulse-h5-inbox-group-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .pulse-h5-inbox-group-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .pulse-h5-inbox-canvas-chip {
+    min-height: 30px;
+    padding: 0 10px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .pulse-h5-inbox-canvas-chip:active {
+    background: var(--surface-alt);
+    color: var(--text);
+  }
+
+  .pulse-h5-inbox-chevron {
+    width: 28px;
+    height: 28px;
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: transform 0.18s ease;
+  }
+
+  .pulse-h5-inbox-chevron.is-collapsed {
+    transform: rotate(-90deg);
+  }
+
+  /* Session row */
+  .pulse-h5-inbox-row {
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 6px 8px 22px;
+    border: 0;
+    border-radius: var(--radius-lg);
+    background: transparent;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .pulse-h5-inbox-row:active {
+    background: var(--surface-alt);
+  }
+
+  .pulse-h5-inbox-row-title {
+    flex: 1;
+    min-width: 0;
+    font-size: 15px;
+    line-height: 1.35;
+    font-weight: 400;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .pulse-h5-inbox-row.is-unread .pulse-h5-inbox-row-title {
+    font-weight: 500;
+  }
+
+  .pulse-h5-inbox-row-time {
+    font-size: 12.5px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+  }
+
+  .pulse-h5-inbox-row-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    flex-shrink: 0;
+  }
+
+  .pulse-h5-inbox-row-approval {
+    padding: 2px 8px;
+    border-radius: var(--radius-pill);
+    background: var(--tint-warning);
+    border: 1px solid var(--tint-warning-border);
+    color: var(--text-warning);
+    font-size: 11.5px;
+    font-weight: 500;
+    flex-shrink: 0;
+  }
+
+  .pulse-h5-inbox-empty {
+    padding: 48px 16px;
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 14px;
+  }
+
+  /* Floating bottom thumb bar */
+  .pulse-h5-inbox-bottom {
+    position: fixed;
+    left: 16px;
+    right: 16px;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    z-index: 64;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    pointer-events: none;
+  }
+
+  .pulse-h5-inbox-new-cta {
+    pointer-events: auto;
+    flex: 1;
+    min-width: 0;
+    height: 50px;
+    padding: 0 18px;
+    border: 1px solid var(--chrome-border);
+    border-radius: var(--radius-pill);
+    background: var(--chrome-glass);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    box-shadow: var(--shadow-float);
+    color: var(--text);
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 14.5px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .pulse-h5-inbox-new-cta:active {
+    background: var(--surface-hover);
+  }
+
+  .pulse-h5-inbox-new-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .pulse-h5-inbox-search-fab {
+    pointer-events: auto;
+    width: 50px;
+    height: 50px;
+    border: 1px solid var(--chrome-border);
+    border-radius: var(--radius-pill);
+    background: var(--chrome-glass);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    box-shadow: var(--shadow-float);
+    color: var(--text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .pulse-h5-inbox-search-fab:active {
+    background: var(--surface-hover);
+  }
+
+  /* Devices Bottom Sheet */
+  .pulse-h5-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    background: var(--overlay-backdrop);
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+  }
+
+  .pulse-h5-devices-sheet {
+    background: var(--bg);
+    color: var(--text);
+    border-top-left-radius: 28px;
+    border-top-right-radius: 28px;
+    border-top: 1px solid var(--border);
+    box-shadow: var(--shadow-lg);
+    padding: 10px 16px calc(22px + env(safe-area-inset-bottom, 0px));
+    max-height: 82vh;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .pulse-h5-devices-handle {
+    width: 38px;
+    height: 4px;
+    border-radius: var(--radius-pill);
+    background: var(--border);
+    margin: 0 auto;
+  }
+
+  .pulse-h5-devices-head {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+  }
+
+  .pulse-h5-circle-close {
+    width: 44px;
+    height: 44px;
+    border: 4px solid transparent;
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    background-clip: padding-box;
+    box-shadow:
+      inset 0 0 0 1px var(--border-subtle),
+      var(--shadow-sm);
+    color: var(--text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
+  .pulse-h5-devices-head .pulse-h5-circle-close {
+    position: absolute;
+    left: 0;
+  }
+
+  .pulse-h5-devices-title {
+    font-size: 16px;
+    font-weight: 500;
+  }
+
+  .pulse-h5-pill-search {
+    height: 44px;
+    padding: 0 14px;
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .pulse-h5-pill-search input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font-size: 14px;
+    outline: none;
+  }
+
+  .pulse-h5-devices-scroll {
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .pulse-h5-devices-section-label {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    padding: 0 4px;
+  }
+
+  .pulse-h5-device-card {
+    width: 100%;
+    padding: 12px 14px;
+    border-radius: 18px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    color: var(--text);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .pulse-h5-device-card:active {
+    background: var(--surface-hover);
+  }
+
+  .pulse-h5-device-card-main {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .pulse-h5-device-card-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: var(--radius-lg);
+    background: var(--accent-soft);
+    color: var(--accent);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .pulse-h5-device-card-text {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .pulse-h5-device-card-name {
+    font-size: 14.5px;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .pulse-h5-device-card-sub {
+    margin-top: 2px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .pulse-h5-online-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: var(--radius-pill);
+    background: var(--success);
+    flex-shrink: 0;
+  }
+
+  .pulse-h5-device-check {
+    color: var(--accent);
+    font-weight: 500;
+    flex-shrink: 0;
+  }
+
+  .pulse-h5-device-connect-label {
+    font-size: 14.5px;
+    font-weight: 500;
+    color: var(--accent);
+  }
+
+  /* New Session Full-Screen Modal */
+  .pulse-h5-new-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 78;
+    background: var(--bg);
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+    padding-top: max(env(safe-area-inset-top, 0px), var(--h5-vv-offset-top, 0px));
+    height: var(--h5-vv-height, 100dvh);
+  }
+
+  .pulse-h5-new-head {
+    padding: 8px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-shrink: 0;
+  }
+
+  .pulse-h5-new-hero {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 0 24px 16px;
+    text-align: center;
+    min-height: 0;
+  }
+
+  .pulse-h5-new-hero-logo {
+    width: 48px;
+    height: 48px;
+    border-radius: 14px;
+    margin-bottom: 12px;
+  }
+
+  .pulse-h5-new-hero-title {
+    margin: 0;
+    font-size: 24px;
+    font-weight: 500;
+    letter-spacing: -0.02em;
+  }
+
+  .pulse-h5-new-hero-sub {
+    margin: 6px 0 0;
+    font-size: 14px;
+    color: var(--text-secondary);
+  }
+
+  .pulse-h5-new-context-row {
+    padding: 0 16px 10px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    overflow-x: auto;
+    flex-shrink: 0;
+  }
+
+  .pulse-h5-context-chip {
+    min-height: 36px;
+    max-width: 190px;
+    padding: 0 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    box-shadow: var(--shadow-sm);
+    color: var(--text);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .pulse-h5-context-chip-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .pulse-h5-ws-picker-pop {
+    margin: 0 16px 8px;
+    padding: 6px;
+    border-radius: 18px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-float);
+    max-height: 190px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .pulse-h5-ws-picker-opt {
+    min-height: 40px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: var(--radius-lg);
+    background: transparent;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13.5px;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .pulse-h5-ws-picker-opt.is-selected {
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 500;
+  }
+
+  .pulse-h5-new-composer-wrap {
+    padding: 0 14px calc(16px + env(safe-area-inset-bottom, 0px));
+    flex-shrink: 0;
+  }
+
+  .pulse-h5-new-composer {
+    border-radius: 24px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-float);
+    padding: 12px 14px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .pulse-h5-new-textarea {
+    width: 100%;
+    min-height: 44px;
+    max-height: 120px;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font-size: 15px;
+    line-height: 1.45;
+    resize: none;
+    outline: none;
+    font-family: inherit;
+  }
+
+  .pulse-h5-new-composer-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .pulse-h5-new-send-btn {
+    width: 36px;
+    height: 36px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    color: var(--ink-contrast);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .pulse-h5-new-send-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  /* Search Overlay */
+  .pulse-h5-search-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 79;
+    background: var(--bg);
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+    padding-top: max(env(safe-area-inset-top, 0px), var(--h5-vv-offset-top, 0px));
+  }
+
+  .pulse-h5-search-head {
+    padding: 8px 14px 10px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    border-bottom: 1px solid var(--border-light);
+  }
+
+  .pulse-h5-search-head .pulse-h5-pill-search {
+    flex: 1;
+  }
+
+  .pulse-h5-search-results {
+    flex: 1;
+    overflow-y: auto;
+    padding: 10px 14px calc(24px + env(safe-area-inset-bottom, 0px));
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .pulse-h5-search-item {
+    width: 100%;
+    padding: 11px 14px;
+    border-radius: 14px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    text-align: left;
+    color: var(--text);
+    cursor: pointer;
+  }
+
+  .pulse-h5-search-item-main {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .pulse-h5-search-item-title {
+    font-size: 14.5px;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .pulse-h5-search-item-sub {
+    margin-top: 2px;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  /* Back-to-Inbox button inside Chat / Cards / Canvas topbars */
+  .pulse-h5-back-inbox-btn {
+    pointer-events: auto;
+    width: 44px;
+    height: 44px;
+    border: 4px solid transparent;
+    border-radius: var(--radius-pill);
+    background: var(--chrome-glass);
+    background-clip: padding-box;
+    box-shadow:
+      inset 0 0 0 1px var(--chrome-border),
+      var(--shadow-sm);
+    color: var(--text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .pulse-h5-back-inbox-btn:active {
+    background: var(--surface-hover);
+    background-clip: padding-box;
+  }
+}
