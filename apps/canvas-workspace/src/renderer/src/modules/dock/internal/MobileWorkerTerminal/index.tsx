@@ -13,6 +13,7 @@ import { useI18n } from '../../../../i18n';
 import type { WorkerTerminalTarget } from '../../../../shared/workerTerminalEvents';
 import { TerminalTopBar } from './TerminalTopBar';
 import { TerminalAccessoryBar } from './TerminalAccessoryBar';
+import { installMobileTerminalInputBridge } from './mobileTerminalInput';
 import './index.css';
 
 interface MobileWorkerTerminalProps {
@@ -105,26 +106,28 @@ export const MobileWorkerTerminal = ({
     };
   }, [embedded]);
 
-  // Sync visualViewport height/offset so soft keyboard pushes the floating pill up cleanly.
+  // Sync visualViewport height/offset so soft keyboard pushes the floating pill up cleanly
+  // without forcing terminal scrollToBottom() or spamming PTY resizes mid-transition.
   useEffect(() => {
     const root = rootRef.current;
     const vv = window.visualViewport;
     if (!root || !vv) return;
 
+    let lastTop = '';
+    let lastHeight = '';
+
     const syncViewport = () => {
       if (!embedded) {
-        root.style.top = `${Math.max(0, Math.round(vv.offsetTop))}px`;
-        root.style.height = `${Math.round(vv.height)}px`;
-      }
-      const term = termRef.current;
-      const fit = fitRef.current;
-      if (term && fit && fitTerminalIfSane(term, fit)) {
-        try {
-          window.canvasWorkspace?.pty?.resize(target.ptySessionId, term.cols, term.rows);
-        } catch {
-          // Best-effort resize during keyboard transition.
+        const nextTop = `${Math.max(0, Math.round(vv.offsetTop))}px`;
+        const nextHeight = `${Math.round(vv.height)}px`;
+        if (nextTop !== lastTop) {
+          lastTop = nextTop;
+          root.style.top = nextTop;
         }
-        term.scrollToBottom();
+        if (nextHeight !== lastHeight) {
+          lastHeight = nextHeight;
+          root.style.height = nextHeight;
+        }
       }
       setKeyboardOpen(window.innerHeight - vv.height > 120);
     };
@@ -136,7 +139,7 @@ export const MobileWorkerTerminal = ({
       vv.removeEventListener('resize', syncViewport);
       vv.removeEventListener('scroll', syncViewport);
     };
-  }, [embedded, target.ptySessionId]);
+  }, [embedded]);
 
   useEffect(() => {
     setExited(false);
@@ -156,19 +159,24 @@ export const MobileWorkerTerminal = ({
     term.open(container);
     termRef.current = term;
     fitRef.current = fitAddon;
+    const disposeInputBridge = installMobileTerminalInputBridge(term);
 
-    const applyFit = () => {
+    const applyFit = (forceResize = false) => {
       if (disposed) return;
+      const prevCols = term.cols;
+      const prevRows = term.rows;
       if (!fitTerminalIfSane(term, fitAddon)) return;
-      try {
-        api.resize(target.ptySessionId, term.cols, term.rows);
-      } catch {
-        // Resize is best-effort while viewport transitions.
+      if (forceResize && term.cols === prevCols && term.rows === prevRows) {
+        try {
+          api.resize(target.ptySessionId, term.cols, term.rows);
+        } catch {
+          // Resize is best-effort while viewport transitions.
+        }
       }
     };
 
     scheduleTerminalFit(fitAddon, term);
-    const debouncedRefit = createDebouncedTerminalRefit(applyFit);
+    const debouncedRefit = createDebouncedTerminalRefit(() => applyFit(false));
     const observer = new ResizeObserver(() => debouncedRefit.schedule());
     observer.observe(container);
 
@@ -193,7 +201,13 @@ export const MobileWorkerTerminal = ({
       if (target.subscribe) {
         removeData = target.subscribe(target.ptySessionId, onData, onExit);
       } else {
-        const res = await api.spawn(target.ptySessionId, term.cols, term.rows, target.cwd, target.workspaceId);
+        const res = await api.spawn(
+          target.ptySessionId,
+          term.cols,
+          term.rows,
+          target.cwd,
+          target.workspaceId,
+        );
         if (disposed) {
           if (res.ok && res.leaseId) api.kill(target.ptySessionId, res.leaseId);
           return;
@@ -221,7 +235,7 @@ export const MobileWorkerTerminal = ({
       resizeDisp = term.onResize(({ cols, rows }) => {
         api.resize(target.ptySessionId, cols, rows);
       });
-      applyFit();
+      applyFit(true);
     })();
 
     return () => {
@@ -230,6 +244,7 @@ export const MobileWorkerTerminal = ({
       fitRef.current = null;
       debouncedRefit.cancel();
       observer.disconnect();
+      disposeInputBridge();
       removeData?.();
       removeExit?.();
       inputDisp?.dispose();
@@ -314,43 +329,43 @@ export const MobileWorkerTerminal = ({
   }, [target.ptySessionId]);
 
   const terminal = (
-      <div
-        ref={rootRef}
-        className="pulse-h5-worker-term orca-term"
-        role="region"
-        aria-label={`Terminal ${target.title}`}
-        data-h5-worker-terminal={target.ptySessionId}
-      >
-        <TerminalTopBar
-          embedded={embedded}
-          actionsHost={actionsHost}
-          target={target}
-          sessions={sessions}
-          exited={exited}
-          zh={zh}
-          fontSize={fontSize}
-          onClose={onClose}
-          onSelectSession={onSelectSession}
-          onFontSizeChange={handleFontSizeChange}
-          onSendRaw={sendRaw}
-          onScrollToBottom={handleScrollToBottom}
-          onStopProcess={stopProcess}
-        />
+    <div
+      ref={rootRef}
+      className="pulse-h5-worker-term orca-term"
+      role="region"
+      aria-label={`Terminal ${target.title}`}
+      data-h5-worker-terminal={target.ptySessionId}
+    >
+      <TerminalTopBar
+        embedded={embedded}
+        actionsHost={actionsHost}
+        target={target}
+        sessions={sessions}
+        exited={exited}
+        zh={zh}
+        fontSize={fontSize}
+        onClose={onClose}
+        onSelectSession={onSelectSession}
+        onFontSizeChange={handleFontSizeChange}
+        onSendRaw={sendRaw}
+        onScrollToBottom={handleScrollToBottom}
+        onStopProcess={stopProcess}
+      />
 
-        <div ref={containerRef} className="orca-term__viewport" />
+      <div ref={containerRef} className="orca-term__viewport" />
 
-        <TerminalAccessoryBar
-          codexPrompt={embedded && Boolean(target.subscribe) && target.agentType === 'codex'}
-          zh={zh}
-          ctrlArmed={ctrlArmed}
-          keyboardOpen={keyboardOpen}
-          onToggleCtrl={() => setCtrlArmed((prev) => !prev)}
-          onSendRaw={sendRaw}
-          onPaste={handlePaste}
-          onHistoryOrBottom={handleHistoryOrBottom}
-          onToggleKeyboard={handleToggleKeyboard}
-        />
-      </div>
+      <TerminalAccessoryBar
+        codexPrompt={embedded && Boolean(target.subscribe) && target.agentType === 'codex'}
+        zh={zh}
+        ctrlArmed={ctrlArmed}
+        keyboardOpen={keyboardOpen}
+        onToggleCtrl={() => setCtrlArmed((prev) => !prev)}
+        onSendRaw={sendRaw}
+        onPaste={handlePaste}
+        onHistoryOrBottom={handleHistoryOrBottom}
+        onToggleKeyboard={handleToggleKeyboard}
+      />
+    </div>
   );
   return embedded ? terminal : <Portal>{terminal}</Portal>;
 };
