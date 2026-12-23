@@ -13,7 +13,7 @@ export interface H5UrlState {
   workspaceId?: string;
 }
 
-const VALID_TABS = new Set<MobileTab>(['chat', 'cards', 'canvas']);
+const VALID_TABS = new Set<MobileTab>(['inbox', 'chat', 'cards', 'canvas']);
 
 /** Hydrate initial Web/H5 navigation state from URL query parameters. */
 export function readH5UrlState(): H5UrlState {
@@ -63,7 +63,7 @@ export function resolveInitialH5NavState(
 ): { tab: MobileTab; chatScope: 'global' | 'workspace'; workspaceId: string } {
   const urlState = readH5UrlState();
   return {
-    tab: pendingNav?.tab ?? urlState.tab ?? (usesGlobalChat ? 'chat' : 'cards'),
+    tab: pendingNav?.tab ?? urlState.tab ?? (usesGlobalChat ? 'inbox' : 'cards'),
     chatScope: pendingNav?.chatScope ?? urlState.chatScope ?? (usesGlobalChat ? 'global' : 'workspace'),
     workspaceId: pendingNav?.workspaceId || urlState.workspaceId || fallbackWorkspaceId || '',
   };
@@ -76,6 +76,7 @@ export function projectH5Route(
   ensureDockChatOpen: () => void,
   page?: PageSession,
 ) {
+  if (next === 'inbox') return;
   if (page) {
     window.dispatchEvent(new CustomEvent(H5_OPEN_SESSION_EVENT, {
       detail: { workspaceId: page.workspaceId, sessionId: page.sessionId },
