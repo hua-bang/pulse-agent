@@ -57,6 +57,9 @@ export function renderDrawer(opts: MobileDrawerOptions): string {
       <span>${online}</span>
       <button type="button" class="pulse-h5-ws-action" data-drawer-action="more">${settings}</button>
     </div>`;
+  const globalShortcut = opts.usesGlobalChat
+    ? `<button type="button" class="pulse-h5-drawer-item pulse-h5-drawer-item--global${opts.isGlobalActive ? ' is-active' : ''}" data-drawer-action="global"${opts.isGlobalActive ? ' aria-current="true"' : ''}><span class="pulse-h5-drawer-item-inner"><img src="/icon.png" class="pulse-h5-drawer-item-logo" alt="" draggable="false" /><span>${escapeHtml(opts.globalLabel ?? 'Pulse Agent')}</span></span></button>`
+    : '';
   return `
     <div class="pulse-h5-drawer" role="dialog" aria-label="${en ? 'Chats and workspaces' : '会话与工作区'}">
       <div class="pulse-h5-drawer-head">
@@ -78,15 +81,11 @@ export function renderDrawer(opts: MobileDrawerOptions): string {
           : search
       }
       <div class="pulse-h5-drawer-section">
-        ${agent ? today : ''}
+        ${agent ? globalShortcut : ''}
         <div class="pulse-h5-recent"></div>
       </div>
       <div class="pulse-h5-drawer-section" id="pulse-h5-projects" hidden>
-        ${
-          opts.usesGlobalChat
-            ? `<button type="button" class="pulse-h5-drawer-item pulse-h5-drawer-item--global${opts.isGlobalActive ? ' is-active' : ''}" data-drawer-action="global"><span class="pulse-h5-drawer-item-inner"><img src="/icon.png" class="pulse-h5-drawer-item-logo" alt="" draggable="false" /><span>${escapeHtml(opts.globalLabel ?? 'Pulse Agent')}</span></span></button>`
-            : ''
-        }
+        ${globalShortcut}
         ${agent ? '' : today}
         ${agent ? '' : `<div class="pulse-h5-drawer-label">${en ? 'Workspaces' : '工作区'}</div>`}
         <div class="pulse-h5-drawer-list">${retryProjects || wsRows}</div>

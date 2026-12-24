@@ -56,8 +56,8 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
 
   const chatTopbar = host.querySelector<HTMLElement>('[data-h5-chat-topbar]')!;
   const canvasTopbar = host.querySelector<HTMLElement>('[data-h5-canvas-topbar]')!;
-  const canvasWsLabelEl = host.querySelector<HTMLElement>('[data-h5-canvas-ws-label]')!;
-  const cardsWsLabelEl = host.querySelector<HTMLElement>('[data-h5-cards-ws-label]')!;
+  const canvasWsLabelEl = host.querySelector<HTMLElement>('[data-h5-canvas-ws-label]');
+  const cardsWsLabelEl = host.querySelector<HTMLElement>('[data-h5-cards-ws-label]');
   const cardsOverlay = host.querySelector<HTMLElement>('[data-h5-view="cards"]')!;
 
   const initialNav = resolveInitialH5NavState(consumePendingWebNav(), usesGlobalChat, session.workspaceId);
@@ -76,8 +76,8 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
 
   function renderWorkspaceOptions(): void {
     const activeName = workspaceName();
-    canvasWsLabelEl.textContent = activeName;
-    cardsWsLabelEl.textContent = activeName;
+    if (canvasWsLabelEl) canvasWsLabelEl.textContent = activeName;
+    if (cardsWsLabelEl) cardsWsLabelEl.textContent = activeName;
     chatHeader.refresh();
     syncInbox();
   }
@@ -175,6 +175,9 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
       initialSelection = false;
       const requested = activeWorkspaceId;
       activeWorkspaceId = fallback;
+      if (!fallback && activeTab === 'chat' && chatScope === 'workspace' && usesGlobalChat) {
+        chatScope = 'global';
+      }
       browser.record(activeTab === 'chat' && chatScope === 'global' ? chatHeader.page() : undefined, true);
       syncModeDataset();
       if (requested && requested !== fallback && list.some((item) => item.id === requested)
@@ -182,6 +185,9 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
         renderWorkspaceOptions();
         void refreshCanvas();
         return navigation.select(requested, true);
+      }
+      if (activeTab === 'chat') {
+        projectH5Route('chat', chatScope, activeWorkspaceId, canvasChatDrawer.ensureDockChatOpen);
       }
     }
     if (activeWorkspaceId && canvasData && fallback && !list.some((item) => item.id === activeWorkspaceId)) {
@@ -201,6 +207,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
     cancelMention?.();
     if (activeTab === 'canvas') canvasChatDrawer.open('half');
     else {
+      reader.select(null);
       chatScope = 'workspace';
       switchTab('chat');
     }

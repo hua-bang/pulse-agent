@@ -92,10 +92,9 @@
   }
 }
 
-/* The inline chip already displays the reference. Keep recovery actions visible on failure. */
+/* The inline chip inside Composer already displays the reference. Keep recovery actions visible on failure. */
 @media (max-width: 768px) {
-  html[data-pulse-web='true'][data-pulse-h5-keyboard='true'][data-pulse-h5-canvas-chat]
-    .pulse-h5-reference[data-state='ready'] {
+  html[data-pulse-web='true'] .pulse-h5-reference[data-state='ready'] {
     display: none;
   }
   html[data-pulse-web='true'][data-pulse-h5-keyboard='true'][data-pulse-h5-canvas-chat]

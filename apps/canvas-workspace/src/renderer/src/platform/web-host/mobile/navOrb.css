@@ -1,11 +1,7 @@
 /*
- * Mobile H5 Pulse Logo expandable liquid-glass floating orb, Mac-aligned brand
+ * Mobile H5 unified topbar navigation (zero floating Nav Orb), Mac-aligned brand
  * logo accents, and full-height immersive Chat / Cards / Canvas framing.
  */
-.pulse-h5-orb-scrim {
-  display: none;
-}
-
 @media (max-width: 768px) {
   /* ─── Mac-aligned brand logo accents ─────────────────────── */
   .pulse-h5-topbar-logo {
@@ -24,122 +20,96 @@
     object-fit: cover;
   }
 
-  /* ─── X-style Pulse Logo Expandable Floating Orb ─────────── */
-  .pulse-h5-orb-scrim {
-    position: fixed;
-    inset: 0;
-    z-index: calc(var(--layer-search) - 1);
-    display: none;
-  }
-
-  .pulse-h5-orb-scrim.is-open {
-    display: block;
-  }
-
-  html[data-pulse-web='true'] .pulse-h5-tabbar.pulse-h5-nav-orb {
-    position: fixed;
-    left: auto;
-    right: max(14px, env(safe-area-inset-right));
-    bottom: calc(20px + env(safe-area-inset-bottom));
-    width: auto;
-    min-width: 50px;
-    height: 50px;
-    padding: 3px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+  /* ─── Unified Topbar Navigation Controls (Zero Floating Orb) ─── */
+  .pulse-h5-back-chat-btn {
+    pointer-events: auto;
+    min-height: 44px;
+    padding: 0 12px 0 8px;
+    border: 3px solid transparent;
     border-radius: var(--radius-pill);
     background: var(--chrome-glass);
-    backdrop-filter: blur(22px) saturate(1.3);
-    -webkit-backdrop-filter: blur(22px) saturate(1.3);
-    border: 1px solid var(--chrome-border);
-    box-shadow: var(--shadow-float);
-    touch-action: none;
-    user-select: none;
-    transition:
-      bottom 220ms cubic-bezier(0.22, 1, 0.36, 1),
-      opacity 180ms ease,
-      transform 140ms ease;
-  }
-
-  html[data-pulse-web='true'] .pulse-h5-tabbar.pulse-h5-nav-orb.is-above-composer {
-    bottom: calc(114px + env(safe-area-inset-bottom));
-  }
-
-  html[data-pulse-web='true'] .pulse-h5-tabbar.pulse-h5-nav-orb.is-dragging {
-    transition: none;
-  }
-
-  html[data-pulse-web='true'][data-pulse-h5-keyboard='true'] .pulse-h5-tabbar.pulse-h5-nav-orb,
-  html[data-pulse-web='true'][data-pulse-h5-canvas-chat] .pulse-h5-tabbar.pulse-h5-nav-orb {
-    opacity: 0;
-    pointer-events: none;
-    transform: translate3d(0, 12px, 0) scale(0.92);
-  }
-
-  html[data-pulse-web='true'] .pulse-h5-tabbar.pulse-h5-nav-orb:not(.is-expanded):active {
-    transform: scale(0.93);
-  }
-
-  .pulse-h5-orb-trigger {
-    position: relative;
-    width: 44px;
-    height: 44px;
-    padding: 0;
-    border: none;
-    border-radius: var(--radius-pill);
-    background: var(--surface);
+    background-clip: padding-box;
+    box-shadow:
+      inset 0 0 0 1px var(--chrome-border),
+      var(--shadow-sm);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    color: var(--text);
     display: inline-flex;
     align-items: center;
-    justify-content: center;
+    gap: 4px;
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
     cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .pulse-h5-back-chat-btn:active {
+    background: var(--surface-hover);
+    background-clip: padding-box;
+  }
+
+  /* Unified Notion-clean Segmented Control (shared grammar with Today sheet) */
+  .pulse-h5-seg-group {
+    pointer-events: auto;
+    height: 38px;
+    padding: 3px;
+    border-radius: var(--radius-pill);
+    background: var(--surface-alt);
+    border: 1px solid var(--border-subtle);
+    box-shadow: var(--shadow-sm);
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+
+  .pulse-h5-seg-btn {
+    min-height: 30px;
+    padding: 0 13px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+  }
+
+  .pulse-h5-seg-btn.is-active {
+    background: var(--surface);
+    color: var(--ink);
     box-shadow: var(--shadow-sm);
   }
 
-  .pulse-h5-orb-trigger img {
-    width: 28px;
-    height: 28px;
-    border-radius: var(--radius-pill);
-    object-fit: cover;
-    display: block;
-    pointer-events: none;
+  .pulse-h5-pill-icon-btn {
+    position: relative;
   }
 
-  .pulse-h5-orb-dot {
+  .pulse-h5-pill-icon-btn .pulse-h5-tab-badge {
     position: absolute;
     top: 2px;
     right: 2px;
-    width: 8px;
-    height: 8px;
+    min-width: 15px;
+    height: 15px;
+    padding: 0 4px;
+    box-sizing: border-box;
     border-radius: var(--radius-pill);
-    background: var(--text-warning);
-    box-shadow: var(--shadow-sm);
+    background: var(--tint-warning);
+    color: var(--text-warning);
+    box-shadow: 0 0 0 1.5px var(--surface);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 15px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
   }
 
-  .pulse-h5-orb-dot[hidden] {
+  .pulse-h5-pill-icon-btn .pulse-h5-tab-badge[hidden] {
     display: none;
-  }
-
-  .pulse-h5-nav-orb.is-expanded .pulse-h5-orb-trigger {
-    display: none;
-  }
-
-  .pulse-h5-orb-items {
-    display: none;
-    align-items: center;
-    gap: 2px;
-  }
-
-  .pulse-h5-nav-orb.is-expanded .pulse-h5-orb-items {
-    display: inline-flex;
-  }
-
-  html[data-pulse-web='true'] .pulse-h5-nav-orb .pulse-h5-tab {
-    width: 44px;
-    height: 44px;
-    min-height: 44px;
-    padding: 0;
-    border-radius: var(--radius-pill);
   }
 
   /* ─── Full-height immersive Chat / Cards / Canvas ────────── */
@@ -168,16 +138,16 @@
     width: 100%;
   }
 
-  /* Reclaim bottom space on Cards & Canvas */
+  /* Reclaim bottom space on Cards & Canvas (no floating orb at bottom-right!) */
   html[data-pulse-web='true'] .pulse-h5-overlay {
     padding-bottom: env(safe-area-inset-bottom);
   }
 
   html[data-pulse-web='true'] .pulse-h5-fab {
-    bottom: calc(78px + env(safe-area-inset-bottom));
+    bottom: calc(20px + env(safe-area-inset-bottom));
   }
 
-  /* Single Pulse Logo orb on Canvas: hide duplicate launcher & left-align node toolbar */
+  /* Hide duplicate canvas launcher; canvas chat drawer stays reachable from node sheet */
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas']:not([data-pulse-h5-canvas-chat]) .pulse-h5-canvas-agent-trigger {
     display: none;
   }

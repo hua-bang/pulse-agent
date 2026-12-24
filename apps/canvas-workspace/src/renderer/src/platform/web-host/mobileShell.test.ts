@@ -166,10 +166,10 @@ describe('mountMobileWebShell', () => {
     });
     Object.assign(api, { agent: { listSessions } });
     const origUrl = location.href;
-    history.replaceState(null, '', '/?h5_tab=chat');
+    history.replaceState(null, '', '/?h5_tab=chat&h5_scope=global');
     try {
       unmount = mountMobileWebShell(api, session);
-      await vi.waitFor(() => expect(document.querySelector('[data-h5-cards-ws-label]')?.textContent).toBe('Main'));
+      await vi.waitFor(() => expect(api.store.load).toHaveBeenCalledWith('ws-1'));
       const click = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!.click();
       click('[data-h5-chat-topbar] [data-h5-action="open-drawer"]');
       const search = document.querySelector<HTMLInputElement>('.pulse-h5-drawer-search')!;
@@ -218,10 +218,10 @@ describe('mountMobileWebShell', () => {
     }));
     Object.assign(api, { agent: { listSessions } });
     const origUrl = location.href;
-    history.replaceState(null, '', '/?h5_tab=chat');
+    history.replaceState(null, '', '/?h5_tab=chat&h5_scope=global');
     try {
       unmount = mountMobileWebShell(api, session);
-      await vi.waitFor(() => expect(document.querySelector('[data-h5-cards-ws-label]')?.textContent).toBe('Main'));
+      await vi.waitFor(() => expect(api.store.load).toHaveBeenCalledWith('ws-1'));
       document.querySelector<HTMLButtonElement>('[data-h5-action="open-drawer"]')!.click();
       const search = document.querySelector<HTMLInputElement>('.pulse-h5-drawer-search')!;
       search.value = 'Second';
@@ -275,10 +275,10 @@ describe('mountMobileWebShell', () => {
       sessions: [{ sessionId: 'same', title: 'Plan', messageCount: 1, date: '2026-01-01' }],
     }) } });
     const origUrl = location.href;
-    history.replaceState(null, '', '/?h5_tab=chat');
+    history.replaceState(null, '', '/?h5_tab=chat&h5_scope=global');
     try {
       unmount = mountMobileWebShell(api, session);
-      await vi.waitFor(() => expect(document.querySelector('[data-h5-cards-ws-label]')?.textContent).toBe('Main'));
+      await vi.waitFor(() => expect(api.store.load).toHaveBeenCalledWith('ws-1'));
       document.querySelector<HTMLButtonElement>('[data-h5-action="open-drawer"]')!.click();
       const search = document.querySelector<HTMLInputElement>('.pulse-h5-drawer-search')!;
       const status = document.querySelector<HTMLElement>('.pulse-h5-recent-status')!;
@@ -323,10 +323,10 @@ describe('mountMobileWebShell', () => {
     const listSessions = vi.fn(async () => ({ ok: true, sessions: [] }));
     Object.assign(api, { agent: { listSessions } });
     const origUrl = location.href;
-    history.replaceState(null, '', '/?h5_tab=chat');
+    history.replaceState(null, '', '/?h5_tab=chat&h5_scope=global');
     try {
       unmount = mountMobileWebShell(api, { ...session, role, workspaceId: 'ws-1' });
-      await vi.waitFor(() => expect(document.querySelector('[data-h5-cards-ws-label]')?.textContent).toBe('Main'));
+      await vi.waitFor(() => expect(api.store.load).toHaveBeenCalledWith('ws-1'));
       document.querySelector<HTMLButtonElement>('[data-h5-action="open-drawer"]')!.click();
       expect(document.querySelector('[data-drawer-ws="ws-2"]')).toBeNull();
       expect(document.querySelector('[data-drawer-remove-ws]')).toBeNull();
@@ -347,7 +347,7 @@ describe('mountMobileWebShell', () => {
     unmount = mountMobileWebShell({ ...api, previewWorkspace }, session);
     const click = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!.click();
     const select = () => {
-      click('[data-h5-view="cards"] [data-h5-action="open-drawer"]');
+      click('[data-h5-chat-topbar] [data-h5-action="open-drawer"]');
       const query = document.querySelector<HTMLInputElement>('.pulse-h5-drawer-search')!;
       query.value = 'Second';
       query.dispatchEvent(new Event('input'));
@@ -365,12 +365,12 @@ describe('mountMobileWebShell', () => {
     release();
     await vi.waitFor(() => expect(document.querySelector('dialog[open]')?.textContent).toContain('无法加载Second'));
     expect(api.store.save).not.toHaveBeenCalled();
-    expect(document.querySelector('[data-h5-cards-ws-label]')?.textContent).toBe('Main');
+    expect(document.querySelector('[data-h5-chat-scope-label]')?.textContent).toBe('Main');
     expect(search.value).toBe('Design');
     expect(document.querySelector<HTMLInputElement>('.pulse-h5-drawer-search')?.value).toBe('Second');
     vi.mocked(api.store.load).mockResolvedValueOnce({ ok: true, data: emptyCanvas() });
     click('dialog button');
-    await vi.waitFor(() => expect(document.querySelector('[data-h5-cards-ws-label]')?.textContent).toBe('Second'));
+    await vi.waitFor(() => expect(document.querySelector('[data-h5-chat-scope-label]')?.textContent).toBe('Second'));
     expect(search.value).toBe('');
     expect(document.querySelector('[data-h5-node]')).toBeNull();
     expect(api.store.save).toHaveBeenCalledTimes(1);
@@ -388,12 +388,12 @@ describe('mountMobileWebShell', () => {
       ? { ok: false, error: 'offline', data: loaded } : { ok: true, data: loaded });
     if (stage === 'manifest') vi.mocked(api.store.save).mockResolvedValueOnce({ ok: false, error: 'denied' });
     if (stage === 'activation') window.removeEventListener(H5_SELECT_WORKSPACE_EVENT, confirmSelection);
-    click('[data-h5-view="cards"] [data-h5-action="open-drawer"]');
+    click('[data-h5-chat-topbar] [data-h5-action="open-drawer"]');
     click('[data-drawer-ws="ws-2"]');
     await vi.waitFor(() => expect(document.querySelector('dialog[open]')?.textContent).toContain('无法加载Second'));
     expect(previewWorkspace).toHaveBeenCalledWith('ws-2');
     expect(api.store.load).toHaveBeenCalledWith('ws-2');
-    expect(document.querySelector('[data-h5-cards-ws-label]')?.textContent).toBe('Main');
+    expect(document.querySelector('[data-h5-chat-scope-label]')?.textContent).toBe('Main');
     click('[data-h5-action="quick-create"]');
     expect(document.querySelector('#pulse-h5-create-form')).toBeNull();
     click('dialog button:last-child');
@@ -441,39 +441,38 @@ describe('mountMobileWebShell', () => {
     const today = document.querySelector<HTMLButtonElement>('[data-h5-today-tab]')!;
     const panel = document.querySelector<HTMLElement>('[data-h5-view="duty"]')!;
     const tab = (id: string) => document.querySelector<HTMLButtonElement>(`[data-h5-tab="${id}"]`)!;
-    const check = (selected: HTMLButtonElement) => {
-      const nav = document.querySelector('.pulse-h5-tabbar')!;
-      expect(Array.from(nav.querySelectorAll('.is-active'))).toEqual([selected]);
-      expect(Array.from(nav.querySelectorAll('[aria-current="page"]'))).toEqual([selected]);
-      expect(panel.hidden).toBe(selected !== today);
+    const check = (selectedTab: string, isToday = false) => {
+      expect(panel.hidden).toBe(!isToday);
+      if (isToday) expect(today.getAttribute('aria-current')).toBe('page');
+      else expect(document.documentElement.dataset.pulseH5Tab).toBe(selectedTab);
     };
     tab('chat').click();
-    check(tab('chat'));
+    check('chat');
     expect(document.querySelectorAll('[data-h5-today-tab]')).toHaveLength(1);
-    expect(today.closest('.pulse-h5-tabbar')).toBeTruthy();
+    expect(today.closest('[data-h5-chat-topbar]')).toBeTruthy();
     today.click();
-    check(today);
+    check('chat', true);
     tab('cards').click();
-    check(tab('cards'));
+    check('cards');
     await vi.waitFor(() => expect(document.querySelector('[data-h5-node="n1"]')).toBeTruthy());
     document.querySelector<HTMLButtonElement>('[data-h5-node="n1"]')!.click();
     const reader = document.querySelector<HTMLElement>('[data-h5-reader-body]')!;
     reader.scrollTop = 91;
     today.click();
-    check(today);
+    check('cards', true);
     tab('cards').click();
-    check(tab('cards'));
+    check('cards');
     expect(reader.scrollTop).toBe(91);
     expect(reader.parentElement?.classList.contains('is-open')).toBe(true);
     today.click();
     tab('canvas').click();
-    check(tab('canvas'));
+    check('canvas');
     today.click();
     document.querySelector<HTMLButtonElement>('[data-h5-action="close-today"]')!.click();
-    check(tab('canvas'));
+    check('canvas');
     today.click();
     tab('chat').click();
-    check(tab('chat'));
+    check('chat');
   });
 
   it('counts only live requests, ignoring running sessions and inbox items, and clears on refresh', async () => {
@@ -766,18 +765,23 @@ describe('mountMobileWebShell', () => {
     expect(Array.from(readerButtons, button => button.dataset.h5Action)).toEqual([
       'back', 'locate-node', ...(role === 'viewer' ? [] : ['toggle-edit']), ...(canUseToday ? ['ask-node'] : []),
     ]);
-    const expected = {
-      chat: role === 'viewer' ? [] : ['chat-new'],
+    const chatBar = document.querySelector<HTMLElement>('[data-h5-chat-topbar]')!;
+    expect(chatBar.classList.contains('pulse-h5-float-topbar')).toBe(true);
+    const chatMenu = chatBar.querySelector('[data-h5-action="open-drawer"]');
+    expect(chatMenu?.querySelector('.pulse-h5-context-label')).toBeTruthy();
+    expect(chatBar.querySelector('[data-h5-action="chat-history"]')).toBeNull();
+    const chatRight = Array.from(chatBar.querySelectorAll<HTMLButtonElement>('.pulse-h5-pill-group button'));
+    expect(chatRight.every(button => button.hasAttribute('aria-label'))).toBe(true);
+    expect(chatRight.filter(b => b.dataset.h5Action).map(b => b.dataset.h5Action)).toEqual(role === 'viewer' ? [] : ['chat-new']);
+
+    for (const [tab, actions] of Object.entries({
       cards: ['more'],
       canvas: ['more', ...(role === 'viewer' ? [] : ['quick-create'])],
-    };
-    for (const [tab, actions] of Object.entries(expected)) {
+    })) {
       const bar = document.querySelector<HTMLElement>(`[data-h5-${tab}-topbar]`)!;
       expect(bar.classList.contains('pulse-h5-float-topbar')).toBe(true);
-      const menu = bar.querySelector('[data-h5-action="open-drawer"]');
-      expect(menu?.querySelector('.pulse-h5-context-label')).toBeTruthy();
-      if (actions.length) expect(menu?.nextElementSibling?.classList.contains('pulse-h5-pill-group')).toBe(true);
-      expect(bar.querySelector('[data-h5-action="chat-history"]')).toBeNull();
+      expect(bar.querySelector('[data-h5-tab="chat"]')).toBeTruthy();
+      expect(bar.querySelector('.pulse-h5-seg-group')).toBeTruthy();
       const buttons = bar.querySelectorAll<HTMLButtonElement>('.pulse-h5-pill-group button');
       expect(Array.from(buttons, button => button.dataset.h5Action)).toEqual(actions);
       expect(Array.from(buttons).every(button => button.hasAttribute('aria-label'))).toBe(true);
@@ -939,6 +943,7 @@ describe('mountMobileWebShell', () => {
     window.dispatchEvent(new Event(H5_COMPOSER_READY_EVENT));
     window.removeEventListener(H5_ASK_NODE_EVENT, request);
     expect(request).toHaveBeenCalledTimes(1);
+    document.querySelector<HTMLButtonElement>('[data-h5-node="n1"]')!.click();
     document.querySelector<HTMLButtonElement>('[data-h5-action="toggle-edit"]')!.click();
     const editTitle = document.querySelector<HTMLInputElement>('#pulse-h5-edit-title')!;
     editTitle.value = 'Updated Architecture';
@@ -1000,17 +1005,12 @@ describe('mountMobileWebShell', () => {
       unmount = mountMobileWebShell(api, session);
       await new Promise((r) => setTimeout(r, 10));
 
-      const tabs = document.querySelectorAll<HTMLElement>('.pulse-h5-tabbar .pulse-h5-tab');
-      expect(Array.from(tabs, tab => tab.dataset.h5Tab ?? 'today')).toEqual(['chat', 'today', 'cards', 'canvas']);
-      expect(tabs[1].hasAttribute('data-h5-today-tab')).toBe(true);
-      expect(document.documentElement.dataset.pulseH5Tab).toBe('inbox');
-      document.querySelector<HTMLButtonElement>('[data-h5-tab="chat"]')!.click();
+      expect(document.querySelector('[data-h5-nav-orb]')).toBeNull();
+      expect(document.querySelector('[data-h5-today-tab]')).toBeTruthy();
       expect(document.documentElement.dataset.pulseH5Tab).toBe('chat');
-      expect(events).toEqual(['open-global']);
 
-      // Switching to Cards exits global chat and renders real SVG mindmap preview
+      // Switching to Cards renders real SVG mindmap preview
       document.querySelector<HTMLButtonElement>('[data-h5-tab="cards"]')!.click();
-      expect(events).toEqual(['open-global', 'exit-global']);
       const mmCard = document.querySelector<HTMLButtonElement>('[data-h5-node="mm1"]')!;
       expect(mmCard.querySelector('svg.pulse-h5-mindmap-thumb-svg')).toBeTruthy();
 
@@ -1021,10 +1021,9 @@ describe('mountMobileWebShell', () => {
       document.querySelector<HTMLButtonElement>('[data-h5-action="mm-zoom-in"]')!.click();
       expect(document.querySelector('.pulse-h5-mindmap-pct')?.textContent).toBe('125%');
 
-      // Switching back to unified chat tab re-enters Global Agent route
+      // Switching back to Chat via topbar back-to-chat pill
       document.querySelector<HTMLButtonElement>('[data-h5-tab="chat"]')!.click();
       expect(document.documentElement.dataset.pulseH5Tab).toBe('chat');
-      expect(events).toEqual(['open-global', 'exit-global', 'open-global']);
     } finally {
       window.removeEventListener(H5_OPEN_GLOBAL_CHAT_EVENT, onOpen);
       window.removeEventListener(H5_EXIT_GLOBAL_CHAT_EVENT, onExit);
@@ -1083,27 +1082,32 @@ describe('mountMobileWebShell', () => {
     document.body.append(page);
     const create = vi.fn();
     page.querySelector('button')!.onclick = create;
-    unmount = mountMobileWebShell(createMockApi(), session);
-    const title = document.querySelector('[data-h5-chat-title]')!;
-    const label = document.querySelector('[data-h5-chat-scope-label]')!;
-    const refresh = () => window.dispatchEvent(new Event(H5_CHAT_HEADER_CHANGE));
-    await vi.waitFor(() => expect(label.textContent).toBe('Second'));
-    expect(title.textContent).toBe('Release');
-    page.dataset.chatTitle = '<Renamed>';
-    refresh();
-    expect(title.textContent).toBe('<Renamed>');
-    delete page.dataset.chatStore;
-    refresh();
-    expect(title.textContent).toBe('');
-    document.querySelector<HTMLButtonElement>('[data-h5-action="chat-new"]')!.click();
-    expect(create).not.toHaveBeenCalled();
-    page.dataset.chatStore = '__global_chat__';
-    page.dataset.chatTitle = 'New AI chat';
-    refresh();
-    expect(label.textContent).toBe('全局');
-    page.remove();
-    refresh();
-    expect(title.textContent).toBe('');
+    history.replaceState(null, '', '/?h5_tab=chat&h5_scope=global');
+    try {
+      unmount = mountMobileWebShell(createMockApi(), session);
+      const title = document.querySelector('[data-h5-chat-title]')!;
+      const label = document.querySelector('[data-h5-chat-scope-label]')!;
+      const refresh = () => window.dispatchEvent(new Event(H5_CHAT_HEADER_CHANGE));
+      await vi.waitFor(() => expect(label.textContent).toBe('Second'));
+      expect(title.textContent).toBe('Release');
+      page.dataset.chatTitle = '<Renamed>';
+      refresh();
+      expect(title.textContent).toBe('<Renamed>');
+      delete page.dataset.chatStore;
+      refresh();
+      expect(title.textContent).toBe('');
+      document.querySelector<HTMLButtonElement>('[data-h5-action="chat-new"]')!.click();
+      expect(create).not.toHaveBeenCalled();
+      page.dataset.chatStore = '__global_chat__';
+      page.dataset.chatTitle = 'New AI chat';
+      refresh();
+      expect(label.textContent).toBe('全局');
+      page.remove();
+      refresh();
+      expect(title.textContent).toBe('');
+    } finally {
+      history.replaceState(null, '', '/');
+    }
   });
 
   it('uses the Chinese global session label for the shortcut and search results', async () => {
@@ -1135,10 +1139,10 @@ describe('mountMobileWebShell', () => {
     page.dataset.chatSurface = 'page';
     page.dataset.chatStore = '__global_chat__';
     document.body.append(page);
+    history.replaceState(null, '', '/?h5_tab=chat&h5_scope=global');
     try {
       unmount = mountMobileWebShell(createMockApi(), session);
-      await vi.waitFor(() => expect(document.querySelector('[data-h5-cards-ws-label]')?.textContent).toBe('Main'));
-      document.querySelector<HTMLButtonElement>('[data-h5-tab="chat"]')!.click();
+      await vi.waitFor(() => expect(document.querySelector('[data-h5-chat-topbar]')).toBeTruthy());
       document.querySelector<HTMLButtonElement>('[data-h5-chat-topbar] [data-h5-action="open-drawer"]')!.click();
       const picker = document.querySelector<HTMLButtonElement>('[data-drawer-projects]')!;
       const projects = document.querySelector<HTMLElement>('#pulse-h5-projects')!;
@@ -1158,20 +1162,21 @@ describe('mountMobileWebShell', () => {
       picker.click();
       expect(picker.textContent).toContain('Pulse Agent');
     } finally {
+      history.replaceState(null, '', '/');
       document.documentElement.lang = lang;
     }
   });
 
-  it('uses Pulse Agent label for global chat in topbar and drawer', async () => {
+  it('uses active Project Router workspace label by default and Pulse Agent in drawer global shortcut', async () => {
     unmount = mountMobileWebShell(createMockApi(), session);
     await new Promise((r) => setTimeout(r, 10));
 
-    expect(document.querySelector('[data-h5-chat-scope-label]')?.textContent).toBe('Pulse Agent');
+    expect(document.querySelector('[data-h5-chat-scope-label]')?.textContent).toBe('Main');
     document.querySelector<HTMLButtonElement>('[data-h5-chat-topbar] [data-h5-action="open-drawer"]')!.click();
     expect(document.querySelector('[data-drawer-action="global"]')?.textContent).toContain('Pulse Agent');
   });
 
-  it('restores workspace chat scope once after cross-host reload instead of falling back to global chat', async () => {
+  it('restores workspace chat scope once after cross-host reload and defaults to Project Router chat', async () => {
     writePendingWebNav({ workspaceId: 'ws-2', chatScope: 'workspace', tab: 'chat' });
 
     const events: Array<{ type: string; keepDockOpen?: boolean }> = [];
@@ -1195,16 +1200,16 @@ describe('mountMobileWebShell', () => {
       expect(document.querySelector('[data-drawer-ws="ws-2"]')?.getAttribute('aria-current')).toBe('true');
       document.querySelector<HTMLButtonElement>('[data-drawer-close]')!.click();
 
-      // Subsequent mount without pending nav defaults to Inbox with global chat scope.
+      // Subsequent mount without pending nav defaults to active Project Router workspace chat.
       unmount();
       unmount = null;
       events.length = 0;
 
       unmount = mountMobileWebShell(createMockApi(), session);
       await new Promise((r) => setTimeout(r, 10));
-      expect(document.documentElement.dataset.pulseH5Tab).toBe('inbox');
-      expect(document.documentElement.dataset.pulseH5Global).toBe('true');
-      expect(document.querySelector('[data-h5-chat-scope-label]')?.textContent).toBe('Pulse Agent');
+      expect(document.documentElement.dataset.pulseH5Tab).toBe('chat');
+      expect(document.documentElement.dataset.pulseH5Global).toBeUndefined();
+      expect(document.querySelector('[data-h5-chat-scope-label]')?.textContent).toBe('Main');
     } finally {
       window.removeEventListener(H5_OPEN_GLOBAL_CHAT_EVENT, onOpen);
       window.removeEventListener(H5_EXIT_GLOBAL_CHAT_EVENT, onExit);

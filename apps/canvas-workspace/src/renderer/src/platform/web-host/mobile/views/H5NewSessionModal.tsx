@@ -241,7 +241,7 @@ export function H5NewSessionModal({
               type="button"
               className="pulse-h5-new-send-btn"
               data-h5-new-submit
-              disabled={submitting}
+              disabled={submitting || !prompt.trim()}
               aria-label={en ? 'Start conversation' : '开始对话'}
               onClick={() => void handleSend()}
             >

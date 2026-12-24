@@ -8,6 +8,7 @@ import {
   type MobileArtifactPreviewState,
 } from './mobile/artifactPreview';
 import { renderMindmapReaderHtml, renderMindmapThumbnailHtml } from './mobileMindmapRender';
+import { h5Copy } from './mobile/h5Copy';
 
 export function escapeHtml(text: string): string {
   return text
@@ -89,22 +90,23 @@ export function extractHostname(url: string): string {
 }
 
 export function nodeTypeLabel(type: string): string {
+  const copy = h5Copy();
   switch (type) {
     case 'text':
-      return '笔记';
+      return copy.typeText;
     case 'file':
-      return '文件';
+      return copy.typeFile;
     case 'iframe':
     case 'url':
-      return '网页';
+      return copy.typeWeb;
     case 'image':
-      return '图片';
+      return copy.typeImage;
     case 'mindmap':
-      return '导图';
+      return copy.typeMindmap;
     case 'terminal':
-      return '终端';
+      return copy.typeTerminal;
     case 'agent':
-      return 'Agent';
+      return copy.typeAgent;
     default:
       return type;
   }
@@ -121,6 +123,7 @@ export function findParentFrame(node: CanvasNode, frames: CanvasNode[]): CanvasN
 }
 
 export function renderCardHtml(node: CanvasNode, frames: CanvasNode[]): string {
+  const copy = h5Copy();
   const parentFrame = findParentFrame(node, frames);
   const imgSrc = extractNodeImagePath(node);
   const mindmapThumb = node.type === 'mindmap' ? renderMindmapThumbnailHtml(node) : '';
@@ -129,7 +132,7 @@ export function renderCardHtml(node: CanvasNode, frames: CanvasNode[]): string {
 
   let bodyHtml = '';
   if (imgSrc) {
-    bodyHtml = `<img class="pulse-h5-card-img" src="${escapeHtml(imgSrc)}" alt="${escapeHtml(node.title || '图片')}" loading="lazy" />`;
+    bodyHtml = `<img class="pulse-h5-card-img" src="${escapeHtml(imgSrc)}" alt="${escapeHtml(node.title || copy.typeImage)}" loading="lazy" />`;
   } else if (mindmapThumb) {
     bodyHtml = mindmapThumb;
   } else if (urlStr) {
@@ -146,7 +149,7 @@ export function renderCardHtml(node: CanvasNode, frames: CanvasNode[]): string {
         <span class="pulse-h5-badge">${escapeHtml(nodeTypeLabel(node.type))}</span>
         ${parentFrame?.title ? `<span class="pulse-h5-frame-tag">${escapeHtml(parentFrame.title)}</span>` : ''}
       </div>
-      <div class="pulse-h5-card-title">${escapeHtml(node.title || '未命名节点')}</div>
+      <div class="pulse-h5-card-title">${escapeHtml(node.title || copy.untitledNode)}</div>
       ${bodyHtml}
     </button>
   `;
@@ -159,6 +162,7 @@ export function renderReaderHtml(
   mindmapZoom = 1,
   artifactState?: MobileArtifactPreviewState,
 ): string {
+  const copy = h5Copy();
   const imgSrc = extractNodeImagePath(node);
   const data = nodeData(node);
   const urlStr = typeof data.url === 'string' ? data.url.trim() : '';
@@ -171,30 +175,30 @@ export function renderReaderHtml(
   } else if (node.type === 'terminal') {
     const outputText = terminalOutput?.trim()
       ? escapeHtml(terminalOutput)
-      : '暂无终端输出（终端可能尚未启动）';
+      : copy.noTerminalOutput;
     contentHtml = `
       <div class="pulse-h5-term-head">
-        <span>远程终端输出</span>
-        <button type="button" class="pulse-h5-ws-action" data-h5-action="refresh-term">刷新输出</button>
+        <span>${copy.remoteTerminalOutput}</span>
+        <button type="button" class="pulse-h5-ws-action" data-h5-action="refresh-term">${copy.refreshOutput}</button>
       </div>
       <pre class="pulse-h5-terminal"><code>${outputText}</code></pre>
     `;
   } else if (imgSrc) {
-    contentHtml = `<img class="pulse-h5-reader-img" src="${escapeHtml(imgSrc)}" alt="${escapeHtml(node.title || '图片')}" />`;
+    contentHtml = `<img class="pulse-h5-reader-img" src="${escapeHtml(imgSrc)}" alt="${escapeHtml(node.title || copy.typeImage)}" />`;
   } else if ((artifactId && !urlStr) || extractNodeMcpAppBinding(node)) {
     contentHtml = renderArtifactPreviewHtml(node, artifactState);
   } else if (urlStr) {
     contentHtml = `
       <div class="pulse-h5-reader-link-box">
         <div class="pulse-h5-reader-link-host">${escapeHtml(extractHostname(urlStr))}</div>
-        <a class="pulse-h5-reader-link-btn" href="${escapeHtml(urlStr)}" target="_blank" rel="noopener noreferrer">在新标签页打开 ↗</a>
+        <a class="pulse-h5-reader-link-btn" href="${escapeHtml(urlStr)}" target="_blank" rel="noopener noreferrer">${copy.openInNewTab}</a>
       </div>
       <iframe class="pulse-h5-reader-iframe" src="${escapeHtml(urlStr)}" title="${escapeHtml(node.title || extractHostname(urlStr))}" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="no-referrer" loading="lazy"></iframe>
     `;
   } else if (body) {
     contentHtml = renderSimpleMarkdown(body);
   } else {
-    contentHtml = '<p class="pulse-h5-empty">暂无文本内容</p>';
+    contentHtml = `<p class="pulse-h5-empty">${copy.noTextContent}</p>`;
   }
 
   return `
@@ -202,12 +206,13 @@ export function renderReaderHtml(
       <span class="pulse-h5-badge">${escapeHtml(nodeTypeLabel(node.type))}</span>
       <span>${escapeHtml(workspaceName)}</span>
     </div>
-    <h1 class="pulse-h5-reader-title">${escapeHtml(node.title || '未命名节点')}</h1>
+    <h1 class="pulse-h5-reader-title">${escapeHtml(node.title || copy.untitledNode)}</h1>
     <div class="pulse-h5-reader-body">${contentHtml}</div>
   `;
 }
 
 export function renderReaderEditorHtml(node: CanvasNode, workspaceName: string): string {
+  const copy = h5Copy();
   const data = nodeData(node);
   const isUrl = node.type === 'iframe';
   const bodyVal = isUrl
@@ -222,18 +227,18 @@ export function renderReaderEditorHtml(node: CanvasNode, workspaceName: string):
   const bodyField = isUrl
     ? `<input id="pulse-h5-edit-body" class="pulse-h5-field" type="url" value="${escapeHtml(bodyVal)}" placeholder="https://..." />`
     : node.type === 'text' || node.type === 'file'
-      ? `<textarea id="pulse-h5-edit-body" class="pulse-h5-field pulse-h5-textarea" rows="10" placeholder="Markdown 内容...">${escapeHtml(bodyVal)}</textarea>`
+      ? `<textarea id="pulse-h5-edit-body" class="pulse-h5-field pulse-h5-textarea" rows="10" placeholder="${copy.markdownPlaceholder}">${escapeHtml(bodyVal)}</textarea>`
       : '';
 
   return `
     <form class="pulse-h5-edit-form" id="pulse-h5-edit-form">
-      <div class="pulse-h5-reader-meta">${escapeHtml(workspaceName)} · 编辑中</div>
-      <input id="pulse-h5-edit-title" class="pulse-h5-field" type="text" value="${escapeHtml(node.title || '')}" placeholder="节点标题" />
+      <div class="pulse-h5-reader-meta">${escapeHtml(workspaceName)} · ${copy.editing}</div>
+      <input id="pulse-h5-edit-title" class="pulse-h5-field" type="text" value="${escapeHtml(node.title || '')}" placeholder="${copy.nodeTitlePlaceholder}" />
       ${bodyField}
       <p id="pulse-h5-edit-error" class="pulse-h5-sheet-error" hidden></p>
       <div class="pulse-h5-edit-actions">
-        <button type="button" class="pulse-h5-menu-btn pulse-h5-menu-btn--danger" data-h5-action="delete-node">删除卡片</button>
-        <button type="submit" class="pulse-h5-sheet-submit">保存修改</button>
+        <button type="button" class="pulse-h5-menu-btn pulse-h5-menu-btn--danger" data-h5-action="delete-node">${copy.deleteCard}</button>
+        <button type="submit" class="pulse-h5-sheet-submit">${copy.saveChanges}</button>
       </div>
     </form>
   `;
@@ -247,12 +252,13 @@ export function renderFilterChipsHtml(
   frames: CanvasNode[],
   activeFilter: CardFilter,
 ): string {
+  const copy = h5Copy();
   const typeCounts = new Map<string, number>();
   for (const node of contentNodes) {
     typeCounts.set(node.type, (typeCounts.get(node.type) ?? 0) + 1);
   }
   const chips: string[] = [
-    `<button type="button" class="pulse-h5-chip ${activeFilter.kind === 'all' ? 'is-active' : ''}" data-filter-kind="all">全部 <span class="pulse-h5-chip-count">${contentNodes.length}</span></button>`,
+    `<button type="button" class="pulse-h5-chip ${activeFilter.kind === 'all' ? 'is-active' : ''}" data-filter-kind="all">${copy.all} <span class="pulse-h5-chip-count">${contentNodes.length}</span></button>`,
   ];
   for (const [type, count] of typeCounts.entries()) {
     const active = activeFilter.kind === 'type' && activeFilter.type === type;
@@ -261,7 +267,7 @@ export function renderFilterChipsHtml(
     );
   }
   for (const frame of frames) {
-    const label = (frame.title || '分组').trim();
+    const label = (frame.title || copy.groupDefault).trim();
     const active = activeFilter.kind === 'frame' && activeFilter.frameId === frame.id;
     chips.push(
       `<button type="button" class="pulse-h5-chip pulse-h5-chip--frame ${active ? 'is-active' : ''}" data-filter-kind="frame" data-filter-value="${escapeHtml(frame.id)}"># ${escapeHtml(label)}</button>`,
@@ -272,14 +278,15 @@ export function renderFilterChipsHtml(
 
 /** Build empty state markup for the mobile cards view. */
 export function renderCardsEmptyHtml(hasQuery: boolean, canEdit: boolean): string {
+  const copy = h5Copy();
   if (hasQuery) {
-    return '<div class="pulse-h5-empty"><div class="pulse-h5-empty-title">未找到匹配的卡片</div><div class="pulse-h5-empty-desc">试试更换关键词或切换筛选分类</div></div>';
+    return `<div class="pulse-h5-empty"><div class="pulse-h5-empty-title">${copy.noMatchingCards}</div><div class="pulse-h5-empty-desc">${copy.tryAnotherKeyword}</div></div>`;
   }
   return `
     <div class="pulse-h5-empty">
-      <div class="pulse-h5-empty-title">当前工作区还没有卡片</div>
-      <div class="pulse-h5-empty-desc">新建笔记、图片或网页卡片，也可以在「对话」里让 Agent 帮你整理</div>
-      ${canEdit ? '<button type="button" class="pulse-h5-empty-cta" data-h5-action="quick-create">+ 新建第一张卡片</button>' : ''}
+      <div class="pulse-h5-empty-title">${copy.noCardsYet}</div>
+      <div class="pulse-h5-empty-desc">${copy.noCardsHint}</div>
+      ${canEdit ? `<button type="button" class="pulse-h5-empty-cta" data-h5-action="quick-create">${copy.createFirstCard}</button>` : ''}
     </div>
   `;
 }

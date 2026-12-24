@@ -667,7 +667,13 @@
     align-items: center;
     gap: 8px;
     overflow-x: auto;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
     flex-shrink: 0;
+  }
+
+  .pulse-h5-new-context-row::-webkit-scrollbar {
+    display: none;
   }
 
   .pulse-h5-context-chip {

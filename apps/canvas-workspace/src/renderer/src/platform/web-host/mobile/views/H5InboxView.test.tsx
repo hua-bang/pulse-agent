@@ -89,74 +89,84 @@ describe('H5 Inbox-First mobile views', () => {
     document.body.innerHTML = '';
   });
 
-  it('lands on Inbox by default, opens Device Sheet, and jumps to Canvas or Chat with back-to-Inbox', async () => {
+  it('lands on Conversation-First chat by default, and supports ?h5_tab=inbox with Device Sheet and session navigation', async () => {
     const { api } = createInboxMockApi();
     unmount = mountMobileWebShell(api, session);
+    expect(document.documentElement.dataset.pulseH5Tab).toBe('chat');
+    unmount();
+    unmount = null;
 
-    expect(document.documentElement.dataset.pulseH5Tab).toBe('inbox');
-    await vi.waitFor(() =>
-      expect(document.querySelector('[data-h5-inbox-session="sess-1"]')).toBeTruthy(),
-    );
-    expect(document.querySelector('[data-h5-device-pill]')?.textContent).toContain(
-      'macbook.local:4770',
-    );
-
-    // Open Devices bottom sheet from topbar device pill
-    document.querySelector<HTMLButtonElement>('[data-h5-device-pill]')!.click();
-    await vi.waitFor(() => expect(document.querySelector('[data-h5-devices-sheet]')).toBeTruthy());
-    expect(document.querySelector('[data-h5-connect-device]')).toBeTruthy();
-    document.querySelector<HTMLButtonElement>('[data-h5-devices-close]')!.click();
-    await vi.waitFor(() => expect(document.querySelector('[data-h5-devices-sheet]')).toBeNull());
-
-    // Open session -> switches to Chat -> back button returns to Inbox
-    const opened = vi.fn();
-    window.addEventListener(H5_OPEN_SESSION_EVENT, opened);
+    window.history.replaceState(null, '', '/?h5_tab=inbox');
     try {
-      document.querySelector<HTMLButtonElement>('[data-h5-inbox-session="sess-1"]')!.click();
-      expect(document.documentElement.dataset.pulseH5Tab).toBe('chat');
-      expect(opened).toHaveBeenCalledOnce();
-      document
-        .querySelector<HTMLButtonElement>('[data-h5-chat-topbar] [data-h5-action="back-inbox"]')!
-        .click();
+      unmount = mountMobileWebShell(api, session);
       expect(document.documentElement.dataset.pulseH5Tab).toBe('inbox');
-    } finally {
-      window.removeEventListener(H5_OPEN_SESSION_EVENT, opened);
-    }
+      await vi.waitFor(() =>
+        expect(document.querySelector('[data-h5-inbox-session="sess-1"]')).toBeTruthy(),
+      );
+      expect(document.querySelector('[data-h5-device-pill]')?.textContent).toContain(
+        'macbook.local:4770',
+      );
 
-    // Direct jump to workspace Canvas from group header
-    document.querySelector<HTMLButtonElement>('[data-h5-inbox-canvas="ws-1"]')!.click();
-    expect(document.documentElement.dataset.pulseH5Tab).toBe('canvas');
+      // Open Devices bottom sheet from topbar device pill
+      document.querySelector<HTMLButtonElement>('[data-h5-device-pill]')!.click();
+      await vi.waitFor(() => expect(document.querySelector('[data-h5-devices-sheet]')).toBeTruthy());
+      expect(document.querySelector('[data-h5-connect-device]')).toBeTruthy();
+      document.querySelector<HTMLButtonElement>('[data-h5-devices-close]')!.click();
+      await vi.waitFor(() => expect(document.querySelector('[data-h5-devices-sheet]')).toBeNull());
+
+      // Open session -> switches to Chat
+      const opened = vi.fn();
+      window.addEventListener(H5_OPEN_SESSION_EVENT, opened);
+      try {
+        document.querySelector<HTMLButtonElement>('[data-h5-inbox-session="sess-1"]')!.click();
+        expect(document.documentElement.dataset.pulseH5Tab).toBe('chat');
+        expect(opened).toHaveBeenCalledOnce();
+      } finally {
+        window.removeEventListener(H5_OPEN_SESSION_EVENT, opened);
+      }
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
   });
 
-  it('creates a new session from the New Session modal and hands off the initial prompt', async () => {
-    const { api, newSession } = createInboxMockApi();
-    unmount = mountMobileWebShell(api, session);
-    await vi.waitFor(() => expect(document.querySelector('[data-h5-inbox-new]')).toBeTruthy());
-
-    document.querySelector<HTMLButtonElement>('[data-h5-inbox-new]')!.click();
-    await vi.waitFor(() =>
-      expect(document.querySelector('[data-h5-new-session-modal]')).toBeTruthy(),
-    );
-
-    const textarea = document.querySelector<HTMLTextAreaElement>('[data-h5-new-prompt]')!;
-    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
-    setter.call(textarea, 'Ship the new H5 Inbox');
-    textarea.dispatchEvent(new Event('input', { bubbles: true }));
-
-    const prompts: string[] = [];
-    const onPrompt = (e: Event) => {
-      const detail = (e as CustomEvent<{ prompt: string; accepted: boolean }>).detail;
-      prompts.push(detail.prompt);
-      detail.accepted = true;
-    };
-    window.addEventListener(H5_SEND_PROMPT_EVENT, onPrompt);
+  it('disables empty submit and hands off the initial prompt from New Session modal', async () => {
+    window.history.replaceState(null, '', '/?h5_tab=inbox');
     try {
-      document.querySelector<HTMLButtonElement>('[data-h5-new-submit]')!.click();
-      await vi.waitFor(() => expect(newSession).toHaveBeenCalledOnce());
-      await vi.waitFor(() => expect(document.documentElement.dataset.pulseH5Tab).toBe('chat'));
-      await vi.waitFor(() => expect(prompts).toEqual(['Ship the new H5 Inbox']));
+      const { api, newSession } = createInboxMockApi();
+      unmount = mountMobileWebShell(api, session);
+      await vi.waitFor(() => expect(document.querySelector('[data-h5-inbox-new]')).toBeTruthy());
+
+      document.querySelector<HTMLButtonElement>('[data-h5-inbox-new]')!.click();
+      await vi.waitFor(() =>
+        expect(document.querySelector('[data-h5-new-session-modal]')).toBeTruthy(),
+      );
+
+      const submitBtn = document.querySelector<HTMLButtonElement>('[data-h5-new-submit]')!;
+      expect(submitBtn.disabled).toBe(true);
+
+      const textarea = document.querySelector<HTMLTextAreaElement>('[data-h5-new-prompt]')!;
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+      setter.call(textarea, 'Ship the new H5 Conversation-First flow');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+      await vi.waitFor(() => expect(submitBtn.disabled).toBe(false));
+
+      const prompts: string[] = [];
+      const onPrompt = (e: Event) => {
+        const detail = (e as CustomEvent<{ prompt: string; accepted: boolean }>).detail;
+        prompts.push(detail.prompt);
+        detail.accepted = true;
+      };
+      window.addEventListener(H5_SEND_PROMPT_EVENT, onPrompt);
+      try {
+        submitBtn.click();
+        await vi.waitFor(() => expect(newSession).toHaveBeenCalledOnce());
+        await vi.waitFor(() => expect(document.documentElement.dataset.pulseH5Tab).toBe('chat'));
+        await vi.waitFor(() => expect(prompts).toEqual(['Ship the new H5 Conversation-First flow']));
+      } finally {
+        window.removeEventListener(H5_SEND_PROMPT_EVENT, onPrompt);
+      }
     } finally {
-      window.removeEventListener(H5_SEND_PROMPT_EVENT, onPrompt);
+      window.history.replaceState(null, '', '/');
     }
   });
 });

@@ -19,6 +19,7 @@ describe('createCanvasChatDrawer', () => {
     document.body.innerHTML = '';
     delete document.documentElement.dataset.pulseH5CanvasChat;
     delete document.documentElement.dataset.pulseH5Keyboard;
+    window.history.replaceState({}, '', '/');
   });
 
   it('opens half-screen Pulse Agent drawer on capture-phase .node-add-to-chat click even when stopPropagation is called', () => {
@@ -178,6 +179,7 @@ describe('createCanvasChatDrawer', () => {
       remoteVps: {},
     } as unknown as MobileApi;
     if (chatScope === 'workspace') writePendingWebNav({ workspaceId: 'A', chatScope, tab: 'chat' });
+    else window.history.replaceState({}, '', '/?h5_scope=global&h5_tab=chat');
     const unmount = mountMobileWebShell(api, {
       role: 'editor',
       endpoint: 'https://example.test',
