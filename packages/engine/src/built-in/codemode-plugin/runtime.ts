@@ -67,15 +67,20 @@ export async function runCodemode(options: CodemodeRuntimeOptions & {
     return failure(`Codemode runtime unavailable: ${String(error)}`);
   }
   const controller = new AbortController();
-  const worker = new Worker(CODEMODE_WORKER_SOURCE, {
-    eval: true,
-    execArgv: [], // Trusted JS bootstrap must not inherit ESM/TS loader flags.
-    workerData: {
-      code: options.code, catalog: options.catalog, modulePath, variantPath, loaderPath,
-      memoryLimitBytes, deadline: Date.now() + timeoutMs,
-      maxCalls: 100, maxOutputChars: 30_000,
-    },
-  });
+  let worker: Worker;
+  try {
+    worker = new Worker(CODEMODE_WORKER_SOURCE, {
+      eval: true,
+      execArgv: [], // Trusted JS bootstrap must not inherit ESM/TS loader flags.
+      workerData: {
+        code: options.code, catalog: options.catalog, modulePath, variantPath, loaderPath,
+        memoryLimitBytes, deadline: Date.now() + timeoutMs,
+        maxCalls: 100, maxOutputChars: 30_000,
+      },
+    });
+  } catch (error) {
+    return failure(`Codemode worker failed: ${String(error)}`);
+  }
   let stopped = false;
   let totalResultBytes = 0;
   let totalOutputChars = 0;
@@ -97,8 +102,22 @@ export async function runCodemode(options: CodemodeRuntimeOptions & {
           notify(call);
         }
       }
-      await worker.terminate();
-      resolve(result);
+      worker.removeAllListeners();
+      worker.on('error', () => { /* Ignore late teardown errors after finish. */ });
+      worker.unref();
+      let terminateTimer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          worker.terminate().catch(() => undefined),
+          new Promise<void>((done) => {
+            terminateTimer = setTimeout(done, 1_000);
+            terminateTimer.unref?.();
+          }),
+        ]);
+      } finally {
+        if (terminateTimer) clearTimeout(terminateTimer);
+        resolve(result);
+      }
     };
     const abort = () => { void finish(failure('Codemode aborted; completed calls were not undone')); };
     const timer = setTimeout(() => {
