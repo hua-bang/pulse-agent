@@ -146,7 +146,7 @@ export const useCanvasPreviewEditorController = ({
 
 const EMPTY_STR_SET = new Set<string>();
 
-/** Coalesces external canvas update events and skips revisions already loaded by CanvasPreview. */
+/** Coalesces bursts of external canvas updates (leading-edge) and skips already-loaded revisions. */
 export const useCanvasPreviewExternalSync = (
   workspaceId: string,
   load: () => Promise<void>,
@@ -161,7 +161,37 @@ export const useCanvasPreviewExternalSync = (
     void api.watchWorkspace?.(workspaceId);
     const pendingNodeIds = new Set<string>();
     let pendingMaxRev: number | undefined;
-    let reloadTimer: ReturnType<typeof setTimeout> | null = null;
+    let cooldownTimer: ReturnType<typeof setTimeout> | null = null;
+    let hasTrailing = false;
+
+    const flush = () => {
+      const rev = pendingMaxRev;
+      pendingMaxRev = undefined;
+      if (rev !== undefined && lastLoadedRevisionRef.current !== undefined && rev <= lastLoadedRevisionRef.current) {
+        pendingNodeIds.clear();
+        return;
+      }
+      void load();
+      if (pendingNodeIds.size > 0) {
+        const ids = [...pendingNodeIds];
+        pendingNodeIds.clear();
+        setExternallyEditedIds((prev) => new Set([...prev, ...ids]));
+        if (editClearTimerRef.current) clearTimeout(editClearTimerRef.current);
+        editClearTimerRef.current = setTimeout(() => setExternallyEditedIds(EMPTY_STR_SET), 2500);
+      }
+    };
+
+    const armCooldown = () => {
+      cooldownTimer = setTimeout(() => {
+        cooldownTimer = null;
+        if (hasTrailing) {
+          hasTrailing = false;
+          flush();
+          armCooldown();
+        }
+      }, 150);
+    };
+
     const unsubscribe = api.onExternalUpdate((event) => {
       if (event.workspaceId !== workspaceId) return;
       if (
@@ -177,28 +207,16 @@ export const useCanvasPreviewExternalSync = (
       if (typeof event.revision === 'number') {
         pendingMaxRev = pendingMaxRev === undefined ? event.revision : Math.max(pendingMaxRev, event.revision);
       }
-      if (reloadTimer) clearTimeout(reloadTimer);
-      reloadTimer = setTimeout(() => {
-        reloadTimer = null;
-        const rev = pendingMaxRev;
-        pendingMaxRev = undefined;
-        if (rev !== undefined && lastLoadedRevisionRef.current !== undefined && rev <= lastLoadedRevisionRef.current) {
-          pendingNodeIds.clear();
-          return;
-        }
-        void load();
-        if (pendingNodeIds.size > 0) {
-          const ids = [...pendingNodeIds];
-          pendingNodeIds.clear();
-          setExternallyEditedIds((prev) => new Set([...prev, ...ids]));
-          if (editClearTimerRef.current) clearTimeout(editClearTimerRef.current);
-          editClearTimerRef.current = setTimeout(() => setExternallyEditedIds(EMPTY_STR_SET), 2500);
-        }
-      }, 150);
+      if (cooldownTimer) {
+        hasTrailing = true;
+        return;
+      }
+      flush();
+      armCooldown();
     });
     return () => {
       unsubscribe();
-      if (reloadTimer) clearTimeout(reloadTimer);
+      if (cooldownTimer) clearTimeout(cooldownTimer);
       if (editClearTimerRef.current) clearTimeout(editClearTimerRef.current);
     };
   }, [workspaceId, load, lastLoadedRevisionRef, setExternallyEditedIds]);
