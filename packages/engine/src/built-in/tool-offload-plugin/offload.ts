@@ -171,6 +171,31 @@ export async function offloadToolOutput(
         payloadSize,
       };
     }
+
+    // Codemode results carry structured `calls` metadata used by host UIs.
+    // Preserve `{ ok, calls, error }` while offloading the oversized `output`
+    // and/or `value` payload to disk.
+    if (
+      typeof record.ok === 'boolean' &&
+      Array.isArray(record.output) &&
+      record.output.every((line) => typeof line === 'string') &&
+      Array.isArray(record.calls)
+    ) {
+      const hasValue = record.value !== undefined;
+      const content = hasValue
+        ? JSON.stringify({ output: record.output, value: record.value }, null, 2)
+        : record.output.join('\n');
+      const ext = hasValue ? 'json' : 'txt';
+      const filePath = await store.write(`${safeName}-${contentHash(content)}.${ext}`, content);
+      const stub = buildStub({ toolName, content, filePath, previewChars });
+      const next: Record<string, unknown> = {
+        ok: record.ok,
+        output: [stub],
+        calls: record.calls,
+      };
+      if (typeof record.error === 'string') next.error = record.error;
+      return { output: next, path: filePath, payloadSize };
+    }
   }
 
   // Case 1: object with one dominant, over-threshold top-level string field.

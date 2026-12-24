@@ -131,8 +131,8 @@ terminates the worker; host tools must honor AbortSignal to stop their own I/O.
 Limits: source 64 KiB UTF-8, wall clock 60 seconds (including tools), heap 64 MiB,
 100 tool calls, arguments 64 KiB (checked before worker transport), queued
 arguments 1 MiB, each result 2 MiB, cumulative results 16 MiB,
-and explicit output plus return 30,000 characters. Hosts may set positive
-`timeoutMs` / `memoryLimitBytes`. `runtimeModulePath` lets bundled hosts supply
+and explicit output plus return 30,000 characters by default. Hosts may set positive
+`timeoutMs` / `memoryLimitBytes` / `maxOutputChars` (for example, raising `maxOutputChars` when `tool-offload-plugin` offloads oversized script results to disk). `runtimeModulePath` lets bundled hosts supply
 an absolute quickjs-emscripten-core entry, and `wasmVariantModulePath` selects
 the release-sync variant entry. `wasmLoaderModulePath` supplies its CommonJS
 Emscripten loader. Only that WASM variant is a runtime dependency;

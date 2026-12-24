@@ -29,6 +29,8 @@ async function main() {
       if (tool) message += '; tools are only available on tools: use await tools[' + JSON.stringify(tool.name) + '](args)';
     }
     parentPort.postMessage({ type: 'done', ok: false, error: message });
+    parentPort.removeAllListeners('message');
+    parentPort.close();
   };
   const bridge = vm.newFunction('callTool', (name, args) => {
     if (++nextId > workerData.maxCalls) throw new Error('Codemode tool call limit exceeded');
@@ -42,6 +44,7 @@ async function main() {
     return deferred.handle;
   });
   const output = vm.newFunction('output', value => {
+    if (vm.typeof(value) !== 'string') throw new Error('Codemode output must be a string');
     const chars = vm.getProp(value, 'length').consume(handle => vm.getNumber(handle));
     outputChars += chars;
     if (outputChars > workerData.maxOutputChars) throw new Error('Codemode output limit exceeded');
@@ -66,7 +69,7 @@ async function main() {
       'if (!item) throw new Error("Unknown or unavailable tool: " + name);' +
       'return parse(stringify(item));' +
     '});' +
-    'globalThis.text = value => emit(typeof value === "string" ? value : stringify(value));' +
+    'globalThis.text = value => { const s = typeof value === "string" ? value : stringify(value); emit(s === undefined ? "undefined" : s); };' +
     '})()');
   vm.unwrapResult(setup).dispose();
 
@@ -96,11 +99,20 @@ async function main() {
     const deferred = pending.get(message.id);
     if (!deferred) return;
     pending.delete(message.id);
-    const handle = message.ok ? vm.newString(message.json) : vm.newError(message.error);
-    if (message.ok) deferred.resolve(handle);
-    else deferred.reject(handle);
-    handle.dispose();
-    deferred.dispose();
+    try {
+      const handle = message.ok ? vm.newString(message.json) : vm.newError(message.error);
+      try {
+        if (message.ok) deferred.resolve(handle);
+        else deferred.reject(handle);
+      } finally {
+        handle.dispose();
+      }
+    } catch (error) {
+      fail(error);
+      return;
+    } finally {
+      deferred.dispose();
+    }
     pump();
   });
   try {
@@ -137,10 +149,14 @@ async function main() {
   } finally {
     finished = true;
     parentPort.removeAllListeners('message');
+    parentPort.close();
     for (const deferred of pending.values()) deferred.dispose();
     if (promiseHandle && promiseHandle.alive) promiseHandle.dispose();
     vm.dispose();
   }
 }
-main().catch(error => parentPort.postMessage({ type: 'done', ok: false, error: String(error) }));
+main().catch(error => {
+  parentPort.postMessage({ type: 'done', ok: false, error: String(error) });
+  parentPort.close();
+});
 `;

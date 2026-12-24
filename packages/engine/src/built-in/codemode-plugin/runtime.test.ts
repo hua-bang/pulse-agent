@@ -185,4 +185,51 @@ describe('Codemode isolated runtime', () => {
     expect(executeTool).toHaveBeenCalledTimes(1);
     expect(result.calls.some(call => call.error?.includes('queue limit'))).toBe(true);
   });
+
+  it('resolves even when worker.terminate() stalls or rejects', async () => {
+    const { Worker } = await import('node:worker_threads');
+    const originalTerminate = Worker.prototype.terminate;
+    const hungWorkers: InstanceType<typeof Worker>[] = [];
+    const spy = vi.spyOn(Worker.prototype, 'terminate').mockImplementation(function (this: InstanceType<typeof Worker>) {
+      hungWorkers.push(this);
+      return new Promise<number>(() => {});
+    });
+    try {
+      const start = Date.now();
+      const result = await run('return 42;');
+      expect(result).toMatchObject({ ok: true, value: 42 });
+      expect(Date.now() - start).toBeLessThan(3000);
+    } finally {
+      spy.mockRestore();
+      await Promise.all(hungWorkers.map(w => originalTerminate.call(w).catch(() => undefined)));
+    }
+
+    const rejectSpy = vi.spyOn(Worker.prototype, 'terminate').mockImplementation(function (this: InstanceType<typeof Worker>) {
+      void originalTerminate.call(this).catch(() => undefined);
+      return Promise.reject(new Error('terminate failed'));
+    });
+    try {
+      const result = await run('return 7;');
+      expect(result).toMatchObject({ ok: true, value: 7 });
+    } finally {
+      rejectSpy.mockRestore();
+    }
+  });
+
+  it('handles text(undefined) without poisoning output length accounting', async () => {
+    const ok = await run('text(undefined); return "ok";');
+    expect(ok).toMatchObject({ ok: true, output: ['undefined'], value: 'ok' });
+
+    const exceeded = await run('text(undefined); text("x".repeat(30001));');
+    expect(exceeded.ok).toBe(false);
+    expect(exceeded.error).toContain('output limit');
+  });
+
+  it('supports host-configured maxOutputChars above the default 30,000 cap', async () => {
+    const allowed = await run('text("x".repeat(40000)); return "ok";', { maxOutputChars: 50_000 });
+    expect(allowed).toMatchObject({ ok: true, value: 'ok' });
+    expect(allowed.output[0]).toHaveLength(40_000);
+
+    await expect(run('return 1;', { maxOutputChars: 0 })).rejects.toThrow('Invalid Codemode maxOutputChars');
+  });
 });
