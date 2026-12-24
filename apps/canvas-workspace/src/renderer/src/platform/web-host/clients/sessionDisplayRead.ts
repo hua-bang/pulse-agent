@@ -25,6 +25,11 @@ export interface DisplayConversationPage {
 
 export interface SessionDisplayReader {
   read(storage: PulseStorage, scopeId: string, sessionId: string): Promise<DisplayConversationPage>;
+  prefetch(storage: PulseStorage, scopeId: string, sessionId: string): void;
+  readActive(
+    storage: PulseStorage,
+    scopeId: string,
+  ): Promise<{ sessionId: string | null; page: DisplayConversationPage }>;
   readEarlier(
     storage: PulseStorage,
     scopeId: string,
@@ -52,6 +57,7 @@ export function createSessionDisplayReader(
   const persistent = options.persistentCache ?? createSessionIdbCache();
   const cache = new Map<string, CachedSessionPayload>();
   const windowOffsets = new Map<string, number>();
+  const inFlightReads = new Map<string, Promise<DisplayConversationPage>>();
   const keyOf = (scopeId: string, sessionId: string) =>
     namespace ? `${namespace}\0${scopeId}\0${sessionId}` : `${scopeId}\0${sessionId}`;
   const scopePrefix = (scopeId: string) =>
@@ -76,24 +82,27 @@ export function createSessionDisplayReader(
     hasMore: Boolean(entry.hasMore),
   });
 
-  return {
-    async read(storage, scopeId, sessionId) {
-      const key = keyOf(scopeId, sessionId);
-      let cached = cache.get(key);
-      if (!cached) {
-        const persisted = await persistent.get(key);
-        if (persisted) {
-          cached = persisted;
-          setCached(key, persisted, false);
-        }
+  const performRead = async (
+    storage: PulseStorage,
+    scopeId: string,
+    sessionId: string,
+  ): Promise<DisplayConversationPage> => {
+    const key = keyOf(scopeId, sessionId);
+    let cached = cache.get(key);
+    if (!cached) {
+      const persisted = await persistent.get(key);
+      if (persisted) {
+        cached = persisted;
+        setCached(key, persisted, false);
       }
-      if (typeof storage.conversations.readTail === 'function') {
-        try {
-          const tail = await storage.conversations.readTail(scopeId, sessionId, {
-            tailLimit,
-            compactToolsMaxChars,
-            ...(cached ? { knownRevision: cached.revision } : {}),
-          });
+    }
+    if (typeof storage.conversations.readTail === 'function') {
+      try {
+        const tail = await storage.conversations.readTail(scopeId, sessionId, {
+          tailLimit,
+          compactToolsMaxChars,
+          ...(cached ? { knownRevision: cached.revision } : {}),
+        });
           if (!tail) {
             cache.delete(key);
             windowOffsets.delete(key);
@@ -147,6 +156,69 @@ export function createSessionDisplayReader(
         setCached(key, entry);
       }
       return toPage(entry);
+    };
+
+  const readDeduped = (storage: PulseStorage, scopeId: string, sessionId: string): Promise<DisplayConversationPage> => {
+    const key = keyOf(scopeId, sessionId);
+    const existing = inFlightReads.get(key);
+    if (existing) return existing;
+    const task = performRead(storage, scopeId, sessionId).finally(() => {
+      inFlightReads.delete(key);
+    });
+    inFlightReads.set(key, task);
+    return task;
+  };
+
+  return {
+    read: readDeduped,
+    prefetch(storage, scopeId, sessionId) {
+      const key = keyOf(scopeId, sessionId);
+      if (cache.has(key) || inFlightReads.has(key)) return;
+      void readDeduped(storage, scopeId, sessionId).catch(() => undefined);
+    },
+
+    async readActive(storage, scopeId) {
+      if (typeof storage.conversations.readActiveTail === 'function') {
+        try {
+          const res = await storage.conversations.readActiveTail(scopeId, {
+            tailLimit,
+            compactToolsMaxChars,
+          });
+          if (!res?.sessionId) {
+            return { sessionId: null, page: { messages: [], hasMore: false } };
+          }
+          const key = keyOf(scopeId, res.sessionId);
+          if (!res.snapshot) {
+            return { sessionId: res.sessionId, page: { messages: [], hasMore: false } };
+          }
+          const messages = extractConversationMessages(res.snapshot as unknown as { messages?: unknown[] });
+          const firstPosition = typeof res.snapshot.firstPosition === 'number' ? res.snapshot.firstPosition : 0;
+          const entry: CachedSessionPayload = {
+            revision: typeof res.snapshot.revision === 'number' ? res.snapshot.revision : 0,
+            messages,
+            totalMessages: typeof res.snapshot.totalMessages === 'number' ? res.snapshot.totalMessages : messages.length,
+            firstPosition,
+            hasMore: Boolean(res.snapshot.hasMore),
+          };
+          windowOffsets.set(key, firstPosition);
+          if (typeof res.snapshot.revision === 'number') {
+            setCached(key, entry);
+          }
+          return { sessionId: res.sessionId, page: toPage(entry) };
+        } catch (err) {
+          if (!isStorageError(err) || err.code !== 'invalid_argument') {
+            throw err;
+          }
+        }
+      }
+      const scope = await storage.conversationScopes.read(scopeId);
+      let activeId = scope?.currentSessionId ?? null;
+      if (!activeId) {
+        const page = await storage.conversations.list(scopeId, { limit: 1 });
+        activeId = page.items[0]?.sessionId ?? null;
+      }
+      if (!activeId) return { sessionId: null, page: { messages: [], hasMore: false } };
+      return { sessionId: activeId, page: await this.read(storage, scopeId, activeId) };
     },
 
     async readEarlier(storage, scopeId, sessionId, beforePosition, limit = tailLimit) {

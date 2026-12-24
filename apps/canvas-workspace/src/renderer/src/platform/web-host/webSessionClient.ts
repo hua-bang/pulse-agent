@@ -80,7 +80,7 @@ export function createWebSessionClient(
     const key = `${savedEp}\0${saved.token}`;
     let pending = federatedStorages.get(key);
     if (!pending) {
-      pending = openRemoteStorage({ endpoint: savedEp, token: saved.token, timeoutMs: 5_000 }).catch((err) => {
+      pending = openRemoteStorage({ endpoint: savedEp, token: saved.token, timeoutMs: 5_000, knownGeneration: '' }).catch((err) => {
         federatedStorages.delete(key);
         throw err;
       });
@@ -89,12 +89,21 @@ export function createWebSessionClient(
     return pending;
   };
 
+  const SESSION_LIST_TTL_MS = 2_500;
+  const sessionListCache = new Map<string, { expiresAt: number; sessions: AgentSessionInfo[] }>();
+  const sessionListInFlight = new Map<string, Promise<AgentSessionInfo[]>>();
+
+  const invalidateSessionList = (scopeId: string) => {
+    sessionListCache.delete(scopeId);
+  };
+
   const commitScopePointer = async (
     storage: PulseStorage,
     scopeId: string,
     nextSessionId: string | null,
     snapshot?: ConversationScopeSnapshot | null,
   ) => {
+    invalidateSessionList(scopeId);
     const scope = snapshot === undefined ? await storage.conversationScopes.read(scopeId) : snapshot;
     if (scope?.currentSessionId === nextSessionId) return;
     await storage.conversationScopes
@@ -107,39 +116,52 @@ export function createWebSessionClient(
   };
 
   const listScopeSessions = async (storage: PulseStorage, scopeId: string): Promise<AgentSessionInfo[]> => {
-    const [scope, firstPage] = await Promise.all([
-      storage.conversationScopes.read(scopeId),
-      storage.conversations.list(scopeId, { limit: 200 }),
-    ]);
-    const allItems = [...firstPage.items];
-    let cursor = firstPage.nextCursor;
-    while (cursor) {
-      const page = await storage.conversations.list(scopeId, { cursor, limit: 200 });
-      allItems.push(...page.items);
-      cursor = page.nextCursor;
-    }
-    const currentId = scope?.currentSessionId ?? allItems[0]?.sessionId ?? null;
-    return allItems
-      .map((item) => {
-        const meta = (item.metadata ?? {}) as Record<string, unknown>;
-        return {
-          sessionId: item.sessionId,
-          date: typeof meta.date === 'string' ? meta.date : new Date().toISOString().slice(0, 10),
-          updatedAt: typeof meta.updatedAt === 'number' ? meta.updatedAt : undefined,
-          messageCount: typeof meta.messageCount === 'number' ? meta.messageCount : 0,
-          isCurrent: item.sessionId === currentId,
-          title: typeof meta.title === 'string' ? meta.title : undefined,
-          preview: typeof meta.preview === 'string' ? meta.preview : undefined,
-          pinned: typeof meta.pinned === 'boolean' ? meta.pinned : undefined,
-        };
-      })
-      .filter((entry) => entry.messageCount > 0)
-      .sort(
-        (a, b) =>
-          Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) ||
-          Number(b.isCurrent) - Number(a.isCurrent) ||
-          (b.updatedAt ?? 0) - (a.updatedAt ?? 0),
-      );
+    const cached = sessionListCache.get(scopeId);
+    if (cached && cached.expiresAt > Date.now()) return cached.sessions;
+    const pending = sessionListInFlight.get(scopeId);
+    if (pending) return pending;
+
+    const task = (async () => {
+      const [scope, firstPage] = await Promise.all([
+        storage.conversationScopes.read(scopeId),
+        storage.conversations.list(scopeId, { limit: 200 }),
+      ]);
+      const allItems = [...firstPage.items];
+      let cursor = firstPage.nextCursor;
+      while (cursor) {
+        const page = await storage.conversations.list(scopeId, { cursor, limit: 200 });
+        allItems.push(...page.items);
+        cursor = page.nextCursor;
+      }
+      const currentId = scope?.currentSessionId ?? allItems[0]?.sessionId ?? null;
+      const sessions = allItems
+        .map((item) => {
+          const meta = (item.metadata ?? {}) as Record<string, unknown>;
+          return {
+            sessionId: item.sessionId,
+            date: typeof meta.date === 'string' ? meta.date : new Date().toISOString().slice(0, 10),
+            updatedAt: typeof meta.updatedAt === 'number' ? meta.updatedAt : undefined,
+            messageCount: typeof meta.messageCount === 'number' ? meta.messageCount : 0,
+            isCurrent: item.sessionId === currentId,
+            title: typeof meta.title === 'string' ? meta.title : undefined,
+            preview: typeof meta.preview === 'string' ? meta.preview : undefined,
+            pinned: typeof meta.pinned === 'boolean' ? meta.pinned : undefined,
+          };
+        })
+        .filter((entry) => entry.messageCount > 0)
+        .sort(
+          (a, b) =>
+            Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) ||
+            Number(b.isCurrent) - Number(a.isCurrent) ||
+            (b.updatedAt ?? 0) - (a.updatedAt ?? 0),
+        );
+      sessionListCache.set(scopeId, { expiresAt: Date.now() + SESSION_LIST_TTL_MS, sessions });
+      return sessions;
+    })().finally(() => {
+      sessionListInFlight.delete(scopeId);
+    });
+    sessionListInFlight.set(scopeId, task);
+    return task;
   };
 
   const updateSessionMetadata = async (
@@ -155,7 +177,9 @@ export function createWebSessionClient(
     }
     try {
       const storage = await getStorage();
-      const existing = await storage.conversations.read(scopeId, sessionId);
+      const existing = storage.conversations.readTail
+        ? await storage.conversations.readTail(scopeId, sessionId, { tailLimit: 1 })
+        : await storage.conversations.read(scopeId, sessionId);
       if (!existing) {
         return { ok: false, error: 'Session not found.' };
       }
@@ -166,6 +190,7 @@ export function createWebSessionClient(
         expectedRevision: existing.revision,
         metadata: nextMeta as JsonObject,
       });
+      invalidateSessionList(scopeId);
       const scope = await storage.conversationScopes.read(scopeId).catch(() => null);
       return { ok: true, activeSessionId: scope?.currentSessionId ?? sessionId };
     } catch (err) {
@@ -243,14 +268,8 @@ export function createWebSessionClient(
           return { ok: true, messages: [], activeSessionId: null };
         }
         const storage = await getStorageForScope(scopeId);
-        const scope = await storage.conversationScopes.read(scopeId);
-        let activeId = scope?.currentSessionId ?? null;
-        if (!activeId) {
-          const page = await storage.conversations.list(scopeId, { limit: 1 });
-          activeId = page.items[0]?.sessionId ?? null;
-        }
+        const { sessionId: activeId, page } = await displayReader.readActive(storage, scopeId);
         if (!activeId) return { ok: true, messages: [], activeSessionId: getOrMintDraftSession(scopeId) };
-        const page = await displayReader.read(storage, scopeId, activeId);
         return { ok: true, ...page, activeSessionId: activeId };
       } catch {
         return { ok: true, messages: [], activeSessionId: null };
@@ -263,14 +282,9 @@ export function createWebSessionClient(
           return { ok: true, messages: [], activeSessionId: sessionId };
         }
         const storage = await getStorageForScope(scopeId);
-        const [page, scope] = await Promise.all([
-          displayReader.read(storage, scopeId, sessionId),
-          session.role !== 'viewer'
-            ? storage.conversationScopes.read(scopeId).catch(() => null)
-            : Promise.resolve(null),
-        ]);
+        const page = await displayReader.read(storage, scopeId, sessionId);
         if (page.totalMessages !== undefined && session.role !== 'viewer') {
-          await commitScopePointer(storage, scopeId, sessionId, scope);
+          void commitScopePointer(storage, scopeId, sessionId);
         }
         return { ok: true, ...page, activeSessionId: sessionId };
       } catch (err) {
@@ -323,10 +337,13 @@ export function createWebSessionClient(
           return { ok: false, error: 'Session is outside the accessible workspace.' };
         }
         const storage = await getStorage();
-        const existing = await storage.conversations.read(scopeId, sessionId);
+        const existing = storage.conversations.readTail
+          ? await storage.conversations.readTail(scopeId, sessionId, { tailLimit: 1 })
+          : await storage.conversations.read(scopeId, sessionId);
         if (existing) {
           await storage.conversations.remove(scopeId, sessionId, existing.revision);
         }
+        invalidateSessionList(scopeId);
         displayReader.invalidate(scopeId, sessionId);
         const remaining = await listScopeSessions(storage, scopeId);
         const nextActive = remaining[0]?.sessionId ?? null;

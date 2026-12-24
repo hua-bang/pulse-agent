@@ -170,3 +170,80 @@ export function buildSharedDisplayMessages(
   }
   return next;
 }
+
+export interface ChatRoomStreamSnapshot {
+  preview: string;
+  toolName?: string;
+  tools?: RemoteVpsChatRoomToolPreview[];
+  contentBlocks?: AgentChatContentBlock[];
+  attachments?: AgentChatMessage['attachments'];
+}
+
+/**
+ * Throttles live chat-room stream POSTs (300ms + single-flight trailing flush),
+ * short-circuits unchanged references, and sends attachments only on the first
+ * frame (the daemon retains them for the active turn).
+ */
+export function startChatRoomStreamPusher(
+  readSnapshot: () => ChatRoomStreamSnapshot,
+  send: (snap: ChatRoomStreamSnapshot) => Promise<unknown> | undefined,
+  intervalMs = 300,
+): () => void {
+  let disposed = false;
+  let inFlight = false;
+  let trailingPending = false;
+  let lastSent = '';
+  let lastTool: string | undefined;
+  let lastToolsRef: ChatRoomStreamSnapshot['tools'];
+  let lastToolsSig = '';
+  let lastBlocksRef: ChatRoomStreamSnapshot['contentBlocks'];
+  let lastBlocksSig = '';
+  let sentAttachmentsRef: ChatRoomStreamSnapshot['attachments'];
+  let lastPushAt = 0;
+
+  const push = (force = false) => {
+    if (disposed) return;
+    if (inFlight) {
+      trailingPending = true;
+      return;
+    }
+    const { preview, toolName, tools, contentBlocks, attachments } = readSnapshot();
+    const toolsSig = tools === lastToolsRef ? lastToolsSig : (tools ? JSON.stringify(tools) : '');
+    const blocksSig = contentBlocks === lastBlocksRef ? lastBlocksSig : (contentBlocks ? JSON.stringify(contentBlocks) : '');
+    const now = Date.now();
+    if (
+      !force
+      && preview === lastSent
+      && toolName === lastTool
+      && toolsSig === lastToolsSig
+      && blocksSig === lastBlocksSig
+      && now - lastPushAt < 8_000
+    ) return;
+    lastSent = preview;
+    lastTool = toolName;
+    lastToolsRef = tools;
+    lastToolsSig = toolsSig;
+    lastBlocksRef = contentBlocks;
+    lastBlocksSig = blocksSig;
+    lastPushAt = now;
+    const attachmentsToSend = attachments && attachments !== sentAttachmentsRef ? attachments : undefined;
+    if (attachmentsToSend) sentAttachmentsRef = attachmentsToSend;
+    inFlight = true;
+    const pending = send({ preview, toolName, tools, contentBlocks, attachments: attachmentsToSend });
+    void Promise.resolve(pending).catch(() => undefined).finally(() => {
+      inFlight = false;
+      if (trailingPending && !disposed) {
+        trailingPending = false;
+        push(false);
+      }
+    });
+  };
+
+  push(true);
+  const timer = window.setInterval(() => push(false), intervalMs);
+  return () => {
+    disposed = true;
+    window.clearInterval(timer);
+  };
+}
+

@@ -162,48 +162,37 @@ export const useCanvasDocument = (
     let subscribed = true;
     const unsubscribe = storeApi.onExternalUpdate(async (event) => {
       if (event.workspaceId !== canvasId) return;
-      if (!shouldReloadForExternalUpdate(event)) return;
-      // Drop events that arrive before the initial load completes —
-      // the upcoming load will read the latest disk state anyway, and
-      // operating on an empty nodesRef here would corrupt the view.
-      if (!loadedRef.current) return;
+      if (!shouldReloadForExternalUpdate(event) || !loadedRef.current) return;
 
       const persistence = persistenceRef.current;
+      // Skip own-save remote-vps SSE echoes already acknowledged at or past event.revision.
+      if (
+        event.source === 'remote-vps'
+        && typeof event.revision === 'number'
+        && persistence?.baselineRevision !== undefined
+        && event.revision <= persistence.baselineRevision
+      ) {
+        return;
+      }
+
       const result = await storeApi.load(canvasId).catch(() => null);
       if (!subscribed || persistenceRef.current !== persistence) return;
-      if (!result) return;
-      if (!result.ok || !result.data || !Array.isArray(result.data.nodes)) return;
+      if (!result?.ok || !result.data || !Array.isArray(result.data.nodes)) return;
       const diskNodes = result.data.nodes;
-      // Any id we can read from disk is by definition persisted.
       for (const n of diskNodes) persistedIdsRef.current.add(n.id);
 
-      // Semantics of `event.nodeIds`: every id here is a node that main's
-      // fs.watch diff saw differ between its last-known snapshot and the
-      // fresh disk contents. For each id, the combination of disk presence
-      // and whether we've ever persisted it ourselves tells us what to do:
-      //   - on disk only                         → CLI create, append
-      //   - on disk AND in memory                → CLI update, replace in place
-      //   - memory only, id was persisted before → CLI delete, drop
-      //   - memory only, id never persisted      → local create whose save
-      //                                            is still debounced; keep it.
-      //                                            Dropping here would wipe
-      //                                            nodes the user just added
-      //                                            via the toolbar/context menu.
       const changedIds = new Set(event.nodeIds);
-      // Our own saves also arrive here (the SQLite change feed has no writer),
-      // so only nodes someone else changed get the "agent edited" highlight.
       const editedIds = persistence
         ? persistence.foreignNodeIds(diskNodes, changedIds)
         : diskNodes.filter(node => changedIds.has(node.id)).map(node => node.id);
       const diskEdges = Array.isArray(result.data.edges) ? result.data.edges : [];
-      const changedEdgeIds = new Set(event.edgeIds ?? []);
       const merged = mergeExternalDocumentUpdate({
         currentNodes: nodesRef.current,
         currentEdges: edgesRef.current,
         diskNodes,
         diskEdges,
         changedNodeIds: changedIds,
-        changedEdgeIds,
+        changedEdgeIds: new Set(event.edgeIds ?? []),
         persistedNodeIds: persistedIdsRef.current,
         persistedEdgeIds: persistedEdgeIdsRef.current,
       });
@@ -211,25 +200,16 @@ export const useCanvasDocument = (
       const versioned = result.data.revision !== undefined
         || result.data.storageGeneration !== undefined || persistence?.storageGeneration !== undefined;
       if (versioned) {
-        // The complete baseline is merged before adopting a newer revision.
-        // In-flight saves defer this until their actual commit is known.
         await persistence?.receiveExternal(copyDocument(result.data));
       } else {
-        // Legacy file storage retains its event-specific merge behavior.
         for (const edge of diskEdges) persistedEdgeIdsRef.current.add(edge.id);
         replaceState({ nodes: merged.nodes, edges: merged.edges });
         persistence?.setLegacyDraft(captureDraft());
       }
 
-      // Mark the affected nodes as externally-edited for 2.5s so the Canvas
-      // component can render a transient highlight.
       if (editedIds.length) {
         const isRemote = event.source === 'remote-vps';
-        setExternallyEditedIds((prev) => {
-          const next = new Set(prev);
-          for (const id of editedIds) next.add(id);
-          return next;
-        });
+        setExternallyEditedIds((prev) => new Set([...prev, ...editedIds]));
         setRemotelyEditedIds((prev) => {
           const next = new Set(prev);
           for (const id of editedIds) {
@@ -242,7 +222,7 @@ export const useCanvasDocument = (
       for (const id of editedIds) {
         const existing = externalClearTimers.current.get(id);
         if (existing) clearTimeout(existing);
-        const t = setTimeout(() => {
+        externalClearTimers.current.set(id, setTimeout(() => {
           setExternallyEditedIds((prev) => {
             if (!prev.has(id)) return prev;
             const next = new Set(prev);
@@ -256,13 +236,9 @@ export const useCanvasDocument = (
             return next;
           });
           externalClearTimers.current.delete(id);
-        }, 2500);
-        externalClearTimers.current.set(id, t);
+        }, 2500));
       }
 
-      // Notify the consumer about CLI-created nodes after state has
-      // been applied, so handlers that re-read state (e.g. a viewport
-      // visibility check) see the new nodes already in nodesRef.
       const notify = onAgentCreatedRef.current;
       if (notify && !versioned) {
         for (const node of merged.createdNodes) notify(node);

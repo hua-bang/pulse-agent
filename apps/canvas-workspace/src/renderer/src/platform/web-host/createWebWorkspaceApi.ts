@@ -8,10 +8,12 @@ import type { CanvasSaveData, CanvasSummary } from '../../../../shared/canvas';
 import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
 import { createWebRemoteVpsApi } from './chatRoomClient';
 import {
+  buildCanvasSummary,
   extractConversationMessages,
+  fetchBatchCanvasSummaries,
   normalizeCanvasData,
   toRemoteFileUri,
-  toSummaryBox,
+  uploadRemoteBinaryFile,
 } from './remotePaths';
 import type { WebHostAuthSession } from './types';
 import { webModelStatus } from './modelSettings';
@@ -43,6 +45,7 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): MobileApi {
   const remoteOptions = {
     endpoint: session.endpoint,
     token: session.token,
+    ...(session.generation ? { knownGeneration: session.generation } : {}),
   };
   let storagePromise: ReturnType<typeof openRemoteStorage> | null = null;
   const getStorage = () => {
@@ -55,14 +58,30 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): MobileApi {
     return storagePromise;
   };
   const getCanvasStore = async () => createCanvasCompatibilityStore((await getStorage()).canvas);
-  const previewWorkspace = async (id: string) =>
-    normalizeCanvasData((await (await getCanvasStore()).readCanvas(id)) as CanvasSaveData | null);
+  let recentPreview: { id: string; data: CanvasSaveData | null; expiresAt: number } | null = null;
+  const previewWorkspace = async (id: string) => {
+    const data = normalizeCanvasData((await (await getCanvasStore()).readCanvas(id)) as CanvasSaveData | null);
+    recentPreview = { id, data, expiresAt: Date.now() + 2_000 };
+    return data;
+  };
+  const consumeRecentPreview = (id: string): { hit: boolean; data: CanvasSaveData | null } => {
+    if (recentPreview && recentPreview.id === id && recentPreview.expiresAt > Date.now()) {
+      const data = recentPreview.data;
+      recentPreview = null;
+      return { hit: true, data };
+    }
+    return { hit: false, data: null };
+  };
   const remoteFiles = createRemoteWorkspaceFiles(remoteOptions);
-  const remoteVps = createWebRemoteVpsApi(session);
+  let activeStream: { workspaceId: string; stop: () => void } | null = null;
+  let handleMultiplexedSse: ((payload: Record<string, unknown>) => boolean) | null = null;
+  const remoteVps = createWebRemoteVpsApi(session, {
+    isMultiplexed: (wsId) => Boolean(session.multiplexedEvents && activeStream?.workspaceId === wsId),
+    onBind: (handler) => { handleMultiplexedSse = handler; },
+  });
 
   const externalListeners = new Set<(event: ExternalUpdateEvent) => void>();
   const fileChangeListeners = new Set<(filePath: string, content: string) => void>();
-  let activeStream: { workspaceId: string; stop: () => void } | null = null;
 
   const emitExternalUpdate = (event: ExternalUpdateEvent) => {
     for (const listener of externalListeners) {
@@ -87,6 +106,7 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): MobileApi {
       },
       (change) => {
         reportRemoteConnectionState('canvas-sse', 'connected');
+        if (handleMultiplexedSse?.(change as unknown as Record<string, unknown>)) return;
         if (webArtifacts.handleSseEvent(change)) return;
         const fileEv = change as unknown as { domain?: string; uri?: string };
         if (fileEv.domain === 'file' && fileEv.uri) {
@@ -143,7 +163,8 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): MobileApi {
         }
         if (!isMobileWebViewport()) currentWorkspaceId = id;
         ensureCanvasStream(id);
-        const data = await previewWorkspace(id);
+        const cached = consumeRecentPreview(id);
+        const data = cached.hit ? cached.data : await previewWorkspace(id);
         return { ok: true, data };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -189,31 +210,18 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): MobileApi {
       }
     },
     summaries: async (ids) => {
+      const batched = await fetchBatchCanvasSummaries<CanvasSummary>(session.endpoint, session.token, ids);
+      if (batched) return { ok: true, summaries: batched };
       const summaries: Record<string, CanvasSummary | null> = {};
       const canvasStore = await getCanvasStore().catch(() => null);
-      for (const id of ids) {
-        if (!canvasStore) {
-          summaries[id] = null;
-          continue;
-        }
+      await Promise.all(ids.map(async (id) => {
         try {
-          const legacy = await canvasStore.readCanvas(id);
-          if (!legacy) {
-            summaries[id] = null;
-            continue;
-          }
-          const nodes = Array.isArray(legacy.nodes) ? legacy.nodes : [];
-          const frames = nodes.filter((n) => n.type === 'frame').slice(0, 6).map(toSummaryBox);
-          const boxes = nodes.filter((n) => n.type !== 'frame').slice(0, 8).map(toSummaryBox);
-          summaries[id] = {
-            nodeCount: nodes.length,
-            boxes,
-            ...(frames.length > 0 ? { frames } : {}),
-          };
+          const legacy = canvasStore ? await canvasStore.readCanvas(id) : null;
+          summaries[id] = legacy ? buildCanvasSummary(Array.isArray(legacy.nodes) ? legacy.nodes : []) : null;
         } catch {
           summaries[id] = null;
         }
-      }
+      }));
       return { ok: true, summaries };
     },
     delete: async () => ({ ok: false, error: 'Deleting workspaces is disabled in Web mode.' }),
@@ -314,23 +322,8 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): MobileApi {
         ? cleanExt
         : 'png';
       const uri = `pulse-remote:///${targetWs}/assets/img-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${safeExt}`;
-      try {
-        const res = await fetch(`${session.endpoint}/v1/files?uri=${encodeURIComponent(uri)}`, {
-          method: 'PUT',
-          headers: {
-            Authorization: `Bearer ${session.token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ base64 }),
-        });
-        const body = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; message?: string };
-        if (!res.ok || !body.ok) {
-          return { ok: false, error: body.message || body.error || `Image upload failed (HTTP ${res.status})` };
-        }
-        return { ok: true, filePath: uri };
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) };
-      }
+      const uploaded = await uploadRemoteBinaryFile(session.endpoint, session.token, uri, base64);
+      return uploaded.ok ? { ok: true, filePath: uri } : uploaded;
     },
     stageDroppedFile: async (canvasId, payload) => {
       if (session.role === 'viewer') {
@@ -349,28 +342,10 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): MobileApi {
         .trim()
         .slice(0, 160) || 'dropped-file';
       const uri = `pulse-remote:///${targetWs}/uploads/${Date.now()}-${safeName}`;
-      try {
-        const res = await fetch(`${session.endpoint}/v1/files?uri=${encodeURIComponent(uri)}`, {
-          method: 'PUT',
-          headers: {
-            Authorization: `Bearer ${session.token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ base64: payload.base64 }),
-        });
-        const body = (await res.json().catch(() => ({}))) as {
-          ok?: boolean;
-          path?: string;
-          error?: string;
-          message?: string;
-        };
-        if (!res.ok || !body.ok) {
-          return { ok: false, error: body.message || body.error || `File upload failed (HTTP ${res.status})` };
-        }
-        return { ok: true, filePath: body.path || uri, fileName: safeName, remote: true };
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) };
-      }
+      const uploaded = await uploadRemoteBinaryFile(session.endpoint, session.token, uri, payload.base64);
+      return uploaded.ok
+        ? { ok: true, filePath: uploaded.path || uri, fileName: safeName, remote: true }
+        : uploaded;
     },
     deleteSavedImage: async (canvasId, filePath) => {
       if (session.role === 'viewer') {

@@ -34,6 +34,8 @@ export {
 interface VpsMetaResponse {
   ok: boolean;
   version?: string;
+  generation?: string;
+  capabilities?: string[];
   role?: string;
   workspaceId?: string;
   shareLabel?: string;
@@ -227,7 +229,7 @@ export async function verifyWebHostCredentials(
   try {
     const res = await fetch(`${endpoint}/v1/meta`, {
       headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(8_000),
+      signal: AbortSignal.timeout(5_000),
     });
     if (res.status === 401 || res.status === 403) {
       return { ok: false, error: 'Invalid or expired token (401).' };
@@ -252,6 +254,8 @@ export async function verifyWebHostCredentials(
         ...(creds.workspaceName ? { workspaceName: creds.workspaceName } : {}),
         ...(meta.shareLabel ? { shareLabel: meta.shareLabel } : {}),
         ...(meta.version ? { version: meta.version } : {}),
+        ...(meta.generation ? { generation: meta.generation } : {}),
+        ...(meta.capabilities?.includes('multiplexed-events') ? { multiplexedEvents: true } : {}),
         senderName,
         clientId: getOrCreateWebClientId(),
       },

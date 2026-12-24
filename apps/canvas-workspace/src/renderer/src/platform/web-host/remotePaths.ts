@@ -169,3 +169,74 @@ export function normalizeCanvasData<T extends { edges?: unknown[] } | null>(data
     .filter((e): e is Record<string, unknown> => e !== null);
   return changed ? ({ ...data, edges } as T) : data;
 }
+
+export function buildCanvasSummary(
+  nodes: ReadonlyArray<{ x?: number; y?: number; width?: number; height?: number; type?: string; color?: string }>,
+) {
+  const frames = nodes.filter((n) => n.type === 'frame').slice(0, 6).map(toSummaryBox);
+  const boxes = nodes.filter((n) => n.type !== 'frame').slice(0, 8).map(toSummaryBox);
+  return { nodeCount: nodes.length, boxes, ...(frames.length > 0 ? { frames } : {}) };
+}
+
+export async function fetchBatchCanvasSummaries<TSummary>(
+  endpoint: string,
+  token: string,
+  ids: string[],
+): Promise<Record<string, TSummary | null> | null> {
+  if (ids.length === 0) return {};
+  try {
+    const res = await fetch(`${endpoint}/v1/storage/rpc`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ method: 'canvas.summaries', args: [ids] }),
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { ok?: boolean; result?: Record<string, TSummary | null> };
+    return body?.ok && body.result ? body.result : null;
+  } catch {
+    return null;
+  }
+}
+
+function decodeBase64Bytes(base64: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+export async function uploadRemoteBinaryFile(
+  endpoint: string,
+  token: string,
+  uri: string,
+  base64: string,
+): Promise<{ ok: true; path?: string } | { ok: false; error: string }> {
+  try {
+    const bytes = decodeBase64Bytes(base64);
+    const res = await fetch(`${endpoint}/v1/files?uri=${encodeURIComponent(uri)}`, {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/octet-stream',
+      },
+      body: bytes,
+    });
+    const body = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      path?: string;
+      error?: string;
+      message?: string;
+    };
+    if (!res.ok || !body.ok) {
+      return { ok: false, error: body.message || body.error || `Upload failed (HTTP ${res.status})` };
+    }
+    return { ok: true, path: body.path };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+
+

@@ -195,6 +195,45 @@ async function dispatchRpc(
       }
       return page;
     }
+    case 'canvas.summaries': {
+      const rawIds = Array.isArray(a[0]) ? a[0] : [];
+      const ids = rawIds
+        .filter((id): id is string => typeof id === 'string' && id.trim().length > 0 && id !== '__workspaces__')
+        .slice(0, 200);
+      const summaries: Record<string, {
+        nodeCount: number;
+        boxes: Array<{ x: number; y: number; w: number; h: number; type: string; color?: string }>;
+        frames?: Array<{ x: number; y: number; w: number; h: number; type: string; color?: string }>;
+      } | null> = {};
+      const toBox = (p: Record<string, unknown>) => ({
+        x: typeof p.x === 'number' && Number.isFinite(p.x) ? p.x : 0,
+        y: typeof p.y === 'number' && Number.isFinite(p.y) ? p.y : 0,
+        w: typeof p.width === 'number' && Number.isFinite(p.width) ? p.width : 240,
+        h: typeof p.height === 'number' && Number.isFinite(p.height) ? p.height : 160,
+        type: typeof p.type === 'string' ? p.type : 'note',
+        ...(typeof p.color === 'string' && p.color ? { color: p.color } : {}),
+      });
+      for (const wsId of ids) {
+        try {
+          const snap = await storage.canvas.read(wsId);
+          if (!snap) {
+            summaries[wsId] = null;
+            continue;
+          }
+          const placements = Array.isArray(snap.placements) ? snap.placements : [];
+          const frames = placements.filter((p) => p.type === 'frame').slice(0, 6).map(toBox);
+          const boxes = placements.filter((p) => p.type !== 'frame').slice(0, 8).map(toBox);
+          summaries[wsId] = {
+            nodeCount: placements.length,
+            boxes,
+            ...(frames.length > 0 ? { frames } : {}),
+          };
+        } catch {
+          summaries[wsId] = null;
+        }
+      }
+      return summaries;
+    }
     case 'canvas.readNode':
       return storage.canvas.readNode(a[0], a[1]);
     case 'canvas.listNodes':
@@ -255,6 +294,27 @@ async function dispatchRpc(
         return { ...normalized, scopeId: requestedScope };
       }
       return normalized;
+    }
+    case 'conversations.readActiveTail': {
+      const requestedScope = typeof a[0] === 'string' ? a[0] : '';
+      const storageScope = resolveStorageScopeId(principal, requestedScope);
+      const scope = await storage.conversationScopes.read(storageScope);
+      let activeId = scope?.currentSessionId ?? null;
+      if (!activeId) {
+        const page = await storage.conversations.list(storageScope, { limit: 1 });
+        activeId = page.items[0]?.sessionId ?? null;
+      }
+      if (!activeId) return { sessionId: null, snapshot: null };
+      const snap = storage.conversations.readTail
+        ? await storage.conversations.readTail(storageScope, activeId, a[1])
+        : await storage.conversations.read(storageScope, activeId);
+      const normalized = normalizeConversationSessionMeta(snap, requestedScope);
+      return {
+        sessionId: activeId,
+        snapshot: normalized && storageScope !== requestedScope
+          ? { ...normalized, scopeId: requestedScope }
+          : normalized,
+      };
     }
     case 'conversations.list': {
       const requestedScope = typeof a[0] === 'string' ? a[0] : '';
@@ -656,24 +716,45 @@ export async function handleFileRequest(
     }
 
     if (req.method === 'PUT') {
-      const body = await readJsonBody<{ base64?: string; expectedVersion?: string | null }>(
-        req,
-        MAX_FILE_BODY_BYTES,
-      );
-      if (typeof body.base64 !== 'string') {
-        sendJson(res, 400, {
-          ok: false,
-          code: 'invalid_argument',
-          message: 'PUT /v1/files requires base64 content',
-        });
-        return;
+      const contentType = String(req.headers['content-type'] ?? '').toLowerCase();
+      let payloadBytes: Buffer;
+      let expectedVersionOpt: { expectedVersion: string | null } | undefined;
+      if (!contentType.includes('application/json')) {
+        const chunks: Buffer[] = [];
+        let total = 0;
+        for await (const chunk of req) {
+          const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
+          total += buf.length;
+          if (total > MAX_FILE_BODY_BYTES) {
+            throw new Error(`Request body exceeded ${MAX_FILE_BODY_BYTES} bytes`);
+          }
+          chunks.push(buf);
+        }
+        payloadBytes = Buffer.concat(chunks);
+        const queryExpected = url.searchParams.get('expectedVersion');
+        if (queryExpected !== null) {
+          expectedVersionOpt = { expectedVersion: queryExpected || null };
+        }
+      } else {
+        const body = await readJsonBody<{ base64?: string; expectedVersion?: string | null }>(
+          req,
+          MAX_FILE_BODY_BYTES,
+        );
+        if (typeof body.base64 !== 'string') {
+          sendJson(res, 400, {
+            ok: false,
+            code: 'invalid_argument',
+            message: 'PUT /v1/files requires base64 content',
+          });
+          return;
+        }
+        payloadBytes = Buffer.from(body.base64, 'base64');
+        if ('expectedVersion' in body) {
+          expectedVersionOpt = { expectedVersion: body.expectedVersion ?? null };
+        }
       }
       await mkdir(dirname(resolved), { recursive: true });
-      const receipt = await files.write(
-        localUri,
-        Buffer.from(body.base64, 'base64'),
-        'expectedVersion' in body ? { expectedVersion: body.expectedVersion } : undefined,
-      );
+      const receipt = await files.write(localUri, payloadBytes, expectedVersionOpt);
       const match = /^pulse-remote:\/\/\/([^/]+)\/(.+)$/.exec(remoteUri);
       if (match && onFileChanged) onFileChanged(match[1], remoteUri, match[2], receipt.version);
       sendJson(res, 200, { ok: true, uri: remoteUri, version: receipt.version, path: resolved });

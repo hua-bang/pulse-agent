@@ -57,6 +57,8 @@ export interface RemoteStorageOptions {
   fetch?: typeof globalThis.fetch;
   /** Request timeout in milliseconds (default: 30_000). */
   timeoutMs?: number;
+  /** Skip the initial `GET /v1/meta` probe when the caller already verified this endpoint. */
+  knownGeneration?: string;
 }
 
 export interface StorageRpcRequest {
@@ -190,7 +192,10 @@ function createRequester(options: RemoteStorageOptions) {
 export async function openRemoteStorage(options: RemoteStorageOptions): Promise<PulseStorage> {
   const { requestJson, rpc } = createRequester(options);
   let closed = false;
-  const meta = await requestJson<RemoteMetaResponse>('/v1/meta', { method: 'GET' });
+  const generation =
+    options.knownGeneration !== undefined
+      ? options.knownGeneration
+      : (await requestJson<RemoteMetaResponse>('/v1/meta', { method: 'GET' })).generation;
 
   const ensureOpen = () => {
     if (closed) throw new StorageError('storage_closed', 'Remote storage connection is closed');
@@ -250,6 +255,12 @@ export async function openRemoteStorage(options: RemoteStorageOptions): Promise<
       call<ConversationSnapshot | null>('conversations.read', scopeId, sessionId),
     readTail: (scopeId: string, sessionId: string, options?: ConversationReadOptions) =>
       call<ConversationTailSnapshot | null>('conversations.readTail', scopeId, sessionId, options),
+    readActiveTail: (scopeId: string, options?: ConversationReadOptions) =>
+      call<{ sessionId: string | null; snapshot: ConversationTailSnapshot | null }>(
+        'conversations.readActiveTail',
+        scopeId,
+        options,
+      ),
     list: (scopeId: string, request?: PageRequest) =>
       call<Page<Omit<ConversationSnapshot, 'messages'>>>('conversations.list', scopeId, request),
     commit: (input: ConversationCommit) => call<CommitReceipt>('conversations.commit', input),
@@ -280,7 +291,7 @@ export async function openRemoteStorage(options: RemoteStorageOptions): Promise<
   };
 
   return {
-    generation: meta.generation,
+    generation,
     canvas,
     workspaces,
     conversations,
@@ -436,19 +447,23 @@ export function subscribeRemoteChanges(
   onError?: (error: Error) => void,
 ): () => void {
   const { baseUrl, fetchImpl, authHeaders } = createRequester(options);
-  const reconnectDelayMs = options.reconnectDelayMs ?? 2_000;
+  const baseReconnectDelayMs = options.reconnectDelayMs ?? 2_000;
+  const maxReconnectDelayMs = Math.max(baseReconnectDelayMs, 30_000);
   const idleTimeoutMs = options.idleTimeoutMs ?? 45_000;
   let stopped = false;
   let lastCursor = options.cursor;
   let activeController: AbortController | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let consecutiveFailures = 0;
 
   const scheduleReconnect = () => {
     if (stopped) return;
+    const delay = Math.min(maxReconnectDelayMs, baseReconnectDelayMs * 2 ** Math.min(consecutiveFailures, 4));
+    consecutiveFailures += 1;
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       void connect();
-    }, reconnectDelayMs);
+    }, delay);
   };
 
   const connect = async () => {
@@ -478,6 +493,7 @@ export function subscribeRemoteChanges(
       if (!response.ok || !response.body) {
         throw new Error(`SSE /v1/events failed with status ${response.status}`);
       }
+      consecutiveFailures = 0;
       options.onConnect?.();
       const reader = response.body.getReader();
       const decoder = new TextDecoder('utf-8');

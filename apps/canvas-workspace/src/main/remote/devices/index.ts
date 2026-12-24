@@ -215,7 +215,16 @@ function computeOutdatedDaemon(bundleHash?: string, capabilities?: string[]): bo
   return false;
 }
 
+const DEVICE_PROBE_CACHE_TTL_MS = 15_000;
+const deviceProbeCache = new Map<string, { expiresAt: number; summary: OwnedSshDeviceSummary }>();
+
 async function probeSshDevice(entry: MergedSshEntry): Promise<OwnedSshDeviceSummary> {
+  const cacheKey = `${entry.id}::${entry.endpoint ?? ''}::${entry.sshHost}::${entry.remotePort}`;
+  const cached = deviceProbeCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { ...cached.summary, workspaceCount: entry.workspaceCount };
+  }
+
   const base: OwnedSshDeviceSummary = {
     id: entry.id,
     connectionKind: entry.connectionKind,
@@ -236,7 +245,7 @@ async function probeSshDevice(entry: MergedSshEntry): Promise<OwnedSshDeviceSumm
     );
     const res = await fetch(`${target.endpoint}/v1/meta`, {
       headers: { Authorization: `Bearer ${target.token}` },
-      signal: AbortSignal.timeout(4_500),
+      signal: AbortSignal.timeout(2_500),
     });
     const body = (await res.json().catch(() => ({}))) as {
       ok?: boolean;
@@ -247,9 +256,11 @@ async function probeSshDevice(entry: MergedSshEntry): Promise<OwnedSshDeviceSumm
       message?: string;
     };
     if (!res.ok || !body.ok) {
-      return { ...base, lastError: body.message || `HTTP ${res.status}` };
+      const failed = { ...base, lastError: body.message || `HTTP ${res.status}` };
+      deviceProbeCache.set(cacheKey, { expiresAt: Date.now() + 5_000, summary: failed });
+      return failed;
     }
-    return {
+    const okSummary: OwnedSshDeviceSummary = {
       ...base,
       online: true,
       version: body.version,
@@ -257,11 +268,15 @@ async function probeSshDevice(entry: MergedSshEntry): Promise<OwnedSshDeviceSumm
       outdatedDaemon: computeOutdatedDaemon(body.bundleHash, body.capabilities),
       tailscaleUrl: body.tailscaleUrl ?? entry.tailscaleUrl,
     };
+    deviceProbeCache.set(cacheKey, { expiresAt: Date.now() + DEVICE_PROBE_CACHE_TTL_MS, summary: okSummary });
+    return okSummary;
   } catch (err) {
-    return {
+    const errored = {
       ...base,
       lastError: err instanceof Error ? err.message : String(err),
     };
+    deviceProbeCache.set(cacheKey, { expiresAt: Date.now() + 5_000, summary: errored });
+    return errored;
   }
 }
 

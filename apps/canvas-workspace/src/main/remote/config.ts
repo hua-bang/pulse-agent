@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -54,11 +54,22 @@ function configFilePath(storeDir = DEFAULT_STORE_DIR): string {
   return process.env.PULSE_CANVAS_REMOTE_CONFIG?.trim() || join(storeDir, REMOTE_CONFIG_FILENAME);
 }
 
+const configCache = new Map<string, { mtimeMs: number; size: number; data: RemoteConfigFile }>();
+
 function readConfigFile(storeDir = DEFAULT_STORE_DIR): RemoteConfigFile {
+  const filePath = configFilePath(storeDir);
   try {
-    const parsed = JSON.parse(readFileSync(configFilePath(storeDir), 'utf8')) as RemoteConfigFile;
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    const info = statSync(filePath);
+    const cached = configCache.get(filePath);
+    if (cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size) {
+      return cached.data;
+    }
+    const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as RemoteConfigFile;
+    const data = parsed && typeof parsed === 'object' ? parsed : {};
+    configCache.set(filePath, { mtimeMs: info.mtimeMs, size: info.size, data });
+    return data;
   } catch {
+    configCache.delete(filePath);
     return {};
   }
 }
@@ -235,4 +246,30 @@ export function resolveRemoteWorkspaceSenderName(
   return cfg.shareRole ?? 'Owner';
 }
 
+export const MAX_ACTIVE_REMOTE_SUBSCRIPTIONS = 4;
 
+/** Marks `key` as most-recently-used if present, or evicts oldest entries when at capacity. */
+export function touchOrEvictSubscription(
+  map: Map<string, () => void>,
+  key: string,
+  max = MAX_ACTIVE_REMOTE_SUBSCRIPTIONS,
+): boolean {
+  const existing = map.get(key);
+  if (existing) {
+    map.delete(key);
+    map.set(key, existing);
+    return true;
+  }
+  while (map.size >= max) {
+    const oldestKey = map.keys().next().value;
+    if (!oldestKey) break;
+    const stop = map.get(oldestKey);
+    map.delete(oldestKey);
+    try {
+      stop?.();
+    } catch {
+      /* ignore */
+    }
+  }
+  return false;
+}

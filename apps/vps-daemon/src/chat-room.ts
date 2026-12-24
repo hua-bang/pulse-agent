@@ -219,6 +219,8 @@ export class ChatRoomHub {
   cancelRun?: (workspaceId: string, runId: string) => boolean;
   /** Called when a client starts or queues a user turn in a shared conversation. */
   onUserTurnActivity?: (workspaceId: string, conversationId: string) => void;
+  /** Optional fan-out hook to multiplex chat-room updates onto `/v1/events`. */
+  onBroadcast?: (snapshot: ChatRoomSnapshot) => void;
 
   private key(workspaceId: string, conversationId: string): string {
     return `${workspaceId}::${conversationId}`;
@@ -267,6 +269,7 @@ export class ChatRoomHub {
       if (sub.workspaceId !== snapshot.workspaceId) continue;
       if (!writeSseFrame(sub.res, frame)) this.subscribers.delete(sub);
     }
+    this.onBroadcast?.(snapshot);
   }
 
   getState(workspaceId: string, conversationId: string, now = Date.now()): ChatRoomSnapshot {
