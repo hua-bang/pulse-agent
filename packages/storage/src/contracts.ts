@@ -113,6 +113,10 @@ export interface ConversationRepository {
     sessionId: string,
     options?: ConversationReadOptions,
   ): Promise<ConversationTailSnapshot | null>;
+  readActiveTail?(
+    scopeId: string,
+    options?: ConversationReadOptions,
+  ): Promise<{ sessionId: string | null; snapshot: ConversationTailSnapshot | null }>;
   list(scopeId: string, request?: PageRequest): Promise<Page<Omit<ConversationSnapshot, 'messages'>>>;
   commit(input: ConversationCommit): Promise<CommitReceipt>;
   remove(scopeId: string, sessionId: string, expectedRevision: number): Promise<CommitReceipt>;

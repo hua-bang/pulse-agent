@@ -176,15 +176,15 @@ describe('createWebWorkspaceApi', () => {
       if (init?.body) {
         const parsed = JSON.parse(String(init.body)) as { method: string; args: unknown[] };
         rpcCalls.push(parsed);
-        if (parsed.method === 'conversationScopes.read') {
-          return new Response(JSON.stringify({ ok: true, result: { currentSessionId: 'sess-1' } }), {
-            status: 200,
-            headers: { 'Content-Type': 'application/json' },
-          });
-        }
-        if (parsed.method === 'conversations.readTail') {
+        if (parsed.method === 'conversations.readActiveTail') {
           return new Response(
-            JSON.stringify({ ok: true, result: { messages: [], totalMessages: 0, hasMore: false } }),
+            JSON.stringify({
+              ok: true,
+              result: {
+                sessionId: 'sess-1',
+                snapshot: { messages: [], totalMessages: 0, hasMore: false },
+              },
+            }),
             {
               status: 200,
               headers: { 'Content-Type': 'application/json' },
@@ -202,11 +202,12 @@ describe('createWebWorkspaceApi', () => {
     const api = createWebWorkspaceApi(createSession({ workspaceId: 'ws-1' }));
     const history = await api.agent.getHistory({ scope: { kind: 'workspace', workspaceId: 'ws-1' } });
     expect(history.ok).toBe(true);
-    expect(rpcCalls[0]).toEqual({ method: 'conversationScopes.read', args: ['ws-1'] });
-    expect(rpcCalls[1]).toEqual({
-      method: 'conversations.readTail',
-      args: ['ws-1', 'sess-1', { tailLimit: 40, compactToolsMaxChars: 2048 }],
-    });
+    expect(rpcCalls).toEqual([
+      {
+        method: 'conversations.readActiveTail',
+        args: ['ws-1', { tailLimit: 40, compactToolsMaxChars: 2048 }],
+      },
+    ]);
   });
 
   it('streams /v1/agent/chat SSE events into onTextDelta, onToolCall, onToolResult, and onChatComplete', async () => {

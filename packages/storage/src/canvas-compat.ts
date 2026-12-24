@@ -220,10 +220,24 @@ function isConflict(error: unknown): boolean {
   return isStorageError(error) && error.code === 'revision_conflict';
 }
 
+const snapshotCacheByRepo = new WeakMap<CanvasRepository, Map<string, CanvasSnapshot>>();
+
+function getSnapshotCache(repository: CanvasRepository): Map<string, CanvasSnapshot> {
+  let cache = snapshotCacheByRepo.get(repository);
+  if (!cache) {
+    cache = new Map();
+    snapshotCacheByRepo.set(repository, cache);
+  }
+  return cache;
+}
+
 export function createCanvasCompatibilityStore(repository: CanvasRepository) {
+  const snapshotCache = getSnapshotCache(repository);
   return {
     async readCanvas(workspaceId: string): Promise<LegacyCanvas | null> {
       const snapshot = await repository.read(workspaceId);
+      if (snapshot) snapshotCache.set(workspaceId, snapshot);
+      else snapshotCache.delete(workspaceId);
       return snapshot ? materializeCanvasSnapshot(snapshot) : null;
     },
     async writeCanvas(
@@ -232,8 +246,20 @@ export function createCanvasCompatibilityStore(repository: CanvasRepository) {
       options: LegacyCanvasWriteOptions = {},
     ): Promise<{ revision: number; storageGeneration: string }> {
       const input = jsonObject(data) as LegacyCanvas;
-      const snapshot = await repository.read(workspaceId);
       const expectedRevision = input.revision ?? null;
+      const incomingNodesCount = Array.isArray(input.nodes) ? input.nodes.length : 0;
+      const cached = snapshotCache.get(workspaceId);
+      const canUseCache =
+        cached !== undefined
+        && expectedRevision !== null
+        && cached.revision === expectedRevision
+        && input.storageGeneration === cached.generation
+        && (Boolean(options.allowEmpty) || incomingNodesCount > 0);
+      const snapshot = canUseCache ? cached : await repository.read(workspaceId);
+      if (!canUseCache) {
+        if (snapshot) snapshotCache.set(workspaceId, snapshot);
+        else snapshotCache.delete(workspaceId);
+      }
       const actualRevision = snapshot?.revision ?? null;
       if (expectedRevision !== actualRevision) {
         throw new RevisionConflictError(workspaceId, expectedRevision, actualRevision);
@@ -256,16 +282,32 @@ export function createCanvasCompatibilityStore(repository: CanvasRepository) {
           throw new StorageError('invalid_argument', `Cannot write and remove the same node: ${id}`);
         }
       }
-      const nodeChanges = differences(snapshot?.nodes ?? [], prepared.nodes.filter(node => !removedIds.has(node.id)), false);
-      const receipt = await repository.commit({
+      const remainingNodes = prepared.nodes.filter(node => !removedIds.has(node.id));
+      const nodeChanges = differences(snapshot?.nodes ?? [], remainingNodes, false);
+      let receipt;
+      try {
+        receipt = await repository.commit({
+          workspaceId,
+          expectedRevision,
+          expectedGeneration: input.storageGeneration,
+          fileWrites: options.fileWrites,
+          ...(equalJson(snapshot?.metadata, prepared.metadata) ? {} : { metadata: prepared.metadata }),
+          nodes: { ...nodeChanges, ...(removed.length ? { remove: removed } : {}) },
+          placements: differences(snapshot?.placements ?? [], prepared.placements, true),
+          edges: differences(snapshot?.edges ?? [], prepared.edges, true),
+        });
+      } catch (error) {
+        snapshotCache.delete(workspaceId);
+        throw error;
+      }
+      snapshotCache.set(workspaceId, {
         workspaceId,
-        expectedRevision,
-        expectedGeneration: input.storageGeneration,
-        fileWrites: options.fileWrites,
-        ...(equalJson(snapshot?.metadata, prepared.metadata) ? {} : { metadata: prepared.metadata }),
-        nodes: { ...nodeChanges, ...(removed.length ? { remove: removed } : {}) },
-        placements: differences(snapshot?.placements ?? [], prepared.placements, true),
-        edges: differences(snapshot?.edges ?? [], prepared.edges, true),
+        generation: receipt.generation,
+        revision: receipt.revision,
+        metadata: prepared.metadata,
+        nodes: remainingNodes,
+        placements: prepared.placements,
+        edges: prepared.edges,
       });
       const mutable = data as LegacyCanvas;
       mutable.revision = receipt.revision;
@@ -307,8 +349,10 @@ export function createCanvasCompatibilityStore(repository: CanvasRepository) {
             ...(snapshot ? {} : { metadata: {} }),
             nodes: equalJson(current, record) ? {} : { put: [record] },
           });
+          snapshotCache.delete(workspaceId);
           return mutation.result;
         } catch (error) {
+          snapshotCache.delete(workspaceId);
           if (!isConflict(error) || attempt >= 2) throw error;
         }
       }
@@ -320,8 +364,10 @@ export function createCanvasCompatibilityStore(repository: CanvasRepository) {
         if (!snapshot?.nodes.some(node => node.id === nodeId)) return;
         try {
           await repository.commit({ workspaceId, expectedRevision: snapshot.revision, nodes: { remove: [nodeId] } });
+          snapshotCache.delete(workspaceId);
           return;
         } catch (error) {
+          snapshotCache.delete(workspaceId);
           if (!isConflict(error) || attempt >= 2) throw error;
         }
       }

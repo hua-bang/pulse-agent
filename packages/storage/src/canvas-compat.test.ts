@@ -236,4 +236,28 @@ describe('canvas compatibility store', () => {
       .rejects.toMatchObject({ code: 'invalid_argument' });
     expect(await compat.readCanvas('bad')).toBeNull();
   });
+
+  it('reuses cached canvas snapshot across consecutive writeCanvas calls without redundant repository reads', async () => {
+    const readSpy = vi.spyOn(storage.canvas, 'read');
+    const cachedCompat = createCanvasCompatibilityStore(storage.canvas);
+
+    const doc: LegacyCanvas = { nodes: [{ id: 'n1', type: 'note', x: 10, y: 20, data: { text: 'v1' } }] };
+    await cachedCompat.writeCanvas('work', doc);
+    expect(readSpy).toHaveBeenCalledTimes(1);
+
+    // Second save with matching revision + generation must diff locally without calling repository.read again.
+    doc.nodes = [{ id: 'n1', type: 'note', x: 30, y: 40, data: { text: 'v2' } }];
+    await cachedCompat.writeCanvas('work', doc);
+    expect(readSpy).toHaveBeenCalledTimes(1);
+    expect(doc.revision).toBe(2);
+
+    // External commit invalidates optimistic revision; writeCanvas must still surface revision_conflict and clear cache.
+    await storage.canvas.commit({
+      workspaceId: 'work',
+      expectedRevision: 2,
+      nodes: { put: [{ id: 'n1', type: 'note', data: { text: 'external' } }] },
+    });
+    doc.nodes = [{ id: 'n1', type: 'note', x: 50, y: 60, data: { text: 'v3' } }];
+    await expect(cachedCompat.writeCanvas('work', doc)).rejects.toMatchObject({ code: 'revision_conflict' });
+  });
 });

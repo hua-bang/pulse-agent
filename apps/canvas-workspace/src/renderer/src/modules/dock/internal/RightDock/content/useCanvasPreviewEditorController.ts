@@ -143,3 +143,64 @@ export const useCanvasPreviewEditorController = ({
     snapshot,
   };
 };
+
+const EMPTY_STR_SET = new Set<string>();
+
+/** Coalesces external canvas update events and skips revisions already loaded by CanvasPreview. */
+export const useCanvasPreviewExternalSync = (
+  workspaceId: string,
+  load: () => Promise<void>,
+  lastLoadedRevisionRef: React.MutableRefObject<number | undefined>,
+  setExternallyEditedIds: React.Dispatch<React.SetStateAction<Set<string>>>,
+) => {
+  const editClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    const api = window.canvasWorkspace?.store;
+    if (!api?.onExternalUpdate) return;
+    void api.watchWorkspace?.(workspaceId);
+    const pendingNodeIds = new Set<string>();
+    let pendingMaxRev: number | undefined;
+    let reloadTimer: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribe = api.onExternalUpdate((event) => {
+      if (event.workspaceId !== workspaceId) return;
+      if (
+        typeof event.revision === 'number'
+        && lastLoadedRevisionRef.current !== undefined
+        && event.revision <= lastLoadedRevisionRef.current
+      ) {
+        return;
+      }
+      if (Array.isArray(event.nodeIds)) {
+        for (const id of event.nodeIds) pendingNodeIds.add(id);
+      }
+      if (typeof event.revision === 'number') {
+        pendingMaxRev = pendingMaxRev === undefined ? event.revision : Math.max(pendingMaxRev, event.revision);
+      }
+      if (reloadTimer) clearTimeout(reloadTimer);
+      reloadTimer = setTimeout(() => {
+        reloadTimer = null;
+        const rev = pendingMaxRev;
+        pendingMaxRev = undefined;
+        if (rev !== undefined && lastLoadedRevisionRef.current !== undefined && rev <= lastLoadedRevisionRef.current) {
+          pendingNodeIds.clear();
+          return;
+        }
+        void load();
+        if (pendingNodeIds.size > 0) {
+          const ids = [...pendingNodeIds];
+          pendingNodeIds.clear();
+          setExternallyEditedIds((prev) => new Set([...prev, ...ids]));
+          if (editClearTimerRef.current) clearTimeout(editClearTimerRef.current);
+          editClearTimerRef.current = setTimeout(() => setExternallyEditedIds(EMPTY_STR_SET), 2500);
+        }
+      }, 150);
+    });
+    return () => {
+      unsubscribe();
+      if (reloadTimer) clearTimeout(reloadTimer);
+      if (editClearTimerRef.current) clearTimeout(editClearTimerRef.current);
+    };
+  }, [workspaceId, load, lastLoadedRevisionRef, setExternallyEditedIds]);
+};
+

@@ -23,6 +23,7 @@ import { TabChatAction } from '../tabs/TabChatAction';
 import {
   EMPTY_CANVAS_PREVIEW_SNAPSHOT,
   useCanvasPreviewEditorController,
+  useCanvasPreviewExternalSync,
 } from './useCanvasPreviewEditorController';
 import './canvas-preview.css';
 
@@ -125,7 +126,6 @@ export const CanvasPreview = ({
   // Nodes recently written by an external writer (agent / CLI / main canvas);
   // rendered with the same purple ring the main canvas uses.
   const [externallyEditedIds, setExternallyEditedIds] = useState<Set<string>>(EMPTY_STR_SET);
-  const editClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const {
     transform, setTransform, settledScale, moving, resetTransform,
@@ -175,6 +175,9 @@ export const CanvasPreview = ({
       return;
     }
     const data = result.data;
+    if (typeof data.revision === 'number') {
+      lastLoadedRevisionRef.current = data.revision;
+    }
     replaceSnapshot({
       nodes: Array.isArray(data.nodes) ? data.nodes : [],
       edges: Array.isArray(data.edges) ? data.edges : [],
@@ -184,9 +187,12 @@ export const CanvasPreview = ({
     setLoaded(true);
   }, [replaceSnapshot, workspaceId]);
 
+  const lastLoadedRevisionRef = useRef<number | undefined>(undefined);
+
   // Reset framing and snapshot readiness when the previewed workspace changes.
   useEffect(() => {
     userMovedRef.current = false;
+    lastLoadedRevisionRef.current = undefined;
     setLoaded(false);
   }, [workspaceId]);
 
@@ -196,29 +202,7 @@ export const CanvasPreview = ({
     if (!editing && !loaded) void load();
   }, [editing, loaded, load]);
 
-  // Keep the preview live: re-load when the previewed workspace is written to
-  // (agent/CLI, or edits in the main canvas). The store diff only carries ids,
-  // so we just re-read the authoritative snapshot from disk.
-  useEffect(() => {
-    const api = window.canvasWorkspace?.store;
-    if (!api?.onExternalUpdate) return;
-    void api.watchWorkspace?.(workspaceId);
-    return api.onExternalUpdate((event) => {
-      if (event.workspaceId !== workspaceId) return;
-      void load();
-      // Flash the same "agent edited" ring the main canvas shows, so writes
-      // to the previewed canvas are visible, not just silently reloaded.
-      if (Array.isArray(event.nodeIds) && event.nodeIds.length > 0) {
-        setExternallyEditedIds((prev) => new Set([...prev, ...event.nodeIds]));
-        if (editClearTimerRef.current) clearTimeout(editClearTimerRef.current);
-        editClearTimerRef.current = setTimeout(() => setExternallyEditedIds(EMPTY_STR_SET), 2500);
-      }
-    });
-  }, [workspaceId, load]);
-
-  useEffect(() => () => {
-    if (editClearTimerRef.current) clearTimeout(editClearTimerRef.current);
-  }, []);
+  useCanvasPreviewExternalSync(workspaceId, load, lastLoadedRevisionRef, setExternallyEditedIds);
 
   // Focus requests (reference "peek at source"): consume the pending entry on
   // first load — the request may predate this mount — and react to live events

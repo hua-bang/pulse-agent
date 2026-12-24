@@ -73,6 +73,10 @@ export class CanvasDocumentPersistence {
     return this.baseline?.storageGeneration;
   }
 
+  get baselineRevision(): number | undefined {
+    return this.baseline?.revision ?? undefined;
+  }
+
   setDraft(data: CanvasSaveData): void {
     if (!this.draft || sameDocumentContent(this.draft, data)) return;
     // History publishes immutable arrays. Keep their references while dragging;

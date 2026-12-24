@@ -15,6 +15,7 @@ import {
 import { WEB_HOST_ACTIVE_WS_KEY, type WebHostAuthSession } from './types';
 import { joinShareFromWeb } from './webJoinShare';
 import { reportRemoteConnectionState } from './mobile/remoteConnectionState';
+import { setRemotePeers } from '../../shared/remotePresence';
 
 function isSelfClientId(candidate: string | undefined, selfId: string): boolean {
   return Boolean(candidate && (candidate === selfId || candidate.endsWith(`:${selfId}`)));
@@ -40,7 +41,15 @@ function markSelfPeers(peers: RemoteVpsPresencePeer[] | undefined, selfId: strin
   return Array.isArray(peers) ? peers.map((peer) => ({ ...peer, self: isSelfClientId(peer.clientId, selfId) })) : [];
 }
 
-export function createWebRemoteVpsApi(session: WebHostAuthSession): RemoteVpsApi {
+export interface WebRemoteVpsMultiplexHooks {
+  isMultiplexed?: (workspaceId: string) => boolean;
+  onBind?: (handler: (payload: Record<string, unknown>) => boolean) => void;
+}
+
+export function createWebRemoteVpsApi(
+  session: WebHostAuthSession,
+  multiplex?: WebRemoteVpsMultiplexHooks,
+): RemoteVpsApi {
   const { endpoint, token, clientId, senderName, role } = session;
   const authHeader = { Authorization: `Bearer ${token}` };
   const jsonHeaders = { ...authHeader, 'Content-Type': 'application/json' };
@@ -57,6 +66,35 @@ export function createWebRemoteVpsApi(session: WebHostAuthSession): RemoteVpsApi
       }
     }
   };
+
+  const dispatchSsePayload = (parsed: Record<string, unknown>, fallbackWsId?: string): boolean => {
+    if (parsed.type === 'presence' && typeof parsed.workspaceId === 'string' && Array.isArray(parsed.peers)) {
+      setRemotePeers(parsed.workspaceId, markSelfPeers(parsed.peers as RemoteVpsPresencePeer[], clientId));
+      return true;
+    }
+    const wsId = typeof parsed.workspaceId === 'string' ? parsed.workspaceId : fallbackWsId;
+    if (parsed.type === 'chat-room' && wsId && typeof parsed.conversationId === 'string') {
+      const typingPeers = Array.isArray(parsed.typingPeers)
+        ? (parsed.typingPeers as Array<{ clientId: string; senderName: string }>)
+            .filter((p) => !isSelfClientId(p.clientId, clientId))
+            .map((p) => p.senderName)
+        : [];
+      emit({
+        workspaceId: wsId,
+        conversationId: parsed.conversationId,
+        activeTurn: markSelfTurn(parsed.activeTurn as RemoteVpsChatRoomActiveTurn | null | undefined, clientId),
+        queue: markSelfQueue(parsed.queue as RemoteVpsChatRoomQueuedItem[] | undefined, clientId),
+        typingPeers,
+        ...(parsed.turnEnded ? { turnEnded: true } : {}),
+        ...(typeof parsed.endedByClientId === 'string' && parsed.endedByClientId
+          ? { endedBySelf: isSelfClientId(parsed.endedByClientId, clientId) }
+          : {}),
+      });
+      return true;
+    }
+    return false;
+  };
+  multiplex?.onBind?.((parsed) => dispatchSsePayload(parsed));
 
   async function postChatRoom(
     workspaceId: string,
@@ -79,6 +117,12 @@ export function createWebRemoteVpsApi(session: WebHostAuthSession): RemoteVpsApi
   }
 
   async function runChatRoomSse(workspaceId: string, abort: AbortController): Promise<void> {
+    let failures = 0;
+    const waitRetry = () => {
+      const delay = Math.min(30_000, 3_000 * 2 ** Math.min(failures, 4));
+      failures += 1;
+      return new Promise((r) => setTimeout(r, delay));
+    };
     try {
       while (!abort.signal.aborted) {
         try {
@@ -96,9 +140,10 @@ export function createWebRemoteVpsApi(session: WebHostAuthSession): RemoteVpsApi
             }
             if (res.status === 403 || res.status === 404) return;
             reportRemoteConnectionState('chat-room-sse', 'reconnecting');
-            await new Promise((r) => setTimeout(r, 3_000));
+            await waitRetry();
             continue;
           }
+          failures = 0;
           reportRemoteConnectionState('chat-room-sse', 'connected');
           const reader = res.body.getReader();
           const decoder = new TextDecoder();
@@ -114,29 +159,7 @@ export function createWebRemoteVpsApi(session: WebHostAuthSession): RemoteVpsApi
               for (const line of chunk.split('\n')) {
                 if (!line.startsWith('data:')) continue;
                 try {
-                  const parsed = JSON.parse(line.slice(5).trim()) as {
-                    type?: string;
-                    conversationId?: string;
-                    activeTurn?: RemoteVpsChatRoomActiveTurn | null;
-                    queue?: RemoteVpsChatRoomQueuedItem[];
-                    typingPeers?: Array<{ clientId: string; senderName: string }>;
-                    turnEnded?: boolean;
-                    endedByClientId?: string;
-                  };
-                  if (parsed.type === 'chat-room' && parsed.conversationId) {
-                    const typingPeers = Array.isArray(parsed.typingPeers)
-                      ? parsed.typingPeers.filter((p) => !isSelfClientId(p.clientId, clientId)).map((p) => p.senderName)
-                      : [];
-                    emit({
-                      workspaceId,
-                      conversationId: parsed.conversationId,
-                      activeTurn: markSelfTurn(parsed.activeTurn, clientId),
-                      queue: markSelfQueue(parsed.queue, clientId),
-                      typingPeers,
-                      ...(parsed.turnEnded ? { turnEnded: true } : {}),
-                      ...(parsed.endedByClientId ? { endedBySelf: isSelfClientId(parsed.endedByClientId, clientId) } : {}),
-                    });
-                  }
+                  dispatchSsePayload(JSON.parse(line.slice(5).trim()) as Record<string, unknown>, workspaceId);
                 } catch {
                   // Ignore malformed SSE frames.
                 }
@@ -147,7 +170,7 @@ export function createWebRemoteVpsApi(session: WebHostAuthSession): RemoteVpsApi
         } catch {
           if (abort.signal.aborted) return;
           reportRemoteConnectionState('chat-room-sse', 'reconnecting');
-          await new Promise((r) => setTimeout(r, 3_000));
+          await waitRetry();
         }
       }
     } finally {
@@ -436,6 +459,9 @@ export function createWebRemoteVpsApi(session: WebHostAuthSession): RemoteVpsApi
       };
     },
     subscribeChatRoom: async (workspaceId) => {
+      if (multiplex?.isMultiplexed?.(workspaceId)) {
+        return { ok: true };
+      }
       const existing = activeStreams.get(workspaceId);
       if (existing) {
         existing.refCount += 1;

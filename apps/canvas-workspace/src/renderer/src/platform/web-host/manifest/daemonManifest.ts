@@ -57,34 +57,33 @@ export async function listDaemonWorkspaces(
   let folders: WebWorkspaceFolder[] = [];
   const ids: string[] = [];
 
-  try {
-    const manifestSnap = await storage.canvas.read('__workspaces__');
-    const rawList = manifestSnap?.metadata?.workspaces;
-    if (Array.isArray(rawList)) {
-      for (const entry of rawList) {
-        if (!entry || typeof entry !== 'object') continue;
-        const rec = entry as { id?: unknown; name?: unknown; folderId?: unknown; icon?: unknown; rootFolder?: unknown };
-        const id = typeof rec.id === 'string' ? rec.id.trim() : '';
-        if (!id) continue;
-        const name = typeof rec.name === 'string' ? rec.name.trim() : '';
-        const folderId = typeof rec.folderId === 'string' && rec.folderId.trim() ? rec.folderId.trim() : undefined;
-        const rootFolder = typeof rec.rootFolder === 'string' && rec.rootFolder.trim() ? rec.rootFolder.trim() : undefined;
-        metaById.set(id, {
-          ...(name && name !== id ? { name } : {}),
-          ...(folderId ? { folderId } : {}),
-          ...(rec.icon !== undefined ? { icon: rec.icon } : {}),
-          ...(rootFolder ? { rootFolder } : {}),
-        });
-      }
-    }
-    folders = parseFolders(manifestSnap?.metadata?.folders);
-  } catch {
-    // Manifest is optional on older daemons.
-  }
+  const [manifestSnap, firstPage] = await Promise.all([
+    storage.canvas.read('__workspaces__').catch(() => null),
+    storage.canvas.list({ limit: 200 }),
+  ]);
 
-  let cursor: string | undefined;
-  do {
-    const page = await storage.canvas.list({ cursor, limit: 200 });
+  const rawList = manifestSnap?.metadata?.workspaces;
+  if (Array.isArray(rawList)) {
+    for (const entry of rawList) {
+      if (!entry || typeof entry !== 'object') continue;
+      const rec = entry as { id?: unknown; name?: unknown; folderId?: unknown; icon?: unknown; rootFolder?: unknown };
+      const id = typeof rec.id === 'string' ? rec.id.trim() : '';
+      if (!id) continue;
+      const name = typeof rec.name === 'string' ? rec.name.trim() : '';
+      const folderId = typeof rec.folderId === 'string' && rec.folderId.trim() ? rec.folderId.trim() : undefined;
+      const rootFolder = typeof rec.rootFolder === 'string' && rec.rootFolder.trim() ? rec.rootFolder.trim() : undefined;
+      metaById.set(id, {
+        ...(name && name !== id ? { name } : {}),
+        ...(folderId ? { folderId } : {}),
+        ...(rec.icon !== undefined ? { icon: rec.icon } : {}),
+        ...(rootFolder ? { rootFolder } : {}),
+      });
+    }
+  }
+  folders = parseFolders(manifestSnap?.metadata?.folders);
+
+  let page = firstPage;
+  while (true) {
     for (const item of page.items) {
       if (item.workspaceId.startsWith('__')) continue;
       if (!ids.includes(item.workspaceId)) ids.push(item.workspaceId);
@@ -97,8 +96,9 @@ export async function listDaemonWorkspaces(
         metaById.set(item.workspaceId, { ...existingMeta, name: metaName });
       }
     }
-    cursor = page.nextCursor;
-  } while (cursor);
+    if (!page.nextCursor) break;
+    page = await storage.canvas.list({ cursor: page.nextCursor, limit: 200 });
+  }
 
   const normalizedEndpoint = session.endpoint.trim().replace(/\/+$/, '');
   if (session.role === 'admin' && !session.workspaceId && ids.some((id) => !metaById.get(id)?.name)) {

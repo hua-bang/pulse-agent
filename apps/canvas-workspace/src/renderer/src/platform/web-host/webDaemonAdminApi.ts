@@ -76,6 +76,7 @@ export function createWebDaemonAdminApis(
   const ensureScheduledPolling = (): void => {
     if (pollTimer !== null || scheduledListeners.size === 0) return;
     pollTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       void notifyScheduled(false);
     }, pollIntervalMs);
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {

@@ -82,23 +82,30 @@ function logShareAudit(principal: AuthPrincipal, action: string, detail?: string
 }
 
 let cachedTailscale: { value: string | null; checkedAt: number } | null = null;
+let tailscaleRefreshInFlight: Promise<void> | null = null;
 
-async function detectTailscaleUrl(): Promise<string | null> {
+function refreshTailscaleUrlInBackground(): void {
+  if (tailscaleRefreshInFlight) return;
+  tailscaleRefreshInFlight = execFileAsync('tailscale', ['status', '--json'], { timeout: 1_500 })
+    .then(({ stdout }) => {
+      const parsed = JSON.parse(stdout) as { Self?: { DNSName?: string; Online?: boolean } };
+      const dnsName = parsed.Self?.DNSName?.trim().replace(/\.$/, '');
+      cachedTailscale = { value: dnsName ? `https://${dnsName}` : null, checkedAt: Date.now() };
+    })
+    .catch(() => {
+      cachedTailscale = { value: null, checkedAt: Date.now() };
+    })
+    .finally(() => {
+      tailscaleRefreshInFlight = null;
+    });
+}
+
+function getCachedTailscaleUrl(): string | null {
   const now = Date.now();
-  if (cachedTailscale && now - cachedTailscale.checkedAt < 60_000) {
-    return cachedTailscale.value;
+  if (!cachedTailscale || now - cachedTailscale.checkedAt >= 60_000) {
+    refreshTailscaleUrlInBackground();
   }
-  try {
-    const { stdout } = await execFileAsync('tailscale', ['status', '--json'], { timeout: 1_500 });
-    const parsed = JSON.parse(stdout) as { Self?: { DNSName?: string; Online?: boolean } };
-    const dnsName = parsed.Self?.DNSName?.trim().replace(/\.$/, '');
-    const url = dnsName ? `https://${dnsName}` : null;
-    cachedTailscale = { value: url, checkedAt: now };
-    return url;
-  } catch {
-    cachedTailscale = { value: null, checkedAt: now };
-    return null;
-  }
+  return cachedTailscale?.value ?? null;
 }
 
 /**
@@ -188,6 +195,9 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
   const pairingStore = new PairingStore();
   const presenceHub = new PresenceHub();
   const chatRoomHub = new ChatRoomHub();
+  chatRoomHub.onBroadcast = (snapshot) => {
+    broadcaster.emitCustom(snapshot.workspaceId, { type: 'chat-room', ...snapshot });
+  };
   const agentController = createVpsAgentController({
     storage,
     files,
@@ -292,7 +302,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
           });
           return;
         }
-        const tailscaleUrl = await detectTailscaleUrl();
+        const tailscaleUrl = getCachedTailscaleUrl();
         sendJson(res, 200, {
           ok: true,
           token: options.token,
@@ -331,7 +341,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
     }
 
     if (req.method === 'GET' && url.pathname === '/v1/meta') {
-      const tailscaleUrl = principal.kind === 'admin' ? await detectTailscaleUrl() : null;
+      const tailscaleUrl = principal.kind === 'admin' ? getCachedTailscaleUrl() : null;
       const metaWorkspaceId =
         principal.kind === 'share'
           ? principal.share.workspaceId
@@ -368,6 +378,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
           'agent-loop',
           'scheduled',
           'nodes',
+          'multiplexed-events',
         ],
       });
       return;
@@ -479,6 +490,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
             viewport,
             chatStream,
           });
+          broadcaster.emitCustom(wsId, { type: 'presence', workspaceId: wsId, peers });
           sendJson(res, 200, { ok: true, peers });
         } catch (err) {
           sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) });
@@ -493,6 +505,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
           return;
         }
         presenceHub.remove(wsId, scopeClientId(principal, rawClientId));
+        broadcaster.emitCustom(wsId, { type: 'presence', workspaceId: wsId, peers: presenceHub.list(wsId) });
         sendJson(res, 200, { ok: true });
         return;
       }
@@ -896,6 +909,12 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
     rejectUpgrade(socket, 404, 'Not Found');
   });
 
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+  server.on('connection', (socket) => {
+    socket.setNoDelay(true);
+  });
+
   await new Promise<void>((resolveListen, rejectListen) => {
     server.once('error', rejectListen);
     server.listen(port, host, () => {
@@ -903,6 +922,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
       resolveListen();
     });
   });
+  refreshTailscaleUrlInBackground();
 
   const address = server.address();
   const boundPort = typeof address === 'object' && address ? address.port : port;
@@ -956,6 +976,7 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
           // Ignore missing or already-replaced runtime descriptor.
         }
       }
+      server.closeIdleConnections?.();
       await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
       await storage.close();
     },

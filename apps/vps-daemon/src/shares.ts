@@ -36,11 +36,13 @@ const VALID_ROLES = new Set<ShareRole>(['viewer', 'editor', 'collaborator']);
 
 const READ_ONLY_RPC_METHODS = new Set([
   'canvas.read',
+  'canvas.summaries',
   'canvas.readNode',
   'canvas.listNodes',
   'workspaces.getTrashed',
   'conversations.read',
   'conversations.readTail',
+  'conversations.readActiveTail',
   'conversations.list',
   'conversationScopes.read',
   'changes.read',
@@ -309,9 +311,13 @@ export function isRpcCallAllowed(
   ) {
     return first === targetWs;
   }
+  if (method === 'canvas.summaries') {
+    return Array.isArray(first) && first.every((id) => id === targetWs);
+  }
   if (
     method === 'conversations.read' ||
     method === 'conversations.readTail' ||
+    method === 'conversations.readActiveTail' ||
     method === 'conversations.list' ||
     method === 'conversations.remove' ||
     method === 'conversationScopes.read'

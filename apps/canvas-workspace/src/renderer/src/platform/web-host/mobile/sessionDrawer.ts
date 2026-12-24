@@ -139,11 +139,17 @@ export function bindSessionDrawer(host: HTMLElement, api: MobileApi, session: We
 
         // The web deleteSession adapter removes before moving the pointer. SQLite
         // restricts that order for the current session. Move and remove atomically.
-        const storage = await openRemoteStorage({ endpoint: session.endpoint, token: session.token });
+        const storage = await openRemoteStorage({
+          endpoint: session.endpoint,
+          token: session.token,
+          knownGeneration: session.generation ?? '',
+        });
         try {
           const [scope, conversation] = await Promise.all([
             storage.conversationScopes.read(workspaceId),
-            storage.conversations.read(workspaceId, sessionId),
+            storage.conversations.readTail
+              ? storage.conversations.readTail(workspaceId, sessionId, { tailLimit: 1 })
+              : storage.conversations.read(workspaceId, sessionId),
           ]);
           if (!conversation) return { ok: false };
           const activeSessionId = scope?.currentSessionId && scope.currentSessionId !== sessionId

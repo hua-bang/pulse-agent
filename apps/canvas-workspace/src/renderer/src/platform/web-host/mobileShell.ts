@@ -420,8 +420,21 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
   };
   window.addEventListener(H5_WORKSPACE_CREATED_EVENT, onWorkspaceCreated);
 
+  let externalRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   const unsubscribe = api.store.onExternalUpdate((event) => {
-    if (event.workspaceId === activeWorkspaceId) void refreshCanvas();
+    if (event.workspaceId !== activeWorkspaceId) return;
+    if (
+      typeof event.revision === 'number'
+      && typeof canvasData?.revision === 'number'
+      && event.revision <= canvasData.revision
+    ) {
+      return;
+    }
+    if (externalRefreshTimer) clearTimeout(externalRefreshTimer);
+    externalRefreshTimer = setTimeout(() => {
+      externalRefreshTimer = null;
+      void refreshCanvas();
+    }, 150);
   });
 
   syncTabVisibility();
@@ -431,6 +444,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
   void refreshWorkspaces();
 
   return () => {
+    if (externalRefreshTimer) clearTimeout(externalRefreshTimer);
     browser.destroy();
     dutyCenter.destroy();
     journey.destroy();

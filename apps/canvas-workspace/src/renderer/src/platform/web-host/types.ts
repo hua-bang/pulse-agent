@@ -13,6 +13,8 @@ export interface WebHostAuthSession {
   workspaceName?: string;
   shareLabel?: string;
   version?: string;
+  generation?: string;
+  multiplexedEvents?: boolean;
   senderName: string;
   clientId: string;
 }

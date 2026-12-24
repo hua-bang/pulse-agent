@@ -12,7 +12,13 @@ import { setSelfSenderName } from '../../../../../shared/remotePresence';
 import { useI18n } from '../../../../../i18n';
 import { isImeComposing } from '../../../../../utils/ime';
 import { requestConversationAttach } from '../../../runtime/conversationAttachRequest';
-import { buildSharedDisplayMessages, findRunningToolName, toContentBlockPreviews, toToolPreviews } from './sharedChatRoomHelpers';
+import {
+  buildSharedDisplayMessages,
+  findRunningToolName,
+  startChatRoomStreamPusher,
+  toContentBlockPreviews,
+  toToolPreviews,
+} from './sharedChatRoomHelpers';
 import type { AgentChatContentBlock } from '../../../../../../../shared/agent-chat';
 
 interface UseSharedChatRoomOptions {
@@ -190,6 +196,14 @@ export function useSharedChatRoom({
     setQueue((prev) => (prev.length === 0 ? prev : []));
     setTypingPeers((prev) => (prev.length === 0 ? prev : []));
 
+    let lastAttachedRunId: string | null = null;
+    const maybeAttachRun = (turn: RemoteVpsChatRoomActiveTurn | null | undefined) => {
+      if (!turn?.runId || turn.self || loadingRef.current) return;
+      if (lastAttachedRunId === turn.runId) return;
+      lastAttachedRunId = turn.runId;
+      requestConversationAttach(conversationId);
+    };
+
     const syncRoomState = (reconcileMissedEnd: boolean) => {
       void api.getChatRoomState?.(workspaceId, conversationId).then((res) => {
         if (cancelled || !res) return;
@@ -201,11 +215,7 @@ export function useSharedChatRoom({
         if (res.ok) {
           setActiveTurn(res.activeTurn);
           setQueue(res.queue);
-          if (res.activeTurn?.runId && !res.activeTurn.self && !loadingRef.current) {
-            requestConversationAttach(conversationId);
-          }
-          // Reload persisted history on wake/focus/reconnect so messages completed while SSE
-          // was asleep or throttled (including idle peers and auto-woken worker relays) sync cleanly.
+          maybeAttachRun(res.activeTurn);
           if (reconcileMissedEnd && !res.activeTurn && !loadingRef.current) {
             void reloadSessionRef.current(conversationId);
           }
@@ -216,8 +226,14 @@ export function useSharedChatRoom({
     void api.subscribeChatRoom(workspaceId);
     syncRoomState(false);
 
-    const onWakeOrReconnect = () => {
+    let lastWakeSyncAt = 0;
+    const onWakeOrReconnect = (event: Event) => {
       if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      // Switching windows fires visibilitychange and focus back-to-back; coalesce within 2s
+      // (always allow explicit 'online' reconnect immediately).
+      if (event.type !== 'online' && now - lastWakeSyncAt < 2_000) return;
+      lastWakeSyncAt = now;
       syncRoomState(true);
     };
     window.addEventListener('focus', onWakeOrReconnect);
@@ -230,16 +246,13 @@ export function useSharedChatRoom({
       if (event.activeTurn) clearSettleTimer();
       setQueue(event.queue);
       if (event.typingPeers !== undefined) setTypingPeers(event.typingPeers);
-      if (event.activeTurn?.runId && !event.activeTurn.self && !loadingRef.current) {
-        requestConversationAttach(conversationId);
-      }
+      maybeAttachRun(event.activeTurn);
       if (event.turnEnded) {
+        lastAttachedRunId = null;
         let reloadPromise: Promise<unknown> | undefined;
         if (!event.endedBySelf && !loadingRef.current) {
           const r = reloadSessionRef.current(event.conversationId);
           if (r && typeof (r as Promise<unknown>).then === 'function') reloadPromise = r as Promise<unknown>;
-          // Hold the last streamed peer bubble briefly until reloadSession finishes so the reply
-          // does not flash away if the sender's final storage commit lands slightly after release.
           const endedTurn = activeTurnRef.current;
           if (event.activeTurn === null && endedTurn && !endedTurn.self && reloadPromise) {
             void reloadPromise.catch(() => undefined).finally(() => {
@@ -331,48 +344,24 @@ export function useSharedChatRoom({
     }
     heldTurnRef.current = true;
     claimedConvIdRef.current = conversationId;
-    let lastSent = '';
-    let lastTool: string | undefined;
-    let lastToolsSig = '';
-    let lastBlocksSig = '';
-    let lastPushAt = 0;
-
-    const push = (force = false) => {
-      const preview = latestTextRef.current.slice(-4000);
-      const toolName = latestToolRef.current;
-      const tools = latestToolsRef.current;
-      const contentBlocks = latestBlocksRef.current;
-      const attachments = latestAttachmentsRef.current;
-      const toolsSig = tools ? JSON.stringify(tools) : '';
-      const blocksSig = contentBlocks ? JSON.stringify(contentBlocks) : '';
-      const now = Date.now();
-      if (
-        !force
-        && preview === lastSent
-        && toolName === lastTool
-        && toolsSig === lastToolsSig
-        && blocksSig === lastBlocksSig
-        && now - lastPushAt < 8_000
-      ) return;
-      lastSent = preview;
-      lastTool = toolName;
-      lastToolsSig = toolsSig;
-      lastBlocksSig = blocksSig;
-      lastPushAt = now;
-      void api.streamChatRoom?.(
+    return startChatRoomStreamPusher(
+      () => ({
+        preview: latestTextRef.current.slice(-4000),
+        toolName: latestToolRef.current,
+        tools: latestToolsRef.current,
+        contentBlocks: latestBlocksRef.current,
+        attachments: latestAttachmentsRef.current,
+      }),
+      (snap) => api.streamChatRoom?.(
         workspaceId,
         conversationId,
-        preview,
-        toolName,
-        tools,
-        contentBlocks,
-        attachments,
-      ).catch(() => undefined);
-    };
-
-    push(true);
-    const timer = window.setInterval(() => push(false), 150);
-    return () => window.clearInterval(timer);
+        snap.preview,
+        snap.toolName,
+        snap.tools,
+        snap.contentBlocks,
+        snap.attachments,
+      ),
+    );
   }, [conversationId, isRemote, loading, supported, workspaceId]);
 
   const wrappedOnSubmit = useCallback(async () => {

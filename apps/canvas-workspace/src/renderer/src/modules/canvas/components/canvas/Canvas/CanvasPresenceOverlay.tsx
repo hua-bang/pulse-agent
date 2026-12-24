@@ -44,12 +44,13 @@ export const CanvasPresenceOverlay = ({
   const latestStateRef = useRef({ selectedNodeId, transform });
   latestStateRef.current = { selectedNodeId, transform };
 
-  // Report local presence on selection/viewport settle + periodic 15s keepalive.
+  // Report local presence on selection/viewport settle.
   useEffect(() => {
     const api = window.canvasWorkspace?.remoteVps;
     if (!api?.updatePresence || !canvasId) return;
     let cancelled = false;
-    const send = () => {
+    const debounce = window.setTimeout(() => {
+      if (document.hidden) return;
       const { selectedNodeId: nodeId, transform: vp } = latestStateRef.current;
       void api.updatePresence?.(canvasId, {
         activeNodeId: nodeId,
@@ -57,15 +58,33 @@ export const CanvasPresenceOverlay = ({
       }).then((res) => {
         if (!cancelled && res.ok) setRemotePeers(canvasId, res.peers);
       }).catch(() => undefined);
-    };
-    const debounce = window.setTimeout(send, 700);
-    const keepalive = window.setInterval(send, 15_000);
+    }, 700);
     return () => {
       cancelled = true;
       window.clearTimeout(debounce);
-      window.clearInterval(keepalive);
     };
   }, [canvasId, selectedNodeId, transform.x, transform.y, transform.scale]);
+
+  // Periodic 15s keepalive while visible (independent of pan/zoom updates).
+  useEffect(() => {
+    const api = window.canvasWorkspace?.remoteVps;
+    if (!api?.updatePresence || !canvasId) return;
+    let cancelled = false;
+    const keepalive = window.setInterval(() => {
+      if (document.hidden) return;
+      const { selectedNodeId: nodeId, transform: vp } = latestStateRef.current;
+      void api.updatePresence?.(canvasId, {
+        activeNodeId: nodeId,
+        viewport: { x: Math.round(vp.x), y: Math.round(vp.y), scale: Number(vp.scale.toFixed(3)) },
+      }).then((res) => {
+        if (!cancelled && res.ok) setRemotePeers(canvasId, res.peers);
+      }).catch(() => undefined);
+    }, 15_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(keepalive);
+    };
+  }, [canvasId]);
 
   // Cleanly remove presence when switching away from or unmounting this canvas.
   useEffect(() => {

@@ -127,15 +127,21 @@ export const WorkspaceTabs = ({
     if (!api?.getPresence || !activeId || !remoteBadge.hosted) return;
     let cancelled = false;
     const poll = () => {
+      if (document.hidden) return;
       void api.getPresence?.(activeId).then((res) => {
         if (!cancelled && res.ok) setRemotePeers(activeId, res.peers);
       }).catch(() => undefined);
     };
     poll();
-    const timer = window.setInterval(poll, 4_000);
+    const timer = window.setInterval(poll, 8_000);
+    const onVisible = () => {
+      if (!document.hidden) poll();
+    };
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [activeId, remoteBadge.hosted]);
 

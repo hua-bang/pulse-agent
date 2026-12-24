@@ -12,6 +12,7 @@ import {
   isVpsChatRuntimeEnabled,
   matchRemoteWorkspaceFile,
   resolveRemoteToken,
+  touchOrEvictSubscription,
   type RemoteVpsWorkspaceConfig,
 } from './config';
 import { getOwnLocalHostLoopbackEndpoint, isLocalHostDaemonRunning, isOwnLocalHostWorkspaceConfig } from './local-host';
@@ -277,7 +278,7 @@ export function ensureRemoteChangeSubscription(
   onChange: (change: StorageChange) => void,
 ): void {
   const subKey = `${target.endpoint}::${target.remoteWorkspaceId}`;
-  if (changeSubscriptions.has(subKey)) return;
+  if (touchOrEvictSubscription(changeSubscriptions, subKey)) return;
 
   const stop = subscribeRemoteChanges(
     {
@@ -323,7 +324,7 @@ function ensureRemoteCapabilityRelay(target: ResolvedRemoteTarget): void {
     return;
   }
   if (isLocalHostDaemonRunning() && isOwnLocalHostWorkspaceConfig(getRemoteWorkspaceConfig(target.workspaceId))) return;
-  if (relaySubscriptions.has(subKey)) return;
+  if (touchOrEvictSubscription(relaySubscriptions, subKey)) return;
   relaySubscriptions.set(subKey, startRemoteCapabilityRelay(target));
 }
 
