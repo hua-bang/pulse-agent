@@ -62,10 +62,11 @@ export function resolveInitialH5NavState(
   fallbackWorkspaceId?: string,
 ): { tab: MobileTab; chatScope: 'global' | 'workspace'; workspaceId: string } {
   const urlState = readH5UrlState();
+  const workspaceId = pendingNav?.workspaceId || urlState.workspaceId || fallbackWorkspaceId || '';
   return {
-    tab: pendingNav?.tab ?? urlState.tab ?? (usesGlobalChat ? 'inbox' : 'cards'),
-    chatScope: pendingNav?.chatScope ?? urlState.chatScope ?? (usesGlobalChat ? 'global' : 'workspace'),
-    workspaceId: pendingNav?.workspaceId || urlState.workspaceId || fallbackWorkspaceId || '',
+    tab: pendingNav?.tab ?? urlState.tab ?? (usesGlobalChat ? 'chat' : 'cards'),
+    chatScope: pendingNav?.chatScope ?? urlState.chatScope ?? (workspaceId ? 'workspace' : usesGlobalChat ? 'workspace' : 'workspace'),
+    workspaceId,
   };
 }
 

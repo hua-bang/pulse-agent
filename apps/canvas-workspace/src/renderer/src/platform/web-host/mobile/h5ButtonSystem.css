@@ -179,9 +179,11 @@
     font-weight: 500;
   }
 
-  /* 5. Chat composer — identical tactile pill layout across Chat & Canvas */
+  /* 5. Chat composer — Notion-crisp framed input (aligned with designmd.co/d/notion) */
   html[data-pulse-web="true"][data-pulse-h5-tab] .chat-input-box {
-    border-radius: var(--radius-frame);
+    border-radius: var(--radius-node);
+    border-color: var(--border-subtle);
+    box-shadow: var(--shadow-sm);
   }
 
   html[data-pulse-web="true"][data-pulse-h5-tab] .chat-input-footer {
@@ -237,11 +239,77 @@
     color: var(--ink-contrast);
   }
 
-  /* 6. Message-bottom action shortcuts — compact trigger + single floating pill */
+  /* 6. Notion-aligned typography & chat rhythm (designmd.co/d/notion: Inter/system, 14px/1.43 body) */
+  html[data-pulse-web="true"],
+  html[data-pulse-web="true"] .pulse-h5-shell,
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-message-content,
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-input {
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Segoe UI", Helvetica, Arial, sans-serif;
+    letter-spacing: -0.006em;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-messages {
+    padding: 12px 16px 12px;
+    gap: 4px;
+  }
+
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-message {
+    padding-bottom: 0;
+  }
+
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-message-assistant {
+    margin-bottom: 12px;
+  }
+
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-message-user .chat-message-body {
+    gap: 0;
+    max-width: 82%;
+  }
+
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-message-user .chat-message-content {
+    font-size: 14px;
+    line-height: 1.43;
+    padding: 8px 12px;
+    border-radius: var(--radius-node);
+    border-bottom-right-radius: var(--radius-xs);
+    background: var(--surface-alt);
+    color: var(--ink);
+  }
+
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-message-assistant .chat-message-content {
+    font-size: 14.5px;
+    line-height: 1.52;
+    padding: 0;
+    color: var(--ink);
+  }
+
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-message-assistant .chat-md p {
+    margin: 0 0 8px;
+  }
+
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-message-assistant .chat-md p:last-child {
+    margin-bottom: 0;
+  }
+
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-input {
+    font-size: 14.5px;
+    line-height: 1.45;
+  }
+
+  /* Message-bottom action shortcuts — flush-aligned with content edges, zero text overlap */
   html[data-pulse-web="true"][data-pulse-h5-tab] .chat-message-toolbar {
     padding-top: 0;
-    margin-top: -2px;
+    margin: 0 0 -4px;
     gap: 0;
+  }
+
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-message-assistant .chat-message-toolbar[data-expanded="false"] {
+    margin-left: -14px;
+  }
+
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-message-user .chat-message-toolbar[data-expanded="false"] {
+    margin-right: -14px;
   }
 
   html[data-pulse-web="true"][data-pulse-h5-tab] .chat-message-toolbar[data-expanded="true"] {
@@ -250,7 +318,7 @@
     border-radius: var(--radius-pill);
     box-shadow: var(--shadow-sm);
     padding: 0 2px;
-    margin-top: 4px;
+    margin: 4px 0 4px;
     gap: 0;
   }
 
@@ -278,6 +346,17 @@
     height: 15px;
   }
 
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-message-toolbar-trigger.ui-btn--icon {
+    opacity: 0.32;
+    transition: opacity 140ms ease, background-color 140ms ease;
+  }
+
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-message-toolbar[data-expanded="true"] .chat-message-toolbar-trigger.ui-btn--icon,
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-message-toolbar-trigger.ui-btn--icon:focus-visible,
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-message-toolbar-trigger.ui-btn--icon:active {
+    opacity: 1;
+  }
+
   html[data-pulse-web="true"][data-pulse-h5-tab] .chat-message-toolbar-btn:active,
   html[data-pulse-web="true"][data-pulse-h5-tab] .chat-message-toolbar-trigger.ui-btn--icon:active {
     background-color: var(--surface-alt);
@@ -296,20 +375,31 @@
     padding-inline: 8px;
   }
 
-  /* 7. Today / Duty header — compact segmented control + quiet ghost actions */
+  /* 7. Today / Duty sheet — Notion-clean unified segmented header & calm empty state */
+  html[data-pulse-web="true"] .pulse-h5-today-sheet {
+    background: var(--bg);
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-today-sheet-head {
+    padding: calc(10px + env(safe-area-inset-top)) 14px 10px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border-light);
+  }
+
   html[data-pulse-web="true"] .pulse-h5-today-tabs {
-    padding: 2px;
+    padding: 3px;
     gap: 2px;
     border-radius: var(--radius-pill);
     background: var(--surface-alt);
+    border: 1px solid var(--border-subtle);
   }
 
   html[data-pulse-web="true"] .pulse-h5-duty-seg-btn {
     position: relative;
     height: 30px;
     min-height: 30px;
-    min-width: 48px;
-    padding: 0 13px;
+    min-width: 52px;
+    padding: 0 14px;
     border-radius: var(--radius-pill);
     font-size: 13px;
     font-weight: 500;
@@ -324,8 +414,12 @@
 
   html[data-pulse-web="true"] .pulse-h5-duty-seg-btn.is-active {
     background: var(--surface);
-    color: var(--text);
+    color: var(--ink);
     box-shadow: var(--shadow-sm);
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-today-head-actions {
+    gap: 2px;
   }
 
   html[data-pulse-web="true"] .pulse-h5-today-head-actions button {
@@ -334,16 +428,37 @@
     min-width: 44px;
     border: 6px solid transparent;
     border-radius: var(--radius-pill);
+    background-color: var(--surface-alt);
     background-clip: padding-box;
-    padding: 0 10px;
-    font-size: 13px;
+    padding: 0 12px;
+    font-size: 12.5px;
     font-weight: 500;
-    color: var(--text-secondary);
+    color: var(--text);
   }
 
   html[data-pulse-web="true"] .pulse-h5-today-head-actions button:active {
-    background-color: var(--surface-alt);
-    color: var(--text);
+    background-color: var(--surface-hover);
+    color: var(--ink);
+  }
+
+  html[data-pulse-web="true"] .pulse-h5-duty-empty {
+    margin: 32px 16px;
+    padding: 28px 20px;
+    border-radius: var(--radius-frame);
+    background: var(--surface);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    font-size: 13.5px;
+    line-height: 1.6;
+    text-align: center;
+  }
+
+  /* Drawer action buttons spacing & Notion hairline rhythm */
+  html[data-pulse-web="true"] .pulse-h5-drawer-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 10px;
   }
 
   /* 8. Cards filter chips, tactile cards, and accent FAB */

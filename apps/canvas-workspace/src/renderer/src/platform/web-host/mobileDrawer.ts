@@ -181,9 +181,11 @@ export function openMobileDrawer(opts: MobileDrawerOptions): () => void {
   backdrop.querySelector('[data-drawer-bind-primary]')?.addEventListener('click', () => { close(); opts.onPrimaryHostAction?.('bind'); });
   backdrop.querySelector('[data-drawer-return-primary]')?.addEventListener('click', () => { close(); opts.onPrimaryHostAction?.('return'); });
   backdrop.querySelector('[data-drawer-unbind-primary]')?.addEventListener('click', () => { close(); opts.onPrimaryHostAction?.('unbind'); });
-  backdrop.querySelector('[data-drawer-action="global"]')?.addEventListener('click', () => {
-    close();
-    opts.onSelectGlobal();
+  backdrop.querySelectorAll('[data-drawer-action="global"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      close();
+      opts.onSelectGlobal();
+    });
   });
   backdrop.querySelector('[data-drawer-action="today"]')?.addEventListener('click', () => {
     close();
@@ -235,17 +237,18 @@ export function openCanvasNodeSheet(opts: CanvasNodeSheetOptions): void {
   backdrop.id = NODE_SHEET_ID;
   backdrop.className = 'pulse-h5-sheet-backdrop';
 
+  const copy = h5Copy();
   backdrop.innerHTML = `
-    <div class="pulse-h5-sheet" role="dialog" aria-label="节点操作">
+    <div class="pulse-h5-sheet" role="dialog" aria-label="${copy.nodeActions}">
       <div class="pulse-h5-sheet-handle" aria-hidden="true"></div>
       <div class="pulse-h5-sheet-head">
-        <span class="pulse-h5-sheet-title">${escapeHtml(opts.node.title || '未命名节点')} · ${escapeHtml(nodeTypeLabel(opts.node.type))}</span>
-        <button type="button" class="pulse-h5-sheet-close" data-ns-close aria-label="关闭">${H5_ICONS.close}</button>
+        <span class="pulse-h5-sheet-title">${escapeHtml(opts.node.title || copy.untitledNode)} · ${escapeHtml(nodeTypeLabel(opts.node.type))}</span>
+        <button type="button" class="pulse-h5-sheet-close" data-ns-close aria-label="${copy.close}">${H5_ICONS.close}</button>
       </div>
       <div class="pulse-h5-node-sheet-actions">
-        <button type="button" class="pulse-h5-menu-btn" data-ns-action="read">阅读 / 编辑</button>
-        ${opts.onAskAgent ? '<button type="button" class="pulse-h5-menu-btn" data-ns-action="ask">问 Agent</button>' : ''}
-        ${opts.canEdit ? '<button type="button" class="pulse-h5-menu-btn pulse-h5-menu-btn--danger" data-ns-action="delete">删除节点</button>' : ''}
+        <button type="button" class="pulse-h5-menu-btn" data-ns-action="read">${copy.readOrEdit}</button>
+        ${opts.onAskAgent ? `<button type="button" class="pulse-h5-menu-btn" data-ns-action="ask">${copy.askAgent}</button>` : ''}
+        ${opts.canEdit ? `<button type="button" class="pulse-h5-menu-btn pulse-h5-menu-btn--danger" data-ns-action="delete">${copy.deleteNode}</button>` : ''}
       </div>
     </div>
   `;
@@ -262,7 +265,7 @@ export function openCanvasNodeSheet(opts: CanvasNodeSheetOptions): void {
   });
   const remove = backdrop.querySelector<HTMLButtonElement>('[data-ns-action="delete"]');
   remove?.addEventListener('click', () => {
-    if (!armTwoTapConfirm(remove, '再次点击删除')) return;
+    if (!armTwoTapConfirm(remove, copy.tapAgainDelete)) return;
     remove.disabled = true;
     close();
     opts.onDelete();
@@ -271,34 +274,68 @@ export function openCanvasNodeSheet(opts: CanvasNodeSheetOptions): void {
 
 type ShellOptions = { canCreateWorkspace: boolean; canEdit: boolean; showDuty?: boolean; showInbox?: boolean };
 
+const TOPBAR_TODAY_ICON =
+  '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M8 3v4M16 3v4M3.5 10h17M8.5 14.5l2.2 2.2 4.3-4.3"/></svg>';
+const TOPBAR_CARDS_ICON =
+  '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="10" rx="1.5"/><rect x="3" y="14" width="7" height="6" rx="1.5"/><rect x="14" y="17" width="7" height="3" rx="1.5"/></svg>';
+
 function renderTabTopbar(tab: Exclude<MobileTab, 'inbox'>, opts: ShellOptions): string {
-  const chat = tab === 'chat';
-  const create = tab === 'canvas' && opts.canEdit;
-  const action = chat ? 'chat-new' : create ? 'quick-create' : 'more';
-  const label = chat ? '新建对话' : create ? '新建卡片' : '连接与更多';
-  const title = chat ? 'chat-scope' : `${tab}-ws`;
-  return `
-    <div class="pulse-h5-float-topbar" data-h5-${tab}-topbar ${tab === 'cards' ? '' : 'hidden'}>
-      ${opts.showInbox ? `<button type="button" class="pulse-h5-back-inbox-btn" data-h5-action="back-inbox" aria-label="返回会话列表">${H5_ICONS.back}</button>` : ''}
-      <button type="button" class="pulse-h5-context-pill" data-h5-action="open-drawer" aria-haspopup="dialog" aria-description="打开会话与工作区">
+  const copy = h5Copy();
+  if (tab === 'chat') {
+    return `
+    <div class="pulse-h5-float-topbar" data-h5-chat-topbar hidden>
+      <button type="button" class="pulse-h5-context-pill" data-h5-action="open-drawer" aria-haspopup="dialog" aria-description="${copy.openDrawerDesc}">
         ${H5_ICONS.drawer}
-        ${chat ? '<img src="/icon.png" class="pulse-h5-topbar-logo" alt="" draggable="false" />' : '<span class="pulse-h5-dot"></span>'}
-        ${chat ? `<span class="pulse-h5-chat-context">
+        <img src="/icon.png" class="pulse-h5-topbar-logo" alt="" draggable="false" />
+        <span class="pulse-h5-chat-context">
           <span data-h5-chat-title hidden></span>
           <span class="pulse-h5-context-label" data-h5-chat-scope-label>Pulse Agent</span>
-        </span>` : `<span class="pulse-h5-context-label" data-h5-${title}-label>工作区</span>`}
+        </span>
       </button>
       <div class="pulse-h5-pill-group">
-        ${create ? `<button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="more" aria-label="更多">${H5_ICONS.more}</button>` : ''}
-        ${chat && !opts.canEdit ? '' : `<button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="${action}" aria-label="${label}">
+        ${opts.showDuty ? `<button type="button" class="pulse-h5-pill-icon-btn" data-h5-today-tab aria-label="${copy.today}">
+          ${TOPBAR_TODAY_ICON}
+          <span class="pulse-h5-tab-badge" data-h5-today-badge hidden></span>
+        </button>` : ''}
+        <button type="button" class="pulse-h5-pill-icon-btn" data-h5-tab="cards" aria-label="${copy.cards}">
+          ${TOPBAR_CARDS_ICON}
+        </button>
+        ${opts.canEdit ? `<button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="chat-new" aria-label="${copy.newChat}">
+          ${H5_ICONS.plus}
+        </button>` : ''}
+      </div>
+    </div>`;
+  }
+
+  const create = tab === 'canvas' && opts.canEdit;
+  const action = create ? 'quick-create' : 'more';
+  const label = create ? copy.createCard : copy.connectionAndMore;
+  return `
+    <div class="pulse-h5-float-topbar" data-h5-${tab}-topbar ${tab === 'cards' ? '' : 'hidden'}>
+      <button type="button" class="pulse-h5-back-chat-btn" data-h5-tab="chat" aria-label="${copy.chat}">
+        ${H5_ICONS.back}
+        <span data-h5-tab-label>${copy.chat}</span>
+      </button>
+      <div class="pulse-h5-seg-group" role="tablist" aria-label="${copy.navigation}">
+        <button type="button" role="tab" class="pulse-h5-seg-btn${tab === 'cards' ? ' is-active' : ''}" data-h5-tab="cards">
+          <span data-h5-tab-label>${copy.cards}</span>
+        </button>
+        <button type="button" role="tab" class="pulse-h5-seg-btn${tab === 'canvas' ? ' is-active' : ''}" data-h5-tab="canvas">
+          <span data-h5-tab-label>${copy.canvas}</span>
+        </button>
+      </div>
+      <div class="pulse-h5-pill-group">
+        ${create ? `<button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="more" aria-label="${copy.more}">${H5_ICONS.more}</button>` : ''}
+        <button type="button" class="pulse-h5-pill-icon-btn" data-h5-action="${action}" aria-label="${label}">
           ${action === 'more' ? H5_ICONS.more : H5_ICONS.plus}
-        </button>`}
+        </button>
       </div>
     </div>`;
 }
 
 /** Build the static outer DOM skeleton for the H5 mobile shell. */
 export function renderMobileShellHtml(opts: ShellOptions): string {
+  const copy = h5Copy();
   return `
     ${renderTabTopbar('chat', opts)}
     ${renderTabTopbar('canvas', opts)}
@@ -306,21 +343,21 @@ export function renderMobileShellHtml(opts: ShellOptions): string {
     <div class="pulse-h5-overlay" data-h5-view="cards">
       ${renderTabTopbar('cards', opts)}
       <div class="pulse-h5-search-bar">
-        <input id="pulse-h5-search" type="search" placeholder="搜索节点标题或内容..." autocomplete="off" />
+        <input id="pulse-h5-search" type="search" placeholder="${copy.searchCardsPlaceholder}" autocomplete="off" />
       </div>
       <div class="pulse-h5-filter-bar" data-h5-filters></div>
       <div class="pulse-h5-card-scroll">
         <div class="pulse-h5-masonry" data-h5-cards></div>
       </div>
-      ${opts.canEdit ? `<button type="button" class="pulse-h5-fab" data-h5-action="quick-create" aria-label="新建卡片">${H5_ICONS.plus}</button>` : ''}
+      ${opts.canEdit ? `<button type="button" class="pulse-h5-fab" data-h5-action="quick-create" aria-label="${copy.createCard}">${H5_ICONS.plus}</button>` : ''}
     </div>
     <div class="pulse-h5-overlay pulse-h5-reader-overlay" data-h5-view="reader" aria-hidden="true">
       <div class="pulse-h5-topbar">
-        <button type="button" class="pulse-h5-back" data-h5-action="back" aria-label="返回">${H5_ICONS.back}<span>返回</span></button>
+        <button type="button" class="pulse-h5-back" data-h5-action="back" aria-label="${copy.back}">${H5_ICONS.back}<span>${copy.back}</span></button>
         <div class="pulse-h5-reader-actions">
-          <button type="button" class="pulse-h5-ws-action" data-h5-action="locate-node">定位</button>
-          ${opts.canEdit ? '<button type="button" class="pulse-h5-ws-action" data-h5-action="toggle-edit">编辑</button>' : ''}
-          ${opts.showDuty ? '<button type="button" class="pulse-h5-ask-btn" data-h5-action="ask-node">问 Agent</button>' : ''}
+          <button type="button" class="pulse-h5-ws-action" data-h5-action="locate-node">${copy.locate}</button>
+          ${opts.canEdit ? `<button type="button" class="pulse-h5-ws-action" data-h5-action="toggle-edit">${copy.edit}</button>` : ''}
+          ${opts.showDuty ? `<button type="button" class="pulse-h5-ask-btn" data-h5-action="ask-node">${copy.askAgent}</button>` : ''}
         </div>
       </div>
       <div class="pulse-h5-reader" data-h5-reader-body></div>

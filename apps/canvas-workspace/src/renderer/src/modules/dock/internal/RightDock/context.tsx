@@ -22,6 +22,7 @@ import type { CanvasConfigScope, CanvasSkillEntry } from '../../../../types';
 import { mcpAppTabId, skillTabId } from '../../../../shared/dock/dock-tab-ids';
 import type { ChatDeliveryReceipt } from '../../../chat';
 import { DockPortProvider, type DockActions, type DockCanvasHost } from '../../../../shared/dockPort';
+import { isMobileH5Viewport, requestOpenWorkerTerminal } from '../../../../shared/workerTerminalEvents';
 
 type SubmitDomReviewComments = (
   workspaceId: string,
@@ -215,9 +216,56 @@ export function useRightDock(): DockActions {
     closeScheduledChat: () => store.closeScheduledChat(),
     toggleChat: () => store.toggleChat(),
     toggleContentTabs: () => store.toggleContentTabs(),
-    openTerminal: () => store.openTerminal(),
-    newTerminal: () => store.newTerminal(),
-    toggleTerminal: () => store.toggleTerminal(),
+    openTerminal: () => {
+      if (isMobileH5Viewport()) {
+        const snapshot = store.getSnapshot();
+        const wsId = snapshot.activeTerminalWorkspaceId || '__global_chat__';
+        const existing = snapshot.terminalTabs[0];
+        requestOpenWorkerTerminal({
+          dispatchId: existing?.id ?? `dock-term-${wsId}`,
+          ptySessionId: existing?.id ?? `dock-term-${wsId}`,
+          agentType: 'terminal',
+          title: existing?.title ?? 'Terminal',
+          cwd: existing?.cwd,
+          workspaceId: wsId,
+        });
+        return;
+      }
+      store.openTerminal();
+    },
+    newTerminal: () => {
+      if (isMobileH5Viewport()) {
+        const snapshot = store.getSnapshot();
+        const wsId = snapshot.activeTerminalWorkspaceId || '__global_chat__';
+        const sessionId = `dock-term-${wsId}-${Date.now()}`;
+        requestOpenWorkerTerminal({
+          dispatchId: sessionId,
+          ptySessionId: sessionId,
+          agentType: 'terminal',
+          title: 'Terminal',
+          workspaceId: wsId,
+        });
+        return;
+      }
+      store.newTerminal();
+    },
+    toggleTerminal: () => {
+      if (isMobileH5Viewport()) {
+        const snapshot = store.getSnapshot();
+        const wsId = snapshot.activeTerminalWorkspaceId || '__global_chat__';
+        const existing = snapshot.terminalTabs[0];
+        requestOpenWorkerTerminal({
+          dispatchId: existing?.id ?? `dock-term-${wsId}`,
+          ptySessionId: existing?.id ?? `dock-term-${wsId}`,
+          agentType: 'terminal',
+          title: existing?.title ?? 'Terminal',
+          cwd: existing?.cwd,
+          workspaceId: wsId,
+        });
+        return;
+      }
+      store.toggleTerminal();
+    },
     closeTerminal: (id?: string) => store.closeTerminal(id),
     setTerminalAgentType: (id: string, agentType?: string, workspaceId?: string) =>
       store.setTerminalAgentType(id, agentType, workspaceId),

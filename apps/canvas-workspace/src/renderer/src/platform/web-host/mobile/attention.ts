@@ -91,8 +91,7 @@ export function mountAttention(options: {
   info.className = 'pulse-h5-task-info';
   info.hidden = true;
   header.querySelector('.pulse-h5-pill-group')?.append(info);
-  const nav = host.querySelector<HTMLElement>('.pulse-h5-tabbar')!;
-  const tabs = nav.querySelectorAll<HTMLButtonElement>('.pulse-h5-tab');
+  const tabs = host.querySelectorAll<HTMLButtonElement>('[data-h5-tab], [data-h5-today-tab]');
   const next = document.createElement('button');
   next.type = 'button';
   next.dataset.h5Next = '';

@@ -16,12 +16,14 @@ afterEach(() => {
   unmount?.();
   opened.mockClear();
   vi.unstubAllGlobals();
+  window.history.replaceState({}, '', '/');
   document.body.replaceChildren();
 });
 
 describe('Today cross-project return', () => {
   it.each(['.pulse-h5-return', '.pulse-h5-keyboard-back'])('restores the exact page and its reading position via %s', async back => {
     vi.stubGlobal('innerWidth', 390);
+    window.history.replaceState({}, '', '/?h5_scope=global&h5_tab=chat');
     const run = { ...target, runId: 'run', title: '巡检', requestId: 'approval' };
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, attention: [run], items: [] })));
     const workspaces = [{ id: 'a', name: '项目 A' }, { id: 'b', name: '项目 B' }];

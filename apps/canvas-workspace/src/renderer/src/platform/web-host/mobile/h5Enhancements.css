@@ -87,7 +87,6 @@
     [data-canvas-action='shortcuts'],
     [data-canvas-action='project'],
     .canvas-next-steps:not(:has([data-canvas-action='agent'], [data-canvas-action='brief'])),
-    .terminal-tool-split,
     .right-dock__resize-handle,
     .right-dock__split-divider,
     .zoom-indicator-group,
@@ -299,8 +298,13 @@
     display: inline-flex;
     align-items: center;
     gap: 10px;
-    top: calc(60px + env(safe-area-inset-top));
+    top: auto;
+    bottom: calc(88px + env(safe-area-inset-bottom));
     pointer-events: none;
+  }
+
+  .pulse-h5-drawer-backdrop {
+    background: color-mix(in srgb, var(--ink) 42%, transparent);
   }
 
   .pulse-h5-toast.is-visible .pulse-h5-toast__action {
