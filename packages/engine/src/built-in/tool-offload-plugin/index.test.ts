@@ -138,6 +138,39 @@ describe('offloadToolOutput', () => {
     expect(Number(match[1])).toBe(length - (output.length - match[0].length));
   });
 
+  it('preserves CodemodeResult envelope while offloading oversized output lines to txt', async () => {
+    const { store } = makeStore();
+    const calls = [{ id: 'p:1', parentToolCallId: 'p', name: 'canvas_read_node', status: 'succeeded', durationMs: 12 }];
+    const output = { ok: true, output: ['A'.repeat(200), 'B'.repeat(200)], calls };
+    const res = await offloadToolOutput(output, { toolName: 'codemode', threshold: 100, store });
+    expect(res).not.toBeNull();
+    expect(res!.path.endsWith('.txt')).toBe(true);
+    expect(res!.output).toEqual({
+      ok: true,
+      output: [expect.stringContaining('offloaded to disk')],
+      calls,
+    });
+    expect(readFileSync(res!.path, 'utf-8')).toBe(`${'A'.repeat(200)}\n${'B'.repeat(200)}`);
+  });
+
+  it('preserves CodemodeResult envelope while offloading oversized value to json', async () => {
+    const { store } = makeStore();
+    const calls = [{ id: 'p:1', parentToolCallId: 'p', name: 'query', status: 'succeeded' }];
+    const output = { ok: true, output: ['summary'], value: { html: 'X'.repeat(400) }, calls };
+    const res = await offloadToolOutput(output, { toolName: 'codemode', threshold: 100, store });
+    expect(res).not.toBeNull();
+    expect(res!.path.endsWith('.json')).toBe(true);
+    expect(res!.output).toEqual({
+      ok: true,
+      output: [expect.stringContaining('offloaded to disk')],
+      calls,
+    });
+    expect(JSON.parse(readFileSync(res!.path, 'utf-8'))).toEqual({
+      output: ['summary'],
+      value: { html: 'X'.repeat(400) },
+    });
+  });
+
   it('dedupes identical content to the same file name (content hash)', async () => {
     const { store } = makeStore();
     const big = 'D'.repeat(500);

@@ -29,6 +29,8 @@ export interface CodemodeResult {
 export interface CodemodeRuntimeOptions {
   timeoutMs?: number;
   memoryLimitBytes?: number;
+  /** Maximum combined characters across text() output and return value. Defaults to 30,000. */
+  maxOutputChars?: number;
   /** Absolute quickjs-emscripten-core module entry for bundled hosts. */
   runtimeModulePath?: string;
   /** Absolute release-sync variant entry for bundled hosts. */
@@ -47,7 +49,8 @@ export async function runCodemode(options: CodemodeRuntimeOptions & {
 }): Promise<CodemodeResult> {
   const timeoutMs = options.timeoutMs ?? 60_000;
   const memoryLimitBytes = options.memoryLimitBytes ?? 64 * 1024 * 1024;
-  for (const [name, value] of Object.entries({ timeoutMs, memoryLimitBytes })) {
+  const maxOutputChars = options.maxOutputChars ?? 30_000;
+  for (const [name, value] of Object.entries({ timeoutMs, memoryLimitBytes, maxOutputChars })) {
     if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`Invalid Codemode ${name}`);
   }
   const output: string[] = [];
@@ -75,7 +78,7 @@ export async function runCodemode(options: CodemodeRuntimeOptions & {
       workerData: {
         code: options.code, catalog: options.catalog, modulePath, variantPath, loaderPath,
         memoryLimitBytes, deadline: Date.now() + timeoutMs,
-        maxCalls: 100, maxOutputChars: 30_000,
+        maxCalls: 100, maxOutputChars,
       },
     });
   } catch (error) {
@@ -133,14 +136,14 @@ export async function runCodemode(options: CodemodeRuntimeOptions & {
       if (stopped) return;
       if (message.type === 'output') {
         totalOutputChars += message.text.length;
-        if (totalOutputChars > 30_000) void finish(failure('Codemode output limit exceeded'));
+        if (totalOutputChars > maxOutputChars) void finish(failure('Codemode output limit exceeded'));
         else output.push(message.text);
         return;
       }
       if (message.type === 'done') {
         if (!message.ok) {
           void finish(failure(`${String(message.error).slice(0, 1000)}; completed calls were not undone`));
-        } else if (message.json !== undefined && message.json.length + totalOutputChars > 30_000) {
+        } else if (message.json !== undefined && message.json.length + totalOutputChars > maxOutputChars) {
           void finish(failure('Codemode output limit exceeded'));
         } else {
           try {

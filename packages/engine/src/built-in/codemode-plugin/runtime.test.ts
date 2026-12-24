@@ -224,4 +224,12 @@ describe('Codemode isolated runtime', () => {
     expect(exceeded.ok).toBe(false);
     expect(exceeded.error).toContain('output limit');
   });
+
+  it('supports host-configured maxOutputChars above the default 30,000 cap', async () => {
+    const allowed = await run('text("x".repeat(40000)); return "ok";', { maxOutputChars: 50_000 });
+    expect(allowed).toMatchObject({ ok: true, value: 'ok' });
+    expect(allowed.output[0]).toHaveLength(40_000);
+
+    await expect(run('return 1;', { maxOutputChars: 0 })).rejects.toThrow('Invalid Codemode maxOutputChars');
+  });
 });
