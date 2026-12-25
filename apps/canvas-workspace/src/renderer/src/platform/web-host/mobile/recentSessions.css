@@ -9,7 +9,7 @@
 
   html[data-pulse-web='true'] #chat-page-session-rail,
   html[data-pulse-web='true'] [data-chat-surface] [data-chat-action='history'],
-  .pulse-h5-shell:not(.is-task) [data-h5-chat-topbar] .pulse-h5-pill-group:not(:has([data-h5-action='chat-new'])) {
+  .pulse-h5-shell:not(.is-task) [data-h5-chat-topbar] .pulse-h5-pill-group:empty {
     display: none;
   }
 

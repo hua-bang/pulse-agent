@@ -87,6 +87,7 @@ html[data-pulse-h5-worker-sheet='true'] .chat-jump-latest {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
   padding: 18px 18px 12px;
   display: flex;
   flex-direction: column;
@@ -316,6 +317,8 @@ html[data-pulse-h5-worker-sheet='true'] .chat-jump-latest {
 }
 
 .chat-skeleton-body {
+  flex: 1;
+  width: 100%;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -444,7 +447,7 @@ html[data-pulse-h5-worker-sheet='true'] .chat-jump-latest {
 }
 
 .chat-clarify-submit:hover:not(:disabled) {
-  background: #2f2e2a;
+  opacity: 0.88;
 }
 
 .chat-clarify-submit:disabled {

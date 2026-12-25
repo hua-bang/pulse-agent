@@ -45,6 +45,8 @@ const apply = (): boolean => {
   const changed = next !== resolved;
   resolved = next;
   document.documentElement.classList.toggle('dark', next === 'dark');
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (meta) meta.content = next === 'dark' ? '#242423' : '#ffffff';
   return changed;
 };
 

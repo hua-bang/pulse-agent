@@ -3,6 +3,7 @@ import { renderReaderEditorHtml, renderReaderHtml } from '../../mobileCardsRende
 import { bindReaderEdgeSwipe } from '../../mobileQuickActions';
 import { H5_FOCUS_NODE_EVENT, type WebHostAuthSession } from '../../types';
 import { createMobileArtifactCache, resolveArtifactPreviewForNode } from '../artifactPreview';
+import { h5Copy } from '../h5Copy';
 import { bindMobileReaderBodyActions } from '../readerActions';
 import { createReaderDrafts } from '../readerDrafts';
 import type { MobileApi } from '../workspaceSwitch';
@@ -76,7 +77,8 @@ export function createReaderOverlay(deps: ReaderOverlayDeps) {
       return;
     }
     if (editToggleBtn) {
-      editToggleBtn.textContent = editingReader ? '取消' : '编辑';
+      const copy = h5Copy();
+      editToggleBtn.textContent = editingReader ? copy.cancel : copy.edit;
       editToggleBtn.hidden = node.type === 'terminal' || node.type === 'agent' || node.type === 'mindmap';
     }
     const wsId = deps.getWorkspaceId();

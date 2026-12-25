@@ -137,10 +137,10 @@ export const ChatInput = ({
   useEffect(() => {
     if (!loading && stop === 'requested') setStop('stopped');
     if (!loading && stop === 'unconfirmed') setStop('ended');
-    if (!stop || stopping) return;
+    if (stop !== 'stopped' && stop !== 'ended') return;
     const expiry = window.setTimeout(() => setStop(undefined), 5000);
     return () => window.clearTimeout(expiry);
-  }, [loading, stop, stopping]);
+  }, [loading, stop]);
   useEffect(() => () => { stopAttempt.current++; }, []);
   useEffect(()=>()=>active.current.clear(),[]);
   function remove(file:File){ active.current.delete(file);setJobs(prev=>prev.filter(j=>j.file!==file)) }
@@ -234,7 +234,7 @@ export const ChatInput = ({
           )}
         </div>
       )}
-      {jobs.map(({file,failed},index)=><div key={index}><span>{file.name}</span>{failed?'上传失败':'上传中…'}{failed&&<button onClick={()=>stage(file)}>重试</button>}<button onClick={()=>remove(file)}>移除</button></div>)}
+      {jobs.map(({file,failed},index)=><div key={index} data-upload-failed={failed || undefined}><span>{file.name}</span>{failed?t('chat.attachmentFailed'):t('chat.attachmentUploading')}{failed&&<button type="button" onClick={()=>stage(file)}>{t('chat.retry')}</button>}<button type="button" onClick={()=>remove(file)}>{t('chat.deleteSessionAction')}</button></div>)}
       </div>}
       <div
         className={`chat-input-box${loading ? ' chat-input-box--generating' : ''}${fileDrop.active ? ' chat-input-box--file-drop' : ''}`}
@@ -433,15 +433,18 @@ export const ChatInput = ({
               </Button>
             </>) : (
               <button
+                type="button"
                 onMouseDown={event => { if (isMobileWebViewport()) event.preventDefault(); }}
                 className={`chat-send-btn${canSend ? ' chat-send-btn--active' : ''}`}
                 onClick={async (event) => {
                   const trigger = event.currentTarget;
                   const sent = await onSend();
-                  if (
-                    sent
-                    && (document.activeElement === trigger || document.activeElement === document.body)
-                  ) {
+                  if (!sent) return;
+                  if (isMobileWebViewport()) {
+                    editableRef.current?.blur();
+                    return;
+                  }
+                  if (document.activeElement === trigger || document.activeElement === document.body) {
                     editableRef.current?.focus();
                   }
                 }}

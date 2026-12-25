@@ -87,7 +87,11 @@ export function bindH5Inbox(deps: InboxBridgeDeps): {
       }
       return;
     }
-    showH5ActionToast('无法创建新会话，请稍后重试');
+    showH5ActionToast(
+      document.documentElement.lang.toLowerCase().startsWith('en')
+        ? 'Could not create a new conversation. Please try again.'
+        : '无法创建新会话，请稍后重试',
+    );
   };
 
   if (deps.usesGlobalChat) {

@@ -119,12 +119,12 @@ export async function deleteMobileNodeWithUndo(
 export function armTwoTapConfirm(btn: HTMLButtonElement, confirmLabel = '确认'): boolean {
   if (btn.dataset.confirmRemove === '1') return true;
   btn.dataset.confirmRemove = '1';
-  const prev = btn.textContent;
+  const prevNodes = Array.from(btn.childNodes);
   btn.textContent = confirmLabel;
   window.setTimeout(() => {
     if (btn.isConnected && btn.dataset.confirmRemove === '1') {
       delete btn.dataset.confirmRemove;
-      btn.textContent = prev;
+      btn.replaceChildren(...prevNodes);
     }
   }, 3000);
   return false;

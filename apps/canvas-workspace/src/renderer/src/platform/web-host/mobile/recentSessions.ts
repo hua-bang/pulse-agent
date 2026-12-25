@@ -133,7 +133,6 @@ export function bindRecentSessions(panel: HTMLElement, opts: RecentOptions, clos
     activePage = undefined;
     pending = target;
     status.textContent = copy.opening;
-    section.scrollTop = 0;
     // A slow request may still succeed while the retry action is visible.
     timer = window.setTimeout(() => {
       if (pending === target) offerRetry(target, copy.stillOpening);

@@ -77,7 +77,10 @@ export const ChatMessageToolbar = ({
           className="chat-message-toolbar-btn chat-message-toolbar-btn--icon"
           title={t('chat.recovery.editTitle')}
           aria-label={t('chat.recovery.editAction')}
-          onClick={onEdit}
+          onClick={() => {
+            setExpanded(false);
+            onEdit();
+          }}
         >
           <PencilIcon size={12} />
         </button>
@@ -88,7 +91,10 @@ export const ChatMessageToolbar = ({
           className="chat-message-toolbar-btn chat-message-toolbar-btn--icon"
           title={t('chat.recovery.regenerateAction')}
           aria-label={t('chat.recovery.regenerateAction')}
-          onClick={onRegenerate}
+          onClick={() => {
+            setExpanded(false);
+            onRegenerate();
+          }}
         >
           <RefreshIcon size={12} />
         </button>
@@ -100,7 +106,10 @@ export const ChatMessageToolbar = ({
           className="chat-message-toolbar-btn chat-message-toolbar-btn--icon"
           title={t('chat.forkMessage')}
           aria-label={t('chat.forkMessage')}
-          onClick={() => void onFork()}
+          onClick={() => {
+            setExpanded(false);
+            void onFork();
+          }}
         >
           <GitBranch size={12} />
         </Button>
@@ -114,7 +123,10 @@ export const ChatMessageToolbar = ({
           aria-label={t('chat.addToCanvas')}
           // Keep a text selection in the reply; the click saves only that text.
           onMouseDown={(event) => event.preventDefault()}
-          onClick={onAddToCanvas}
+          onClick={() => {
+            setExpanded(false);
+            onAddToCanvas();
+          }}
         >
           <NotePencil size={12} />
         </Button>

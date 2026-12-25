@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { GLOBAL_CHAT_STORE_ID } from '../../../../../../shared/agent-chat';
-import { isEnglishUi } from '../h5Copy';
+import { useH5EnglishUi, useH5ModalLifecycle } from './useH5ViewHooks';
 
 export interface H5WorkspaceOption {
   id: string;
@@ -48,7 +48,8 @@ export function H5NewSessionModal({
   const [prompt, setPrompt] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const en = isEnglishUi();
+  const en = useH5EnglishUi();
+  useH5ModalLifecycle(open, onClose);
 
   useEffect(() => {
     if (!open) return;

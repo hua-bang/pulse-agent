@@ -92,8 +92,11 @@ export function mountAnimatedBackdrop(
     let delta = 0;
     let dragging = false;
 
+    let ignored = false;
+
     panel.addEventListener('touchstart', (e) => {
       if (e.touches.length !== 1) return;
+      ignored = e.target instanceof Element && Boolean(e.target.closest('input, textarea, [contenteditable="true"]'));
       startX = e.touches[0].clientX;
       startY = e.touches[0].clientY;
       delta = 0;
@@ -101,7 +104,7 @@ export function mountAnimatedBackdrop(
     }, { passive: true });
 
     panel.addEventListener('touchmove', (e) => {
-      if (e.touches.length !== 1) return;
+      if (ignored || e.touches.length !== 1) return;
       const dx = e.touches[0].clientX - startX;
       const dy = e.touches[0].clientY - startY;
       if (!dragging) {
@@ -374,120 +377,4 @@ export function renderMobileShellHtml(opts: ShellOptions): string {
   `;
 }
 
-const NON_TEXT_INPUT_TYPES = new Set([
-  'button',
-  'checkbox',
-  'color',
-  'file',
-  'hidden',
-  'image',
-  'radio',
-  'range',
-  'reset',
-  'submit',
-]);
-
-function isTextEditableElement(el: Element | null): boolean {
-  if (!el) return false;
-  if (el instanceof HTMLTextAreaElement) return !el.disabled && !el.readOnly;
-  if (el instanceof HTMLInputElement) {
-    return !el.disabled && !el.readOnly && !NON_TEXT_INPUT_TYPES.has((el.type || 'text').toLowerCase());
-  }
-  return Boolean(el.closest('[contenteditable="true"], [contenteditable=""]'));
-}
-
-/** Sync CSS visualViewport variables and keyboard-open dataset on mobile. */
-export function bindMobileViewport(): () => void {
-  const vv = window.visualViewport;
-  let blurTimer: number | null = null;
-  let wasShrunk = false;
-
-  const isViewportShrunk = () => {
-    if (!vv) return false;
-    return window.innerHeight - vv.height > 120 || document.documentElement.clientHeight - vv.height > 120;
-  };
-
-  const setKeyboard = (open: boolean) => {
-    if (open) {
-      if (document.documentElement.dataset.pulseH5Keyboard !== 'true') {
-        document.documentElement.dataset.pulseH5Keyboard = 'true';
-      }
-    } else if ('pulseH5Keyboard' in document.documentElement.dataset) {
-      delete document.documentElement.dataset.pulseH5Keyboard;
-    }
-  };
-
-  let lastVvHeight = '';
-  let lastVvOffsetTop = '';
-
-  const sync = () => {
-    if (window.innerWidth > 768) {
-      setKeyboard(false);
-      if (lastVvHeight) {
-        lastVvHeight = '';
-        document.documentElement.style.removeProperty('--h5-vv-height');
-      }
-      if (lastVvOffsetTop) {
-        lastVvOffsetTop = '';
-        document.documentElement.style.removeProperty('--h5-vv-offset-top');
-      }
-      return;
-    }
-    if (vv) {
-      const nextH = `${Math.round(vv.height)}px`;
-      const nextTop = `${Math.round(vv.offsetTop)}px`;
-      if (nextH !== lastVvHeight) {
-        lastVvHeight = nextH;
-        document.documentElement.style.setProperty('--h5-vv-height', nextH);
-      }
-      if (nextTop !== lastVvOffsetTop) {
-        lastVvOffsetTop = nextTop;
-        document.documentElement.style.setProperty('--h5-vv-offset-top', nextTop);
-      }
-      const shrunk = isViewportShrunk();
-      if (wasShrunk && !shrunk && isTextEditableElement(document.activeElement)) {
-        (document.activeElement as HTMLElement).blur?.();
-      }
-      wasShrunk = shrunk;
-      setKeyboard(shrunk);
-      return;
-    }
-    setKeyboard(isTextEditableElement(document.activeElement));
-  };
-
-  // Only fall back to focusin/focusout when visualViewport is unavailable; otherwise
-  // let visualViewport.resize drive keyboard state cleanly without 2-stage bounce.
-  const onFocusIn = (event: FocusEvent) => {
-    if (vv || window.innerWidth > 768) return;
-    if (blurTimer !== null) {
-      window.clearTimeout(blurTimer);
-      blurTimer = null;
-    }
-    const target = event.target instanceof Element ? event.target : document.activeElement;
-    if (isTextEditableElement(target)) setKeyboard(true);
-  };
-
-  const onFocusOut = () => {
-    // Returning focus from the drawer must not overwrite a newer viewport update.
-    if (vv) return;
-    if (blurTimer !== null) window.clearTimeout(blurTimer);
-    blurTimer = window.setTimeout(() => {
-      blurTimer = null;
-      sync();
-    }, 120);
-  };
-
-  vv?.addEventListener('resize', sync);
-  vv?.addEventListener('scroll', sync);
-  document.addEventListener('focusin', onFocusIn, true);
-  document.addEventListener('focusout', onFocusOut, true);
-  sync();
-  return () => {
-    if (blurTimer !== null) window.clearTimeout(blurTimer);
-    vv?.removeEventListener('resize', sync);
-    vv?.removeEventListener('scroll', sync);
-    document.removeEventListener('focusin', onFocusIn, true);
-    document.removeEventListener('focusout', onFocusOut, true);
-    setKeyboard(false);
-  };
-}
+export { bindMobileViewport } from './mobileViewport';

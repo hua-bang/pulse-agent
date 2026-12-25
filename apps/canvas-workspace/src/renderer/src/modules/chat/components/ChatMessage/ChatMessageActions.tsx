@@ -1,18 +1,19 @@
 import { memo, useCallback, useState } from 'react';
 import { CheckIcon, CopyIcon } from '../../../../components/icons';
 import { useI18n } from '../../../../i18n';
+import { copyTextToClipboard } from '../../../../utils/clipboard';
 
 export const CopyMessageButton = memo(({ content }: { content: string }) => {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const handleCopy = useCallback(async () => {
     try {
-      await navigator.clipboard.writeText(content);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1200);
+      await copyTextToClipboard(content);
     } catch {
-      /* clipboard unavailable — ignore */
+      return;
     }
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1200);
   }, [content]);
 
   return (
