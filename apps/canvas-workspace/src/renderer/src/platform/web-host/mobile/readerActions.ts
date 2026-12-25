@@ -34,6 +34,7 @@ export function bindMobileReaderBodyActions(options: {
   setEditingReader: (editing: boolean) => void;
   renderReader: () => void;
   loadTerminalOutput: (nodeId: string) => Promise<void>;
+  onOpenTerminal?: () => void;
   refreshCanvas: () => Promise<void>;
   closeReader: () => void;
 }): void {
@@ -49,6 +50,7 @@ export function bindMobileReaderBodyActions(options: {
     setEditingReader,
     renderReader,
     loadTerminalOutput,
+    onOpenTerminal,
     refreshCanvas,
     closeReader,
   } = options;
@@ -73,6 +75,10 @@ export function bindMobileReaderBodyActions(options: {
       return;
     }
     const selectedNodeId = getSelectedNodeId();
+    if (target?.closest('[data-h5-action="open-term"]')) {
+      onOpenTerminal?.();
+      return;
+    }
     if (target?.closest('[data-h5-action="refresh-term"]') && selectedNodeId) {
       void loadTerminalOutput(selectedNodeId);
       return;

@@ -12,6 +12,7 @@ interface Props {
   onChatOpen?: () => void;
   onPrevNode?: () => void;
   onNextNode?: () => void;
+  onMobileActions?: () => void;
   onExitFullscreen: () => void;
 }
 
@@ -30,9 +31,10 @@ export const CanvasFullscreenChip = ({
   onChatOpen,
   onPrevNode,
   onNextNode,
+  onMobileActions,
   onExitFullscreen,
 }: Props) => {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
 
   return (
     <div
@@ -94,6 +96,23 @@ export const CanvasFullscreenChip = ({
           aria-label={t('canvas.empty.openAiChat')}
         >
           <AppLogoIcon size={16} />
+        </Button>
+      )}
+      {onMobileActions && (
+        <Button
+          variant="icon"
+          size="sm"
+          className="canvas-fullscreen-chip__btn"
+          data-h5-fullscreen-actions="true"
+          onClick={onMobileActions}
+          title={language === 'zh' ? '节点操作' : 'Card actions'}
+          aria-label={language === 'zh' ? '节点操作' : 'Card actions'}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <circle cx="5" cy="12" r="1.8" />
+            <circle cx="12" cy="12" r="1.8" />
+            <circle cx="19" cy="12" r="1.8" />
+          </svg>
         </Button>
       )}
       <div className="canvas-fullscreen-chip__divider" />

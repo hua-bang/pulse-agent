@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CanvasNode } from '../../../../../../types';
+import { onOpenWorkerTerminal } from '../../../../../../shared/workerTerminalEvents';
 import {
   MobilePtyPreview,
   extractRecentOutputLines,
@@ -54,6 +55,14 @@ describe('MobilePtyPreview', () => {
   });
 
   it('distinguishes session online/unknown from task execution and prefers real team worker status', () => {
+    const agyMeta = resolveMobilePtyMeta(makeAgentNode('a-agy', 'Coding Agent', {
+      agentType: 'agy',
+      status: 'running',
+      viewMode: 'running',
+      sessionId: 'pty-agy',
+    }));
+    expect(agyMeta.kindLabel).toBe('Antigravity');
+
     const runningNode = makeAgentNode('a-run', 'Claude Code', {
       agentType: 'claude-code',
       status: 'running',
@@ -222,5 +231,38 @@ describe('MobilePtyPreview', () => {
     expect(host.querySelector('.canvas-node-mobile-pty')?.getAttribute('data-mobile-pty-status')).toBe('online');
     expect(host.textContent).toContain('会话在线');
     expect(host.textContent).toContain('Recovered live tail');
+  });
+
+  it('opens full-screen mobile terminal directly when tapping the preview button', async () => {
+    const node = makeAgentNode('a-direct', 'Coding Agent', {
+      agentType: 'agy',
+      status: 'running',
+      viewMode: 'running',
+      sessionId: 'pty-agy-direct',
+      cwd: '/work/wayzao',
+    });
+    const open = vi.fn();
+    const dispose = onOpenWorkerTerminal(open);
+    try {
+      await act(async () => {
+        root.render(<MobilePtyPreview node={node} workspaceId="ws-1" maxLines={12} />);
+        await Promise.resolve();
+      });
+      const btn = host.querySelector<HTMLButtonElement>('.canvas-node-mobile-pty__open-btn');
+      expect(btn).toBeTruthy();
+      expect(btn?.textContent).toContain('打开全屏终端');
+      btn!.click();
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(open).toHaveBeenCalledWith({
+        dispatchId: 'a-direct',
+        ptySessionId: 'pty-agy-direct',
+        agentType: 'agy',
+        title: 'Coding Agent',
+        cwd: '/work/wayzao',
+        workspaceId: 'ws-1',
+      });
+    } finally {
+      dispose();
+    }
   });
 });

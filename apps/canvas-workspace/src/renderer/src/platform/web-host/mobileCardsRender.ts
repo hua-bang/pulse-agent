@@ -7,6 +7,7 @@ import {
   renderArtifactPreviewHtml,
   type MobileArtifactPreviewState,
 } from './mobile/artifactPreview';
+import { formatTerminalNodeSummary, renderTerminalReaderHtml } from './mobile/navigation/terminalRender';
 import { renderMindmapReaderHtml, renderMindmapThumbnailHtml } from './mobileMindmapRender';
 import { h5Copy } from './mobile/h5Copy';
 
@@ -135,6 +136,9 @@ export function renderCardHtml(node: CanvasNode, frames: CanvasNode[]): string {
     bodyHtml = `<img class="pulse-h5-card-img" src="${escapeHtml(imgSrc)}" alt="${escapeHtml(node.title || copy.typeImage)}" loading="lazy" />`;
   } else if (mindmapThumb) {
     bodyHtml = mindmapThumb;
+  } else if (node.type === 'agent' || node.type === 'terminal') {
+    const summary = formatTerminalNodeSummary(node);
+    bodyHtml = summary ? `<div class="pulse-h5-card-preview">${escapeHtml(summary)}</div>` : '';
   } else if (urlStr) {
     bodyHtml = `<div class="pulse-h5-card-url">${escapeHtml(extractHostname(urlStr))}</div>`;
   } else {
@@ -161,6 +165,7 @@ export function renderReaderHtml(
   terminalOutput?: string,
   mindmapZoom = 1,
   artifactState?: MobileArtifactPreviewState,
+  canOpenTerminal = false,
 ): string {
   const copy = h5Copy();
   const imgSrc = extractNodeImagePath(node);
@@ -172,17 +177,8 @@ export function renderReaderHtml(
   let contentHtml = '';
   if (node.type === 'mindmap') {
     contentHtml = renderMindmapReaderHtml(node, mindmapZoom);
-  } else if (node.type === 'terminal') {
-    const outputText = terminalOutput?.trim()
-      ? escapeHtml(terminalOutput)
-      : copy.noTerminalOutput;
-    contentHtml = `
-      <div class="pulse-h5-term-head">
-        <span>${copy.remoteTerminalOutput}</span>
-        <button type="button" class="pulse-h5-ws-action" data-h5-action="refresh-term">${copy.refreshOutput}</button>
-      </div>
-      <pre class="pulse-h5-terminal"><code>${outputText}</code></pre>
-    `;
+  } else if (node.type === 'terminal' || node.type === 'agent') {
+    contentHtml = renderTerminalReaderHtml(node, terminalOutput, canOpenTerminal);
   } else if (imgSrc) {
     contentHtml = `<img class="pulse-h5-reader-img" src="${escapeHtml(imgSrc)}" alt="${escapeHtml(node.title || copy.typeImage)}" />`;
   } else if ((artifactId && !urlStr) || extractNodeMcpAppBinding(node)) {

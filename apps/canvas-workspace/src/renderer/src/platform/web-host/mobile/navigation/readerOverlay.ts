@@ -24,6 +24,14 @@ export interface ReaderOverlayDeps {
   onConsumeHistory: () => void;
   onLocateCanvas: () => void;
   onAskNode: (nodeId: string | null) => void;
+  onOpenTerminal?: (node: CanvasNode) => boolean;
+}
+
+function resolveNodePtySessionId(node: CanvasNode): string {
+  const data = (node.data ?? {}) as Record<string, unknown>;
+  const sessionId = typeof data.sessionId === 'string' ? data.sessionId.trim() : '';
+  if (sessionId) return sessionId;
+  return node.type === 'terminal' ? node.id : '';
 }
 
 export function createReaderOverlay(deps: ReaderOverlayDeps) {
@@ -46,7 +54,10 @@ export function createReaderOverlay(deps: ReaderOverlayDeps) {
   };
 
   async function loadTerminalOutput(nodeId: string): Promise<void> {
-    const res = await deps.api.pty.getScrollback?.(nodeId, 8000).catch(() => null);
+    const node = (deps.getCanvasData()?.nodes ?? []).find((n) => n.id === nodeId);
+    const ptyId = node ? resolveNodePtySessionId(node) : nodeId;
+    if (!ptyId) return;
+    const res = await deps.api.pty.getScrollback?.(ptyId, 8000).catch(() => null);
     if (selectedNodeId !== nodeId) return;
     terminalOutput = res?.ok && typeof res.text === 'string' ? res.text : '';
     render();
@@ -66,27 +77,37 @@ export function createReaderOverlay(deps: ReaderOverlayDeps) {
     }
     if (editToggleBtn) {
       editToggleBtn.textContent = editingReader ? '取消' : '编辑';
-      editToggleBtn.hidden = node.type === 'terminal' || node.type === 'mindmap';
+      editToggleBtn.hidden = node.type === 'terminal' || node.type === 'agent' || node.type === 'mindmap';
     }
     const wsId = deps.getWorkspaceId();
     const artifactState = editingReader
       ? undefined
       : resolveArtifactPreviewForNode(artifactCache, wsId, node, render);
+    const canOpenTerminal = Boolean(
+      deps.canEdit && deps.onOpenTerminal && (node.type === 'terminal' || node.type === 'agent') && resolveNodePtySessionId(node),
+    );
     readerBodyEl.innerHTML = editingReader
       ? renderReaderEditorHtml(node, deps.getWorkspaceName())
-      : renderReaderHtml(node, deps.getWorkspaceName(), terminalOutput, mindmapZoom, artifactState);
+      : renderReaderHtml(node, deps.getWorkspaceName(), terminalOutput, mindmapZoom, artifactState, canOpenTerminal);
     if (editingReader) drafts.bind(readerBodyEl, wsId, node.id);
     setOpen(deps.isCardsTab());
   }
 
   function select(node: CanvasNode | null): void {
     selectedNodeId = node?.id ?? null;
-    editingReader = Boolean(deps.canEdit && node && drafts.read(deps.getWorkspaceId(), node.id));
+    editingReader = Boolean(
+      deps.canEdit
+        && node
+        && node.type !== 'agent'
+        && node.type !== 'terminal'
+        && node.type !== 'mindmap'
+        && drafts.read(deps.getWorkspaceId(), node.id),
+    );
     terminalOutput = '';
     mindmapZoom = 1;
     render();
     deps.onSyncVisibility();
-    if (node?.type === 'terminal') void loadTerminalOutput(node.id);
+    if (node?.type === 'terminal' || node?.type === 'agent') void loadTerminalOutput(node.id);
   }
 
   const close = () => {
@@ -115,6 +136,11 @@ export function createReaderOverlay(deps: ReaderOverlayDeps) {
     },
     renderReader: render,
     loadTerminalOutput,
+    onOpenTerminal: () => {
+      if (!selectedNodeId) return;
+      const node = (deps.getCanvasData()?.nodes ?? []).find((n) => n.id === selectedNodeId);
+      if (node) deps.onOpenTerminal?.(node);
+    },
     refreshCanvas: deps.onRefreshCanvas,
     closeReader: close,
   });

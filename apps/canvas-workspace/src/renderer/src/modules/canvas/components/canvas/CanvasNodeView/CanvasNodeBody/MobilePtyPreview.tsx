@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { AGENT_REGISTRY } from '../../../../../../config/agentRegistry';
+import { nodeTerminalTarget, requestOpenWorkerTerminal } from '../../../../../../shared/workerTerminalEvents';
 import type { CanvasNode } from '../../../../../../types';
 
 export type MobilePtyStatusKey =
@@ -23,14 +25,20 @@ export interface MobilePtyMeta {
   shouldFetchLive: boolean;
 }
 
-const AGENT_TYPE_LABELS: Record<string, string> = {
-  'claude-code': 'Claude Code',
-  codex: 'Codex',
+const FALLBACK_AGENT_LABELS: Record<string, string> = {
   'gemini-cli': 'Gemini CLI',
   cursor: 'Cursor',
   opencode: 'OpenCode',
-  pi: 'Pi',
 };
+
+function resolveAgentKindLabel(rawAgentType: string): string {
+  if (!rawAgentType) return 'Agent';
+  return (
+    AGENT_REGISTRY.find((agent) => agent.id === rawAgentType)?.label
+    ?? FALLBACK_AGENT_LABELS[rawAgentType]
+    ?? rawAgentType
+  );
+}
 
 const STATUS_LABELS: Record<MobilePtyStatusKey, string> = {
   working: '执行中',
@@ -134,7 +142,7 @@ export function resolveMobilePtyMeta(node: CanvasNode): MobilePtyMeta {
   }
 
   const rawAgentType = typeof data.agentType === 'string' ? data.agentType.trim() : '';
-  const kindLabel = AGENT_TYPE_LABELS[rawAgentType] ?? (rawAgentType || 'Agent');
+  const kindLabel = resolveAgentKindLabel(rawAgentType);
   const rawStatus = typeof data.status === 'string' ? data.status : '';
   const viewMode = typeof data.viewMode === 'string' ? data.viewMode : '';
   const agentTeamId = typeof data.agentTeamId === 'string' ? data.agentTeamId.trim() : '';
@@ -194,6 +202,7 @@ interface MobilePtyPreviewProps {
   maxLines?: number;
   compact?: boolean;
   showTitle?: boolean;
+  readOnly?: boolean;
 }
 
 /**
@@ -207,6 +216,7 @@ export const MobilePtyPreview = ({
   maxLines = 5,
   compact = false,
   showTitle = false,
+  readOnly = false,
 }: MobilePtyPreviewProps) => {
   const meta = resolveMobilePtyMeta(node);
   const [liveText, setLiveText] = useState<string | undefined>(undefined);
@@ -324,6 +334,7 @@ export const MobilePtyPreview = ({
     ? liveText
     : meta.savedScrollback;
   const lines = extractRecentOutputLines(effectiveOutput, maxLines);
+  const terminalTarget = !compact && !readOnly ? nodeTerminalTarget(node, workspaceId) : null;
 
   return (
     <div
@@ -350,7 +361,23 @@ export const MobilePtyPreview = ({
           <div className="canvas-node-mobile-pty__empty">暂无可用输出</div>
         </div>
       )}
-      {!compact && <div className="canvas-node-mobile-pty__hint">点选进入交互</div>}
+      {!compact && (
+        terminalTarget ? (
+          <button
+            type="button"
+            className="canvas-node-mobile-pty__open-btn"
+            onMouseDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              requestOpenWorkerTerminal(terminalTarget);
+            }}
+          >
+            打开全屏终端
+          </button>
+        ) : (
+          <div className="canvas-node-mobile-pty__hint">点击打开全屏终端</div>
+        )
+      )}
     </div>
   );
 };

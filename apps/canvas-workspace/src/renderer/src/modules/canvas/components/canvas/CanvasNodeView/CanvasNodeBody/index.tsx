@@ -48,6 +48,21 @@ interface Props {
   readOnly: boolean;
 }
 
+function shouldRenderMobilePtyPreview(
+  node: CanvasNode,
+  mobileWeb: boolean,
+  isSelected: boolean,
+): boolean {
+  if (!mobileWeb) return false;
+  if (node.type === 'terminal') return true;
+  if (node.type !== 'agent') return false;
+  if (!isSelected) return true;
+  const data = (node.data ?? {}) as Record<string, unknown>;
+  const viewMode = typeof data.viewMode === 'string' ? data.viewMode : '';
+  const sessionId = typeof data.sessionId === 'string' ? data.sessionId.trim() : '';
+  return Boolean(sessionId) && viewMode !== 'setup' && viewMode !== 'restart';
+}
+
 export const CanvasNodeBody = ({
   node,
   getAllNodes,
@@ -67,6 +82,7 @@ export const CanvasNodeBody = ({
   readOnly,
 }: Props) => {
   const mobileWeb = (typeof __PULSE_WEB_HOST__ === 'undefined' || __PULSE_WEB_HOST__) && isMobileWebViewport();
+  const useMobilePty = shouldRenderMobilePtyPreview(node, mobileWeb, isSelected);
   return (
     // The header stays usable when the body throws or its chunk fails to load,
     // so the node can still be moved, retried, or removed.
@@ -85,8 +101,8 @@ export const CanvasNodeBody = ({
             renderFullEditor={renderFullFileBody}
           />
         ) : node.type === 'terminal' ? (
-          mobileWeb && !isSelected ? (
-            <MobilePtyPreview node={node} workspaceId={workspaceId} maxLines={6} />
+          useMobilePty ? (
+            <MobilePtyPreview node={node} workspaceId={workspaceId} maxLines={12} readOnly={readOnly} />
           ) : (
             <TerminalNodeBody
               node={node}
@@ -147,8 +163,8 @@ export const CanvasNodeBody = ({
             isSelected={isSelected}
             readOnly={readOnly}
           />
-        ) : mobileWeb && !isSelected ? (
-          <MobilePtyPreview node={node} workspaceId={workspaceId} maxLines={6} />
+        ) : useMobilePty ? (
+          <MobilePtyPreview node={node} workspaceId={workspaceId} maxLines={12} readOnly={readOnly} />
         ) : (
           <AgentNodeBody
             node={node}

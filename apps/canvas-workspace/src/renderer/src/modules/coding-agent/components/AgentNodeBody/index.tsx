@@ -12,6 +12,7 @@ import type { AgentNodeBodyProps } from './types';
 import { resolveCodingAgentView as detectAgentView } from '../../session/sessionLifecycle';
 import { useAgentNodeController } from './useAgentNodeController';
 import { useWorkspaceActive } from '../../../../shared/workspaceActivity';
+import { isMobileH5Viewport, nodeTerminalTarget, requestOpenWorkerTerminal } from '../../../../shared/workerTerminalEvents';
 import { count } from '../../../../perf/counters';
 
 const RemoteFolderPickerModal = lazy(() =>
@@ -199,6 +200,9 @@ export const AgentNodeBody = ({
   }, [controller.data.agentTeamId, isTeamLead, workspaceId, workspaceActive]);
 
   const mentionSessions = useWorkspaceMentionSessions(workspaceId, !readOnly && controller.pickerOpen);
+  const mobileTerminalTarget = !readOnly && isMobileH5Viewport()
+    ? nodeTerminalTarget(node, workspaceId)
+    : null;
   const terminalView = (
     <>
       {!readOnly && controller.pickerOpen && (
@@ -216,6 +220,7 @@ export const AgentNodeBody = ({
         agentType={controller.selectedAgent || 'claude-code'}
         cwd={controller.data.cwd}
         loading={controller.loading || controller.teamAutoResumePending}
+        onOpenMobileTerminal={mobileTerminalTarget ? () => requestOpenWorkerTerminal(mobileTerminalTarget) : undefined}
       />
     </>
   );

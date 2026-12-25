@@ -91,7 +91,7 @@
     .right-dock__split-divider,
     .zoom-indicator-group,
     .node-focus,
-    .node-fullscreen {
+    .canvas-node:not(.canvas-node--selected) .node-fullscreen {
       display: none;
     }
 
@@ -123,6 +123,7 @@
   }
 
   .pulse-h5-node-sheet-actions .pulse-h5-menu-btn--danger,
+  .pulse-h5-node-sheet-actions [data-ns-action='ask']:nth-child(3),
   .pulse-h5-node-sheet-actions button:only-child {
     grid-column: 1 / -1;
   }
@@ -157,6 +158,47 @@
 
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .node-ask-bar__chip {
     min-height: 44px;
+  }
+
+  html[data-pulse-web='true'][data-pulse-h5-tab='canvas'][data-pulse-h5-keyboard='true']
+    .node-ask-bar:not(:focus-within) {
+    display: none;
+  }
+
+  html[data-pulse-web='true'] .pulse-h5-term-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  html[data-pulse-web='true'][data-pulse-node-fullscreen='true'] .floating-toolbar {
+    display: none;
+  }
+
+  html[data-pulse-web='true'][data-pulse-node-fullscreen='true'] .canvas-node.canvas-node--fullscreen {
+    background: var(--bg);
+    box-sizing: border-box;
+  }
+
+  html[data-pulse-web='true'][data-pulse-node-fullscreen='true'] .canvas-node--text.canvas-node--fullscreen {
+    overflow-y: auto;
+    padding: calc(56px + env(safe-area-inset-top, 0px)) 16px calc(24px + env(safe-area-inset-bottom, 0px));
+  }
+
+  html[data-pulse-web='true'][data-pulse-node-fullscreen='true'] .canvas-node--image.canvas-node--fullscreen {
+    padding: calc(56px + env(safe-area-inset-top, 0px)) 12px calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+
+  html[data-pulse-web='true'][data-pulse-node-fullscreen='true'] .canvas-node--image.canvas-node--fullscreen img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+
+  html[data-pulse-web='true'][data-pulse-node-fullscreen='true'] .canvas-node--mindmap.canvas-node--fullscreen {
+    overflow: auto;
+    padding-top: calc(56px + env(safe-area-inset-top, 0px));
   }
 
   html[data-pulse-web='true'][data-pulse-h5-canvas-chat] .chat-panel-scope-badge,
