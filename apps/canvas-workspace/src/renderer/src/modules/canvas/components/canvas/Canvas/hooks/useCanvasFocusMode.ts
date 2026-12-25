@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import type { CanvasNode, CanvasTransform } from '../../../../../../types';
 import { isMobileH5Viewport, nodeTerminalTarget, requestOpenWorkerTerminal } from '../../../../../../shared/workerTerminalEvents';
+import { H5_FULLSCREEN_NODE_EVENT } from '../../../../../../platform/web-host/types';
 import { OVERVIEW_SCALE_THRESHOLD } from '../../../../runtime/useCanvas';
 import { FULLSCREEN_NODE_TYPES } from '../../CanvasNodeView/constants';
 
@@ -161,6 +162,25 @@ export const useCanvasFocusMode = ({
     fullscreenReturnRef.current = null;
     animateTransform(previous);
   }, [fullscreenNodeId, nodesRef, getLiveTransform, animateTransform]);
+
+  // Allow the mobile H5 shell (node sheet) to enter or exit fullscreen for a node in this workspace.
+  useEffect(() => {
+    const onFullscreenNode = (event: Event) => {
+      const detail = (event as CustomEvent<{ workspaceId?: string; nodeId?: string | null }>).detail;
+      if (!detail) return;
+      if (detail.workspaceId && workspaceId && detail.workspaceId !== workspaceId) return;
+      if (detail.nodeId === null) {
+        exitFullscreen();
+        return;
+      }
+      if (!detail.nodeId) return;
+      const node = nodesById.get(detail.nodeId);
+      if (!node || !isFocusableNode(node)) return;
+      handleToggleFullscreen(node.id);
+    };
+    window.addEventListener(H5_FULLSCREEN_NODE_EVENT, onFullscreenNode);
+    return () => window.removeEventListener(H5_FULLSCREEN_NODE_EVENT, onFullscreenNode);
+  }, [exitFullscreen, handleToggleFullscreen, nodesById, workspaceId]);
 
   return {
     focusModeActive,

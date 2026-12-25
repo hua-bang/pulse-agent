@@ -36,13 +36,13 @@
 
 /* Height is always content-driven — override the inline height React writes
  * from node.height so the frame grows with the text instead of clipping it. */
-.canvas-node--text {
+.canvas-node--text:not(.canvas-node--fullscreen) {
   height: max-content !important;
 }
 
 /* Auto-size mode: width is also driven by content. `!important` is needed to
  * override the inline width React writes from node.width. */
-.canvas-node--text.canvas-node--text-auto {
+.canvas-node--text.canvas-node--text-auto:not(.canvas-node--fullscreen) {
   width: max-content !important;
   max-width: 600px;
 }

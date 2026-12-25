@@ -7,9 +7,21 @@ export interface CanvasNodeClickOptions {
   findNode: (nodeId: string) => CanvasNode | undefined;
   canEdit: boolean;
   onOpenReader: (node: CanvasNode) => void;
+  onOpenTerminal?: (node: CanvasNode) => boolean;
+  onFullscreen?: (node: CanvasNode) => void;
   onAskAgent?: (nodeId: string) => void;
   onDelete: (node: CanvasNode) => void;
 }
+
+const DIRECT_FULLSCREEN_TYPES = new Set<CanvasNode['type']>([
+  'file',
+  'reference',
+  'iframe',
+  'image',
+  'mindmap',
+  'plugin',
+  'text',
+]);
 
 // Match the movement threshold used by touchBridge before a pan or drag starts.
 const TAP_SLOP_PX = 6;
@@ -30,13 +42,27 @@ function nodeAt(target: EventTarget | null) {
 
 export function bindCanvasNodeClick(options: CanvasNodeClickOptions): () => void {
   const active = () => options.isCanvasTab() && window.innerWidth <= 768;
-  const openSheet = (nodeId: string) => {
+  const openNode = (nodeId: string) => {
     const workspaceId = options.getActiveWorkspaceId();
     if (!workspaceId) return false;
     const node = options.findNode(nodeId);
     if (!node) return false;
     const current = () => active() && workspaceId === options.getActiveWorkspaceId()
       && options.findNode(nodeId);
+
+    // Direct 1-tap launch for terminal / Coding Agent nodes (no intermediate sheet).
+    if (node.type === 'agent' || node.type === 'terminal') {
+      if (options.onOpenTerminal?.(node)) return true;
+      // Unstarted Coding Agent (setup/restart) stays selectable on Canvas for launch UI.
+      if (node.type === 'agent' && options.canEdit) return false;
+    }
+
+    // Direct 1-tap fullscreen for content nodes (no intermediate sheet).
+    if (options.onFullscreen && DIRECT_FULLSCREEN_TYPES.has(node.type)) {
+      options.onFullscreen(node);
+      return true;
+    }
+
     openCanvasNodeSheet({
       node,
       canEdit: options.canEdit,
@@ -85,7 +111,7 @@ export function bindCanvasNodeClick(options: CanvasNodeClickOptions): () => void
     }
     start = undefined;
     const id = nodeAt(target);
-    if (id && active() && event.cancelable && !event.defaultPrevented && openSheet(id)) {
+    if (id && active() && event.cancelable && !event.defaultPrevented && openNode(id)) {
       // Avoid compatibility mousedown selecting the node and replacing its preview.
       event.preventDefault();
       suppressClick = true;
@@ -103,7 +129,42 @@ export function bindCanvasNodeClick(options: CanvasNodeClickOptions): () => void
       event.stopPropagation();
       return;
     }
-    if (id && !event.defaultPrevented && openSheet(id)) event.stopPropagation();
+    if (id && !event.defaultPrevented && openNode(id)) event.stopPropagation();
+  };
+  const onOpenNodeSheet = (event: Event) => {
+    if (!active()) return;
+    const detail = (event as CustomEvent<{ workspaceId?: string; nodeId?: string }>).detail;
+    if (!detail?.nodeId) return;
+    const workspaceId = options.getActiveWorkspaceId();
+    if (!workspaceId || (detail.workspaceId && detail.workspaceId !== workspaceId)) return;
+    const node = options.findNode(detail.nodeId);
+    if (!node) return;
+    const current = () => active() && workspaceId === options.getActiveWorkspaceId()
+      && options.findNode(detail.nodeId!);
+    const exitFullscreen = () => {
+      window.dispatchEvent(
+        new CustomEvent('pulse-h5-fullscreen-node', {
+          detail: { workspaceId, nodeId: null },
+        }),
+      );
+    };
+    openCanvasNodeSheet({
+      node,
+      canEdit: options.canEdit,
+      onOpenReader: () => {
+        exitFullscreen();
+        const latest = current();
+        if (latest) options.onOpenReader(latest);
+      },
+      onAskAgent: options.onAskAgent && (() => {
+        exitFullscreen();
+        if (current()) options.onAskAgent?.(node.id);
+      }),
+      onDelete: () => {
+        exitFullscreen();
+        if (current()) options.onDelete(node);
+      },
+    });
   };
 
   // Run before the drawer's document capture handler for add-to-chat buttons.
@@ -115,5 +176,6 @@ export function bindCanvasNodeClick(options: CanvasNodeClickOptions): () => void
   window.addEventListener('touchcancel', cancel, capture);
   window.addEventListener('touchend', onEnd, { ...capture, passive: false });
   window.addEventListener('click', onClick, capture);
+  window.addEventListener('pulse-h5-open-node-sheet', onOpenNodeSheet, { signal: controller.signal });
   return () => controller.abort();
 }

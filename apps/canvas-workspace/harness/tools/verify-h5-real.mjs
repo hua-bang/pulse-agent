@@ -700,6 +700,9 @@ async function openCanvasAsk(page, tap, capture) {
     await note.tap();
     await capture('node-tapped');
   }
+  const fsActions = page.locator('[data-h5-fullscreen-actions]');
+  await fsActions.waitFor({ timeout: 4000 });
+  await fsActions.tap();
   await page.locator('[data-ns-action="ask"]').waitFor({ timeout: 4000 });
   await page.waitForTimeout(320);
   await capture('sheet');
@@ -980,6 +983,7 @@ async function verifyNodeAsk(page, appUrl, width, outDir, browserName) {
   await secondNote.waitFor();
   await page.waitForTimeout(350);
   await secondNote.tap({ position: { x: 20, y: 10 } });
+  await tap('[data-h5-fullscreen-actions]');
   await tap('[data-ns-action="ask"]');
   await editor.locator('[data-node-id="note-2"]').waitFor({ timeout: 5000 });
   await page.waitForTimeout(350);
@@ -1195,11 +1199,11 @@ async function verifyPreviewGestures(page, browserName, outDir) {
   await title.waitFor({ timeout: 5000 });
   await page.waitForTimeout(500);
   await page.screenshot({ path: path.join(outDir, `${browserName}-preview-before.png`), scale: 'css' });
-  const agent = page.locator('.canvas-node[data-node-id="agent-2"]');
+  const agent = page.locator('.canvas-node[data-node-id="agent-1"]');
   await agent.locator('.canvas-node-mobile-lite__title').tap({ timeout: 5000 });
-  await tap('[data-ns-action="ask"]');
-  await page.locator('.right-dock .chat-input:visible [data-node-id="agent-2"]').waitFor({ timeout: 5000 });
-  await closeCanvasAsk(page);
+  await page.locator('.orca-term').waitFor({ timeout: 5000 });
+  await page.locator('.orca-term__topbar .orca-term__circle-btn').first().tap();
+  await page.locator('.orca-term').waitFor({ state: 'detached', timeout: 5000 });
   await page.waitForTimeout(400);
   const movement = await title.evaluate(async element => {
     const rect = element.getBoundingClientRect();
@@ -1225,11 +1229,16 @@ async function verifyPreviewGestures(page, browserName, outDir) {
   assert.equal(await page.locator('[data-ns-close]').count(), 0);
   await page.screenshot({ path: path.join(outDir, `${browserName}-preview-after.png`), scale: 'css' });
   await note.locator('.canvas-node-mobile-lite__snippet').tap({ timeout: 5000 });
+  await page.locator('[data-h5-fullscreen-actions]').waitFor({ timeout: 4000 });
+  await page.locator('[data-h5-fullscreen-actions]').tap();
   const sheet = page.locator('#pulse-h5-node-sheet-backdrop');
   assert.match(await sheet.locator('.pulse-h5-sheet-title').innerText({ timeout: 4000 }), /H5 Gesture Guard/);
   await sheet.locator('[data-ns-close]').tap();
   await sheet.waitFor({ state: 'detached', timeout: 4000 });
-  assert.ok(await note.isVisible(), 'Dismissing the sheet should preserve the zoomed preview');
+  await page.locator('.canvas-fullscreen-chip__btn').last().tap();
+  await page.waitForFunction(() => !document.documentElement.dataset.pulseNodeFullscreen, undefined, { timeout: 4000 });
+  await page.waitForTimeout(350);
+  assert.ok(await page.locator('.canvas-node[data-node-id="note-1"]').isVisible(), 'Exiting fullscreen should preserve the zoomed canvas');
   await tap(more);
   await tap('[data-canvas-zoom="reset-100"]');
   await page.waitForFunction(() => {
@@ -1487,8 +1496,10 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
       throw new Error(`[${browserName}] Frame child node-1 occluded in hit-test: ${JSON.stringify(hitCheck)}`);
     }
 
-    // Tap the Frame child and use the mobile action sheet. Check the actual mention below.
+    // Tap the Frame child: enters direct fullscreen, then open mobile actions from fullscreen chip.
     await page.locator('.canvas-node[data-node-id="note-1"]').tap();
+    await page.locator('[data-h5-fullscreen-actions]').waitFor({ timeout: 5000 });
+    await page.locator('[data-h5-fullscreen-actions]').tap();
     const sheet = page.locator('#pulse-h5-node-sheet-backdrop');
     assert.match(await sheet.locator('.pulse-h5-sheet-title').innerText({ timeout: 5000 }), /H5 Gesture Guard/);
     await sheet.locator('[data-ns-action="ask"]').tap();

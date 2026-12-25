@@ -85,6 +85,25 @@
   50% { opacity: 0.35; }
 }
 
+.agent-info-fullscreen-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--agent-text);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.agent-info-fullscreen-btn:active {
+  background: var(--surface-alt);
+}
+
 /* ── Running: terminal panel ───────────────────────────────────── */
 
 /* Positioned wrapper so the loading overlay can absolutely cover the

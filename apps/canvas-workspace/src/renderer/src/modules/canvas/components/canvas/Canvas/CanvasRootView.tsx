@@ -354,6 +354,17 @@ export const CanvasRootView = ({
             onChatOpen={addFullscreenNodeToChat ?? onChatOpen}
             onPrevNode={focus.canStepFullscreen ? () => focus.stepFullscreen(-1) : undefined}
             onNextNode={focus.canStepFullscreen ? () => focus.stepFullscreen(1) : undefined}
+            onMobileActions={
+              typeof window !== 'undefined' && window.innerWidth <= 768 && focus.fullscreenNodeId
+                ? () => {
+                    window.dispatchEvent(
+                      new CustomEvent('pulse-h5-open-node-sheet', {
+                        detail: { workspaceId: canvasId, nodeId: focus.fullscreenNodeId },
+                      }),
+                    );
+                  }
+                : undefined
+            }
             onExitFullscreen={focus.exitFullscreen}
           />
         </Suspense>

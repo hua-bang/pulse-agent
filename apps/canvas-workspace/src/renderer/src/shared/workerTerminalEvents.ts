@@ -17,7 +17,8 @@ export interface WorkerTerminalTarget {
 export function nodeTerminalTarget(node: CanvasNode, workspaceId?: string): WorkerTerminalTarget | null {
   if (node.type !== 'agent' && node.type !== 'terminal') return null;
   const data = node.data as Partial<AgentNodeData> | undefined;
-  const ptySessionId = typeof data?.sessionId === 'string' ? data.sessionId.trim() : '';
+  const rawSessionId = typeof data?.sessionId === 'string' ? data.sessionId.trim() : '';
+  const ptySessionId = rawSessionId || (node.type === 'terminal' ? node.id : '');
   if (!ptySessionId) return null;
   const agentType = node.type === 'agent' ? data?.agentType || 'claude-code' : 'terminal';
   return {

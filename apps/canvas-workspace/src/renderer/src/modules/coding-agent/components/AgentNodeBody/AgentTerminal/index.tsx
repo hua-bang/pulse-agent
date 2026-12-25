@@ -15,7 +15,20 @@ interface AgentTerminalProps {
    *  doesn't stare at a black panel during the 1–3s Claude / Codex
    *  startup window. */
   loading?: boolean;
+  onOpenMobileTerminal?: () => void;
 }
+
+const ExpandGlyph = () => (
+  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <path
+      d="M10 2.5h3.5V6M6 13.5H2.5V10M13.5 2.5L9.25 6.75M2.5 13.5l4.25-4.25"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
 
 const FolderGlyph = () => (
   <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -40,8 +53,9 @@ export const AgentTerminal = ({
   agentType,
   cwd,
   loading = false,
+  onOpenMobileTerminal,
 }: AgentTerminalProps) => {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const agentDef = AGENT_REGISTRY.find((a) => a.id === agentType);
   const statusInfo = STATUS_TEXT[status] ?? STATUS_TEXT.running;
   const displayCwd = cwd ? truncatePath(cwd, 32) : '—';
@@ -70,6 +84,20 @@ export const AgentTerminal = ({
             <span className="agent-info-load-dot" />
             {loadStripText}
           </span>
+          {onOpenMobileTerminal && (
+            <button
+              type="button"
+              className="agent-info-fullscreen-btn"
+              aria-label={language === 'zh' ? '全屏终端' : 'Open full-screen terminal'}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenMobileTerminal();
+              }}
+            >
+              <ExpandGlyph />
+            </button>
+          )}
         </div>
 
         <div className="agent-xterm-wrap">

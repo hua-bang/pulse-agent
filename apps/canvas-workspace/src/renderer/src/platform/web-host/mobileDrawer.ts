@@ -64,7 +64,7 @@ export function mountAnimatedBackdrop(
     backdrop.classList.remove('is-open');
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     const cleanup = () => {
-      const shouldRestoreFocus = backdrop.contains(document.activeElement);
+      const shouldRestoreFocus = typeof document !== 'undefined' && backdrop.contains(document.activeElement);
       backdrop.remove();
       if (shouldRestoreFocus && previousFocus?.isConnected) {
         previousFocus.focus({ preventScroll: true });
@@ -226,6 +226,7 @@ export interface CanvasNodeSheetOptions {
   node: CanvasNode;
   canEdit: boolean;
   onOpenReader: () => void;
+  onFullscreen?: () => void;
   onAskAgent?: () => void;
   onDelete: () => void;
 }
@@ -238,6 +239,8 @@ export function openCanvasNodeSheet(opts: CanvasNodeSheetOptions): void {
   backdrop.className = 'pulse-h5-sheet-backdrop';
 
   const copy = h5Copy();
+  const isTerminalNode = opts.node.type === 'agent' || opts.node.type === 'terminal';
+  const primaryLabel = isTerminalNode ? copy.openTerminal : copy.readOrEdit;
   backdrop.innerHTML = `
     <div class="pulse-h5-sheet" role="dialog" aria-label="${copy.nodeActions}">
       <div class="pulse-h5-sheet-handle" aria-hidden="true"></div>
@@ -246,7 +249,8 @@ export function openCanvasNodeSheet(opts: CanvasNodeSheetOptions): void {
         <button type="button" class="pulse-h5-sheet-close" data-ns-close aria-label="${copy.close}">${H5_ICONS.close}</button>
       </div>
       <div class="pulse-h5-node-sheet-actions">
-        <button type="button" class="pulse-h5-menu-btn" data-ns-action="read">${copy.readOrEdit}</button>
+        <button type="button" class="pulse-h5-menu-btn" data-ns-action="read">${primaryLabel}</button>
+        ${opts.onFullscreen ? `<button type="button" class="pulse-h5-menu-btn" data-ns-action="fullscreen">${copy.fullscreen}</button>` : ''}
         ${opts.onAskAgent ? `<button type="button" class="pulse-h5-menu-btn" data-ns-action="ask">${copy.askAgent}</button>` : ''}
         ${opts.canEdit ? `<button type="button" class="pulse-h5-menu-btn pulse-h5-menu-btn--danger" data-ns-action="delete">${copy.deleteNode}</button>` : ''}
       </div>
@@ -258,6 +262,10 @@ export function openCanvasNodeSheet(opts: CanvasNodeSheetOptions): void {
   backdrop.querySelector('[data-ns-action="read"]')?.addEventListener('click', () => {
     close();
     opts.onOpenReader();
+  });
+  backdrop.querySelector('[data-ns-action="fullscreen"]')?.addEventListener('click', () => {
+    close();
+    opts.onFullscreen?.();
   });
   backdrop.querySelector('[data-ns-action="ask"]')?.addEventListener('click', () => {
     close();

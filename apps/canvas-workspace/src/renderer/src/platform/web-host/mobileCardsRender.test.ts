@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { CanvasNode } from '../../../../shared/canvas';
 import { bindMobileCardSearch } from './mobile/readerActions';
-import { filterContentNodes, renderCardHtml } from './mobileCardsRender';
+import { filterContentNodes, renderCardHtml, renderReaderHtml } from './mobileCardsRender';
 
 function card(id: string, updatedAt?: number): CanvasNode {
   return {
@@ -51,5 +51,35 @@ describe('mobile cards', () => {
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
     expect(grid.querySelectorAll('[data-h5-node]')).toHaveLength(1);
     expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders Coding Agent card summary and ANSI-stripped terminal output in Reader instead of No text content', () => {
+    const agentNode = {
+      id: 'agent-1',
+      type: 'agent',
+      title: 'Coding Agent',
+      x: 0,
+      y: 0,
+      width: 400,
+      height: 300,
+      data: {
+        agentType: 'agy',
+        cwd: '/Users/colepol/project/wayzao',
+        sessionId: 'pty-agy-1',
+        scrollback: '\x1b[32mDone\x1b[0m\nReady for next prompt',
+      },
+    } as unknown as CanvasNode;
+
+    const cardHtml = renderCardHtml(agentNode, []);
+    expect(cardHtml).toContain('Antigravity');
+    expect(cardHtml).toContain('wayzao');
+    expect(cardHtml).toContain('Ready for next prompt');
+
+    const readerHtml = renderReaderHtml(agentNode, 'WayZao', undefined, 1, undefined, true);
+    expect(readerHtml).not.toContain('No text content');
+    expect(readerHtml).toContain('Antigravity');
+    expect(readerHtml).toContain('Ready for next prompt');
+    expect(readerHtml).not.toContain('\x1b[32m');
+    expect(readerHtml).toContain('data-h5-action="open-term"');
   });
 });

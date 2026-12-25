@@ -144,8 +144,81 @@ describe('mountMobileWebShell', () => {
           agentType: 'agy', title: 'AGY', cwd: '/work', subscribe: expect.any(Function),
         });
       }
+      if (!opens) {
+        const editBtn = document.querySelector<HTMLButtonElement>('[data-h5-action="toggle-edit"]');
+        expect(!editBtn || editBtn.hidden).toBe(true);
+        expect(document.querySelector('[data-h5-reader-body]')?.textContent).not.toContain('No text content');
+      }
     } finally {
       dispose();
+    }
+  });
+
+  it('opens the original Agent terminal directly on single tap in Canvas', async () => {
+    vi.stubGlobal('innerWidth', 390);
+    const api = createMockApi();
+    const node = {
+      id: 'agent-canvas', type: 'agent', title: 'Coding Agent', x: 0, y: 0, width: 360, height: 260,
+      data: { sessionId: 'pty-canvas-1', agentType: 'agy', cwd: '/work/wayzao' },
+    };
+    await api.store.save('ws-1', { nodes: [node], edges: [] });
+    const canvasNodeEl = document.createElement('div');
+    canvasNodeEl.className = 'canvas-node';
+    canvasNodeEl.dataset.nodeId = 'agent-canvas';
+    document.body.append(canvasNodeEl);
+    const open = vi.fn();
+    const dispose = onOpenWorkerTerminal(open);
+    try {
+      unmount = mountMobileWebShell(api, { ...session, role: 'admin' });
+      await vi.waitFor(() => expect(document.querySelector('[data-h5-node="agent-canvas"]')).toBeTruthy());
+      document.querySelector<HTMLButtonElement>('[data-h5-tab="canvas"]')!.click();
+      canvasNodeEl.click();
+      expect(document.querySelector('#pulse-h5-node-sheet-backdrop')).toBeNull();
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(open).toHaveBeenCalledWith({
+        dispatchId: 'agent-canvas', ptySessionId: 'pty-canvas-1', workspaceId: 'ws-1',
+        agentType: 'agy', title: 'Coding Agent', cwd: '/work/wayzao', subscribe: expect.any(Function),
+      });
+      expect(document.querySelector('[data-h5-view="reader"]')?.classList.contains('is-open')).toBe(false);
+    } finally {
+      dispose();
+      canvasNodeEl.remove();
+    }
+  });
+
+  it('enters fullscreen directly on single tap in Canvas for text nodes and opens sheet via fullscreen actions event', async () => {
+    vi.stubGlobal('innerWidth', 390);
+    const api = createMockApi();
+    const node = {
+      id: 'note-fs', type: 'text', title: 'Architecture Note', x: 0, y: 0, width: 320, height: 220,
+      data: { content: '# Plan\n- Ship fullscreen', textColor: '', backgroundColor: '' },
+    };
+    await api.store.save('ws-1', { nodes: [node], edges: [] });
+    const canvasNodeEl = document.createElement('div');
+    canvasNodeEl.className = 'canvas-node';
+    canvasNodeEl.dataset.nodeId = 'note-fs';
+    document.body.append(canvasNodeEl);
+    const onFs = vi.fn();
+    window.addEventListener('pulse-h5-fullscreen-node', onFs);
+    try {
+      unmount = mountMobileWebShell(api, { ...session, role: 'admin' });
+      await vi.waitFor(() => expect(document.querySelector('[data-h5-node="note-fs"]')).toBeTruthy());
+      document.querySelector<HTMLButtonElement>('[data-h5-tab="canvas"]')!.click();
+      canvasNodeEl.click();
+      expect(document.querySelector('#pulse-h5-node-sheet-backdrop')).toBeNull();
+      expect(onFs).toHaveBeenCalledTimes(1);
+      expect((onFs.mock.calls[0][0] as CustomEvent).detail).toEqual({
+        workspaceId: 'ws-1',
+        nodeId: 'note-fs',
+      });
+      window.dispatchEvent(new CustomEvent('pulse-h5-open-node-sheet', {
+        detail: { workspaceId: 'ws-1', nodeId: 'note-fs' },
+      }));
+      expect(document.querySelector('#pulse-h5-node-sheet-backdrop')).toBeTruthy();
+      document.querySelector<HTMLButtonElement>('[data-ns-close]')?.click();
+    } finally {
+      window.removeEventListener('pulse-h5-fullscreen-node', onFs);
+      canvasNodeEl.remove();
     }
   });
 
@@ -874,7 +947,9 @@ describe('mountMobileWebShell', () => {
       expect(original).not.toHaveBeenCalled();
       expect(requests).toEqual(canAsk ? [{ nodeId: 'n1', workspaceId: 'ws-1', accepted: true }] : []);
       document.querySelector<HTMLButtonElement>('[data-h5-canvas-chat="close"]')?.click();
-      header.click();
+      window.dispatchEvent(new CustomEvent('pulse-h5-open-node-sheet', {
+        detail: { workspaceId: 'ws-1', nodeId: 'n1' },
+      }));
       expect(Boolean(document.querySelector('[data-ns-action="ask"]'))).toBe(canAsk);
       const remove = document.querySelector<HTMLButtonElement>('[data-ns-action="delete"]');
       expect(Boolean(remove)).toBe(role !== 'viewer');
