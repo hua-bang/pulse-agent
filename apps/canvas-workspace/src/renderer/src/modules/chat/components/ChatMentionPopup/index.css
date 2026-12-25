@@ -68,7 +68,7 @@
   background: transparent;
   cursor: pointer;
   font-size: 13px;
-  color: rgb(55, 53, 47);
+  color: var(--ink);
   text-align: left;
   line-height: 1.4;
 }

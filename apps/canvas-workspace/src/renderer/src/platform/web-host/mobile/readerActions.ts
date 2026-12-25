@@ -2,6 +2,7 @@ import type { CanvasWorkspaceApi } from '../../../../../shared/api/workspace-api
 import { resolveMindmapZoomAction } from '../mobileCardsRender';
 import { showH5Toast } from '../mobileDrawer';
 import { submitMobileEditForm } from '../mobileQuickActions';
+import { h5Copy } from './h5Copy';
 import { deleteMobileNodeWithUndo } from './h5SafeDelete';
 import type { createReaderDrafts } from './readerDrafts';
 
@@ -60,7 +61,7 @@ export function bindMobileReaderBodyActions(options: {
     const nodeId = getSelectedNodeId();
     if (!nodeId) return;
     const editing = Boolean(readerBodyEl.querySelector('#pulse-h5-edit-form'));
-    if (editing && drafts.read(getActiveWorkspaceId(), nodeId) && !window.confirm('放弃未保存的修改？返回卡片列表可以保留草稿。')) return;
+    if (editing && drafts.read(getActiveWorkspaceId(), nodeId) && !window.confirm(h5Copy().discardDraftConfirm)) return;
     if (editing) drafts.clear(getActiveWorkspaceId(), nodeId);
     setEditingReader(!editing);
     renderReader();
@@ -70,8 +71,16 @@ export function bindMobileReaderBodyActions(options: {
     const target = event.target as Element | null;
     const nextZoom = resolveMindmapZoomAction(target, getMindmapZoom());
     if (nextZoom !== null) {
+      const stageBefore = readerBodyEl.querySelector<HTMLElement>('.pulse-h5-mindmap-stage');
+      const prevLeft = stageBefore?.scrollLeft ?? 0;
+      const prevTop = stageBefore?.scrollTop ?? 0;
       setMindmapZoom(nextZoom);
       renderReader();
+      const stageAfter = readerBodyEl.querySelector<HTMLElement>('.pulse-h5-mindmap-stage');
+      if (stageAfter) {
+        stageAfter.scrollLeft = prevLeft;
+        stageAfter.scrollTop = prevTop;
+      }
       return;
     }
     const selectedNodeId = getSelectedNodeId();
@@ -86,18 +95,19 @@ export function bindMobileReaderBodyActions(options: {
     const delBtn = target?.closest<HTMLButtonElement>('[data-h5-action="delete-node"]');
     const activeWorkspaceId = getActiveWorkspaceId();
     if (delBtn && selectedNodeId && activeWorkspaceId) {
+      const copy = h5Copy();
       delBtn.disabled = true;
-      delBtn.textContent = '删除中...';
+      delBtn.textContent = copy.deleting;
       void deleteMobileNodeWithUndo(
         forWrite(),
         activeWorkspaceId,
         selectedNodeId,
-        '已删除卡片',
+        copy.deletedCard,
         refreshCanvas,
       ).then((ok) => {
         if (!ok) {
           delBtn.disabled = false;
-          delBtn.textContent = '删除卡片';
+          delBtn.textContent = copy.deleteCard;
           return;
         }
         if (getActiveWorkspaceId() === activeWorkspaceId && getSelectedNodeId() === selectedNodeId) closeReader();
@@ -112,8 +122,9 @@ export function bindMobileReaderBodyActions(options: {
     if (!form) return;
     event.preventDefault();
     if (!selectedNodeId || !activeWorkspaceId) return;
+    const copy = h5Copy();
     if (saving.has(activeWorkspaceId)) {
-      showH5Toast('当前项目正在保存，请稍后再试');
+      showH5Toast(copy.savingBusy);
       return;
     }
     const submitted = drafts.read(activeWorkspaceId, selectedNodeId);
@@ -124,12 +135,12 @@ export function bindMobileReaderBodyActions(options: {
       await refreshCanvas();
       if (!form.isConnected || getActiveWorkspaceId() !== activeWorkspaceId || getSelectedNodeId() !== selectedNodeId) return;
       if (drafts.read(activeWorkspaceId, selectedNodeId)) {
-        showH5Toast('已保存上次修改，新输入仍为草稿');
+        showH5Toast(copy.savedWithDraft);
         return;
       }
       setEditingReader(false);
       renderReader();
-      showH5Toast('已保存修改');
+      showH5Toast(copy.savedChanges);
     }).finally(() => saving.delete(activeWorkspaceId));
   });
 }

@@ -10,42 +10,9 @@ import {
 import { formatTerminalNodeSummary, renderTerminalReaderHtml } from './mobile/navigation/terminalRender';
 import { renderMindmapReaderHtml, renderMindmapThumbnailHtml } from './mobileMindmapRender';
 import { h5Copy } from './mobile/h5Copy';
+import { escapeHtml, renderSimpleMarkdown } from './mobile/navigation/mobileMarkdown';
 
-export function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-export function renderSimpleMarkdown(md: string): string {
-  const lines = escapeHtml(md).split('\n');
-  let html = '';
-  let inCode = false;
-  for (const line of lines) {
-    if (line.startsWith('```')) {
-      html += inCode ? '</code></pre>' : '<pre class="pulse-h5-code"><code>';
-      inCode = !inCode;
-      continue;
-    }
-    if (inCode) {
-      html += `${line}\n`;
-      continue;
-    }
-    const inline = line
-      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-      .replace(/`([^`]+)`/g, '<code class="pulse-h5-inline-code">$1</code>');
-    if (inline.startsWith('### ')) html += `<h4>${inline.slice(4)}</h4>`;
-    else if (inline.startsWith('## ')) html += `<h3>${inline.slice(3)}</h3>`;
-    else if (inline.startsWith('# ')) html += `<h2>${inline.slice(2)}</h2>`;
-    else if (inline.startsWith('- ')) html += `<div class="pulse-h5-li">• ${inline.slice(2)}</div>`;
-    else if (inline.trim() === '') html += '<div class="pulse-h5-gap"></div>';
-    else html += `<p>${inline}</p>`;
-  }
-  if (inCode) html += '</code></pre>';
-  return html;
-}
+export { escapeHtml, renderSimpleMarkdown };
 
 export function nodeData(node: CanvasNode): Record<string, unknown> {
   return (node.data ?? {}) as Record<string, unknown>;

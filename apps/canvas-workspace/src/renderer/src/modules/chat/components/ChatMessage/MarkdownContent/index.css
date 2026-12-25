@@ -311,7 +311,8 @@
 .chat-mermaid-error-detail {
   font-family: var(--font-mono);
   font-size: 11px;
-  color: rgba(139, 47, 42, 0.85);
+  color: var(--error);
+  opacity: 0.88;
   white-space: pre-wrap;
   word-break: break-word;
 }

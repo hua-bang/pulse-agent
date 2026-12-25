@@ -46,7 +46,7 @@
     }
 
     .canvas-empty-hint {
-      padding: calc(64px + env(safe-area-inset-top)) 16px calc(184px + env(safe-area-inset-bottom));
+      padding: calc(64px + env(safe-area-inset-top)) 16px calc(88px + env(safe-area-inset-bottom));
     }
 
     .canvas-empty-card {
@@ -236,7 +236,7 @@
   }
 
   html[data-pulse-web='true'][data-pulse-h5-canvas-chat] .chat-panel .chat-input-container {
-    padding: 6px 12px 10px;
+    padding: 6px 12px calc(10px + env(safe-area-inset-bottom));
   }
 
   html[data-pulse-web='true'][data-pulse-h5-canvas-chat] .chat-input .chat-mention-chip--input {
@@ -340,13 +340,13 @@
     display: inline-flex;
     align-items: center;
     gap: 10px;
-    top: auto;
-    bottom: calc(88px + env(safe-area-inset-bottom));
+    top: calc(var(--h5-vv-offset-top, 0px) + 58px + env(safe-area-inset-top));
+    bottom: auto;
     pointer-events: none;
   }
 
   .pulse-h5-drawer-backdrop {
-    background: color-mix(in srgb, var(--ink) 42%, transparent);
+    background: var(--overlay-backdrop);
   }
 
   .pulse-h5-toast.is-visible .pulse-h5-toast__action {
@@ -396,7 +396,7 @@
 
 @media (max-width: 768px) {
   .pulse-remote-status-banner {
-    top: calc(56px + env(safe-area-inset-top));
+    top: calc(var(--h5-vv-offset-top, 0px) + 56px + env(safe-area-inset-top));
   }
 }
 
@@ -410,7 +410,7 @@
   width: 7px;
   height: 7px;
   border-radius: var(--radius-pill);
-  background: var(--warning);
+  background: var(--text-warning);
   flex-shrink: 0;
 }
 
@@ -476,7 +476,6 @@
     color: var(--text);
     display: flex;
     flex-direction: column;
-    padding-top: env(safe-area-inset-top);
     box-sizing: border-box;
   }
 
@@ -540,7 +539,7 @@
   .pulse-h5-duty-seg-btn.is-active {
     background: var(--surface);
     color: var(--text);
-    box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 8%, transparent);
+    box-shadow: var(--shadow-sm);
   }
 
   .pulse-h5-duty-hint {
@@ -1000,10 +999,12 @@
     flex-direction: column;
     justify-content: safe center;
     min-height: 0;
+    padding: 16px 0;
     overflow-y: auto;
+    overscroll-behavior-y: contain;
   }
   html[data-pulse-web='true'][data-pulse-h5-tab='chat'] .chat-page-body:has(> .chat-empty-state) .chat-input-container {
-    padding-bottom: 20px;
+    padding-bottom: calc(16px + env(safe-area-inset-bottom));
   }
   html[data-pulse-web='true'][data-pulse-h5-tab] .chat-panel:has(.pulse-h5-reference) .chat-quick-actions {
     display: none;

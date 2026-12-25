@@ -181,9 +181,10 @@ html[data-pulse-web='true'] .canvas-container {
   }
 
   html[data-pulse-web='true'][data-pulse-h5-modal='true'] body,
+  html[data-pulse-web='true'][data-pulse-h5-modal='true'] .chat-messages,
   html[data-pulse-web='true'][data-pulse-h5-modal='true'] .pulse-h5-card-scroll,
   html[data-pulse-web='true'][data-pulse-h5-modal='true'] .pulse-h5-reader {
-    overflow: hidden !important;
+    overflow: hidden;
   }
 
   .pulse-h5-shell {
@@ -193,8 +194,8 @@ html[data-pulse-web='true'] .canvas-container {
   /* Give the mobile canvas 100% full width by hiding desktop sidebar & layers
    * and ignoring RightDock's desktop --right-dock-inset reservation. */
   html[data-pulse-web='true'] .app-body {
-    margin-right: 0 !important;
-    transition: none !important;
+    margin-right: 0;
+    transition: none;
   }
 
   html[data-pulse-web='true'] .sidebar,
@@ -203,79 +204,79 @@ html[data-pulse-web='true'] .canvas-container {
   html[data-pulse-web='true'] .sidebar-layers,
   html[data-pulse-web='true'] .chat-page-dock-toggle,
   html[data-pulse-web='true'][data-pulse-h5-tab='chat'] .chat-page-topbar {
-    display: none !important;
+    display: none;
   }
 
   /* Keep .chat-panel-header mounted so its child .chat-session-menu popover can open when the H5 history button is tapped */
   html[data-pulse-web='true'][data-pulse-h5-tab='chat'] .right-dock .chat-panel-header {
-    height: 0 !important;
-    min-height: 0 !important;
-    padding: 0 !important;
-    margin: 0 !important;
-    border: 0 !important;
-    overflow: visible !important;
+    height: 0;
+    min-height: 0;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    overflow: visible;
   }
 
   html[data-pulse-web='true'][data-pulse-h5-tab='chat'] .right-dock .chat-panel-header .chat-panel-title-btn,
   html[data-pulse-web='true'][data-pulse-h5-tab='chat'] .right-dock .chat-panel-header .chat-panel-scope-badge,
   html[data-pulse-web='true'][data-pulse-h5-tab='chat'] .right-dock .chat-panel-header .chat-panel-actions {
-    display: none !important;
+    display: none;
   }
 
   html[data-pulse-web='true'][data-pulse-h5-tab='chat'] .right-dock .chat-session-menu {
-    position: fixed !important;
-    top: calc(var(--h5-vv-offset-top, 0px) + env(safe-area-inset-top, 0px) + 60px) !important;
-    left: 14px !important;
-    right: 14px !important;
-    width: auto !important;
-    max-width: none !important;
-    max-height: 62dvh !important;
-    overflow-y: auto !important;
-    z-index: calc(var(--layer-dock-menu) + 8) !important;
-    border-radius: 18px !important;
-    box-shadow: var(--shadow-float) !important;
+    position: fixed;
+    top: calc(var(--h5-vv-offset-top, 0px) + env(safe-area-inset-top, 0px) + 60px);
+    left: 14px;
+    right: 14px;
+    width: auto;
+    max-width: none;
+    max-height: 62dvh;
+    overflow-y: auto;
+    z-index: calc(var(--layer-dock-menu) + 8);
+    border-radius: var(--radius-chrome);
+    box-shadow: var(--shadow-float);
   }
 
   /* Refined, airy mobile chat first screen */
   html[data-pulse-web='true'] .chat-page-body > .chat-empty-state .chat-empty-greeting {
-    font-size: 22px !important;
-    font-weight: 500 !important;
-    letter-spacing: -0.02em !important;
-    line-height: 1.35 !important;
+    font-size: 22px;
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    line-height: 1.35;
   }
 
   html[data-pulse-web='true'] .chat-page-body .chat-input-box,
   html[data-pulse-web='true'] .chat-page-body .chat-input-box:focus-within {
-    border-color: color-mix(in srgb, var(--border) 90%, var(--text) 10%) !important;
-    box-shadow: var(--shadow-sm) !important;
-    outline: none !important;
+    border-color: color-mix(in srgb, var(--border) 90%, var(--text) 10%);
+    box-shadow: var(--shadow-sm);
+    outline: none;
   }
 
   html[data-pulse-web='true'] .chat-page-body > .chat-empty-state .chat-quick-action {
-    min-height: 36px !important;
-    padding: 8px 14px !important;
-    border: none !important;
-    background: var(--surface-alt) !important;
+    min-height: 44px;
+    padding: 8px 14px;
+    border: none;
+    background: var(--surface-alt);
   }
 
   /* Keep .chat-floating-button mounted for programmatic toggle, but invisible under bottom tab bar */
   html[data-pulse-web='true'] .chat-floating-button {
-    opacity: 0 !important;
-    pointer-events: none !important;
+    opacity: 0;
+    pointer-events: none;
   }
 
   /* Full-screen Global Agent chat page on mobile (messages scroll cleanly under floating glass pills) */
   html[data-pulse-web='true'][data-pulse-h5-tab='chat'] .chat-page {
-    position: fixed !important;
-    top: var(--h5-vv-offset-top, 0px) !important;
-    left: 0 !important;
-    right: 0 !important;
-    bottom: auto !important;
-    padding-top: calc(56px + env(safe-area-inset-top)) !important;
-    height: var(--h5-vv-height, 100dvh) !important;
-    width: 100vw !important;
-    box-sizing: border-box !important;
-    background: var(--bg) !important;
+    position: fixed;
+    top: var(--h5-vv-offset-top, 0px);
+    left: 0;
+    right: 0;
+    bottom: auto;
+    padding-top: calc(56px + env(safe-area-inset-top));
+    height: var(--h5-vv-height, 100dvh);
+    width: 100vw;
+    box-sizing: border-box;
+    background: var(--surface);
     z-index: var(--layer-dock);
   }
 
@@ -286,7 +287,7 @@ html[data-pulse-web='true'] .canvas-container {
   html[data-pulse-web='true'][data-pulse-h5-tab='cards'] .right-dock,
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .chat-page,
   html[data-pulse-web='true'][data-pulse-h5-tab='cards'] .chat-page {
-    display: none !important;
+    display: none;
   }
 
   /* Hide canvas-chat handle bar unless the H5 Canvas half-screen Agent drawer is active */
@@ -301,7 +302,7 @@ html[data-pulse-web='true'] .canvas-container {
     gap: 2px;
     padding: 6px 12px 2px;
     border-bottom: 1px solid var(--border);
-    background: var(--bg);
+    background: var(--surface);
     flex-shrink: 0;
   }
 
@@ -352,31 +353,32 @@ html[data-pulse-web='true'] .canvas-container {
   }
 
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'][data-pulse-h5-canvas-chat='half'] .right-dock {
-    top: 38dvh !important;
-    height: calc(var(--h5-vv-height, 100dvh) - 38dvh) !important;
-    padding-top: 0 !important;
-    border-radius: var(--radius-lg) var(--radius-lg) var(--radius-none) var(--radius-none) !important;
-    border-top: 1px solid var(--border) !important;
-    box-shadow: var(--shadow-float) !important;
-    overflow: hidden !important;
+    top: calc(var(--h5-vv-offset-top, 0px) + 38dvh);
+    height: calc(var(--h5-vv-height, 100dvh) - 38dvh);
+    padding-top: 0;
+    border-radius: var(--radius-lg) var(--radius-lg) var(--radius-none) var(--radius-none);
+    border-top: 1px solid var(--border);
+    box-shadow: var(--shadow-float);
+    overflow: hidden;
   }
 
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'][data-pulse-h5-canvas-chat='full'] .right-dock {
-    top: var(--h5-vv-offset-top, 0px) !important;
-    padding-top: calc(56px + env(safe-area-inset-top)) !important;
-    height: var(--h5-vv-height, 100dvh) !important;
+    top: var(--h5-vv-offset-top, 0px);
+    padding-top: env(safe-area-inset-top);
+    height: var(--h5-vv-height, 100dvh);
+    z-index: calc(var(--layer-search) + 1);
   }
 
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'][data-pulse-h5-canvas-chat][data-pulse-h5-keyboard='true'] .right-dock {
-    top: var(--h5-vv-offset-top, 0px) !important;
-    height: var(--h5-vv-height, 100dvh) !important;
-    padding-top: 0 !important;
-    border-radius: var(--radius-none) !important;
+    top: var(--h5-vv-offset-top, 0px);
+    height: var(--h5-vv-height, 100dvh);
+    padding-top: 0;
+    border-radius: var(--radius-none);
   }
 
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'][data-pulse-h5-canvas-chat] .right-dock__tabs,
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'][data-pulse-h5-canvas-chat] .right-dock__collapse {
-    display: none !important;
+    display: none;
   }
 
   /* On H5 Canvas dock overlays, hide desktop-only tab controls (Pulse Agent duplicate, Reading expand, Split compare, VS Code) */
@@ -385,7 +387,7 @@ html[data-pulse-web='true'] .canvas-container {
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .right-dock__split-toggle,
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .right-dock__tooltip-wrapper:has(.right-dock__split-toggle),
   html[data-pulse-web='true'] .folder-browser__toolbar > .ui-btn--secondary {
-    display: none !important;
+    display: none;
   }
 
   /* On mobile H5, float the folder browser file tree as a right drawer so preview keeps full width */
@@ -394,15 +396,15 @@ html[data-pulse-web='true'] .canvas-container {
   }
 
   html[data-pulse-web='true'] .folder-browser__tree {
-    position: absolute !important;
+    position: absolute;
     top: 0;
     right: 0;
     bottom: 0;
-    width: min(260px, 78vw) !important;
-    max-width: 78vw !important;
-    background: var(--bg) !important;
-    border-left: 1px solid var(--border) !important;
-    box-shadow: var(--shadow-float) !important;
+    width: min(260px, 78vw);
+    max-width: 78vw;
+    background: var(--bg);
+    border-left: 1px solid var(--border);
+    box-shadow: var(--shadow-float);
     z-index: 2;
   }
 
@@ -428,7 +430,7 @@ html[data-pulse-web='true'] .canvas-container {
     bottom: calc(20px + env(safe-area-inset-bottom)) !important;
     transform: none !important;
     width: fit-content !important;
-    max-width: calc(100vw - 82px) !important;
+    max-width: calc(100vw - 28px) !important;
     overflow-x: auto !important;
     overflow-y: hidden !important;
     flex-wrap: nowrap !important;
@@ -529,32 +531,41 @@ html[data-pulse-web='true'] .canvas-container {
 
   html[data-pulse-web='true'] .chat-input,
   html[data-pulse-web='true'] .chat-input textarea,
+  html[data-pulse-web='true'] .chat-clarify-input,
+  html[data-pulse-web='true'] .chat-message-edit-input,
   html[data-pulse-web='true'] .node-ask-bar__input,
+  html[data-pulse-web='true'] .pulse-h5-search-bar input,
+  html[data-pulse-web='true'] .pulse-h5-bind-input,
   html[data-pulse-web='true'] .pulse-web-auth-row input {
     font-size: 16px !important;
+  }
+
+  html[data-pulse-web='true'] .node-ask-bar__input {
+    height: auto;
+    min-height: 36px;
   }
 
   /* Full-screen workspace chat sheet on mobile: matches Global Chat framing under floating glass pills */
   html[data-pulse-web='true'][data-pulse-h5-tab='chat']:not([data-pulse-h5-global='true']) .right-dock,
   html[data-pulse-web='true'] .right-dock[data-expanded='true'] {
-    position: fixed !important;
-    top: var(--h5-vv-offset-top, 0px) !important;
-    left: 0 !important;
-    right: 0 !important;
-    bottom: auto !important;
-    padding-top: calc(56px + env(safe-area-inset-top)) !important;
-    height: var(--h5-vv-height, 100dvh) !important;
+    position: fixed;
+    top: var(--h5-vv-offset-top, 0px);
+    left: 0;
+    right: 0;
+    bottom: auto;
+    padding-top: calc(56px + env(safe-area-inset-top));
+    height: var(--h5-vv-height, 100dvh);
     width: 100vw !important;
-    max-width: 100vw !important;
-    box-sizing: border-box !important;
-    background: var(--bg) !important;
+    max-width: 100vw;
+    box-sizing: border-box;
+    background: var(--surface);
     z-index: var(--layer-dock);
-    border-left: none !important;
+    border-left: none;
   }
 
   html[data-pulse-web='true'][data-pulse-h5-keyboard='true'] .right-dock[data-expanded='true'],
   html[data-pulse-web='true'][data-pulse-h5-tab='chat']:not([data-pulse-h5-global='true'])[data-pulse-h5-keyboard='true'] .right-dock {
-    height: var(--h5-vv-height, 100dvh) !important;
+    height: var(--h5-vv-height, 100dvh);
   }
 
   html[data-pulse-web='true'][data-pulse-h5-keyboard='true'] .pulse-h5-tabbar,
@@ -1110,6 +1121,7 @@ html[data-pulse-web='true'] .canvas-container {
 
   .pulse-h5-mindmap-toolbar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
@@ -1289,11 +1301,16 @@ html[data-pulse-web='true'] .canvas-container {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 8px;
   }
 
   .pulse-h5-sheet-title {
     font-size: 15px;
     font-weight: 500;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .pulse-h5-sheet-close {
@@ -1338,6 +1355,11 @@ html[data-pulse-web='true'] .canvas-container {
     font-size: 16px;
     box-sizing: border-box;
     outline: none;
+  }
+
+  .pulse-h5-field:focus {
+    border-color: var(--accent);
+    box-shadow: var(--shadow-focus);
   }
 
   .pulse-h5-textarea {
@@ -1747,41 +1769,6 @@ html[data-pulse-web='true'] .canvas-container {
     opacity: 1;
   }
 
-  /* Floating scroll-to-bottom pill when user scrolls up in Chat */
-  .pulse-h5-scroll-bottom-btn {
-    position: fixed;
-    right: 16px;
-    bottom: calc(168px + env(safe-area-inset-bottom));
-    width: 44px;
-    height: 44px;
-    border-radius: var(--radius-pill);
-    border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-    background: color-mix(in srgb, var(--surface) 88%, transparent);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
-    color: var(--text);
-    box-shadow: var(--shadow-float);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    z-index: var(--layer-search);
-    opacity: 0;
-    pointer-events: none;
-    transform: translate3d(0, 10px, 0) scale(0.92);
-    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
-    cursor: pointer;
-  }
-
-  .pulse-h5-scroll-bottom-btn.is-visible {
-    opacity: 1;
-    pointer-events: auto;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-
-  .pulse-h5-scroll-bottom-btn:active {
-    transform: scale(0.92);
-  }
-
   /* Subtle lift ring when a canvas node enters long-press drag mode */
   .pulse-h5-node-dragging {
     outline: 2px solid var(--accent);
@@ -1866,13 +1853,5 @@ html[data-pulse-web='true'] .canvas-container {
   html[data-pulse-web='true'][data-pulse-h5-tab][data-pulse-h5-keyboard='true'] .chat-input-container,
   html[data-pulse-web='true'][data-pulse-h5-tab][data-pulse-h5-keyboard='true'] .chat-input {
     flex-shrink: 0;
-  }
-}
-
-/* Keep hover-only chat message actions tappable on touch devices */
-@media (hover: none) and (max-width: 768px) {
-  html[data-pulse-web='true'] .chat-message-actions {
-    opacity: 0.85 !important;
-    pointer-events: auto !important;
   }
 }

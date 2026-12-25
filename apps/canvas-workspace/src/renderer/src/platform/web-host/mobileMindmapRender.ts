@@ -128,9 +128,15 @@ function buildMindmapSvg(root: MindmapTopic, compact: boolean): { svg: string; w
     .join('');
 
   const fontSize = compact ? 11 : 13;
-  const maxChars = compact ? 10 : 14;
+  const maxChars = compact ? 9 : 12;
+  const clipDefs = layout.topics
+    .map(
+      (t, idx) =>
+        `<clipPath id="mm-clip-${compact ? 'c' : 'r'}-${idx}"><rect x="${t.x + 6}" y="${t.y}" width="${Math.max(20, t.width - 12)}" height="${t.height}" /></clipPath>`,
+    )
+    .join('');
   const topicsXml = layout.topics
-    .map((t) => {
+    .map((t, idx) => {
       const isRoot = t.depth === 0;
       const rx = isRoot ? 8 : 6;
       const label = escapeXml(truncateLabel(t.text, maxChars));
@@ -142,7 +148,7 @@ function buildMindmapSvg(root: MindmapTopic, compact: boolean): { svg: string; w
       return `
         <g>
           <rect x="${t.x}" y="${t.y}" width="${t.width}" height="${t.height}" rx="${rx}" fill="${fill}" stroke="${stroke}" stroke-width="${isRoot ? 1.5 : 1.4}" />
-          <text x="${cx}" y="${cy}" text-anchor="middle" font-size="${fontSize}" font-weight="500" fill="${textFill}">${label}</text>
+          <text x="${cx}" y="${cy}" text-anchor="middle" font-size="${fontSize}" font-weight="500" fill="${textFill}" clip-path="url(#mm-clip-${compact ? 'c' : 'r'}-${idx})">${label}</text>
         </g>
       `;
     })
@@ -150,7 +156,7 @@ function buildMindmapSvg(root: MindmapTopic, compact: boolean): { svg: string; w
 
   const cls = compact ? 'pulse-h5-mindmap-thumb-svg' : 'pulse-h5-mindmap-svg';
   const sizeAttrs = compact ? '' : ` width="${width}" height="${height}"`;
-  const svg = `<svg class="${cls}" viewBox="0 0 ${width} ${height}"${sizeAttrs} xmlns="http://www.w3.org/2000/svg"><g transform="translate(${pad}, ${pad})">${branchesXml}${topicsXml}</g></svg>`;
+  const svg = `<svg class="${cls}" viewBox="0 0 ${width} ${height}"${sizeAttrs} xmlns="http://www.w3.org/2000/svg"><defs>${clipDefs}</defs><g transform="translate(${pad}, ${pad})">${branchesXml}${topicsXml}</g></svg>`;
   return { svg, width, height };
 }
 
@@ -158,12 +164,14 @@ export function renderMindmapThumbnailHtml(node: CanvasNode): string {
   const root = extractMindmapRoot(node);
   if (!root) return '';
   const { svg } = buildMindmapSvg(root, true);
-  return `<div class="pulse-h5-mindmap-thumb" aria-label="思维导图预览">${svg}</div>`;
+  const en = typeof document !== 'undefined' && document.documentElement.lang.toLowerCase().startsWith('en');
+  return `<div class="pulse-h5-mindmap-thumb" aria-label="${en ? 'Mindmap preview' : '思维导图预览'}">${svg}</div>`;
 }
 
 export function renderMindmapReaderHtml(node: CanvasNode, zoom = 1): string {
+  const en = typeof document !== 'undefined' && document.documentElement.lang.toLowerCase().startsWith('en');
   const root = extractMindmapRoot(node);
-  if (!root) return '<p class="pulse-h5-empty">暂无思维导图内容</p>';
+  if (!root) return `<p class="pulse-h5-empty">${en ? 'No mindmap content yet' : '暂无思维导图内容'}</p>`;
   const { svg, width, height } = buildMindmapSvg(root, false);
   const clamped = Math.max(0.5, Math.min(2, zoom));
   const pct = Math.round(clamped * 100);
@@ -171,12 +179,12 @@ export function renderMindmapReaderHtml(node: CanvasNode, zoom = 1): string {
   const scaledH = Math.round(height * clamped);
   return `
     <div class="pulse-h5-mindmap-toolbar">
-      <span class="pulse-h5-mindmap-hint">可滑动查看导图</span>
+      <span class="pulse-h5-mindmap-hint">${en ? 'Swipe to pan mindmap' : '可滑动查看导图'}</span>
       <div class="pulse-h5-mindmap-zoom">
-        <button type="button" class="pulse-h5-ws-action" data-h5-action="mm-zoom-out" aria-label="缩小">−</button>
+        <button type="button" class="pulse-h5-ws-action" data-h5-action="mm-zoom-out" aria-label="${en ? 'Zoom out' : '缩小'}">−</button>
         <span class="pulse-h5-mindmap-pct">${pct}%</span>
-        <button type="button" class="pulse-h5-ws-action" data-h5-action="mm-zoom-in" aria-label="放大">+</button>
-        <button type="button" class="pulse-h5-ws-action" data-h5-action="mm-zoom-reset">重置</button>
+        <button type="button" class="pulse-h5-ws-action" data-h5-action="mm-zoom-in" aria-label="${en ? 'Zoom in' : '放大'}">+</button>
+        <button type="button" class="pulse-h5-ws-action" data-h5-action="mm-zoom-reset">${en ? 'Reset' : '重置'}</button>
       </div>
     </div>
     <div class="pulse-h5-mindmap-stage">

@@ -1,20 +1,22 @@
 import { getLiveCanvasScale } from '../../../shared/canvasMotion';
 import { H5_CANVAS_ZOOM_EVENT, type H5CanvasZoomAction } from '../types';
+import { h5Copy } from './h5Copy';
 
 /** Renders the single-hand canvas zoom controls inside the H5 "更多" bottom sheet. */
 export function renderCanvasZoomMenuHtml(): string {
+  const copy = h5Copy();
   const pct = Math.round(getLiveCanvasScale() * 100);
   return `
     <div class="pulse-h5-zoom-sheet" data-h5-canvas-zoom-section>
-      <div class="pulse-h5-zoom-sheet__label">画布缩放</div>
+      <div class="pulse-h5-zoom-sheet__label">${copy.canvasZoom}</div>
       <div class="pulse-h5-zoom-stepper">
-        <button type="button" class="pulse-h5-menu-btn pulse-h5-zoom-btn" data-canvas-zoom="zoom-out" aria-label="缩小画布">−</button>
+        <button type="button" class="pulse-h5-menu-btn pulse-h5-zoom-btn" data-canvas-zoom="zoom-out" aria-label="${copy.zoomOut}">−</button>
         <span class="pulse-h5-zoom-pct" data-canvas-zoom-pct>${pct}%</span>
-        <button type="button" class="pulse-h5-menu-btn pulse-h5-zoom-btn" data-canvas-zoom="zoom-in" aria-label="放大画布">+</button>
+        <button type="button" class="pulse-h5-menu-btn pulse-h5-zoom-btn" data-canvas-zoom="zoom-in" aria-label="${copy.zoomIn}">+</button>
       </div>
       <div class="pulse-h5-zoom-quick">
-        <button type="button" class="pulse-h5-menu-btn" data-canvas-zoom="fit-all">适应内容</button>
-        <button type="button" class="pulse-h5-menu-btn" data-canvas-zoom="reset-100">恢复 100%</button>
+        <button type="button" class="pulse-h5-menu-btn" data-canvas-zoom="fit-all">${copy.fitContent}</button>
+        <button type="button" class="pulse-h5-menu-btn" data-canvas-zoom="reset-100">${copy.resetZoom}</button>
       </div>
     </div>
   `;
@@ -24,7 +26,7 @@ export function renderCanvasZoomMenuHtml(): string {
 export function bindCanvasZoomMenu(backdrop: HTMLElement, close: () => void): void {
   const pctEl = backdrop.querySelector<HTMLElement>('[data-canvas-zoom-pct]');
   const syncPct = () => {
-    if (!pctEl) return;
+    if (!pctEl || !pctEl.isConnected) return;
     pctEl.textContent = `${Math.round(getLiveCanvasScale() * 100)}%`;
   };
 
@@ -36,7 +38,10 @@ export function bindCanvasZoomMenu(backdrop: HTMLElement, close: () => void): vo
       if (action === 'fit-all' || action === 'reset-100') {
         close();
       } else {
-        window.requestAnimationFrame(syncPct);
+        window.requestAnimationFrame(() => {
+          syncPct();
+          window.setTimeout(syncPct, 180);
+        });
       }
     });
   });

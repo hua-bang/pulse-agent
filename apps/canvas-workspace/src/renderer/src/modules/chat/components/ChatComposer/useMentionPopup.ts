@@ -158,18 +158,33 @@ export const useMentionPopup = ({
     });
   }, [buildMentionItems, closeMention, searchSessionMentionItems]);
 
-  // Dismiss when focus moves outside the composer/popup.
+  // Dismiss when focus/touch moves outside the composer/popup.
   useEffect(() => {
     if (!mentionOpen) return;
-    const handleMouseDown = (event: MouseEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (!target) return;
-      if (editableRef.current?.contains(target)) return;
-      if (target.closest('.chat-mention-popup')) return;
-      closeMention();
+    const isInside = (target: EventTarget | null) => {
+      const el = target as HTMLElement | null;
+      if (!el) return false;
+      return Boolean(editableRef.current?.contains(el) || el.closest('.chat-mention-popup'));
     };
-    document.addEventListener('mousedown', handleMouseDown);
-    return () => document.removeEventListener('mousedown', handleMouseDown);
+    const handlePointerOutside = (event: MouseEvent | TouchEvent) => {
+      if (!isInside(event.target)) closeMention();
+    };
+    const handleBlur = (event: FocusEvent) => {
+      if (!isInside(event.relatedTarget)) {
+        window.setTimeout(() => {
+          if (!isInside(document.activeElement)) closeMention();
+        }, 120);
+      }
+    };
+    const editable = editableRef.current;
+    document.addEventListener('mousedown', handlePointerOutside);
+    document.addEventListener('touchstart', handlePointerOutside, { passive: true });
+    editable?.addEventListener('blur', handleBlur);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerOutside);
+      document.removeEventListener('touchstart', handlePointerOutside);
+      editable?.removeEventListener('blur', handleBlur);
+    };
   }, [closeMention, editableRef, mentionOpen]);
 
   const selectMention = useCallback((item: MentionItem) => {

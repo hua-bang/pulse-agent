@@ -23,7 +23,6 @@
     }
 
     .pulse-h5-drawer-tools {
-      order: 1;
       display: flex;
       align-items: center;
       gap: 6px;
@@ -207,7 +206,10 @@
     .pulse-h5-connections .pulse-h5-drawer-item {
       font-size: 14px;
     }
+  }
 
+  /* Chat, composer, tool-calls, and worker cards apply across both Chat tab and Canvas chat drawer. */
+  html[data-pulse-web="true"][data-pulse-h5-tab] {
     .chat-messages {
       padding-inline: 14px;
     }
@@ -216,6 +218,16 @@
       font-size: 15px;
       line-height: 1.65;
       overflow-wrap: anywhere;
+    }
+
+    .chat-md-table-scroll {
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .chat-md-table-scroll :is(th, td) {
+      overflow-wrap: normal;
+      word-break: normal;
+      min-width: 72px;
     }
 
     .chat-tool-calls {
@@ -304,13 +316,13 @@
       text-transform: none;
     }
 
-    .chat-mention-item[data-worker-mention] {
+    .chat-mention-item:has(.chat-mention-item-description) {
       display: grid;
       grid-template-columns: 20px minmax(0, 1fr);
       gap: 2px 8px;
     }
 
-    .chat-mention-item[data-worker-mention]
+    .chat-mention-item:has(.chat-mention-item-description)
       :is(.chat-mention-item-label, .chat-mention-item-description) {
       grid-column: 2;
       white-space: normal;
@@ -320,7 +332,7 @@
       color: var(--text);
     }
 
-    .chat-mention-item[data-worker-mention] .chat-mention-item-description {
+    .chat-mention-item:has(.chat-mention-item-description) .chat-mention-item-description {
       color: var(--text-secondary);
       margin-left: 0;
     }
@@ -385,7 +397,10 @@
     .chat-input-footer-right:has(.chat-queue-btn) .chat-model-switcher-label {
       display: none;
     }
+  }
 
+  /* Mobile Worker Terminal & Model Settings apply regardless of active H5 tab (Chat, Cards, Canvas, Inbox). */
+  html[data-pulse-web="true"] {
     .orca-term__topbar {
       padding: calc(4px + env(safe-area-inset-top)) 8px 4px;
       gap: 4px;
@@ -429,15 +444,6 @@
       min-height: 44px;
       flex: none;
       padding-inline: 4px;
-    }
-
-    @media (max-width: 386px) {
-      .orca-term__pill {
-        display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-        height: auto;
-        border-radius: var(--radius-xl);
-      }
     }
 
     .pulse-web-model-backdrop {

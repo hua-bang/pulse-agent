@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { isEnglishUi } from '../h5Copy';
+import { useH5EnglishUi, useH5ModalLifecycle } from './useH5ViewHooks';
 
 export interface H5SearchSessionItem {
   workspaceId: string;
@@ -20,7 +20,8 @@ export interface H5SearchOverlayProps {
 export function H5SearchOverlay({ open, items, onClose, onSelect }: H5SearchOverlayProps) {
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
-  const en = isEnglishUi();
+  const en = useH5EnglishUi();
+  useH5ModalLifecycle(open, onClose);
 
   useEffect(() => {
     if (!open) return;

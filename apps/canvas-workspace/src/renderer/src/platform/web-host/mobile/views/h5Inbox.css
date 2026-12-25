@@ -27,7 +27,7 @@
   .pulse-h5-inbox {
     position: fixed;
     inset: 0;
-    z-index: 62;
+    z-index: var(--layer-dock);
     display: flex;
     flex-direction: column;
     background: var(--bg);
@@ -75,7 +75,7 @@
     object-fit: contain;
   }
 
-  .pulse-h5-device-pill {
+  .pulse-h5-inbox .pulse-h5-device-pill {
     min-height: 44px;
     max-width: 210px;
     padding: 0 12px;
@@ -96,7 +96,7 @@
     min-width: 0;
   }
 
-  .pulse-h5-device-pill:active {
+  .pulse-h5-inbox .pulse-h5-device-pill:active {
     background: var(--surface-hover);
     background-clip: padding-box;
   }
@@ -365,7 +365,7 @@
     left: 16px;
     right: 16px;
     bottom: calc(16px + env(safe-area-inset-bottom, 0px));
-    z-index: 64;
+    z-index: calc(var(--layer-dock) + 2);
     display: flex;
     align-items: center;
     gap: 10px;
@@ -429,7 +429,7 @@
   .pulse-h5-modal-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 80;
+    z-index: calc(var(--layer-search) + 16);
     background: var(--overlay-backdrop);
     display: flex;
     flex-direction: column;
@@ -613,7 +613,7 @@
   .pulse-h5-new-modal {
     position: fixed;
     inset: 0;
-    z-index: 78;
+    z-index: calc(var(--layer-search) + 12);
     background: var(--bg);
     color: var(--text);
     display: flex;
@@ -644,7 +644,7 @@
   .pulse-h5-new-hero-logo {
     width: 48px;
     height: 48px;
-    border-radius: 14px;
+    border-radius: var(--radius-node);
     margin-bottom: 12px;
   }
 
@@ -703,7 +703,7 @@
   .pulse-h5-ws-picker-pop {
     margin: 0 16px 8px;
     padding: 6px;
-    border-radius: 18px;
+    border-radius: var(--radius-chrome);
     background: var(--surface);
     border: 1px solid var(--border);
     box-shadow: var(--shadow-float);
@@ -715,7 +715,7 @@
   }
 
   .pulse-h5-ws-picker-opt {
-    min-height: 40px;
+    min-height: 44px;
     padding: 0 12px;
     border: 0;
     border-radius: var(--radius-lg);
@@ -741,7 +741,7 @@
   }
 
   .pulse-h5-new-composer {
-    border-radius: 24px;
+    border-radius: var(--radius-frame);
     background: var(--surface);
     border: 1px solid var(--border);
     box-shadow: var(--shadow-float);
@@ -758,7 +758,7 @@
     border: 0;
     background: transparent;
     color: var(--text);
-    font-size: 15px;
+    font-size: 16px;
     line-height: 1.45;
     resize: none;
     outline: none;
@@ -773,11 +773,13 @@
   }
 
   .pulse-h5-new-send-btn {
-    width: 36px;
-    height: 36px;
-    border: 0;
+    box-sizing: border-box;
+    width: 44px;
+    height: 44px;
+    border: 4px solid transparent;
     border-radius: var(--radius-pill);
     background: var(--accent);
+    background-clip: padding-box;
     color: var(--ink-contrast);
     display: inline-flex;
     align-items: center;
@@ -795,7 +797,7 @@
   .pulse-h5-search-modal {
     position: fixed;
     inset: 0;
-    z-index: 79;
+    z-index: calc(var(--layer-search) + 14);
     background: var(--bg);
     color: var(--text);
     display: flex;

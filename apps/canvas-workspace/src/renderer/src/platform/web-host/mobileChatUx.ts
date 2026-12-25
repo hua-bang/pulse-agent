@@ -48,20 +48,25 @@ export function bindMobileChatUx(
   };
   cardsScroller?.addEventListener('scroll', rememberCardsScroll, { passive: true });
   let tabFrame = 0;
+  let touchStartX: number | null = null;
   let touchStartY: number | null = null;
 
-  // Scroll-dismiss keyboard: dragging messages while composer is focused blurs input smoothly
+  // Scroll-dismiss keyboard: vertical drag on messages while composer is focused blurs input smoothly
   // in both full-screen Chat tab and the Canvas half/full-screen chat drawer.
   const onTouchStart = (event: TouchEvent) => {
     if (event.touches.length !== 1) return;
     const target = event.target as Element | null;
-    if (!target?.closest('.chat-messages')) return;
+    if (!target?.closest('.chat-messages, .chat-empty-state')) return;
+    touchStartX = event.touches[0].clientX;
     touchStartY = event.touches[0].clientY;
   };
 
   const onTouchMove = (event: TouchEvent) => {
-    if (touchStartY === null || event.touches.length !== 1) return;
-    if (Math.abs(event.touches[0].clientY - touchStartY) < 12) return;
+    if (touchStartY === null || touchStartX === null || event.touches.length !== 1) return;
+    const dx = Math.abs(event.touches[0].clientX - touchStartX);
+    const dy = Math.abs(event.touches[0].clientY - touchStartY);
+    if (dy < 30 || dy <= dx) return;
+    touchStartX = null;
     touchStartY = null;
     const active = document.activeElement as HTMLElement | null;
     if (active && (active.isContentEditable || active.tagName === 'TEXTAREA' || active.tagName === 'INPUT')) {
@@ -70,6 +75,7 @@ export function bindMobileChatUx(
   };
 
   const onTouchEnd = () => {
+    touchStartX = null;
     touchStartY = null;
   };
 

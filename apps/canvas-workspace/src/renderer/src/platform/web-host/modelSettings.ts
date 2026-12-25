@@ -1,5 +1,7 @@
 import type { CanvasModelStatus } from '../../../../shared/model-config';
 import './modelSettings.css';
+import { isEnglishUi } from './mobile/h5Copy';
+import { showH5Toast } from './mobileDrawer';
 import type { WebHostAuthSession } from './types';
 
 export interface WebLlmConfig {
@@ -60,7 +62,7 @@ export function openWebModelSettingsModal(session: WebHostAuthSession): void {
   const existing = document.getElementById('pulse-web-model-modal');
   if (existing) existing.remove();
 
-  const isZh = typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('zh');
+  const isZh = !isEnglishUi();
   const stored = readStoredWebLlmConfig();
   const isAdmin = session.role === 'admin';
 
@@ -249,7 +251,19 @@ export function openWebModelSettingsModal(session: WebHostAuthSession): void {
     })
     .catch(() => undefined);
 
-  const close = () => backdrop.remove();
+  backdrop.setAttribute('role', 'dialog');
+  backdrop.setAttribute('aria-modal', 'true');
+  document.documentElement.dataset.pulseH5Modal = 'true';
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') close();
+  };
+  const close = () => {
+    window.removeEventListener('keydown', onKeyDown);
+    delete document.documentElement.dataset.pulseH5Modal;
+    backdrop.remove();
+  };
+  window.addEventListener('keydown', onKeyDown);
   cancelBtn.addEventListener('click', close);
   backdrop.addEventListener('click', (e) => {
     if (e.target === backdrop) close();
@@ -269,6 +283,7 @@ export function openWebModelSettingsModal(session: WebHostAuthSession): void {
     };
     saveStoredWebLlmConfig(config);
 
+    let syncedToVps = false;
     if (isAdmin && syncEl?.checked) {
       try {
         const res = await fetch(`${session.endpoint}/v1/agent/config`, {
@@ -283,6 +298,7 @@ export function openWebModelSettingsModal(session: WebHostAuthSession): void {
           const body = (await res.json().catch(() => ({}))) as { error?: string };
           throw new Error(body.error || `HTTP ${res.status}`);
         }
+        syncedToVps = true;
       } catch (err) {
         errorEl.textContent = `${copy.savedLocal} (${err instanceof Error ? err.message : String(err)})`;
         errorEl.hidden = false;
@@ -293,6 +309,7 @@ export function openWebModelSettingsModal(session: WebHostAuthSession): void {
     }
 
     close();
+    showH5Toast(syncedToVps ? copy.savedVps : copy.savedLocal);
   });
 }
 

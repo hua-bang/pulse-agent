@@ -44,6 +44,7 @@ export const TerminalTopBar = ({
 }: TerminalTopBarProps) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [sessionsOpen, setSessionsOpen] = useState(false);
+  const [armedStop, setArmedStop] = useState(false);
 
   const cwdLabel = shortCwdName(target.cwd);
   const subtitle = exited ? (zh ? '已退出' : 'Exited') : cwdLabel || target.agentType;
@@ -104,18 +105,24 @@ export const TerminalTopBar = ({
           type="button"
           className="orca-term__popover-item is-danger"
           onClick={() => {
-            if (
-              isH5AgentTab() &&
-              !window.confirm(
-                zh ? `终止 ${target.title} 的进程？` : `Stop the process for ${target.title}?`,
-              )
-            )
+            if (isH5AgentTab() && !armedStop) {
+              setArmedStop(true);
               return;
+            }
+            setArmedStop(false);
             onStopProcess();
             setMenuOpen(false);
           }}
         >
-          <span>{zh ? '终止进程' : 'Stop process'}</span>
+          <span>
+            {armedStop
+              ? zh
+                ? '再次点击确认终止'
+                : 'Tap again to stop'
+              : zh
+                ? '终止进程'
+                : 'Stop process'}
+          </span>
         </button>
       )}
     </>
@@ -161,7 +168,7 @@ export const TerminalTopBar = ({
           <span className="orca-term__title">{target.title}</span>
         </div>
         <div className="orca-term__subtitle">
-          {isH5AgentTab() ? `${target.dispatchId} · ${subtitle}` : subtitle}
+          {isH5AgentTab() ? `${subtitle} · ${target.dispatchId}` : subtitle}
         </div>
       </div>
 

@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { CanvasNode } from '../../../../shared/canvas';
 import { bindMobileCardSearch } from './mobile/readerActions';
-import { filterContentNodes, renderCardHtml, renderReaderHtml } from './mobileCardsRender';
+import { filterContentNodes, renderCardHtml, renderReaderHtml, renderSimpleMarkdown } from './mobileCardsRender';
 
 function card(id: string, updatedAt?: number): CanvasNode {
   return {
@@ -81,5 +81,20 @@ describe('mobile cards', () => {
     expect(readerHtml).toContain('Ready for next prompt');
     expect(readerHtml).not.toContain('\x1b[32m');
     expect(readerHtml).toContain('data-h5-action="open-term"');
+  });
+
+  it('renders links, blockquotes, and scrollable GFM tables safely in Reader Markdown', () => {
+    const html = renderSimpleMarkdown([
+      '> Quoted note with [docs](https://example.com)',
+      '',
+      '| Col A | Col B |',
+      '| --- | --- |',
+      '| **bold** | <script>alert(1)</script> |',
+    ].join('\n'));
+    expect(html).toContain('<blockquote class="pulse-h5-quote">');
+    expect(html).toContain('href="https://example.com"');
+    expect(html).toContain('<div class="chat-md-table-scroll"><table>');
+    expect(html).toContain('<strong>bold</strong>');
+    expect(html).not.toContain('<script>');
   });
 });

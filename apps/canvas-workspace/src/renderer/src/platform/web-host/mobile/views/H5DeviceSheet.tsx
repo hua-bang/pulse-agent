@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { formatPrimaryHostLabel, readOwnedHosts, savePrimaryHost } from '../../primaryHost';
 import { saveWebHostCredentials } from '../../authGate';
 import { normalizeEndpoint, type WebHostAuthSession, type WebHostOwnedDevice } from '../../types';
-import { isEnglishUi } from '../h5Copy';
+import { useH5EnglishUi, useH5ModalLifecycle } from './useH5ViewHooks';
 
 export interface H5DeviceSheetProps {
   open: boolean;
@@ -23,7 +23,8 @@ function isSameHost(
 
 export function H5DeviceSheet({ open, session, onClose, onConnectDevice }: H5DeviceSheetProps) {
   const [query, setQuery] = useState('');
-  const en = isEnglishUi();
+  const en = useH5EnglishUi();
+  useH5ModalLifecycle(open, onClose);
 
   const devices = useMemo(() => {
     const owned = readOwnedHosts();

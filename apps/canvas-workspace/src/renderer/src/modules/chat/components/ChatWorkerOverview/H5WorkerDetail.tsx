@@ -412,11 +412,12 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
                       className="h5-worker-row h5-worker-composer"
                       onSubmit={(event) => {
                         event.preventDefault();
-                        if (desktop && canSend && (!review || canContinue)) void submit(inputValue.trim());
+                        if (canSend && (!review || canContinue)) void submit(inputValue.trim());
                       }}
                     >
                       <TextField
                         aria-label={zh ? '追问此 Worker' : 'Worker follow-up'}
+                        enterKeyHint="send"
                         value={inputValue}
                         readOnly={pending || (review && !canContinue)}
                         placeholder={zh ? `追问 ${entry.agentLabel}…` : `Ask ${entry.agentLabel}…`}
@@ -449,8 +450,7 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
                           }
                           disabled={!canSend || opening || pending || !inputValue.trim()}
                           variant="primary"
-                          type={desktop ? 'submit' : 'button'}
-                          onClick={desktop ? undefined : () => void submit(inputValue.trim())}
+                          type="submit"
                         >
                           {mode === 'structured' && !active ? (
                             zh ? (

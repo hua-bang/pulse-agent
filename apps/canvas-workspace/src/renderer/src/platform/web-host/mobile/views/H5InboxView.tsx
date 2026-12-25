@@ -3,7 +3,6 @@ import { GLOBAL_CHAT_STORE_ID } from '../../../../../../shared/agent-chat';
 import { formatPrimaryHostLabel, readOwnedHosts } from '../../primaryHost';
 import type { WebHostAuthSession } from '../../types';
 import type { H5SessionState } from '../attention';
-import { isEnglishUi } from '../h5Copy';
 import type { MobileApi } from '../workspaceSwitch';
 import { H5DeviceSheet } from './H5DeviceSheet';
 import {
@@ -14,6 +13,7 @@ import {
 } from './H5InboxGroupList';
 import { H5NewSessionModal, type H5WorkspaceOption } from './H5NewSessionModal';
 import { H5SearchOverlay, type H5SearchSessionItem } from './H5SearchOverlay';
+import { useH5EnglishUi } from './useH5ViewHooks';
 
 export interface H5InboxProps {
   visible: boolean;
@@ -67,7 +67,7 @@ export function H5InboxView({
   const [searchOpen, setSearchOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const loadSeqRef = useRef(0);
-  const en = isEnglishUi();
+  const en = useH5EnglishUi();
 
   const deviceLabel = useMemo(() => resolveDeviceLabel(session), [session, devicesOpen]);
   const globalLabel = en ? 'Pulse Agent' : '全局会话';

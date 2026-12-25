@@ -46,7 +46,7 @@ export function installMobileTouchBridge(): () => void {
     if (!(target instanceof Element)) return false;
     return Boolean(
       target.closest(
-        'button, a, input, textarea, select, [contenteditable="true"], .right-dock, .floating-toolbar, .zoom-indicator-group, .workspace-tabs, .pulse-h5-shell',
+        'button, a, input, textarea, select, [contenteditable="true"], .right-dock, .floating-toolbar, .zoom-indicator-group, .workspace-tabs, .pulse-h5-shell, .node-ask-bar, .canvas-connect-handle, .canvas-fullscreen-chip',
       ),
     );
   };

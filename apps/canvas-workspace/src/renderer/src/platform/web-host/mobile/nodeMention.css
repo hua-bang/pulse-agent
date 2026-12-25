@@ -84,10 +84,12 @@
 
   .pulse-h5-shell > .pulse-h5-reference {
     position: fixed;
-    inset: auto 12px calc(76px + env(safe-area-inset-bottom));
+    inset: auto 12px calc(16px + env(safe-area-inset-bottom));
     z-index: var(--layer-toast);
-    background: Canvas;
-    color: CanvasText;
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border-subtle);
+    box-shadow: var(--shadow-float);
     pointer-events: auto;
   }
 }

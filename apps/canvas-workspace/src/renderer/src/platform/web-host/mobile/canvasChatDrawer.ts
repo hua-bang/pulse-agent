@@ -1,4 +1,5 @@
 import { H5_EXIT_GLOBAL_CHAT_EVENT, H5_SELECT_WORKSPACE_EVENT } from '../types';
+import { h5Copy } from './h5Copy';
 
 export type CanvasChatDrawerMode = 'half' | 'full';
 
@@ -30,13 +31,18 @@ export function createCanvasChatDrawer(
   let dragStartY: number | null = null;
 
   const syncHandleLabel = () => {
+    const copy = h5Copy();
     const title = handleEl?.querySelector('.pulse-h5-canvas-chat-handle__title');
     if (title && options) title.textContent = options.workspaceName();
     const toggleBtn = handleEl?.querySelector<HTMLButtonElement>('[data-h5-canvas-chat="toggle"]');
     if (toggleBtn) {
-      toggleBtn.textContent = mode === 'full' ? '半屏' : '展开';
-      toggleBtn.setAttribute('aria-label', mode === 'full' ? '切回半屏' : '展开全屏');
+      toggleBtn.textContent = mode === 'full' ? copy.halfScreen : copy.expandFull;
+      toggleBtn.setAttribute('aria-label', mode === 'full' ? copy.switchToHalf : copy.expandToFull);
     }
+    const keyboardBtn = handleEl?.querySelector<HTMLButtonElement>('[data-h5-canvas-chat="keyboard"]');
+    if (keyboardBtn) keyboardBtn.textContent = copy.hideKeyboard;
+    const closeBtn = handleEl?.querySelector<HTMLButtonElement>('[data-h5-canvas-chat="close"]');
+    if (closeBtn) closeBtn.setAttribute('aria-label', copy.closeChat);
   };
 
   const ensureHandle = (dock: HTMLElement) => {
@@ -45,6 +51,7 @@ export function createCanvasChatDrawer(
       return;
     }
     handleEl?.remove();
+    const copy = h5Copy();
     const bar = document.createElement('div');
     bar.className = HANDLE_CLASS;
     bar.innerHTML = [
@@ -52,8 +59,8 @@ export function createCanvasChatDrawer(
       '<div class="pulse-h5-canvas-chat-handle__row">',
       '  <span class="pulse-h5-canvas-chat-handle__title">Pulse Agent</span>',
       '  <div class="pulse-h5-canvas-chat-handle__actions">',
-      '    <button type="button" class="pulse-h5-canvas-chat-handle__btn" data-h5-canvas-chat="toggle">展开</button>',
-      '    <button type="button" class="pulse-h5-canvas-chat-handle__btn" data-h5-canvas-chat="close" aria-label="收起对话">✕</button>',
+      `    <button type="button" class="pulse-h5-canvas-chat-handle__btn" data-h5-canvas-chat="toggle">${copy.expandFull}</button>`,
+      `    <button type="button" class="pulse-h5-canvas-chat-handle__btn" data-h5-canvas-chat="close" aria-label="${copy.closeChat}">✕</button>`,
       '  </div>',
       '</div>',
     ].join('');
@@ -66,7 +73,7 @@ export function createCanvasChatDrawer(
     keyboard.type = 'button';
     keyboard.className = 'pulse-h5-canvas-chat-handle__btn';
     keyboard.dataset.h5CanvasChat = 'keyboard';
-    keyboard.textContent = '收起键盘';
+    keyboard.textContent = copy.hideKeyboard;
     keyboard.addEventListener('click', dismissKeyboard);
     bar.querySelector('[data-h5-canvas-chat="toggle"]')?.after(keyboard);
 
