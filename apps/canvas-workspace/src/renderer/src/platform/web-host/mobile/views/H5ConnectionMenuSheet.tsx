@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CanvasWorkspaceApi } from '../../../../../../shared/api/workspace-api';
+import { getLiveCanvasScale } from '../../../../shared/canvasMotion';
 import { clearWebHostCredentials } from '../../authGate';
 import {
   H5_CANVAS_ZOOM_EVENT,
@@ -11,10 +12,7 @@ import { mountH5AnimatedSheet, SheetCloseSvg } from './H5QuickCreateSheet';
 import { useH5EnglishUi } from './useH5ViewHooks';
 
 function readCurrentCanvasZoomPct(): number {
-  const root = document.querySelector<HTMLElement>('.canvas-container');
-  const raw = root ? window.getComputedStyle(root).getPropertyValue('--canvas-scale').trim() : '';
-  const scale = Number.parseFloat(raw);
-  return Number.isFinite(scale) && scale > 0 ? Math.round(scale * 100) : 100;
+  return Math.round(getLiveCanvasScale() * 100);
 }
 
 function ConnectionMenuSheetView(props: {
