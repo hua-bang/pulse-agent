@@ -110,3 +110,25 @@
   opacity: 0.6;
   cursor: default;
 }
+
+@media (max-width: 768px) {
+  .pulse-web-model-backdrop {
+    top: var(--h5-vv-offset-top, 0px);
+    height: var(--h5-vv-height, 100dvh);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .pulse-web-model-select,
+  .pulse-web-model-fetch,
+  .pulse-web-model-cancel {
+    min-height: 44px;
+    height: auto;
+    font-size: 16px;
+  }
+
+  .pulse-web-model-fetch,
+  .pulse-web-model-cancel {
+    font-size: 14px;
+  }
+}

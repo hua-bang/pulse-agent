@@ -78,7 +78,7 @@ export function extractPairingInput(raw: string): PairingUrlInput | null {
       return null;
     }
   }
-  const codeMatch = trimmed.match(/\b(pair_[A-Za-z0-9_-]{8,})\b/);
+  const codeMatch = trimmed.match(/(?<![A-Za-z0-9_-])(pair_[A-Za-z0-9_-]{8,})(?![A-Za-z0-9_-])/);
   if (codeMatch) {
     return { code: codeMatch[1], endpoint: '' };
   }
@@ -88,8 +88,12 @@ export function extractPairingInput(raw: string): PairingUrlInput | null {
 export async function exchangePairingCode(
   input: PairingUrlInput,
 ): Promise<{ ok: true; creds: WebHostStoredCredentials } | { ok: false; error: string }> {
-  const savedLang =
-    typeof localStorage !== 'undefined' ? localStorage.getItem('pulse-canvas.language') : null;
+  let savedLang: string | null = null;
+  try {
+    savedLang = typeof localStorage !== 'undefined' ? localStorage.getItem('pulse-canvas.language') : null;
+  } catch {
+    savedLang = null;
+  }
   const isZh = savedLang
     ? savedLang.toLowerCase().startsWith('zh')
     : typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('zh');

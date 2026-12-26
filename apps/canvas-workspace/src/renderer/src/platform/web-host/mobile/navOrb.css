@@ -153,7 +153,7 @@
   }
 
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'][data-pulse-h5-canvas-chat='half'] .right-dock {
-    height: calc(var(--h5-vv-height, 100dvh) - 38dvh);
+    height: calc(var(--h5-vv-height, 100dvh) * 0.62);
   }
 
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'][data-pulse-h5-canvas-chat='full'] .right-dock {

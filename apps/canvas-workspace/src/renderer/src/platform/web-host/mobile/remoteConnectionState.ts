@@ -1,3 +1,4 @@
+import { WEB_HOST_PRIMARY_KEY, WEB_HOST_STORAGE_KEY } from '../types';
 import { h5Copy } from './h5Copy';
 
 export type RemoteConnectionStatus = 'connected' | 'reconnecting' | 'offline' | 'auth-expired';
@@ -99,8 +100,8 @@ export function mountRemoteConnectionBanner(): () => void {
     btn.addEventListener('click', () => {
       if (status === 'auth-expired') {
         try {
-          localStorage.removeItem('pulse-web-host:auth-v1');
-          localStorage.removeItem('pulse-web-host:primary-v1');
+          localStorage.removeItem(WEB_HOST_STORAGE_KEY);
+          localStorage.removeItem(WEB_HOST_PRIMARY_KEY);
         } catch {
           // ignore storage errors
         }

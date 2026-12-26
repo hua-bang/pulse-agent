@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { isEnglishUi } from '../h5Copy';
 import { acquireH5ModalLock, registerH5EscapeHandler } from './modalLock';
 
@@ -26,12 +26,15 @@ export function useH5EnglishUi(): boolean {
  * ref-counted background scroll lock (`data-pulse-h5-modal="true"`), and focus restore.
  */
 export function useH5ModalLifecycle(open: boolean, onClose: () => void): void {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     if (!open || typeof document === 'undefined') return;
     const previousFocus =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const releaseLock = acquireH5ModalLock();
-    const unregisterEscape = registerH5EscapeHandler(onClose);
+    const unregisterEscape = registerH5EscapeHandler(() => onCloseRef.current());
     return () => {
       unregisterEscape();
       releaseLock();
@@ -39,5 +42,5 @@ export function useH5ModalLifecycle(open: boolean, onClose: () => void): void {
         previousFocus.focus({ preventScroll: true });
       }
     };
-  }, [open, onClose]);
+  }, [open]);
 }

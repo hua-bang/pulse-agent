@@ -300,8 +300,8 @@ export function bindH5History(options: Options) {
   });
   observer.observe(dialog, { attributeFilter: ['open'] });
   if (today) observer.observe(today, { attributeFilter: ['hidden'] });
-  const inboxView = host.querySelector<HTMLElement>('[data-h5-view="inbox"]');
-  if (inboxView) observer.observe(inboxView, { childList: true });
+  const inboxView = host.querySelector<HTMLElement>('.pulse-h5-inbox-root');
+  if (inboxView) observer.observe(inboxView, { childList: true, subtree: true });
   window.addEventListener('popstate', pop);
   window.addEventListener('pulse-h5-session-resolved', resolved);
   document.addEventListener('scroll', remember, true);

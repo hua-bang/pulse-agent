@@ -63,13 +63,28 @@ export function startInAppQrScan(
     }
     container.replaceChildren();
     container.hidden = true;
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    window.removeEventListener('pagehide', stop);
   };
+
+  const onVisibilityChange = () => {
+    if (document.hidden) stop();
+  };
+
+  const en = typeof document !== 'undefined' && document.documentElement.lang.toLowerCase().startsWith('en');
 
   const Ctor = getBarcodeDetectorCtor();
   if (!Ctor || !canUseInAppQrScanner()) {
-    onError('当前环境不支持页内扫码，请使用手机系统相机扫码或直接粘贴配对链接。');
+    onError(
+      en
+        ? 'In-app QR scanning is not supported here. Use your camera app or paste the pairing link.'
+        : '当前环境不支持页内扫码，请使用手机系统相机扫码或直接粘贴配对链接。',
+    );
     return stop;
   }
+
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  window.addEventListener('pagehide', stop);
 
   container.replaceChildren();
   container.hidden = false;
@@ -85,7 +100,7 @@ export function startInAppQrScan(
 
   const hint = document.createElement('div');
   hint.className = 'pulse-h5-qr-hint';
-  hint.textContent = '将电脑端配对二维码对准取景框…';
+  hint.textContent = en ? 'Point camera at the desktop pairing QR code…' : '将电脑端配对二维码对准取景框…';
 
   stage.append(video, hint);
   container.append(stage);
@@ -103,6 +118,7 @@ export function startInAppQrScan(
       stream = media;
       video.srcObject = media;
       await video.play().catch(() => undefined);
+      if (stopped) return;
 
       const detector = new Ctor({ formats: ['qr_code'] });
       let detecting = false;
@@ -131,8 +147,12 @@ export function startInAppQrScan(
       stop();
       const message =
         err instanceof Error && err.name === 'NotAllowedError'
-          ? '未获得相机权限，请在浏览器设置中允许相机或改用系统相机扫码。'
-          : '无法打开摄像头，请使用手机系统相机扫码或粘贴配对链接。';
+          ? en
+            ? 'Camera permission denied. Allow camera access in browser settings or use your system camera.'
+            : '未获得相机权限，请在浏览器设置中允许相机或改用系统相机扫码。'
+          : en
+            ? 'Could not open camera. Use your system camera app or paste the pairing link.'
+            : '无法打开摄像头，请使用手机系统相机扫码或粘贴配对链接。';
       onError(message);
     }
   })();
