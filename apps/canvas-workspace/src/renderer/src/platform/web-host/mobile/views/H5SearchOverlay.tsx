@@ -68,13 +68,19 @@ export function H5SearchOverlay({ open, items, onClose, onSelect }: H5SearchOver
           <input
             ref={inputRef}
             type="search"
+            aria-label={en ? 'Search conversations' : '搜索会话'}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={en ? 'Search conversations…' : '搜索所有工作区的会话…'}
             autoComplete="off"
           />
         </div>
-        <button type="button" className="pulse-h5-inbox-link-btn" onClick={onClose}>
+        <button
+          type="button"
+          className="pulse-h5-inbox-link-btn"
+          data-h5-search-cancel
+          onClick={onClose}
+        >
           {en ? 'Cancel' : '取消'}
         </button>
       </div>

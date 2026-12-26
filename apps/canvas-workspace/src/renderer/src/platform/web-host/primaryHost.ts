@@ -282,6 +282,8 @@ export function renderPrimaryHostDrawerHtml(
     </div>`;
 }
 
+let activeBindSheetClose: (() => void) | null = null;
+
 /** Open a clean bottom sheet for adding/binding an owned Mac or VPS (via pairing link, camera QR scan, or token). */
 export function openBindPrimaryHostSheet(
   verify: (creds: WebHostStoredCredentials) => Promise<{ ok: true; session: WebHostAuthSession } | { ok: false; error: string }>,
@@ -290,6 +292,7 @@ export function openBindPrimaryHostSheet(
   onToast: (msg: string) => void,
 ): void {
   const SHEET_ID = 'pulse-h5-bind-primary-sheet';
+  activeBindSheetClose?.();
   document.getElementById(SHEET_ID)?.remove();
   const canScanQr = canUseInAppQrScanner();
   const backdrop = document.createElement('div');
@@ -323,13 +326,18 @@ export function openBindPrimaryHostSheet(
   const releaseLock = acquireH5ModalLock();
 
   let stopScan: (() => void) | null = null;
+  let closed = false;
   const close = () => {
+    if (closed) return;
+    closed = true;
+    if (activeBindSheetClose === close) activeBindSheetClose = null;
     unregisterEscape();
     releaseLock();
     stopScan?.();
     stopScan = null;
     backdrop.remove();
   };
+  activeBindSheetClose = close;
   const unregisterEscape = registerH5EscapeHandler(close);
   backdrop.addEventListener('click', (e) => {
     if (e.target === backdrop) close();

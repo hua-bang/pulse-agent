@@ -57,6 +57,7 @@ export const ChatClarificationCard = ({
 
   useEffect(() => {
     if (approval || answering || disabled) return;
+    if (window.matchMedia?.('(pointer: coarse)').matches) return;
     const frame = window.requestAnimationFrame(() => {
       inputRef.current?.focus();
     });

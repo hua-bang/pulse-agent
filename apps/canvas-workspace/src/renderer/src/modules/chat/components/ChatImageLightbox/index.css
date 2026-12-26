@@ -134,6 +134,32 @@
   background: rgba(255, 255, 255, 0.24);
 }
 
+@media (max-width: 768px) {
+  .chat-image-lightbox-surface {
+    padding: calc(60px + env(safe-area-inset-top, 0px)) 16px
+      calc(24px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .chat-image-lightbox-figure img {
+    max-width: 100%;
+    max-height: 76dvh;
+  }
+
+  .chat-image-lightbox-action {
+    top: calc(12px + env(safe-area-inset-top, 0px));
+    width: 44px;
+    height: 44px;
+  }
+
+  .chat-image-lightbox-close {
+    right: 14px;
+  }
+
+  .chat-image-lightbox-copy {
+    right: 68px;
+  }
+}
+
 .chat-image-lightbox-nav {
   position: absolute;
   top: 50%;

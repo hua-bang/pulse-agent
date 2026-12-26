@@ -38,7 +38,8 @@
     pointer-events: none !important;
   }
 
-  /* Free iOS WebKit GPU backing stores for off-tab canvas nodes when reading cards or chatting. */
+  /* Free iOS WebKit GPU backing stores for off-tab canvas nodes when on inbox, cards, or chat. */
+  html[data-pulse-web='true'][data-pulse-h5-tab='inbox'] .canvas-container,
   html[data-pulse-web='true'][data-pulse-h5-tab='cards'] .canvas-container,
   html[data-pulse-web='true'][data-pulse-h5-tab='chat'] .canvas-container {
     display: none !important;

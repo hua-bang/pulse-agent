@@ -300,7 +300,7 @@ export function H5InboxView({
             <div className="pulse-h5-inbox-empty">
               {en ? 'Loading conversations…' : '正在加载会话…'}
             </div>
-          ) : loadFailed && visibleGroups.length === 0 ? (
+          ) : loadFailed ? (
             <div className="pulse-h5-inbox-empty">
               <p>{en ? 'Could not load conversations.' : '会话加载失败，请检查网络连接'}</p>
               <button
