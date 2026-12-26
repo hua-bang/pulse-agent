@@ -794,7 +794,12 @@ describe('mountMobileWebShell', () => {
     await vi.waitFor(() => expect(document.querySelector('[data-h5-node]')).toBeTruthy());
     vi.mocked(api.store.load).mockResolvedValueOnce({ ok: false, error: 'offline' });
     document.querySelector<HTMLButtonElement>('[data-h5-action="quick-create"]')!.click();
-    document.querySelector<HTMLInputElement>('#pulse-h5-create-title')!.value = 'New';
+    const titleInput = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLInputElement>('#pulse-h5-create-title');
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    titleInput.value = 'New';
     document.querySelector<HTMLTextAreaElement>('#pulse-h5-create-content')!.value = 'Test';
     document.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(document.body.textContent).toContain('无法读取工作区'));
@@ -829,7 +834,7 @@ describe('mountMobileWebShell', () => {
     expect(document.querySelector('.pulse-h5-card-title')?.textContent).toBe('Architecture');
   });
 
-  it.each(['admin', 'collaborator', 'editor', 'viewer'] as const)('shares menu and action placement across tabs for %s', role => {
+  it.each(['admin', 'collaborator', 'editor', 'viewer'] as const)('shares menu and action placement across tabs for %s', async role => {
     vi.stubGlobal('innerWidth', 320);
     unmount = mountMobileWebShell(createMockApi(), { ...session, role });
     const canUseToday = role === 'admin' || role === 'collaborator';
@@ -861,7 +866,7 @@ describe('mountMobileWebShell', () => {
     }
     document.querySelector<HTMLButtonElement>('[data-h5-tab="canvas"]')!.click();
     document.querySelector<HTMLButtonElement>('[data-h5-canvas-topbar] [data-h5-action="more"]')!.click();
-    expect(document.querySelectorAll('[data-canvas-zoom]')).toHaveLength(4);
+    await vi.waitFor(() => expect(document.querySelectorAll('[data-canvas-zoom]')).toHaveLength(4));
   });
 
   it('syncs workspace selection to React and switches to chat without double-toggling the FAB', async () => {
@@ -995,7 +1000,11 @@ describe('mountMobileWebShell', () => {
 
     // Quick create a new note
     document.querySelector<HTMLButtonElement>('[data-h5-action="quick-create"]')!.click();
-    const titleInput = document.querySelector<HTMLInputElement>('#pulse-h5-create-title')!;
+    const titleInput = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLInputElement>('#pulse-h5-create-title');
+      expect(el).toBeTruthy();
+      return el!;
+    });
     const contentInput = document.querySelector<HTMLTextAreaElement>('#pulse-h5-create-content')!;
     titleInput.value = 'Quick Idea';
     contentInput.value = 'Ship H5 fast';
@@ -1304,12 +1313,17 @@ describe('mountMobileWebShell', () => {
       expect(moreBtn).toBeTruthy();
       moreBtn!.click();
 
-      expect(document.querySelector('[data-h5-canvas-zoom-section]')).toBeTruthy();
+      await vi.waitFor(() => expect(document.querySelector('[data-h5-canvas-zoom-section]')).toBeTruthy());
       document.querySelector<HTMLButtonElement>('[data-canvas-zoom="zoom-in"]')!.click();
       document.querySelector<HTMLButtonElement>('[data-canvas-zoom="zoom-out"]')!.click();
       document.querySelector<HTMLButtonElement>('[data-canvas-zoom="fit-all"]')!.click();
       moreBtn!.click();
-      document.querySelector<HTMLButtonElement>('[data-canvas-zoom="reset-100"]')!.click();
+      const resetBtn = await vi.waitFor(() => {
+        const el = document.querySelector<HTMLButtonElement>('[data-canvas-zoom="reset-100"]');
+        expect(el).toBeTruthy();
+        return el!;
+      });
+      resetBtn.click();
 
       expect(actions).toEqual(['zoom-in', 'zoom-out', 'fit-all', 'reset-100']);
     } finally {

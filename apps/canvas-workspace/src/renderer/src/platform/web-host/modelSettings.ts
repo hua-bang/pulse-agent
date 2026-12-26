@@ -1,6 +1,4 @@
 import type { CanvasModelStatus } from '../../../../shared/model-config';
-import './modelSettings.css';
-import { mountWebModelSettingsModal } from './mobile/views/WebModelSettingsModal';
 import type { WebHostAuthSession } from './types';
 
 export interface WebLlmConfig {
@@ -57,7 +55,12 @@ export function webModelStatus(): { ok: true; status: CanvasModelStatus } {
 }
 
 export function openWebModelSettingsModal(session: WebHostAuthSession): void {
-  mountWebModelSettingsModal(session, readStoredWebLlmConfig(), saveStoredWebLlmConfig);
+  void Promise.all([
+    import('./modelSettings.css'),
+    import('./mobile/views/WebModelSettingsModal'),
+  ]).then(([, { mountWebModelSettingsModal }]) => {
+    mountWebModelSettingsModal(session, readStoredWebLlmConfig(), saveStoredWebLlmConfig);
+  });
 }
 
 let modelTriggerBound = false;

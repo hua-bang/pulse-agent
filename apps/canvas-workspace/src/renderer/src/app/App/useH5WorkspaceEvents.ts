@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { ChatTarget } from '../../shared/chatTarget';
+import { isMobileWebViewport } from '../../shared/canvasMotion';
 import {
   H5_CREATE_WORKSPACE_EVENT,
   H5_EXIT_GLOBAL_CHAT_EVENT,
@@ -178,4 +179,28 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
       latest.current.openDockChat?.();
     }
   }, [actions.activeWorkspaceId]);
+}
+
+/**
+ * Tracks whether the renderer is running inside the narrow mobile Web/H5 shell
+ * so mobile startup skips mounting hidden desktop chrome.
+ */
+export function useMobileWebMountState(): { isMobileWeb: boolean } {
+  const [isMobileWeb, setIsMobileWeb] = useState(() => isMobileWebViewport());
+
+  useEffect(() => {
+    if (typeof __PULSE_WEB_HOST__ !== 'undefined' && !__PULSE_WEB_HOST__) return undefined;
+    if (document.documentElement.dataset.pulseWeb !== 'true') return undefined;
+    const syncViewport = () => setIsMobileWeb(isMobileWebViewport());
+    syncViewport();
+    const mq = typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 768px)') : null;
+    mq?.addEventListener?.('change', syncViewport);
+    window.addEventListener('resize', syncViewport);
+    return () => {
+      mq?.removeEventListener?.('change', syncViewport);
+      window.removeEventListener('resize', syncViewport);
+    };
+  }, []);
+
+  return { isMobileWeb };
 }

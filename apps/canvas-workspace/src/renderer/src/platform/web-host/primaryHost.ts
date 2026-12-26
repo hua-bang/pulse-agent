@@ -1,7 +1,5 @@
 import { parseInviteInput, saveWebHostCredentials, verifyWebHostCredentials } from './authGate';
 import './mobile/deviceSwitcher.css';
-import { openDeviceSwitcherSheet } from './mobile/deviceSwitcherSheet';
-import { mountBindPrimaryHostSheet } from './mobile/views/H5BindPrimarySheet';
 import {
   WEB_HOST_OWNED_HOSTS_KEY,
   WEB_HOST_PRIMARY_KEY,
@@ -287,13 +285,15 @@ export function openBindPrimaryHostSheet(
   saveActiveCreds: (creds: WebHostStoredCredentials) => void,
   onToast: (msg: string) => void,
 ): void {
-  mountBindPrimaryHostSheet({
-    verify,
-    parseInput,
-    savePrimaryHost,
-    saveActiveCreds,
-    syncPrimaryHostMounts,
-    onToast,
+  void import('./mobile/views/H5BindPrimarySheet').then(({ mountBindPrimaryHostSheet }) => {
+    mountBindPrimaryHostSheet({
+      verify,
+      parseInput,
+      savePrimaryHost,
+      saveActiveCreds,
+      syncPrimaryHostMounts,
+      onToast,
+    });
   });
 }
 
@@ -304,24 +304,26 @@ export function handlePrimaryHostDrawerAction(
   session?: Pick<WebHostAuthSession, 'endpoint' | 'token' | 'role' | 'workspaceId'>,
 ): void {
   if (action === 'switch' && session) {
-    openDeviceSwitcherSheet({
-      session,
-      readOwnedHosts,
-      readPrimaryHost,
-      savePrimaryHost,
-      clearPrimaryHost,
-      removeOwnedHost,
-      saveActiveCreds: saveWebHostCredentials,
-      formatLabel: formatPrimaryHostLabel,
-      isSameCred: isSameCredential,
-      onAddDevice: () =>
-        openBindPrimaryHostSheet(
-          verifyWebHostCredentials,
-          parseInviteInput,
-          saveWebHostCredentials,
-          onToast,
-        ),
-      onToast,
+    void import('./mobile/deviceSwitcherSheet').then(({ openDeviceSwitcherSheet }) => {
+      openDeviceSwitcherSheet({
+        session,
+        readOwnedHosts,
+        readPrimaryHost,
+        savePrimaryHost,
+        clearPrimaryHost,
+        removeOwnedHost,
+        saveActiveCreds: saveWebHostCredentials,
+        formatLabel: formatPrimaryHostLabel,
+        isSameCred: isSameCredential,
+        onAddDevice: () =>
+          openBindPrimaryHostSheet(
+            verifyWebHostCredentials,
+            parseInviteInput,
+            saveWebHostCredentials,
+            onToast,
+          ),
+        onToast,
+      });
     });
     return;
   }

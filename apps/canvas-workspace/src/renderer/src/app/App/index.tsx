@@ -4,9 +4,8 @@ import './index.css';
 import { AppShellProvider, useAppShell } from '../shell/AppShellProvider';
 import { ConversationCompletionToastBridgeLazy, DeferredSettings, DockAutoCloseToastsLazy, GlobalChatLauncherLazy } from '../shell/AppLazyBoundaries';
 import { isCanvasTabEditingAllowed, isDockChatTabEnabled, isGlobalChatLauncherVisible, RightDock, RightDockProvider, useChatDockWorkspace, useRightDock } from '../../modules/dock';
-import { Sidebar } from '../shell/Sidebar';
 import { usePluginChatBridge, usePluginNotifications, usePluginRegistry } from './usePluginRegistry';
-import { Workbench, useWorkbenchState } from '../shell/Workbench';
+import { useWorkbenchState } from '../shell/Workbench/useWorkbenchState';
 import { resolveKnowledgeChatRouteContext } from '../shell/Workbench/knowledgeChatContext';
 import { GraphPageLazy as GraphPage } from '../../modules/workspace-nodes/surface';
 import { useKnowledgeAiContext, useNodeDetailBridges } from '../../modules/workspace-nodes';
@@ -33,7 +32,7 @@ import { globalMcpAppKey, globalMcpAppsStore, useGlobalMcpApps } from '../../mod
 import type { McpAppEntrypointListing } from '../../../../shared/mcp-apps';
 import { useWorkspaceActions } from './useWorkspaceActions';
 import { useSidebarLayout } from './useSidebarLayout';
-import { useH5WorkspaceEvents } from './useH5WorkspaceEvents';
+import { useH5WorkspaceEvents, useMobileWebMountState } from './useH5WorkspaceEvents';
 import { setApprovalNodePreviewLoader } from '../../shared/approvalNodePreview';
 import { isMobileWebViewport } from '../../shared/canvasMotion';
 // The app host pulls in McpAppFrame; keep it out of the startup chunk.
@@ -41,8 +40,10 @@ setApprovalNodePreviewLoader(() => import('../../modules/canvas/preview').then((
   default: module.CanvasApprovalNodePreview,
 })));
 
+import { CanvasRoute } from './CanvasRoute';
+
+const Sidebar = lazy(() => import('../shell/Sidebar').then((module) => ({ default: module.Sidebar })));
 const GlobalMcpAppsView = lazy(() => import('../../modules/mcp-apps').then((module) => ({ default: module.GlobalMcpAppsView })));
-const WorkspaceTabs = lazy(() => import('../shell/WorkspaceTabs').then((module) => ({ default: module.WorkspaceTabs })));
 // Its knowledge @ list loads every workspace's nodes, so it stays off the startup chunk.
 const ChatRoute = lazy(() => import('./ChatRoute').then((module) => ({ default: module.ChatRoute })));
 const MigrationSpinner = lazy(() => import('../shell/MigrationSpinner').then((module) => ({ default: module.MigrationSpinner })));
@@ -232,6 +233,7 @@ const AppContent = () => {
 
   useScheduledRunChatOpener({ activeView, chatRoute: ROUTE_CHAT, onOpenSessionInScope: openSessionInOwningScope });
 
+  const { isMobileWeb } = useMobileWebMountState();
   useEffect(() => {
     ensureWorkspaceNodesLoaded(activeId);
   }, [activeId, ensureWorkspaceNodesLoaded]);
@@ -299,93 +301,84 @@ const AppContent = () => {
   return (
     <div className="app">
       <div className="app-body">
-        <Sidebar
-          collapsed={sidebarPanelHidden || focusCompactSidebar}
-          onToggle={handleSidebarToggle}
-          railExpanded={railExpanded && !focusCompactSidebar}
-          onToggleRail={toggleRailExpanded}
-          workspaces={workspaces}
-          folders={folders}
-          activeId={activeId}
-          onSelect={workspaceActions.select}
-          onCreate={workspaceActions.create}
-          onRename={workspaceActions.rename}
-          onDelete={workspaceActions.remove}
-          onExport={workspaceActions.exportWorkspace}
-          onOpenSettings={openWorkspaceSettings}
-          onOpenAppSettings={() => openAppSettings(DEFAULT_SETTINGS_SECTION)}
-          onImport={workspaceActions.importWorkspace}
-          onJoinShared={openJoinShared}
-          onCreateFolder={workspaceActions.createFolder}
-          onRenameFolder={workspaceActions.renameFolder}
-          onDeleteFolder={workspaceActions.removeFolder}
-          onToggleFolder={workspaceStore.toggleFolder}
-          onMoveWorkspace={workspaceStore.moveWorkspace}
-          onReorderWorkspace={workspaceStore.reorderWorkspace}
-          onReorderFolder={workspaceStore.reorderFolder}
-          onSetWorkspaceIcon={workspaceStore.setWorkspaceIcon}
-          onSetFolderIcon={workspaceStore.setFolderIcon}
-          activeNodes={activeNodes}
-          onNodeFocus={requestActiveNodeFocus}
-          onNodeDelete={requestActiveNodeDelete}
-          onNodeRename={requestActiveNodeRename}
-          activeView={activeView}
-          onEnterHome={enterPulseAgent}
-          onEnterCanvas={() => setLocation(ROUTE_CANVAS)}
-          onEnterNodes={enterNodesView}
-          onEnterGraph={enterGraphView}
-          onEnterSkills={() => setLocation(ROUTE_PLUGINS)}
-          onEnterScheduled={() => setLocation(ROUTE_SCHEDULED)}
-          nodesEnabled={NODES_ENABLED}
-          graphEnabled={GRAPH_NAV_VISIBLE && GRAPH_ENABLED}
-          pluginNavItems={pluginNavItems}
-          onNavigate={navigateToPath}
-          onExitChat={exitChatView}
-          selectedNodeIds={activeSelectedNodeIds}
-          activeMcpAppKey={mcpApp ? globalMcpAppKey(mcpApp) : null}
-          onOpenMcpApp={openMcpApp}
-        />
+        {!isMobileWeb && (
+          <Suspense fallback={null}>
+            <Sidebar
+              collapsed={sidebarPanelHidden || focusCompactSidebar}
+              onToggle={handleSidebarToggle}
+              railExpanded={railExpanded && !focusCompactSidebar}
+              onToggleRail={toggleRailExpanded}
+              workspaces={workspaces}
+              folders={folders}
+              activeId={activeId}
+              onSelect={workspaceActions.select}
+              onCreate={workspaceActions.create}
+              onRename={workspaceActions.rename}
+              onDelete={workspaceActions.remove}
+              onExport={workspaceActions.exportWorkspace}
+              onOpenSettings={openWorkspaceSettings}
+              onOpenAppSettings={() => openAppSettings(DEFAULT_SETTINGS_SECTION)}
+              onImport={workspaceActions.importWorkspace}
+              onJoinShared={openJoinShared}
+              onCreateFolder={workspaceActions.createFolder}
+              onRenameFolder={workspaceActions.renameFolder}
+              onDeleteFolder={workspaceActions.removeFolder}
+              onToggleFolder={workspaceStore.toggleFolder}
+              onMoveWorkspace={workspaceStore.moveWorkspace}
+              onReorderWorkspace={workspaceStore.reorderWorkspace}
+              onReorderFolder={workspaceStore.reorderFolder}
+              onSetWorkspaceIcon={workspaceStore.setWorkspaceIcon}
+              onSetFolderIcon={workspaceStore.setFolderIcon}
+              activeNodes={activeNodes}
+              onNodeFocus={requestActiveNodeFocus}
+              onNodeDelete={requestActiveNodeDelete}
+              onNodeRename={requestActiveNodeRename}
+              activeView={activeView}
+              onEnterHome={enterPulseAgent}
+              onEnterCanvas={() => setLocation(ROUTE_CANVAS)}
+              onEnterNodes={enterNodesView}
+              onEnterGraph={enterGraphView}
+              onEnterSkills={() => setLocation(ROUTE_PLUGINS)}
+              onEnterScheduled={() => setLocation(ROUTE_SCHEDULED)}
+              nodesEnabled={NODES_ENABLED}
+              graphEnabled={GRAPH_NAV_VISIBLE && GRAPH_ENABLED}
+              pluginNavItems={pluginNavItems}
+              onNavigate={navigateToPath}
+              onExitChat={exitChatView}
+              selectedNodeIds={activeSelectedNodeIds}
+              activeMcpAppKey={mcpApp ? globalMcpAppKey(mcpApp) : null}
+              onOpenMcpApp={openMcpApp}
+            />
+          </Suspense>
+        )}
         <PulseRouter<ActiveView> activeKey={activeView}>
           <PulseRouterView name='canvas' keepAlive>
-            <div className="canvas-route">
-              {/* Lazy to keep the startup chunk in budget; the placeholder holds the bar's height. */}
-              <Suspense fallback={<div className="canvas-route__tabs-placeholder" />}>
-                <WorkspaceTabs
-                  workspaces={workspaces}
-                  folders={folders}
-                  activeId={activeId}
-                  onSelect={workspaceActions.select}
-                  onCreate={() => workspaceActions.select(workspaceActions.create(''))}
-                  onRename={workspaceActions.rename}
-                  onOpenLauncher={() => setLocation(ROUTE_HOME)}
-                  panelCollapsed={sidebarCollapsed && (activeNodes.length > 0 || workbench.allNodes[activeId] === undefined)}
-                  onTogglePanel={handleSidebarToggle}
-                  onOpenSettings={openWorkspaceSettings}
-                  onExportWorkspace={workspaceActions.exportWorkspace}
-                  onDeleteWorkspace={workspaceActions.leaveShared}
-                  onRequestJoinShared={openJoinShared}
-                />
-              </Suspense>
-              {/* The Library drawer and the canvas sit side by side under the tabs. */}
-              <div className="canvas-route__body">
-                <Workbench
-                  activeWorkspaceId={activeId}
-                  canvasHostActive={activeView === 'canvas'}
-                  workspaces={workspaces}
-                  controller={workbench}
-                  knowledgeChatContext={knowledgeChatContext}
-                  onRemoveKnowledgeChatContext={handleRemoveChatContext}
-                  onKnowledgeComposerRequestHandled={handleKnowledgeComposerRequestHandled}
-                  onSelectWorkspace={workspaceActions.select}
-                  onActivateWorkspace={selectWorkspace}
-                  onOpenAppSettings={openAppSettings}
-                  onOpenWorkspaceSettings={openWorkspaceSettings}
-                  onOpenSessionInScope={openSessionInOwningScope}
-                  onSetActiveRootFolder={workspaceActions.setActiveRootFolder}
-                  onFullscreenChange={setCanvasFullscreenActive}
-                />
-              </div>
-            </div>
+            <CanvasRoute
+              isMobileWeb={isMobileWeb}
+              workspaces={workspaces}
+              folders={folders}
+              activeId={activeId}
+              canvasHostActive={activeView === 'canvas'}
+              sidebarCollapsed={sidebarCollapsed}
+              workbench={workbench}
+              knowledgeChatContext={knowledgeChatContext}
+              onSelectWorkspace={workspaceActions.select}
+              onCreateWorkspace={() => workspaceActions.select(workspaceActions.create(''))}
+              onRenameWorkspace={workspaceActions.rename}
+              onOpenLauncher={() => setLocation(ROUTE_HOME)}
+              onTogglePanel={handleSidebarToggle}
+              onOpenWorkspaceSettings={openWorkspaceSettings}
+              onExportWorkspace={workspaceActions.exportWorkspace}
+              onDeleteWorkspace={workspaceActions.leaveShared}
+              onRequestJoinShared={openJoinShared}
+              onRemoveKnowledgeChatContext={handleRemoveChatContext}
+              onKnowledgeComposerRequestHandled={handleKnowledgeComposerRequestHandled}
+              onActivateWorkspace={selectWorkspace}
+              onOpenAppSettings={openAppSettings}
+              onOpenSessionInScope={openSessionInOwningScope}
+              onSetActiveRootFolder={workspaceActions.setActiveRootFolder}
+              onFullscreenChange={setCanvasFullscreenActive}
+            />
           </PulseRouterView>
           <PulseRouterView name="chat">
             <Suspense fallback={null}>
@@ -451,7 +444,9 @@ const AppContent = () => {
           })}
         </PulseRouter>
       </div>
-      <Suspense fallback={null}><GlobalChatLauncherLazy visible={isGlobalChatLauncherVisible(activeView)} /></Suspense>
+      {!isMobileWeb && (
+        <Suspense fallback={null}><GlobalChatLauncherLazy visible={isGlobalChatLauncherVisible(activeView)} /></Suspense>
+      )}
       <RightDock
         readingLeftInset={sidebarWidth}
         hostView={activeView}
@@ -472,7 +467,7 @@ const AppContent = () => {
       />
       <Suspense fallback={null}>
         <ConversationCompletionToastBridgeLazy onOpenSessionInScope={openSessionInOwningScope} />
-        <DockAutoCloseToastsLazy />
+        {!isMobileWeb && <DockAutoCloseToastsLazy />}
         <MigrationSpinner />
       </Suspense>
       <DeferredSettings
