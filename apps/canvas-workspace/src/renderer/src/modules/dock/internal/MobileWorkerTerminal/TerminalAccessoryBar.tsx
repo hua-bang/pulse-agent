@@ -1,5 +1,6 @@
 import { formatWorkerSubmission } from '@pulse-coder/canvas-agent-tools/worker-dispatch';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 interface TerminalAccessoryBarProps {
   zh: boolean;
@@ -11,6 +12,7 @@ interface TerminalAccessoryBarProps {
   onPaste: () => Promise<boolean>;
   onHistoryOrBottom: () => void;
   onToggleKeyboard: () => void;
+  onRefocusTerminal?: () => void;
 }
 
 const CTRL_COMBOS: ReadonlyArray<{ label: string; data: string }> = [
@@ -44,11 +46,30 @@ export const TerminalAccessoryBar = ({
   onPaste,
   onHistoryOrBottom,
   onToggleKeyboard,
+  onRefocusTerminal,
 }: TerminalAccessoryBarProps) => {
   const [dpadOpen, setDpadOpen] = useState(false);
   const [composeOpen, setComposeOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const composeInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const submitEnterTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (submitEnterTimerRef.current !== null) {
+        window.clearTimeout(submitEnterTimerRef.current);
+        submitEnterTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const openComposeAndFocus = () => {
+    flushSync(() => {
+      setDpadOpen(false);
+      setComposeOpen(true);
+    });
+    composeInputRef.current?.focus();
+  };
 
   const submitDraft = () => {
     const text = draft;
@@ -60,18 +81,23 @@ export const TerminalAccessoryBar = ({
       onSendRaw(formatWorkerSubmission('codex', text));
     } else {
       onSendRaw(text);
-      window.setTimeout(() => onSendRaw('\r'), 30);
+      if (submitEnterTimerRef.current !== null) {
+        window.clearTimeout(submitEnterTimerRef.current);
+      }
+      submitEnterTimerRef.current = window.setTimeout(() => {
+        submitEnterTimerRef.current = null;
+        onSendRaw('\r');
+      }, 30);
     }
     setDraft('');
-    setComposeOpen(false);
+    flushSync(() => setComposeOpen(false));
+    onRefocusTerminal?.();
   };
 
   const handlePasteClick = async () => {
     const pasted = await onPaste();
     if (!pasted) {
-      setDpadOpen(false);
-      setComposeOpen(true);
-      window.setTimeout(() => composeInputRef.current?.focus(), 40);
+      openComposeAndFocus();
     }
   };
 
@@ -121,7 +147,9 @@ export const TerminalAccessoryBar = ({
             className="orca-term__compose-input"
             rows={2}
             value={draft}
-            placeholder={zh ? '输入中文或多行指令，发送至终端…' : 'Type a prompt or command to send…'}
+            placeholder={
+              zh ? '输入中文或多行指令，发送至终端…' : 'Type a prompt or command to send…'
+            }
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -134,10 +162,17 @@ export const TerminalAccessoryBar = ({
             type="button"
             className="orca-term__compose-send"
             aria-label={zh ? '发送' : 'Send'}
+            onMouseDown={(e) => e.preventDefault()}
             onClick={submitDraft}
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path d="M5 12h14M13 6l6 6-6 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+              <path
+                d="M5 12h14M13 6l6 6-6 6"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
             </svg>
           </button>
         </div>
@@ -184,7 +219,12 @@ export const TerminalAccessoryBar = ({
           }}
         >
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path d="M12 3l2.5 3h-5L12 3zM12 21l-2.5-3h5L12 21zM3 12l3-2.5v5L3 12zM21 12l-3 2.5v-5L21 12z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+            <path
+              d="M12 3l2.5 3h-5L12 3zM12 21l-2.5-3h5L12 21zM3 12l3-2.5v5L3 12zM21 12l-3 2.5v-5L21 12z"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinejoin="round"
+            />
             <circle cx="12" cy="12" r="1.4" fill="currentColor" />
           </svg>
         </button>
@@ -196,17 +236,27 @@ export const TerminalAccessoryBar = ({
           aria-pressed={composeOpen}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => {
-            setDpadOpen(false);
-            setComposeOpen((prev) => {
-              const next = !prev;
-              if (next) window.setTimeout(() => composeInputRef.current?.focus(), 40);
-              return next;
-            });
+            if (composeOpen) {
+              setComposeOpen(false);
+              onRefocusTerminal?.();
+            } else {
+              openComposeAndFocus();
+            }
           }}
         >
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path d="M4 6h10M4 12h16M4 18h12" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-            <path d="M18 5v6m-3-3h6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+            <path
+              d="M4 6h10M4 12h16M4 18h12"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+            />
+            <path
+              d="M18 5v6m-3-3h6"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+            />
           </svg>
         </button>
 
@@ -218,8 +268,20 @@ export const TerminalAccessoryBar = ({
           onClick={() => void handlePasteClick()}
         >
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <rect x="7" y="5" width="10" height="15" rx="2" stroke="currentColor" strokeWidth="1.7" />
-            <path d="M9.5 5V4a1.5 1.5 0 011.5-1.5h2A1.5 1.5 0 0114.5 4v1" stroke="currentColor" strokeWidth="1.7" />
+            <rect
+              x="7"
+              y="5"
+              width="10"
+              height="15"
+              rx="2"
+              stroke="currentColor"
+              strokeWidth="1.7"
+            />
+            <path
+              d="M9.5 5V4a1.5 1.5 0 011.5-1.5h2A1.5 1.5 0 0114.5 4v1"
+              stroke="currentColor"
+              strokeWidth="1.7"
+            />
           </svg>
         </button>
 
@@ -231,8 +293,20 @@ export const TerminalAccessoryBar = ({
           onClick={onHistoryOrBottom}
         >
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path d="M3 12a9 9 0 103-6.7L3 8" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-            <path d="M3 3v5h5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+            <path
+              d="M3 12a9 9 0 103-6.7L3 8"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M3 3v5h5"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
             <path d="M12 7v5l3 2" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
           </svg>
         </button>
@@ -246,8 +320,21 @@ export const TerminalAccessoryBar = ({
           onClick={onToggleKeyboard}
         >
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <rect x="2.5" y="5.5" width="19" height="13" rx="2.5" stroke="currentColor" strokeWidth="1.6" />
-            <path d="M6.5 9.5h1M10 9.5h1M13.5 9.5h1M17 9.5h1M6.5 12.5h1M10 12.5h1M13.5 12.5h1M17 12.5h1M8 15.5h8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+            <rect
+              x="2.5"
+              y="5.5"
+              width="19"
+              height="13"
+              rx="2.5"
+              stroke="currentColor"
+              strokeWidth="1.6"
+            />
+            <path
+              d="M6.5 9.5h1M10 9.5h1M13.5 9.5h1M17 9.5h1M6.5 12.5h1M10 12.5h1M13.5 12.5h1M17 12.5h1M8 15.5h8"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+            />
           </svg>
         </button>
       </div>

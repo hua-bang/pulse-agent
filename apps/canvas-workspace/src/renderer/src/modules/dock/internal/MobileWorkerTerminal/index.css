@@ -22,6 +22,7 @@
 
 .orca-term__topbar {
   position: relative;
+  z-index: 20;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -227,17 +228,26 @@
   touch-action: none;
 }
 
+.orca-term__viewport .xterm-helper-textarea {
+  font-size: 16px;
+}
+
 .orca-term__viewport .xterm-scrollable-element > .scrollbar.vertical {
   touch-action: none;
+  pointer-events: none;
+  opacity: 0;
 }
 
-.orca-term__viewport .xterm-scrollable-element > .scrollbar.vertical.visible,
-.orca-term__viewport .xterm-scrollable-element > .scrollbar.vertical.invisible.fade {
+.orca-term__viewport[data-has-scrollback="true"] .xterm-scrollable-element > .scrollbar.vertical {
   pointer-events: auto;
+  opacity: 0.55;
+  width: 22px !important;
 }
 
-.orca-term__viewport .xterm-scrollable-element > .scrollbar.vertical.invisible.fade {
-  opacity: 0.48;
+.orca-term__viewport[data-has-scrollback="true"]
+  .xterm-scrollable-element
+  > .scrollbar.vertical.visible {
+  opacity: 1;
 }
 
 .orca-term__viewport .xterm-scrollable-element > .scrollbar.vertical > .slider {
@@ -319,7 +329,7 @@ html[data-pulse-h5-keyboard="true"] .orca-term__dock {
   resize: none;
   background: transparent;
   color: #f4f6fa;
-  font-size: 14px;
+  font-size: 16px;
   line-height: 1.4;
   padding: 4px 0;
 }
