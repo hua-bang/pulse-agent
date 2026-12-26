@@ -337,7 +337,9 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
     onOpenChat: openChatPage,
     onOpenCanvas: (workspaceId) => {
       if (workspaceId && workspaceId !== activeWorkspaceId) {
-        void navigation.select(workspaceId).then(() => switchTab('canvas'));
+        void navigation.select(workspaceId).then(() => {
+          if (activeWorkspaceId === workspaceId) switchTab('canvas');
+        });
       } else {
         switchTab('canvas');
       }

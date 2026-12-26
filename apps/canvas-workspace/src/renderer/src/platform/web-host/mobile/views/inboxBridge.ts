@@ -67,7 +67,7 @@ export function bindH5Inbox(deps: InboxBridgeDeps): {
   );
   for (const btn of backBtns) btn.addEventListener('click', onBackClick);
 
-  const startNewSession = async (workspaceId: string, prompt: string) => {
+  const startNewSession = async (workspaceId: string, prompt: string): Promise<boolean> => {
     cancelPendingPrompt?.();
     const isGlobal = !workspaceId || workspaceId === GLOBAL_CHAT_STORE_ID;
     const scope = isGlobal
@@ -85,13 +85,14 @@ export function bindH5Inbox(deps: InboxBridgeDeps): {
       if (prompt) {
         cancelPendingPrompt = dispatchPromptWithRetry(targetScopeId, sessionId, prompt);
       }
-      return;
+      return true;
     }
     showH5ActionToast(
       document.documentElement.lang.toLowerCase().startsWith('en')
         ? 'Could not create a new conversation. Please try again.'
         : '无法创建新会话，请稍后重试',
     );
+    return false;
   };
 
   if (deps.usesGlobalChat) {

@@ -122,8 +122,17 @@ export function bindMobileViewport(): () => void {
     }, 120);
   };
 
+  let rafId = 0;
+  const scheduleSync = () => {
+    if (rafId) return;
+    rafId = window.requestAnimationFrame(() => {
+      rafId = 0;
+      sync();
+    });
+  };
+
   vv?.addEventListener('resize', sync);
-  vv?.addEventListener('scroll', sync);
+  vv?.addEventListener('scroll', scheduleSync);
   window.addEventListener('resize', sync);
   document.addEventListener('focusin', onFocusIn, true);
   document.addEventListener('focusout', onFocusOut, true);
@@ -131,8 +140,9 @@ export function bindMobileViewport(): () => void {
 
   return () => {
     if (blurTimer !== null) window.clearTimeout(blurTimer);
+    if (rafId) window.cancelAnimationFrame(rafId);
     vv?.removeEventListener('resize', sync);
-    vv?.removeEventListener('scroll', sync);
+    vv?.removeEventListener('scroll', scheduleSync);
     window.removeEventListener('resize', sync);
     document.removeEventListener('focusin', onFocusIn, true);
     document.removeEventListener('focusout', onFocusOut, true);

@@ -15,18 +15,10 @@ import { armTwoTapConfirm, showH5ActionToast } from './mobile/h5SafeDelete';
 import { renderDrawer } from './mobile/drawer/markup';
 import { h5Copy } from './mobile/h5Copy';
 import { renderMobileTabbarHtml } from './mobile/tabShortcuts';
+import { acquireH5ModalLock } from './mobile/views/modalLock';
 
 const DRAWER_ID = 'pulse-h5-drawer-backdrop';
 const NODE_SHEET_ID = 'pulse-h5-node-sheet-backdrop';
-let openModalCount = 0;
-
-function syncModalScrollLock(): void {
-  if (openModalCount > 0) {
-    document.documentElement.dataset.pulseH5Modal = 'true';
-  } else {
-    delete document.documentElement.dataset.pulseH5Modal;
-  }
-}
 
 /**
  * Mounts a backdrop + sliding panel with spring enter/exit transitions,
@@ -46,8 +38,7 @@ export function mountAnimatedBackdrop(
     if (!panel.hasAttribute('tabindex')) panel.setAttribute('tabindex', '-1');
   }
   document.body.appendChild(backdrop);
-  openModalCount += 1;
-  syncModalScrollLock();
+  const releaseLock = acquireH5ModalLock();
   window.requestAnimationFrame(() => {
     if (closed) return;
     backdrop.classList.add('is-open');
@@ -59,8 +50,7 @@ export function mountAnimatedBackdrop(
     if (closed) return;
     closed = true;
     onClose?.();
-    openModalCount = Math.max(0, openModalCount - 1);
-    syncModalScrollLock();
+    releaseLock();
     backdrop.classList.remove('is-open');
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     const cleanup = () => {

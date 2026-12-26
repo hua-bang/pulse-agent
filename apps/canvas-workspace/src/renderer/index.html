@@ -3,8 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="theme-color" content="#f8f8f7" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Pulse Canvas" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#242423" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
@@ -13,7 +17,7 @@
     <title>Pulse Canvas</title>
     <style>
       :root {
-        color-scheme: light;
+        color-scheme: light dark;
       }
 
       html,
@@ -25,7 +29,7 @@
       }
 
       body {
-        background: #f8f8f7;
+        background: #ffffff;
         color: #37352f;
         font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
       }
@@ -36,7 +40,15 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        background: #f8f8f7;
+        background: #ffffff;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        body,
+        .boot-screen {
+          background: #242423;
+          color: #ecece8;
+        }
       }
 
       .boot-stack {

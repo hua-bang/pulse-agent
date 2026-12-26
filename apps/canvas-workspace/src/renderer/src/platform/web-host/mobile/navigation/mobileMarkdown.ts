@@ -7,15 +7,25 @@ export function escapeHtml(text: string): string {
 }
 
 function formatInlineMarkdown(escaped: string): string {
-  return escaped
+  const codeSpans: string[] = [];
+  const withPlaceholders = escaped.replace(/`([^`]+)`/g, (_m, code: string) => {
+    const idx = codeSpans.length;
+    codeSpans.push(`<code class="pulse-h5-inline-code">${code}</code>`);
+    return `\u0000CODE${idx}\u0000`;
+  });
+  const formatted = withPlaceholders
+    .replace(
+      /!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g,
+      '<img class="pulse-h5-reader-img" src="$2" alt="$1" loading="lazy" />',
+    )
     .replace(
       /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
       '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>',
     )
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
     .replace(/~~(.+?)~~/g, '<del>$1</del>')
-    .replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, '$1<em>$2</em>')
-    .replace(/`([^`]+)`/g, '<code class="pulse-h5-inline-code">$1</code>');
+    .replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, '$1<em>$2</em>');
+  return formatted.replace(/\u0000CODE(\d+)\u0000/g, (_m, i: string) => codeSpans[Number(i)] ?? '');
 }
 
 function splitTableRow(line: string): string[] {

@@ -19,6 +19,13 @@ export function bindCardGrid(host: HTMLElement, canEdit: boolean, data: () => Ca
     const nodes = data()?.nodes ?? [];
     const frames = nodes.filter((n) => n.type === 'frame');
     const contentNodes = nodes.filter((n) => n.type !== 'frame');
+    const currentFilter = activeFilter;
+    if (
+      (currentFilter.kind === 'type' && !contentNodes.some((n) => n.type === currentFilter.type)) ||
+      (currentFilter.kind === 'frame' && !frames.some((f) => f.id === currentFilter.frameId))
+    ) {
+      activeFilter = { kind: 'all' };
+    }
     const hasNoCards = contentNodes.length === 0;
     cardsOverlay.classList.toggle('is-empty-workspace', hasNoCards);
     filtersEl.hidden = hasNoCards;
@@ -33,7 +40,10 @@ export function bindCardGrid(host: HTMLElement, canEdit: boolean, data: () => Ca
 
     if (filtered.length === 0) {
       cardsEl.className = 'pulse-h5-masonry is-empty';
-      cardsEl.innerHTML = renderCardsEmptyHtml(Boolean(searchQuery.trim()), canEdit);
+      cardsEl.innerHTML = renderCardsEmptyHtml(
+        Boolean(searchQuery.trim()) || activeFilter.kind !== 'all',
+        canEdit,
+      );
       return;
     }
     cardsEl.className = 'pulse-h5-masonry';

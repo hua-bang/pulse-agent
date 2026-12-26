@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { isEnglishUi } from '../h5Copy';
+import { acquireH5ModalLock, registerH5EscapeHandler } from './modalLock';
 
 /**
  * Reactively tracks `<html lang>` so H5 React views re-render when the user
@@ -21,20 +22,22 @@ export function useH5EnglishUi(): boolean {
 }
 
 /**
- * Shared modal/sheet lifecycle for H5 React overlays: Escape-key dismissal
- * and background scroll lock (`data-pulse-h5-modal="true"`).
+ * Shared modal/sheet lifecycle for H5 React overlays: LIFO Escape-key dismissal,
+ * ref-counted background scroll lock (`data-pulse-h5-modal="true"`), and focus restore.
  */
 export function useH5ModalLifecycle(open: boolean, onClose: () => void): void {
   useEffect(() => {
     if (!open || typeof document === 'undefined') return;
-    document.documentElement.dataset.pulseH5Modal = 'true';
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
+    const previousFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const releaseLock = acquireH5ModalLock();
+    const unregisterEscape = registerH5EscapeHandler(onClose);
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      delete document.documentElement.dataset.pulseH5Modal;
+      unregisterEscape();
+      releaseLock();
+      if (previousFocus?.isConnected) {
+        previousFocus.focus({ preventScroll: true });
+      }
     };
   }, [open, onClose]);
 }

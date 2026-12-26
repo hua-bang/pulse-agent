@@ -60,15 +60,33 @@ export function createReaderDrafts(session: WebHostAuthSession) {
     const body = form.querySelector<HTMLInputElement | HTMLTextAreaElement>('#pulse-h5-edit-body');
     const meta = form.querySelector<HTMLElement>('.pulse-h5-reader-meta');
     const label = meta?.textContent ?? '';
+    const initialTitle = title.value;
+    const initialBody = body?.value;
+    const en = typeof document !== 'undefined' && document.documentElement.lang.toLowerCase().startsWith('en');
     const draft = read(workspaceId, nodeId);
     if (draft) {
       title.value = draft.title;
       if (body && draft.body !== undefined) body.value = draft.body;
-      if (meta) meta.textContent = `${label} · 已恢复草稿`;
+      if (meta) meta.textContent = `${label} · ${en ? 'Draft restored' : '已恢复草稿'}`;
     }
     form.addEventListener('input', () => {
+      if (title.value === initialTitle && body?.value === initialBody) {
+        clear(workspaceId, nodeId);
+        if (meta) meta.textContent = label;
+        return;
+      }
       const stored = write(workspaceId, nodeId, { title: title.value, body: body?.value });
-      if (meta) meta.textContent = `${label} · ${stored ? '草稿已暂存' : '草稿仅在当前页面保留'}`;
+      if (meta) {
+        meta.textContent = `${label} · ${
+          stored
+            ? en
+              ? 'Draft saved'
+              : '草稿已暂存'
+            : en
+              ? 'Draft kept in page'
+              : '草稿仅在当前页面保留'
+        }`;
+      }
     });
   }
 

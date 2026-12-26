@@ -43,10 +43,11 @@ export function installMobileTouchBridge(): () => void {
   };
 
   const isInteractiveTarget = (target: EventTarget | null): boolean => {
+    if (document.documentElement.dataset.pulseNodeFullscreen === 'true') return true;
     if (!(target instanceof Element)) return false;
     return Boolean(
       target.closest(
-        'button, a, input, textarea, select, [contenteditable="true"], .right-dock, .floating-toolbar, .zoom-indicator-group, .workspace-tabs, .pulse-h5-shell, .node-ask-bar, .canvas-connect-handle, .canvas-fullscreen-chip, .xterm, .terminal-xterm-container, .agent-xterm-container, .scrollbar',
+        'button, a, input, textarea, select, [contenteditable="true"], .right-dock, .floating-toolbar, .zoom-indicator-group, .workspace-tabs, .pulse-h5-shell, .node-ask-bar, .canvas-connect-handle, .canvas-fullscreen-chip, .canvas-node--fullscreen, .xterm, .terminal-xterm-container, .agent-xterm-container, .scrollbar',
       ),
     );
   };

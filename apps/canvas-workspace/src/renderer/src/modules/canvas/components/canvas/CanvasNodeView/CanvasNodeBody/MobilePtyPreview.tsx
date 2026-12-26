@@ -361,22 +361,18 @@ export const MobilePtyPreview = ({
           <div className="canvas-node-mobile-pty__empty">暂无可用输出</div>
         </div>
       )}
-      {!compact && (
-        terminalTarget ? (
-          <button
-            type="button"
-            className="canvas-node-mobile-pty__open-btn"
-            onMouseDown={(event) => event.stopPropagation()}
-            onClick={(event) => {
-              event.stopPropagation();
-              requestOpenWorkerTerminal(terminalTarget);
-            }}
-          >
-            打开全屏终端
-          </button>
-        ) : (
-          <div className="canvas-node-mobile-pty__hint">点击打开全屏终端</div>
-        )
+      {!compact && terminalTarget && (
+        <button
+          type="button"
+          className="canvas-node-mobile-pty__open-btn"
+          onMouseDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            requestOpenWorkerTerminal(terminalTarget);
+          }}
+        >
+          打开全屏终端
+        </button>
       )}
     </div>
   );

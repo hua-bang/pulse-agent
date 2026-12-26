@@ -59,9 +59,11 @@ const ensureHostBridge =
     ? import("./platform/web-host").then((mod) => mod.bootstrapWebHost(root))
     : Promise.resolve();
 
-void ensureHostBridge
-  .then(() => loadMessages(getInitialLanguage()))
-  .catch((err) => console.error('[i18n] failed to load the initial language', err))
+const ensureInitialMessages = loadMessages(getInitialLanguage()).catch((err) =>
+  console.error('[i18n] failed to load the initial language', err),
+);
+
+void Promise.all([ensureHostBridge, ensureInitialMessages])
   .then(() => {
     markOnce("renderer:render-called");
     createRoot(root).render(
