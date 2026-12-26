@@ -73,6 +73,43 @@ function toControlChar(data: string): string | null {
   return null;
 }
 
+export interface MobilePtyResizeDecisionInput {
+  cols: number;
+  rows: number;
+  lastSent: { cols: number; rows: number } | null;
+  isAlternateBuffer: boolean;
+  keyboardOpen: boolean;
+  force?: boolean;
+}
+
+const FULL_HEIGHT_EXPANSION_THRESHOLD_ROWS = 6;
+
+/**
+ * Decide whether a local xterm geometry change should propagate to the remote PTY.
+ *
+ * On mobile web/H5, opening or closing the soft keyboard or accessory subbars
+ * (Ctrl / D-pad / Compose) changes container height while `cols` stays fixed.
+ * Sending `pty.resize()` (`SIGWINCH`) for those height-only transitions causes
+ * Ink/TUI CLIs (Claude Code, Codex, etc.) to clear and redraw their full history
+ * from top to bottom on every keyboard toggle.
+ */
+export function shouldSendMobilePtyResize({
+  cols,
+  rows,
+  lastSent,
+  isAlternateBuffer,
+  keyboardOpen,
+  force = false,
+}: MobilePtyResizeDecisionInput): boolean {
+  if (!lastSent) return true;
+  if (cols === lastSent.cols && rows === lastSent.rows) return force;
+  if (cols !== lastSent.cols) return true;
+  if (isAlternateBuffer) return true;
+  // Normal buffer, height-only change: allow a one-time expansion if the terminal
+  // initially mounted while the soft keyboard was already open.
+  return !keyboardOpen && rows - lastSent.rows >= FULL_HEIGHT_EXPANSION_THRESHOLD_ROWS;
+}
+
 export const MobileWorkerTerminal = ({
   target,
   embedded = false,
@@ -89,6 +126,8 @@ export const MobileWorkerTerminal = ({
   const fitRef = useRef<FitAddon | null>(null);
   const leaseIdRef = useRef<string | undefined>(undefined);
   const ctrlArmedRef = useRef(false);
+  const keyboardOpenRef = useRef(false);
+  const lastSentPtySizeRef = useRef<{ cols: number; rows: number } | null>(null);
 
   const [exited, setExited] = useState(false);
   const [ctrlArmed, setCtrlArmed] = useState(false);
@@ -115,8 +154,25 @@ export const MobileWorkerTerminal = ({
 
     let lastTop = '';
     let lastHeight = '';
+    let lastInnerWidth = window.innerWidth;
+    let maxLayoutHeight = Math.max(
+      window.innerHeight,
+      document.documentElement.clientHeight,
+      vv.height,
+    );
 
     const syncViewport = () => {
+      if (Math.abs(window.innerWidth - lastInnerWidth) > 40) {
+        lastInnerWidth = window.innerWidth;
+        maxLayoutHeight = Math.max(
+          window.innerHeight,
+          document.documentElement.clientHeight,
+          vv.height,
+        );
+      } else {
+        maxLayoutHeight = Math.max(maxLayoutHeight, window.innerHeight, vv.height);
+      }
+
       if (!embedded) {
         const nextTop = `${Math.max(0, Math.round(vv.offsetTop))}px`;
         const nextHeight = `${Math.round(vv.height)}px`;
@@ -129,7 +185,12 @@ export const MobileWorkerTerminal = ({
           root.style.height = nextHeight;
         }
       }
-      setKeyboardOpen(window.innerHeight - vv.height > 120);
+      const nextKeyboardOpen =
+        document.documentElement.dataset.pulseH5Keyboard === 'true' ||
+        window.innerHeight - vv.height > 120 ||
+        maxLayoutHeight - vv.height > 120;
+      keyboardOpenRef.current = nextKeyboardOpen;
+      setKeyboardOpen(nextKeyboardOpen);
     };
 
     syncViewport();
@@ -143,6 +204,7 @@ export const MobileWorkerTerminal = ({
 
   useEffect(() => {
     setExited(false);
+    lastSentPtySizeRef.current = null;
     const container = containerRef.current;
     const api = window.canvasWorkspace?.pty;
     if (!container || !api) return;
@@ -152,6 +214,7 @@ export const MobileWorkerTerminal = ({
       ...TERMINAL_OPTIONS,
       fontSize,
       lineHeight: 1.32,
+      smoothScrollDuration: 0,
       theme: ORCA_DARK_THEME,
     });
     const fitAddon = new FitAddon();
@@ -161,17 +224,36 @@ export const MobileWorkerTerminal = ({
     fitRef.current = fitAddon;
     const disposeInputBridge = installMobileTerminalInputBridge(term);
 
+    const syncPtySize = (cols: number, rows: number, force = false) => {
+      if (disposed) return;
+      const isAlternateBuffer = term.buffer?.active?.type === 'alternate';
+      if (
+        !shouldSendMobilePtyResize({
+          cols,
+          rows,
+          lastSent: lastSentPtySizeRef.current,
+          isAlternateBuffer,
+          keyboardOpen: keyboardOpenRef.current,
+          force,
+        })
+      ) {
+        return;
+      }
+      lastSentPtySizeRef.current = { cols, rows };
+      try {
+        api.resize(target.ptySessionId, cols, rows);
+      } catch {
+        // Resize is best-effort while viewport transitions.
+      }
+    };
+
     const applyFit = (forceResize = false) => {
       if (disposed) return;
       const prevCols = term.cols;
       const prevRows = term.rows;
       if (!fitTerminalIfSane(term, fitAddon)) return;
       if (forceResize && term.cols === prevCols && term.rows === prevRows) {
-        try {
-          api.resize(target.ptySessionId, term.cols, term.rows);
-        } catch {
-          // Resize is best-effort while viewport transitions.
-        }
+        syncPtySize(term.cols, term.rows, true);
       }
     };
 
@@ -233,7 +315,7 @@ export const MobileWorkerTerminal = ({
         api.write(target.ptySessionId, data);
       });
       resizeDisp = term.onResize(({ cols, rows }) => {
-        api.resize(target.ptySessionId, cols, rows);
+        syncPtySize(cols, rows, false);
       });
       applyFit(true);
     })();
@@ -242,6 +324,7 @@ export const MobileWorkerTerminal = ({
       disposed = true;
       termRef.current = null;
       fitRef.current = null;
+      lastSentPtySizeRef.current = null;
       debouncedRefit.cancel();
       observer.disconnect();
       disposeInputBridge();
@@ -259,10 +342,22 @@ export const MobileWorkerTerminal = ({
   useEffect(() => {
     const term = termRef.current;
     const fit = fitRef.current;
-    if (!term) return;
+    if (!term || term.options.fontSize === fontSize) return;
     term.options.fontSize = fontSize;
     if (fit && fitTerminalIfSane(term, fit)) {
-      window.canvasWorkspace?.pty?.resize(target.ptySessionId, term.cols, term.rows);
+      const isAlternateBuffer = term.buffer?.active?.type === 'alternate';
+      if (
+        shouldSendMobilePtyResize({
+          cols: term.cols,
+          rows: term.rows,
+          lastSent: lastSentPtySizeRef.current,
+          isAlternateBuffer,
+          keyboardOpen: keyboardOpenRef.current,
+        })
+      ) {
+        lastSentPtySizeRef.current = { cols: term.cols, rows: term.rows };
+        window.canvasWorkspace?.pty?.resize(target.ptySessionId, term.cols, term.rows);
+      }
     }
   }, [fontSize, target.ptySessionId]);
 
@@ -316,9 +411,11 @@ export const MobileWorkerTerminal = ({
     const active = document.activeElement as HTMLElement | null;
     if (keyboardOpen || active?.classList.contains('xterm-helper-textarea')) {
       active?.blur();
+      keyboardOpenRef.current = false;
       setKeyboardOpen(false);
     } else {
       termRef.current?.focus();
+      keyboardOpenRef.current = true;
       setKeyboardOpen(true);
     }
   }, [keyboardOpen]);
