@@ -174,13 +174,7 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
         agentType: entry.agentType,
         cwd: entry.cwd,
         cliSessionId: entry.cliSessionId,
-        subscribe: live
-          ? (id, onData, onExit) =>
-              channel.subscribe(id, onData, (code) => {
-                onExit(code);
-                if (mounted.current) void refresh?.(dispatchId);
-              })
-          : undefined,
+        attachMode: live ? 'attach' : 'spawn',
       });
       if (!live)
         setNotice(
@@ -295,6 +289,9 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
                   visible={terminal || split}
                   actionsHost={actionsHost}
                   target={target}
+                  onSessionExit={() => {
+                    if (mounted.current) void refresh?.(dispatchId);
+                  }}
                   onClose={() => {
                     setTarget(undefined);
                     selectView('chat');

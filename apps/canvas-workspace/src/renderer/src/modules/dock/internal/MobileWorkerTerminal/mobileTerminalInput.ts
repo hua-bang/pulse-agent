@@ -53,11 +53,15 @@ export function installMobileTerminalInputBridge(term: Terminal): () => void {
   if (!textarea) return () => {};
 
   textarea.setAttribute('autocomplete', 'off');
+  textarea.setAttribute('autocorrect', 'off');
+  textarea.setAttribute('autocapitalize', 'off');
+  textarea.setAttribute('spellcheck', 'false');
   textarea.setAttribute('enterkeyhint', 'send');
 
   let isComposing = false;
   let handledInTurn = false;
   let pendingImeKeyDown = false;
+  let textareaLengthBeforeKeyDown = 0;
   let compositionResetTimer: number | null = null;
   let imeKeyDownTimer: number | null = null;
 
@@ -79,6 +83,7 @@ export function installMobileTerminalInputBridge(term: Terminal): () => void {
     term.attachCustomKeyEventHandler((event: KeyboardEvent) => {
       if (event.type === 'keydown') {
         handledInTurn = false;
+        textareaLengthBeforeKeyDown = textarea.value.length;
         clearImeKeyDownTimer();
         pendingImeKeyDown = event.keyCode === 229 || event.key === 'Process';
         if (pendingImeKeyDown) {
@@ -126,9 +131,9 @@ export function installMobileTerminalInputBridge(term: Terminal): () => void {
       event.inputType === 'insertLineBreak' ||
       event.inputType === 'insertParagraph';
     // Android Gboard fires keydown(229) before deleteContentBackward / insertLineBreak
-    // while textarea.value is empty, so xterm's CompositionHelper ignores it.
+    // while textarea.value was empty before the key, so xterm's CompositionHelper ignores it.
     const allowEmptyControl =
-      isControlInput && !isComposing && !event.isComposing && textarea.value.length === 0;
+      isControlInput && !isComposing && !event.isComposing && textareaLengthBeforeKeyDown === 0;
     const skip =
       isComposing ||
       event.isComposing ||
@@ -167,6 +172,7 @@ export function installMobileTerminalInputBridge(term: Terminal): () => void {
       handledInTurn = false;
     }
     textarea.value = '';
+    textareaLengthBeforeKeyDown = 0;
   };
 
   textarea.addEventListener('compositionstart', onCompositionStart);
@@ -221,7 +227,19 @@ export function installMobileTerminalTouchScroll(
     }
   };
 
+  let axisLock: 'x' | 'y' | null = null;
+  let startX = 0;
+  let lastX = 0;
+
   const getCellHeight = (): number => {
+    const coreCell = (
+      term as {
+        _core?: { _renderService?: { dimensions?: { css?: { cell?: { height?: number } } } } };
+      }
+    )._core?._renderService?.dimensions?.css?.cell?.height;
+    if (typeof coreCell === 'number' && Number.isFinite(coreCell) && coreCell >= 8 && coreCell <= 64) {
+      return coreCell;
+    }
     const rows = Math.max(1, term.rows || 24);
     const measured = container.clientHeight > 0 ? container.clientHeight / rows : 0;
     if (Number.isFinite(measured) && measured >= 8 && measured <= 64) return measured;
@@ -249,9 +267,13 @@ export function installMobileTerminalTouchScroll(
 
     if (term.buffer?.active?.type === 'alternate') {
       // Translate vertical swipes in full-screen alternate-buffer TUIs (less/vim/htop)
-      // into arrow key steps so mobile users can still scroll them.
+      // into arrow key steps, honoring DECCKM application cursor keys mode.
       if (typeof term.input === 'function') {
-        const seq = lines > 0 ? '\x1b[B' : '\x1b[A';
+        const appKeys = Boolean(
+          (term.modes as { applicationCursorKeysMode?: boolean } | undefined)
+            ?.applicationCursorKeysMode,
+        );
+        const seq = lines > 0 ? (appKeys ? '\x1bOB' : '\x1b[B') : appKeys ? '\x1bOA' : '\x1b[A';
         const steps = Math.min(6, Math.abs(lines));
         term.input(seq.repeat(steps), true);
       }
@@ -279,6 +301,7 @@ export function installMobileTerminalTouchScroll(
     if (event.touches.length !== 1) {
       tracking = false;
       dragging = false;
+      axisLock = null;
       activeTouchId = null;
       return;
     }
@@ -287,6 +310,7 @@ export function installMobileTerminalTouchScroll(
     if (target?.closest('.scrollbar')) {
       tracking = false;
       dragging = false;
+      axisLock = null;
       activeTouchId = null;
       return;
     }
@@ -294,7 +318,11 @@ export function installMobileTerminalTouchScroll(
     if (!touch) return;
     tracking = true;
     dragging = false;
+    axisLock = null;
     activeTouchId = touch.identifier;
+    const touchX = typeof touch.clientX === 'number' && Number.isFinite(touch.clientX) ? touch.clientX : 0;
+    startX = touchX;
+    lastX = touchX;
     startY = touch.clientY;
     lastY = touch.clientY;
     lastTime = eventTime(event);
@@ -307,14 +335,29 @@ export function installMobileTerminalTouchScroll(
     const touch = findTouch(event.touches);
     if (!touch) return;
     const now = eventTime(event);
+    const touchX = typeof touch.clientX === 'number' && Number.isFinite(touch.clientX) ? touch.clientX : startX;
     if (!dragging) {
-      if (Math.abs(touch.clientY - startY) < TOUCH_SCROLL_SLOP_PX) {
+      const dxAbs = Math.abs(touchX - startX);
+      const dyAbs = Math.abs(touch.clientY - startY);
+      if (dxAbs < TOUCH_SCROLL_SLOP_PX && dyAbs < TOUCH_SCROLL_SLOP_PX) {
         return;
       }
+      const canPanX = container.scrollWidth > container.clientWidth + 2;
+      axisLock = canPanX && dxAbs > dyAbs * 1.2 ? 'x' : 'y';
       dragging = true;
+      lastX = startX;
       // Anchor velocity measurement at slop-crossing so dwell time does not distort flicks.
       lastY = startY;
       lastTime = now - 16;
+    }
+    if (axisLock === 'x') {
+      const dx = touchX - lastX;
+      if (event.cancelable) event.preventDefault();
+      container.scrollLeft -= dx;
+      lastX = touchX;
+      lastY = touch.clientY;
+      lastTime = now;
+      return;
     }
     const dy = touch.clientY - lastY;
     if (event.cancelable) event.preventDefault();
@@ -335,6 +378,7 @@ export function installMobileTerminalTouchScroll(
     stopInertia();
     tracking = false;
     dragging = false;
+    axisLock = null;
     activeTouchId = null;
     velocity = 0;
     accumulatedPx = 0;
@@ -344,14 +388,15 @@ export function installMobileTerminalTouchScroll(
     if (!tracking) return;
     const ended = findTouch(event.changedTouches);
     if (!ended && event.touches.length > 0) return;
-    const wasDragging = dragging;
+    const wasVerticalDrag = dragging && axisLock === 'y';
     const releaseVelocity = eventTime(event) - lastTime > 80 ? 0 : velocity;
     tracking = false;
     dragging = false;
+    axisLock = null;
     activeTouchId = null;
 
     if (
-      !wasDragging ||
+      !wasVerticalDrag ||
       term.buffer?.active?.type === 'alternate' ||
       Math.abs(releaseVelocity) < MIN_INERTIA_VELOCITY_PX_PER_MS
     ) {
@@ -389,4 +434,29 @@ export function installMobileTerminalTouchScroll(
       container.removeEventListener('touchcancel', cancelTouch);
     },
   };
+}
+
+/** Extract readable plain text from the active xterm buffer for mobile Copy Mode. */
+export function extractTerminalText(term: Terminal, scope: 'screen' | 'recent', maxLines = 250): string {
+  const buf = term.buffer?.active;
+  if (!buf) return '';
+  const start =
+    scope === 'screen' ? Math.max(0, buf.viewportY) : Math.max(0, buf.length - maxLines);
+  const end =
+    scope === 'screen'
+      ? Math.min(buf.length, buf.viewportY + Math.max(1, term.rows))
+      : buf.length;
+  const lines: string[] = [];
+  for (let i = start; i < end; i += 1) {
+    const line = buf.getLine(i);
+    if (!line) continue;
+    const text = line.translateToString(true);
+    if (line.isWrapped && lines.length > 0) {
+      lines[lines.length - 1] += text;
+    } else {
+      lines.push(text);
+    }
+  }
+  while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+  return lines.join('\n');
 }

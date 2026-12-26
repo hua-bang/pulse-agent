@@ -27,6 +27,7 @@ import {
   type DockCanvasHost,
 } from '../../../../shared/dockPort';
 import {
+  canOpenWorkerTerminal,
   isMobileH5Viewport,
   requestOpenWorkerTerminal,
 } from '../../../../shared/workerTerminalEvents';
@@ -305,6 +306,7 @@ export function useRightDock(): DockActions {
       toggleContentTabs: () => store.toggleContentTabs(),
       openTerminal: () => {
         if (isMobileH5Viewport()) {
+          if (!canOpenWorkerTerminal()) return;
           const snapshot = store.getSnapshot();
           const wsId = snapshot.activeTerminalWorkspaceId || '__global_chat__';
           const existing = snapshot.terminalTabs[0];
@@ -315,6 +317,7 @@ export function useRightDock(): DockActions {
             title: existing?.title ?? 'Terminal',
             cwd: existing?.cwd,
             workspaceId: wsId,
+            attachMode: 'spawn',
           });
           return;
         }
@@ -322,6 +325,7 @@ export function useRightDock(): DockActions {
       },
       newTerminal: () => {
         if (isMobileH5Viewport()) {
+          if (!canOpenWorkerTerminal()) return;
           const snapshot = store.getSnapshot();
           const wsId = snapshot.activeTerminalWorkspaceId || '__global_chat__';
           const sessionId = `dock-term-${wsId}-${Date.now()}`;
@@ -331,6 +335,7 @@ export function useRightDock(): DockActions {
             agentType: 'terminal',
             title: 'Terminal',
             workspaceId: wsId,
+            attachMode: 'spawn',
           });
           return;
         }
@@ -338,6 +343,7 @@ export function useRightDock(): DockActions {
       },
       toggleTerminal: () => {
         if (isMobileH5Viewport()) {
+          if (!canOpenWorkerTerminal()) return;
           const snapshot = store.getSnapshot();
           const wsId = snapshot.activeTerminalWorkspaceId || '__global_chat__';
           const existing = snapshot.terminalTabs[0];
@@ -348,6 +354,7 @@ export function useRightDock(): DockActions {
             title: existing?.title ?? 'Terminal',
             cwd: existing?.cwd,
             workspaceId: wsId,
+            attachMode: 'spawn',
           });
           return;
         }

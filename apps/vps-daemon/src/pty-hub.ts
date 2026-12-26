@@ -126,6 +126,8 @@ interface PtySessionRecord {
   id: string;
   workspaceId?: string;
   cwd: string;
+  cols: number;
+  rows: number;
   proc: ManagedPtyProcess;
   scrollback: string;
   subscribers: Set<ServerResponse>;
@@ -313,7 +315,8 @@ export class PtyHub {
     // Internal only. Never use request-body fields to choose a program.
     worker?: { command: string; args: string[] },
   ): Promise<
-    { ok: true; pid: number; reused: boolean } | { ok: false; error: string; forbidden?: boolean }
+    | { ok: true; pid: number; reused: boolean; cols: number; rows: number }
+    | { ok: false; error: string; forbidden?: boolean }
   > {
     const id = payload.id?.trim();
     if (!id) return { ok: false, error: 'Missing PTY session id' };
@@ -341,7 +344,13 @@ export class PtyHub {
       if (worker) return { ok: false, error: 'Worker PTY already exists' };
       // Do not resize an existing live PTY when another client attaches;
       // otherwise opening a mobile/zoomed peer shrinks the active host TUI.
-      return { ok: true, pid: existing.proc.pid, reused: true };
+      return {
+        ok: true,
+        pid: existing.proc.pid,
+        reused: true,
+        cols: existing.cols,
+        rows: existing.rows,
+      };
     }
 
     if (sharedStructuredWorkerManager.getSnapshot(id)?.interactive) {
@@ -380,12 +389,15 @@ export class PtyHub {
       baseEnv.PATH = buildAugmentedPath(baseEnv.PATH);
     }
 
+    const initialCols = Math.min(500, Math.max(2, Math.floor(payload.cols ?? 120)));
+    const initialRows = Math.min(200, Math.max(1, Math.floor(payload.rows ?? 32)));
+
     try {
       const proc = await this.spawner({
         shell: worker?.command ?? pickShell(),
         args: worker?.args,
-        cols: payload.cols ?? 120,
-        rows: payload.rows ?? 32,
+        cols: initialCols,
+        rows: initialRows,
         cwd,
         env: baseEnv,
       });
@@ -393,6 +405,8 @@ export class PtyHub {
         id,
         ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
         cwd,
+        cols: initialCols,
+        rows: initialRows,
         proc,
         scrollback: '',
         subscribers: new Set(),
@@ -454,7 +468,7 @@ export class PtyHub {
         sharedStructuredWorkerManager.markTerminalExited(id, exitCode);
       });
 
-      return { ok: true, pid: proc.pid, reused: false };
+      return { ok: true, pid: proc.pid, reused: false, cols: initialCols, rows: initialRows };
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
@@ -489,6 +503,9 @@ export class PtyHub {
         `event: data\ndata: ${JSON.stringify({ data: replay, offset: record.outputChars })}\n\n`,
       );
     }
+    res.write(
+      `event: resize\ndata: ${JSON.stringify({ cols: record.cols, rows: record.rows })}\n\n`,
+    );
     if (record.exited) {
       res.write(`event: exit\ndata: ${JSON.stringify({ exitCode: record.exitCode ?? 0 })}\n\n`);
       res.end();
@@ -524,8 +541,27 @@ export class PtyHub {
     if (!Number.isFinite(cols) || !Number.isFinite(rows)) return false;
     const safeCols = Math.min(500, Math.max(2, Math.floor(cols)));
     const safeRows = Math.min(200, Math.max(1, Math.floor(rows)));
+    if (record.cols === safeCols && record.rows === safeRows) return true;
     try {
       record.proc.resize(safeCols, safeRows);
+      record.cols = safeCols;
+      record.rows = safeRows;
+      if (record.subscribers.size > 0) {
+        const frame = `event: resize\ndata: ${JSON.stringify({ cols: safeCols, rows: safeRows })}\n\n`;
+        for (const sub of record.subscribers) {
+          if (!writeSseFrame(sub, frame)) record.subscribers.delete(sub);
+        }
+      }
+      if (record.wsSubscribers.size > 0) {
+        const wsFrame = JSON.stringify({ type: 'resize', cols: safeCols, rows: safeRows });
+        for (const ws of record.wsSubscribers) {
+          try {
+            ws.sendText(wsFrame);
+          } catch {
+            record.wsSubscribers.delete(ws);
+          }
+        }
+      }
       return true;
     } catch {
       return false;
@@ -599,6 +635,7 @@ export class PtyHub {
     if (replay.length > 0 || since !== undefined || includeScrollback) {
       ws.sendText(JSON.stringify({ type: 'data', data: replay, offset: record.outputChars }));
     }
+    ws.sendText(JSON.stringify({ type: 'resize', cols: record.cols, rows: record.rows }));
     if (record.exited) {
       ws.sendText(JSON.stringify({ type: 'exit', exitCode: record.exitCode ?? 0 }));
       ws.close(1000);

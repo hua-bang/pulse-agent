@@ -24,3 +24,28 @@ export function bindDockPty(
     if (!external || result.leaseId) api.kill(sessionId, external ? result.leaseId : undefined);
   };
 }
+
+export function createDockGeometryTracker(
+  api: CanvasWorkspaceApi['pty'],
+  sessionId: string,
+  term: { cols: number; rows: number },
+  initialStale = false,
+) {
+  let stale = initialStale;
+  const unsub = api.onRemoteResize?.(sessionId, ({ cols, rows }) => {
+    if (cols !== term.cols || rows !== term.rows) stale = true;
+  });
+  return {
+    reclaimIfStale: () => {
+      if (!stale) return;
+      stale = false;
+      api.resize(sessionId, term.cols, term.rows);
+    },
+    clearStale: () => {
+      stale = false;
+    },
+    dispose: () => {
+      unsub?.();
+    },
+  };
+}

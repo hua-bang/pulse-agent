@@ -78,6 +78,7 @@ export interface WorkerTerminalProps {
   embedded: true;
   actionsHost: HTMLElement | null;
   onClose: () => void;
+  onSessionExit?: (ptySessionId: string, exitCode: number) => void;
   desktop?: boolean;
   visible?: boolean;
 }

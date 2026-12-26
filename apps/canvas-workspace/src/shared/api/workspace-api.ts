@@ -54,6 +54,13 @@ export interface WorkerInputIdentity {
   mode: 'terminal' | 'structured';
 }
 
+export type PtyConnectionState =
+  | { status: 'connecting' }
+  | { status: 'live'; transport: 'ws' | 'sse' }
+  | { status: 'reconnecting'; attempt: number }
+  | { status: 'exited'; exitCode: number; reason: 'process' | 'not_found' | 'stopped' }
+  | { status: 'error'; message: string; retryable: boolean };
+
 export interface CanvasWorkspaceApi {
   version: string;
   runtimeConfig: {
@@ -76,7 +83,15 @@ export interface CanvasWorkspaceApi {
       cwd?: string,
       workspaceId?: string,
       env?: Record<string, string | undefined>,
-    ) => Promise<{ ok: boolean; pid?: number; error?: string; reused?: boolean; leaseId?: string }>;
+    ) => Promise<{
+      ok: boolean;
+      pid?: number;
+      error?: string;
+      reused?: boolean;
+      leaseId?: string;
+      cols?: number;
+      rows?: number;
+    }>;
     write: (id: string, data: string) => void;
     resize: (id: string, cols: number, rows: number) => void;
     kill: (id: string, leaseId?: string) => void;
@@ -88,6 +103,12 @@ export interface CanvasWorkspaceApi {
     checkCommand: (command: string) => Promise<{ ok: boolean; available: boolean; path?: string; error?: string }>;
     onData: (id: string, callback: (data: string) => void) => () => void;
     onExit: (id: string, callback: (exitCode: number) => void) => () => void;
+    onState?: (id: string, callback: (state: PtyConnectionState) => void) => () => void;
+    onRemoteResize?: (
+      id: string,
+      callback: (size: { cols: number; rows: number }) => void,
+    ) => () => void;
+    reconnect?: (id: string) => void;
   };
   store: {
     save: (

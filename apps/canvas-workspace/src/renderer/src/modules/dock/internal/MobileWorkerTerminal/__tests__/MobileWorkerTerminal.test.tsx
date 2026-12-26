@@ -222,8 +222,13 @@ describe('MobileWorkerTerminal (Orca UX)', () => {
     const vv = Object.assign(vvTarget, { height: 844, offsetTop: 0 });
     const prevInnerHeight = window.innerHeight;
     const prevVv = window.visualViewport;
+    const prevInnerWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
     Object.defineProperty(window, 'innerHeight', { value: 844, configurable: true });
     Object.defineProperty(window, 'visualViewport', { value: vv, configurable: true });
+
+    const { bindMobileViewport } = await import('../../../../../platform/web-host/mobileViewport');
+    const disposeViewport = bindMobileViewport();
 
     try {
       await act(async () => {
@@ -243,9 +248,8 @@ describe('MobileWorkerTerminal (Orca UX)', () => {
         );
       });
 
-      const overlay = document.querySelector<HTMLElement>('.orca-term');
-      expect(overlay?.style.height).toBe('844px');
-      expect(overlay?.style.top).toBe('0px');
+      expect(document.documentElement.style.getPropertyValue('--h5-vv-height')).toBe('844px');
+      expect(document.documentElement.style.getPropertyValue('--h5-vv-offset-top')).toBe('0px');
 
       scrollToBottomMock.mockClear();
       resizeMock.mockClear();
@@ -257,8 +261,9 @@ describe('MobileWorkerTerminal (Orca UX)', () => {
         vv.dispatchEvent(new Event('resize'));
         vv.dispatchEvent(new Event('scroll'));
       });
-      expect(overlay?.style.height).toBe('510px');
-      expect(overlay?.style.top).toBe('24px');
+      expect(document.documentElement.style.getPropertyValue('--h5-vv-height')).toBe('510px');
+      expect(document.documentElement.style.getPropertyValue('--h5-vv-offset-top')).toBe('24px');
+      expect(document.documentElement.dataset.pulseH5Keyboard).toBe('true');
 
       // Close keyboard: visualViewport restores
       act(() => {
@@ -267,12 +272,15 @@ describe('MobileWorkerTerminal (Orca UX)', () => {
         vv.dispatchEvent(new Event('resize'));
         vv.dispatchEvent(new Event('scroll'));
       });
-      expect(overlay?.style.height).toBe('844px');
-      expect(overlay?.style.top).toBe('0px');
+      expect(document.documentElement.style.getPropertyValue('--h5-vv-height')).toBe('844px');
+      expect(document.documentElement.style.getPropertyValue('--h5-vv-offset-top')).toBe('0px');
+      expect(document.documentElement.dataset.pulseH5Keyboard).toBeUndefined();
 
       expect(scrollToBottomMock).not.toHaveBeenCalled();
       expect(resizeMock).not.toHaveBeenCalled();
     } finally {
+      disposeViewport();
+      Object.defineProperty(window, 'innerWidth', { value: prevInnerWidth, configurable: true });
       Object.defineProperty(window, 'innerHeight', { value: prevInnerHeight, configurable: true });
       Object.defineProperty(window, 'visualViewport', { value: prevVv, configurable: true });
     }
