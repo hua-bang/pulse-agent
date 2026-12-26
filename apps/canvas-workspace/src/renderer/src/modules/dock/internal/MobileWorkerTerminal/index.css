@@ -212,7 +212,7 @@
   width: 100%;
   overflow: hidden;
   overscroll-behavior: contain;
-  touch-action: pan-y;
+  touch-action: none;
   background: #191c22;
 }
 
@@ -224,7 +224,25 @@
 .orca-term__viewport .xterm-viewport,
 .orca-term__viewport .xterm-scrollable-element {
   overscroll-behavior: contain;
-  touch-action: pan-y;
+  touch-action: none;
+}
+
+.orca-term__viewport .xterm-scrollable-element > .scrollbar.vertical {
+  touch-action: none;
+}
+
+.orca-term__viewport .xterm-scrollable-element > .scrollbar.vertical.visible,
+.orca-term__viewport .xterm-scrollable-element > .scrollbar.vertical.invisible.fade {
+  pointer-events: auto;
+}
+
+.orca-term__viewport .xterm-scrollable-element > .scrollbar.vertical.invisible.fade {
+  opacity: 0.48;
+}
+
+.orca-term__viewport .xterm-scrollable-element > .scrollbar.vertical > .slider {
+  touch-action: none;
+  border-radius: 999px;
 }
 
 .orca-term__viewport .xterm-viewport {
