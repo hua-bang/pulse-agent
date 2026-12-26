@@ -220,6 +220,11 @@
   /* app-shell toasts */
 }
 
+/* Browser Web/H5 uses native system faces to avoid a 38.8 KB Lexend font fetch on first paint. */
+html[data-pulse-web='true'] {
+  --font-sans: "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
 /* Dark theme: shared/theme.ts toggles the class from the user preference or
  * the OS setting. Redefine palette tokens only; sizes, fonts, and layers stay
  * on :root. Component styles that still spell literal colors keep their

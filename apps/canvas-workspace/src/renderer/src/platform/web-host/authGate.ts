@@ -12,7 +12,6 @@ import {
   savePrimaryHost,
   syncPrimaryHostMounts,
 } from './primaryHost';
-import { mountReactAuthGate } from './mobile/views/WebAuthGate';
 import { exchangePairingCode, readPairingCodeFromUrl } from './pairing';
 import {
   readSavedWebWorkspaces,
@@ -265,11 +264,12 @@ export async function verifyWebHostCredentials(
   }
 }
 
-function mountAuthGate(
+async function mountAuthGate(
   root: HTMLElement,
   initial: Partial<WebHostStoredCredentials>,
   initialError?: string,
 ): Promise<WebHostAuthSession> {
+  const { mountReactAuthGate } = await import('./mobile/views/WebAuthGate');
   return mountReactAuthGate(root, {
     initial,
     initialError,

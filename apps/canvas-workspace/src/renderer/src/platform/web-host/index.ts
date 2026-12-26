@@ -6,7 +6,6 @@ import './mobile/h5ButtonSystem.css';
 import './mobile/navOrb.css';
 import { resolveWebHostSession } from './authGate';
 import { createWebWorkspaceApi } from './createWebWorkspaceApi';
-import { mountMobileWebShell } from './mobileShell';
 import { mountRemoteConnectionBanner } from './mobile/remoteConnectionState';
 import { mountWebModelSettingsTrigger } from './modelSettings';
 import { installMobileTouchBridge } from './touchBridge';
@@ -21,7 +20,20 @@ export async function bootstrapWebHost(root: HTMLElement): Promise<void> {
   const session = await resolveWebHostSession(root);
   const api = createWebWorkspaceApi(session);
   (window as unknown as { canvasWorkspace: typeof api }).canvasWorkspace = api;
-  mountMobileWebShell(api, session);
   mountRemoteConnectionBanner();
   mountWebModelSettingsTrigger(session);
+  let mobileMounted = false;
+  const mountMobile = async () => {
+    if (mobileMounted || window.innerWidth > 768) return;
+    mobileMounted = true;
+    const { mountMobileWebShell } = await import('./mobileShell');
+    mountMobileWebShell(api, session);
+  };
+  if (window.innerWidth <= 768) {
+    await mountMobile();
+  } else {
+    window.matchMedia?.('(max-width: 768px)')?.addEventListener?.('change', () => {
+      void mountMobile();
+    });
+  }
 }

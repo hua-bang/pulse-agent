@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { ChatTarget } from '../../shared/chatTarget';
+import { isMobileWebViewport } from '../../shared/canvasMotion';
 import {
   H5_CREATE_WORKSPACE_EVENT,
   H5_EXIT_GLOBAL_CHAT_EVENT,
@@ -178,4 +179,44 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
       latest.current.openDockChat?.();
     }
   }, [actions.activeWorkspaceId]);
+}
+
+/**
+ * Tracks whether the renderer is running inside the narrow mobile Web/H5 shell
+ * and whether the Canvas tab has been entered at least once, so mobile startup
+ * skips mounting hidden desktop chrome and defers Workbench until needed.
+ */
+export function useMobileWebMountState(): { isMobileWeb: boolean; mobileCanvasMounted: boolean } {
+  const [isMobileWeb, setIsMobileWeb] = useState(() => isMobileWebViewport());
+  const [mobileCanvasMounted, setMobileCanvasMounted] = useState(
+    () => !isMobileWebViewport() || document.documentElement.dataset.pulseH5Tab === 'canvas',
+  );
+
+  useEffect(() => {
+    if (typeof __PULSE_WEB_HOST__ !== 'undefined' && !__PULSE_WEB_HOST__) return undefined;
+    if (document.documentElement.dataset.pulseWeb !== 'true') return undefined;
+    const syncViewport = () => {
+      const mobile = isMobileWebViewport();
+      setIsMobileWeb(mobile);
+      if (!mobile || document.documentElement.dataset.pulseH5Tab === 'canvas') {
+        setMobileCanvasMounted(true);
+      }
+    };
+    const onTabChange = (event: Event) => {
+      const tab = (event as CustomEvent<string>).detail ?? document.documentElement.dataset.pulseH5Tab;
+      if (tab === 'canvas') setMobileCanvasMounted(true);
+    };
+    syncViewport();
+    const mq = typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 768px)') : null;
+    mq?.addEventListener?.('change', syncViewport);
+    window.addEventListener('resize', syncViewport);
+    window.addEventListener('pulse-h5-tab-change', onTabChange);
+    return () => {
+      mq?.removeEventListener?.('change', syncViewport);
+      window.removeEventListener('resize', syncViewport);
+      window.removeEventListener('pulse-h5-tab-change', onTabChange);
+    };
+  }, []);
+
+  return { isMobileWeb, mobileCanvasMounted };
 }

@@ -1,10 +1,5 @@
 import type { CanvasNode, CanvasSaveData } from '../../../../shared/canvas';
 import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
-import { mountConnectionMenuSheet } from './mobile/views/H5ConnectionMenuSheet';
-import {
-  mountCreateWorkspaceSheet,
-  mountQuickCreateSheet,
-} from './mobile/views/H5QuickCreateSheet';
 import type { WebHostAuthSession } from './types';
 
 export function openQuickCreateSheet(opts: {
@@ -13,7 +8,9 @@ export function openQuickCreateSheet(opts: {
   frames: CanvasNode[];
   onCreated: () => void;
 }): void {
-  mountQuickCreateSheet(opts);
+  void import('./mobile/views/H5QuickCreateSheet').then(({ mountQuickCreateSheet }) => {
+    mountQuickCreateSheet(opts);
+  });
 }
 
 /** Attaches a left-edge swipe-right gesture on the Reader overlay to return smoothly to Cards. */
@@ -72,7 +69,9 @@ export function bindReaderEdgeSwipe(
 }
 
 export function openCreateWorkspaceSheet(opts: { onCreate: (name: string) => void }): void {
-  mountCreateWorkspaceSheet(opts);
+  void import('./mobile/views/H5QuickCreateSheet').then(({ mountCreateWorkspaceSheet }) => {
+    mountCreateWorkspaceSheet(opts);
+  });
 }
 
 export function openConnectionMenuSheet(opts: {
@@ -82,7 +81,9 @@ export function openConnectionMenuSheet(opts: {
   workspaceName?: string;
   showCanvasZoom?: boolean;
 }): void {
-  mountConnectionMenuSheet(opts);
+  void import('./mobile/views/H5ConnectionMenuSheet').then(({ mountConnectionMenuSheet }) => {
+    mountConnectionMenuSheet(opts);
+  });
 }
 
 export { requestNodeMention } from './mobile/nodeMention';
