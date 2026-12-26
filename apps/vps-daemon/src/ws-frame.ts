@@ -115,11 +115,18 @@ export function acceptWebSocket(
     notifyClose();
   };
 
+  let awaitingPong = false;
   const keepalive = setInterval(() => {
     if (closed || socket.destroyed) {
       notifyClose();
       return;
     }
+    if (awaitingPong) {
+      socket.destroy();
+      notifyClose();
+      return;
+    }
+    awaitingPong = true;
     sendRaw(encodeFrame(0x9, Buffer.alloc(0)));
   }, 20_000);
   keepalive.unref();
@@ -168,6 +175,7 @@ export function acceptWebSocket(
         buffer.copy(payload, 0, offset, frameEnd);
       }
       buffer = buffer.subarray(frameEnd);
+      awaitingPong = false;
 
       if (opcode === 0x8) {
         close(1000);

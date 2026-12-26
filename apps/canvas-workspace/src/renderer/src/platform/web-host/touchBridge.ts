@@ -46,7 +46,7 @@ export function installMobileTouchBridge(): () => void {
     if (!(target instanceof Element)) return false;
     return Boolean(
       target.closest(
-        'button, a, input, textarea, select, [contenteditable="true"], .right-dock, .floating-toolbar, .zoom-indicator-group, .workspace-tabs, .pulse-h5-shell, .node-ask-bar, .canvas-connect-handle, .canvas-fullscreen-chip',
+        'button, a, input, textarea, select, [contenteditable="true"], .right-dock, .floating-toolbar, .zoom-indicator-group, .workspace-tabs, .pulse-h5-shell, .node-ask-bar, .canvas-connect-handle, .canvas-fullscreen-chip, .xterm, .terminal-xterm-container, .agent-xterm-container, .scrollbar',
       ),
     );
   };
@@ -54,7 +54,8 @@ export function installMobileTouchBridge(): () => void {
   /** Match canvas node drag/resize handles whose React handlers listen to mouse events. */
   const findNodeDragHandle = (target: EventTarget | null): Element | null => {
     if (!(target instanceof Element)) return null;
-    if (target.closest('.canvas-node--mobile-lite')) return target.closest('.canvas-node-mobile-lite__title');
+    if (target.closest('.canvas-node--mobile-lite'))
+      return target.closest('.canvas-node-mobile-lite__title');
     return target.closest(
       '.node-header, .resize-handle, .canvas-node--image, .canvas-node--shape, .text-node-body:not(.text-node-body--editing)',
     );
@@ -245,7 +246,11 @@ export function installMobileTouchBridge(): () => void {
     stopMomentum();
     panVx = 0;
     panVy = 0;
-    if (isCanvasTabInactive() || isInteractiveTarget(event.target) || !findCanvasSurface(event.target)) {
+    if (
+      isCanvasTabInactive() ||
+      isInteractiveTarget(event.target) ||
+      !findCanvasSurface(event.target)
+    ) {
       resetSingleTouch();
       clearPendingPan();
       lastPinchDist = null;
@@ -280,7 +285,11 @@ export function installMobileTouchBridge(): () => void {
             dragUnlocked = true;
             dragNodeEl = targetEl.closest('[data-node-id], .canvas-node');
             dragNodeEl?.classList.add('pulse-h5-node-dragging');
-            try { navigator.vibrate?.(12); } catch { /* ignore */ }
+            try {
+              navigator.vibrate?.(12);
+            } catch {
+              /* ignore */
+            }
           }, NODE_DRAG_HOLD_MS);
         }
       }

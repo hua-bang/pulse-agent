@@ -123,18 +123,9 @@ export const WorkspaceTerminalDock = ({
   const fitTerminal = useCallback(() => {
     const term = termRef.current;
     const fitAddon = fitRef.current;
-    const api = window.canvasWorkspace?.pty;
-    if (!term || !fitAddon || !api || !open) return;
-    // A dock mid-transition (or hidden) measures to a few columns; telling the
-    // shell that makes a coding agent hard-wrap its output permanently, so the
-    // guard skips those passes and a later scheduled fit does the real work.
-    if (!fitTerminalIfSane(term, fitAddon)) return;
-    try {
-      api.resize(sessionId, term.cols, term.rows);
-    } catch {
-      /* resize IPC is best-effort */
-    }
-  }, [open, sessionId]);
+    if (!term || !fitAddon || !open) return;
+    fitTerminalIfSane(term, fitAddon);
+  }, [open]);
 
   const scheduleFit = useCallback(() => {
     requestAnimationFrame(fitTerminal);
@@ -452,7 +443,10 @@ export const WorkspaceTerminalDock = ({
       )}
       <div
         className={`workspace-terminal-dock__body${mentionHintVisible ? ' workspace-terminal-dock__body--with-hint' : ''}`}
-        onClick={() => termRef.current?.focus()}
+        onClick={(e) => {
+          if ((e.target as Element | null)?.closest('.scrollbar, .workspace-terminal-dock__mention-hint-close')) return;
+          termRef.current?.focus();
+        }}
       >
         {pickerOpen && (
           <TerminalMentionPicker

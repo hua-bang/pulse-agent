@@ -15,7 +15,9 @@ function isTextEditableElement(el: Element | null): boolean {
   if (!el) return false;
   if (el instanceof HTMLTextAreaElement) return !el.disabled && !el.readOnly;
   if (el instanceof HTMLInputElement) {
-    return !el.disabled && !el.readOnly && !NON_TEXT_INPUT_TYPES.has((el.type || 'text').toLowerCase());
+    return (
+      !el.disabled && !el.readOnly && !NON_TEXT_INPUT_TYPES.has((el.type || 'text').toLowerCase())
+    );
   }
   return Boolean(el.closest('[contenteditable="true"], [contenteditable=""]'));
 }
@@ -73,7 +75,7 @@ export function bindMobileViewport(): () => void {
     }
     if (vv) {
       const nextH = `${Math.round(vv.height)}px`;
-      const nextTop = `${Math.round(vv.offsetTop)}px`;
+      const nextTop = `${Math.max(0, Math.round(vv.offsetTop))}px`;
       if (nextH !== lastVvHeight) {
         lastVvHeight = nextH;
         document.documentElement.style.setProperty('--h5-vv-height', nextH);
@@ -83,7 +85,12 @@ export function bindMobileViewport(): () => void {
         document.documentElement.style.setProperty('--h5-vv-offset-top', nextTop);
       }
       const shrunk = isViewportShrunk();
-      if (wasShrunk && !shrunk && !document.hidden && isTextEditableElement(document.activeElement)) {
+      if (
+        wasShrunk &&
+        !shrunk &&
+        !document.hidden &&
+        isTextEditableElement(document.activeElement)
+      ) {
         (document.activeElement as HTMLElement).blur?.();
       }
       wasShrunk = shrunk;
