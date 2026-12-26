@@ -24,6 +24,10 @@
   overscroll-behavior: contain;
 }
 
+html[data-pulse-h5-keyboard="true"] .h5-worker {
+  padding-bottom: 0;
+}
+
 .h5-worker > header,
 .h5-worker-row {
   display: flex;

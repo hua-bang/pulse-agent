@@ -438,7 +438,13 @@
       gap: 1px;
     }
 
-    .orca-term__pill-btn,
+    .orca-term__pill-btn {
+      flex: 1 1 0;
+      min-width: 38px;
+      min-height: 44px;
+      padding-inline: 2px;
+    }
+
     .orca-term__subbar-key {
       min-width: 44px;
       min-height: 44px;

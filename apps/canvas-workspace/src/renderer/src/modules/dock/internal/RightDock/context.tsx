@@ -21,8 +21,15 @@ import type {
 import type { CanvasConfigScope, CanvasSkillEntry } from '../../../../types';
 import { mcpAppTabId, skillTabId } from '../../../../shared/dock/dock-tab-ids';
 import type { ChatDeliveryReceipt } from '../../../chat';
-import { DockPortProvider, type DockActions, type DockCanvasHost } from '../../../../shared/dockPort';
-import { isMobileH5Viewport, requestOpenWorkerTerminal } from '../../../../shared/workerTerminalEvents';
+import {
+  DockPortProvider,
+  type DockActions,
+  type DockCanvasHost,
+} from '../../../../shared/dockPort';
+import {
+  isMobileH5Viewport,
+  requestOpenWorkerTerminal,
+} from '../../../../shared/workerTerminalEvents';
 
 type SubmitDomReviewComments = (
   workspaceId: string,
@@ -41,12 +48,22 @@ interface RightDockContextValue {
   setCanvasHost: (workspaceId: string, host: DockCanvasHost | null) => void;
   pinUrlReference: (url: string, title?: string) => void;
   registerPinUrlReference: (handler: (url: string, title?: string) => void) => () => void;
-  addDomSelectionToChat: (workspaceId: string, selection: AgentContextDomSelectionRef) => Promise<ChatDeliveryReceipt>;
-  registerAddDomSelectionToChat: (handler: (workspaceId: string, selection: AgentContextDomSelectionRef) => Promise<ChatDeliveryReceipt>) => () => void;
+  addDomSelectionToChat: (
+    workspaceId: string,
+    selection: AgentContextDomSelectionRef,
+  ) => Promise<ChatDeliveryReceipt>;
+  registerAddDomSelectionToChat: (
+    handler: (
+      workspaceId: string,
+      selection: AgentContextDomSelectionRef,
+    ) => Promise<ChatDeliveryReceipt>,
+  ) => () => void;
   submitDomReviewComments: SubmitDomReviewComments;
   registerSubmitDomReviewComments: (handler: SubmitDomReviewComments) => () => void;
   addTabToChat: (workspaceId: string, tab: AgentContextTabRef) => Promise<ChatDeliveryReceipt>;
-  registerAddTabToChat: (handler: (workspaceId: string, tab: AgentContextTabRef) => Promise<ChatDeliveryReceipt>) => () => void;
+  registerAddTabToChat: (
+    handler: (workspaceId: string, tab: AgentContextTabRef) => Promise<ChatDeliveryReceipt>,
+  ) => () => void;
   startSkillChat: (workspaceId: string, skillName: string) => void;
   registerStartSkillChat: (handler: (workspaceId: string, skillName: string) => void) => () => void;
 }
@@ -54,16 +71,26 @@ interface RightDockContextValue {
 const RightDockContext = createContext<RightDockContextValue | null>(null);
 
 export const RightDockProvider = ({ children }: { children: ReactNode }) => {
-  const store = useMemo(() => new DockStore(
-    typeof window === 'undefined' ? undefined : createDockSessionPersistence(window.localStorage),
-    typeof window === 'undefined' ? undefined : createDockTabArchivePersistence(window.localStorage),
-    typeof window === 'undefined' ? undefined : createDockTerminalPersistence(window.localStorage),
-  ), []);
+  const store = useMemo(
+    () =>
+      new DockStore(
+        typeof window === 'undefined'
+          ? undefined
+          : createDockSessionPersistence(window.localStorage),
+        typeof window === 'undefined'
+          ? undefined
+          : createDockTabArchivePersistence(window.localStorage),
+        typeof window === 'undefined'
+          ? undefined
+          : createDockTerminalPersistence(window.localStorage),
+      ),
+    [],
+  );
   const [chatHost, setChatHost] = useState<HTMLDivElement | null>(null);
   const [terminalHost, setTerminalHost] = useState<HTMLDivElement | null>(null);
   const [mcpAppHosts, setMcpAppHosts] = useState<Record<string, HTMLDivElement>>({});
   const setMcpAppHost = useCallback((instanceId: string, el: HTMLDivElement | null) => {
-    setMcpAppHosts(current => {
+    setMcpAppHosts((current) => {
       if (el && current[instanceId] === el) return current;
       if (!el && !current[instanceId]) return current;
       const next = { ...current };
@@ -83,18 +110,27 @@ export const RightDockProvider = ({ children }: { children: ReactNode }) => {
         return next;
       }
       if (
-        prev
-        && prev.element === host.element
-        && prev.visible === host.visible
-        && prev.keyboardActive === host.keyboardActive
-      ) return current;
+        prev &&
+        prev.element === host.element &&
+        prev.visible === host.visible &&
+        prev.keyboardActive === host.keyboardActive
+      )
+        return current;
       return { ...current, [workspaceId]: host };
     });
   }, []);
   const pinUrlReferenceRef = useRef<((url: string, title?: string) => void) | null>(null);
-  const addDomSelectionToChatRef = useRef<((workspaceId: string, selection: AgentContextDomSelectionRef) => Promise<ChatDeliveryReceipt>) | null>(null);
+  const addDomSelectionToChatRef = useRef<
+    | ((
+        workspaceId: string,
+        selection: AgentContextDomSelectionRef,
+      ) => Promise<ChatDeliveryReceipt>)
+    | null
+  >(null);
   const submitDomReviewCommentsRef = useRef<SubmitDomReviewComments | null>(null);
-  const addTabToChatRef = useRef<((workspaceId: string, tab: AgentContextTabRef) => Promise<ChatDeliveryReceipt>) | null>(null);
+  const addTabToChatRef = useRef<
+    ((workspaceId: string, tab: AgentContextTabRef) => Promise<ChatDeliveryReceipt>) | null
+  >(null);
   const startSkillChatRef = useRef<((workspaceId: string, skillName: string) => void) | null>(null);
   const pinUrlReference = useCallback((url: string, title?: string) => {
     pinUrlReferenceRef.current?.(url, title);
@@ -105,20 +141,36 @@ export const RightDockProvider = ({ children }: { children: ReactNode }) => {
       if (pinUrlReferenceRef.current === handler) pinUrlReferenceRef.current = null;
     };
   }, []);
-  const addDomSelectionToChat = useCallback(async (workspaceId: string, selection: AgentContextDomSelectionRef) => {
-    return await addDomSelectionToChatRef.current?.(workspaceId, selection)
-      ?? { status: 'unavailable', target: null };
-  }, []);
-  const registerAddDomSelectionToChat = useCallback((handler: (workspaceId: string, selection: AgentContextDomSelectionRef) => Promise<ChatDeliveryReceipt>) => {
-    addDomSelectionToChatRef.current = handler;
-    return () => {
-      if (addDomSelectionToChatRef.current === handler) addDomSelectionToChatRef.current = null;
-    };
-  }, []);
-  const submitDomReviewComments = useCallback(async (
-    workspaceId: string,
-    comments: AgentContextDomReviewComment[],
-  ) => await submitDomReviewCommentsRef.current?.(workspaceId, comments) ?? false, []);
+  const addDomSelectionToChat = useCallback(
+    async (workspaceId: string, selection: AgentContextDomSelectionRef) => {
+      return (
+        (await addDomSelectionToChatRef.current?.(workspaceId, selection)) ?? {
+          status: 'unavailable',
+          target: null,
+        }
+      );
+    },
+    [],
+  );
+  const registerAddDomSelectionToChat = useCallback(
+    (
+      handler: (
+        workspaceId: string,
+        selection: AgentContextDomSelectionRef,
+      ) => Promise<ChatDeliveryReceipt>,
+    ) => {
+      addDomSelectionToChatRef.current = handler;
+      return () => {
+        if (addDomSelectionToChatRef.current === handler) addDomSelectionToChatRef.current = null;
+      };
+    },
+    [],
+  );
+  const submitDomReviewComments = useCallback(
+    async (workspaceId: string, comments: AgentContextDomReviewComment[]) =>
+      (await submitDomReviewCommentsRef.current?.(workspaceId, comments)) ?? false,
+    [],
+  );
   const registerSubmitDomReviewComments = useCallback((handler: SubmitDomReviewComments) => {
     submitDomReviewCommentsRef.current = handler;
     return () => {
@@ -126,45 +178,73 @@ export const RightDockProvider = ({ children }: { children: ReactNode }) => {
     };
   }, []);
   const addTabToChat = useCallback(async (workspaceId: string, tab: AgentContextTabRef) => {
-    return await addTabToChatRef.current?.(workspaceId, tab)
-      ?? { status: 'unavailable', target: null };
+    return (
+      (await addTabToChatRef.current?.(workspaceId, tab)) ?? { status: 'unavailable', target: null }
+    );
   }, []);
-  const registerAddTabToChat = useCallback((handler: (workspaceId: string, tab: AgentContextTabRef) => Promise<ChatDeliveryReceipt>) => {
-    addTabToChatRef.current = handler;
-    return () => {
-      if (addTabToChatRef.current === handler) addTabToChatRef.current = null;
-    };
-  }, []);
+  const registerAddTabToChat = useCallback(
+    (handler: (workspaceId: string, tab: AgentContextTabRef) => Promise<ChatDeliveryReceipt>) => {
+      addTabToChatRef.current = handler;
+      return () => {
+        if (addTabToChatRef.current === handler) addTabToChatRef.current = null;
+      };
+    },
+    [],
+  );
   const startSkillChat = useCallback((workspaceId: string, skillName: string) => {
     startSkillChatRef.current?.(workspaceId, skillName);
   }, []);
-  const registerStartSkillChat = useCallback((handler: (workspaceId: string, skillName: string) => void) => {
-    startSkillChatRef.current = handler;
-    return () => {
-      if (startSkillChatRef.current === handler) startSkillChatRef.current = null;
-    };
-  }, []);
-  const value = useMemo<RightDockContextValue>(() => ({
-    store,
-    chatHost,
-    setChatHost,
-    terminalHost,
-    setTerminalHost,
-    mcpAppHosts,
-    setMcpAppHost,
-    canvasHosts,
-    setCanvasHost,
-    pinUrlReference,
-    registerPinUrlReference,
-    addDomSelectionToChat,
-    registerAddDomSelectionToChat,
-    submitDomReviewComments,
-    registerSubmitDomReviewComments,
-    addTabToChat,
-    registerAddTabToChat,
-    startSkillChat,
-    registerStartSkillChat,
-  }), [store, chatHost, terminalHost, mcpAppHosts, setMcpAppHost, canvasHosts, setCanvasHost, pinUrlReference, registerPinUrlReference, addDomSelectionToChat, registerAddDomSelectionToChat, submitDomReviewComments, registerSubmitDomReviewComments, addTabToChat, registerAddTabToChat, startSkillChat, registerStartSkillChat]);
+  const registerStartSkillChat = useCallback(
+    (handler: (workspaceId: string, skillName: string) => void) => {
+      startSkillChatRef.current = handler;
+      return () => {
+        if (startSkillChatRef.current === handler) startSkillChatRef.current = null;
+      };
+    },
+    [],
+  );
+  const value = useMemo<RightDockContextValue>(
+    () => ({
+      store,
+      chatHost,
+      setChatHost,
+      terminalHost,
+      setTerminalHost,
+      mcpAppHosts,
+      setMcpAppHost,
+      canvasHosts,
+      setCanvasHost,
+      pinUrlReference,
+      registerPinUrlReference,
+      addDomSelectionToChat,
+      registerAddDomSelectionToChat,
+      submitDomReviewComments,
+      registerSubmitDomReviewComments,
+      addTabToChat,
+      registerAddTabToChat,
+      startSkillChat,
+      registerStartSkillChat,
+    }),
+    [
+      store,
+      chatHost,
+      terminalHost,
+      mcpAppHosts,
+      setMcpAppHost,
+      canvasHosts,
+      setCanvasHost,
+      pinUrlReference,
+      registerPinUrlReference,
+      addDomSelectionToChat,
+      registerAddDomSelectionToChat,
+      submitDomReviewComments,
+      registerSubmitDomReviewComments,
+      addTabToChat,
+      registerAddTabToChat,
+      startSkillChat,
+      registerStartSkillChat,
+    ],
+  );
   return (
     <RightDockContext.Provider value={value}>
       <DockPortBridge>{children}</DockPortBridge>
@@ -193,101 +273,123 @@ export function useRightDock(): DockActions {
     startSkillChat,
     registerStartSkillChat,
   } = useDockContext();
-  return useMemo(() => ({
-    openArtifact: (workspaceId: string, artifactId: string) => store.openArtifact(workspaceId, artifactId),
-    openMcpApp: (instanceId: string, title: string) => store.openMcpApp(instanceId, title),
-    activateMcpApp: (instanceId: string) => { store.activate(mcpAppTabId(instanceId)); },
-    closeMcpApp: (instanceId: string) => store.closeMcpApp(instanceId),
-    openNodeDetail: (workspaceId: string, nodeId: string, title: string, preview?: boolean) => (
-      store.openNodeDetail(workspaceId, nodeId, title, preview)
-    ),
-    enterNodePage: (workspaceId: string, nodeId: string) => store.enterNodePage(workspaceId, nodeId),
-    openSkill: (scope: CanvasConfigScope, skill: CanvasSkillEntry) => store.openSkill(scope, skill),
-    closeSkill: (scope: CanvasConfigScope, skillName: string) => store.close(skillTabId(
-      scope.level === 'workspace' ? scope.workspaceId : 'global',
-      skillName,
-    )),
-    openCanvasPreview: (workspaceId: string, title: string) => store.openCanvasPreview(workspaceId, title),
-    openLink: (url: string) => store.openLink(url),
-    newLink: () => store.newLink(),
-    openChat: () => store.openChat(),
-    openScheduledChat: (taskId: string, sessionId?: string) => store.openScheduledChat(taskId, sessionId),
-    refreshScheduledChat: (taskId: string) => store.refreshScheduledChat(taskId),
-    closeScheduledChat: () => store.closeScheduledChat(),
-    toggleChat: () => store.toggleChat(),
-    toggleContentTabs: () => store.toggleContentTabs(),
-    openTerminal: () => {
-      if (isMobileH5Viewport()) {
-        const snapshot = store.getSnapshot();
-        const wsId = snapshot.activeTerminalWorkspaceId || '__global_chat__';
-        const existing = snapshot.terminalTabs[0];
-        requestOpenWorkerTerminal({
-          dispatchId: existing?.id ?? `dock-term-${wsId}`,
-          ptySessionId: existing?.id ?? `dock-term-${wsId}`,
-          agentType: 'terminal',
-          title: existing?.title ?? 'Terminal',
-          cwd: existing?.cwd,
-          workspaceId: wsId,
-        });
-        return;
-      }
-      store.openTerminal();
-    },
-    newTerminal: () => {
-      if (isMobileH5Viewport()) {
-        const snapshot = store.getSnapshot();
-        const wsId = snapshot.activeTerminalWorkspaceId || '__global_chat__';
-        const sessionId = `dock-term-${wsId}-${Date.now()}`;
-        requestOpenWorkerTerminal({
-          dispatchId: sessionId,
-          ptySessionId: sessionId,
-          agentType: 'terminal',
-          title: 'Terminal',
-          workspaceId: wsId,
-        });
-        return;
-      }
-      store.newTerminal();
-    },
-    toggleTerminal: () => {
-      if (isMobileH5Viewport()) {
-        const snapshot = store.getSnapshot();
-        const wsId = snapshot.activeTerminalWorkspaceId || '__global_chat__';
-        const existing = snapshot.terminalTabs[0];
-        requestOpenWorkerTerminal({
-          dispatchId: existing?.id ?? `dock-term-${wsId}`,
-          ptySessionId: existing?.id ?? `dock-term-${wsId}`,
-          agentType: 'terminal',
-          title: existing?.title ?? 'Terminal',
-          cwd: existing?.cwd,
-          workspaceId: wsId,
-        });
-        return;
-      }
-      store.toggleTerminal();
-    },
-    closeTerminal: (id?: string) => store.closeTerminal(id),
-    setTerminalAgentType: (id: string, agentType?: string, workspaceId?: string) =>
-      store.setTerminalAgentType(id, agentType, workspaceId),
-    setTerminalCwd: (id: string, cwd: string, workspaceId?: string) => store.setTerminalCwd(id, cwd, workspaceId),
-    setMountedWorkspaces: (ids: Iterable<string>) => store.setMountedWorkspaces(ids),
-    collapse: () => store.collapse(),
-    expand: () => {
-      if (!store.activate(store.getSnapshot().activeTabId)) store.openChat();
-    },
-    isExpanded: () => store.getSnapshot().expanded,
-    notifyChatActivity: () => store.notifyChatActivity(),
-    pinUrlReference,
-    registerPinUrlReference,
-    addDomSelectionToChat,
-    registerAddDomSelectionToChat,
-    submitDomReviewComments,
-    registerSubmitDomReviewComments,
-    addTabToChat,
-    registerAddTabToChat,
-    startSkillChat,
-    registerStartSkillChat,
-  }), [store, pinUrlReference, registerPinUrlReference, addDomSelectionToChat, registerAddDomSelectionToChat, submitDomReviewComments, registerSubmitDomReviewComments, addTabToChat, registerAddTabToChat, startSkillChat, registerStartSkillChat]);
+  return useMemo(
+    () => ({
+      openArtifact: (workspaceId: string, artifactId: string) =>
+        store.openArtifact(workspaceId, artifactId),
+      openMcpApp: (instanceId: string, title: string) => store.openMcpApp(instanceId, title),
+      activateMcpApp: (instanceId: string) => {
+        store.activate(mcpAppTabId(instanceId));
+      },
+      closeMcpApp: (instanceId: string) => store.closeMcpApp(instanceId),
+      openNodeDetail: (workspaceId: string, nodeId: string, title: string, preview?: boolean) =>
+        store.openNodeDetail(workspaceId, nodeId, title, preview),
+      enterNodePage: (workspaceId: string, nodeId: string) =>
+        store.enterNodePage(workspaceId, nodeId),
+      openSkill: (scope: CanvasConfigScope, skill: CanvasSkillEntry) =>
+        store.openSkill(scope, skill),
+      closeSkill: (scope: CanvasConfigScope, skillName: string) =>
+        store.close(
+          skillTabId(scope.level === 'workspace' ? scope.workspaceId : 'global', skillName),
+        ),
+      openCanvasPreview: (workspaceId: string, title: string) =>
+        store.openCanvasPreview(workspaceId, title),
+      openLink: (url: string) => store.openLink(url),
+      newLink: () => store.newLink(),
+      openChat: () => store.openChat(),
+      openScheduledChat: (taskId: string, sessionId?: string) =>
+        store.openScheduledChat(taskId, sessionId),
+      refreshScheduledChat: (taskId: string) => store.refreshScheduledChat(taskId),
+      closeScheduledChat: () => store.closeScheduledChat(),
+      toggleChat: () => store.toggleChat(),
+      toggleContentTabs: () => store.toggleContentTabs(),
+      openTerminal: () => {
+        if (isMobileH5Viewport()) {
+          const snapshot = store.getSnapshot();
+          const wsId = snapshot.activeTerminalWorkspaceId || '__global_chat__';
+          const existing = snapshot.terminalTabs[0];
+          requestOpenWorkerTerminal({
+            dispatchId: existing?.id ?? `dock-term-${wsId}`,
+            ptySessionId: existing?.id ?? `dock-term-${wsId}`,
+            agentType: 'terminal',
+            title: existing?.title ?? 'Terminal',
+            cwd: existing?.cwd,
+            workspaceId: wsId,
+          });
+          return;
+        }
+        store.openTerminal();
+      },
+      newTerminal: () => {
+        if (isMobileH5Viewport()) {
+          const snapshot = store.getSnapshot();
+          const wsId = snapshot.activeTerminalWorkspaceId || '__global_chat__';
+          const sessionId = `dock-term-${wsId}-${Date.now()}`;
+          requestOpenWorkerTerminal({
+            dispatchId: sessionId,
+            ptySessionId: sessionId,
+            agentType: 'terminal',
+            title: 'Terminal',
+            workspaceId: wsId,
+          });
+          return;
+        }
+        store.newTerminal();
+      },
+      toggleTerminal: () => {
+        if (isMobileH5Viewport()) {
+          const snapshot = store.getSnapshot();
+          const wsId = snapshot.activeTerminalWorkspaceId || '__global_chat__';
+          const existing = snapshot.terminalTabs[0];
+          requestOpenWorkerTerminal({
+            dispatchId: existing?.id ?? `dock-term-${wsId}`,
+            ptySessionId: existing?.id ?? `dock-term-${wsId}`,
+            agentType: 'terminal',
+            title: existing?.title ?? 'Terminal',
+            cwd: existing?.cwd,
+            workspaceId: wsId,
+          });
+          return;
+        }
+        store.toggleTerminal();
+      },
+      closeTerminal: (id?: string) => store.closeTerminal(id),
+      setTerminalAgentType: (id: string, agentType?: string, workspaceId?: string) =>
+        store.setTerminalAgentType(id, agentType, workspaceId),
+      setTerminalCwd: (id: string, cwd: string, workspaceId?: string) =>
+        store.setTerminalCwd(id, cwd, workspaceId),
+      setMountedWorkspaces: (ids: Iterable<string>) => store.setMountedWorkspaces(ids),
+      collapse: () => store.collapse(),
+      expand: () => {
+        if (!store.activate(store.getSnapshot().activeTabId)) store.openChat();
+      },
+      isExpanded: () => store.getSnapshot().expanded,
+      notifyChatActivity: () => store.notifyChatActivity(),
+      pinUrlReference,
+      registerPinUrlReference,
+      addDomSelectionToChat,
+      registerAddDomSelectionToChat,
+      submitDomReviewComments,
+      registerSubmitDomReviewComments,
+      addTabToChat,
+      registerAddTabToChat,
+      startSkillChat,
+      registerStartSkillChat,
+    }),
+    [
+      store,
+      pinUrlReference,
+      registerPinUrlReference,
+      addDomSelectionToChat,
+      registerAddDomSelectionToChat,
+      submitDomReviewComments,
+      registerSubmitDomReviewComments,
+      addTabToChat,
+      registerAddTabToChat,
+      startSkillChat,
+      registerStartSkillChat,
+    ],
+  );
 }
 
 export const MobileWorkerTerminal = lazy(() =>
@@ -298,8 +400,12 @@ const DesktopTerminal = lazy(() =>
   import('../WorkspaceTerminalDock').then((m) => ({ default: m.WorkspaceTerminalDock })),
 );
 
-function WorkerTerminal({ desktop, visible, ...props }: import('../../../../shared/dockPort').WorkerTerminalProps) {
-  if (!desktop) return <MobileWorkerTerminal {...props} />;
+function WorkerTerminal({
+  desktop,
+  visible,
+  ...props
+}: import('../../../../shared/dockPort').WorkerTerminalProps) {
+  if (!desktop) return <MobileWorkerTerminal {...props} visible={visible} />;
   const { target } = props;
   return (
     <DesktopTerminal
@@ -319,15 +425,25 @@ function WorkerTerminal({ desktop, visible, ...props }: import('../../../../shar
 const DockPortBridge = ({ children }: { children: ReactNode }) => {
   const context = useDockContext();
   const actions = useRightDock();
-  const value = useMemo(() => ({
-    actions,
-    workerTerminal: WorkerTerminal,
-    stateStore: context.store,
-    chatHost: context.chatHost,
-    terminalHost: context.terminalHost,
-    mcpAppHosts: context.mcpAppHosts,
-    canvasHosts: context.canvasHosts,
-  }), [actions, context.store, context.chatHost, context.terminalHost, context.mcpAppHosts, context.canvasHosts]);
+  const value = useMemo(
+    () => ({
+      actions,
+      workerTerminal: WorkerTerminal,
+      stateStore: context.store,
+      chatHost: context.chatHost,
+      terminalHost: context.terminalHost,
+      mcpAppHosts: context.mcpAppHosts,
+      canvasHosts: context.canvasHosts,
+    }),
+    [
+      actions,
+      context.store,
+      context.chatHost,
+      context.terminalHost,
+      context.mcpAppHosts,
+      context.canvasHosts,
+    ],
+  );
   return <DockPortProvider value={value}>{children}</DockPortProvider>;
 };
 

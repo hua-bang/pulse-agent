@@ -243,7 +243,7 @@ describe('installMobileTerminalTouchScroll', () => {
       scrollLines,
     } as unknown as Terminal;
 
-    const dispose = installMobileTerminalTouchScroll(container, term);
+    const handle = installMobileTerminalTouchScroll(container, term);
 
     // 1. Swipe finger down by 60px -> natural scroll up into history (-3 lines)
     dispatchTouch(screen, 'touchstart', 200);
@@ -267,6 +267,49 @@ describe('installMobileTerminalTouchScroll', () => {
     expect(tapMove.defaultPrevented).toBe(false);
     expect(scrollLines).not.toHaveBeenCalled();
 
+    // 4. Alternate buffer translates vertical swipes into arrow key steps
+    const altInput = vi.fn();
+    const altTerm = {
+      rows: 20,
+      options: { fontSize: 13, lineHeight: 1.32 },
+      buffer: { active: { type: 'alternate' } },
+      scrollLines: vi.fn(),
+      input: altInput,
+    } as unknown as Terminal;
+    handle.dispose();
+
+    const altHandle = installMobileTerminalTouchScroll(container, altTerm);
+    dispatchTouch(screen, 'touchstart', 200);
+    dispatchTouch(screen, 'touchmove', 140); // swipe up -> scroll down (+3 lines -> Down arrows)
+    dispatchTouch(screen, 'touchend', 140);
+    expect(altInput).toHaveBeenCalledWith('\x1b[B\x1b[B\x1b[B', true);
+    altHandle.dispose();
+  });
+
+  it('forwards Android Gboard Backspace and insertParagraph even after keydown keyCode 229 on empty textarea', () => {
+    const { term, textarea } = createFakeXterm();
+    const received: string[] = [];
+    term.onData((d) => received.push(d));
+    const dispose = installMobileTerminalInputBridge(term);
+
+    expect(textarea.getAttribute('enterkeyhint')).toBe('send');
+
+    textarea.value = '';
+    textarea.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Process', keyCode: 229, bubbles: true }),
+    );
+    dispatchInput(textarea, 'deleteContentBackward', null, false);
+    textarea.dispatchEvent(
+      new KeyboardEvent('keyup', { key: 'Backspace', keyCode: 8, bubbles: true }),
+    );
+
+    textarea.value = '';
+    textarea.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Process', keyCode: 229, bubbles: true }),
+    );
+    dispatchInput(textarea, 'insertParagraph', null, false);
+
+    expect(received).toEqual(['\x7f', '\r']);
     dispose();
   });
 });

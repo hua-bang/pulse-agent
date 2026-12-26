@@ -26,8 +26,10 @@ interface Options {
   cancelSwitch: () => void;
 }
 
-const animated = '#pulse-h5-drawer-backdrop, #pulse-h5-sheet-backdrop, #pulse-h5-node-sheet-backdrop';
-const sheets = '#pulse-h5-device-switcher-sheet, #pulse-h5-bind-primary-sheet, #pulse-web-model-modal';
+const animated =
+  '#pulse-h5-drawer-backdrop, #pulse-h5-sheet-backdrop, #pulse-h5-node-sheet-backdrop';
+const sheets =
+  '#pulse-h5-device-switcher-sheet, #pulse-h5-bind-primary-sheet, #pulse-web-model-modal';
 
 function samePage(a?: PageSession, b?: PageSession) {
   return a?.workspaceId === b?.workspaceId && a?.sessionId === b?.sessionId;
@@ -82,7 +84,15 @@ export function bindH5History(options: Options) {
 
   function resolved(event: Event) {
     const visit = entries[index]?.visit;
-    if (!visit || pending || closing || !enabled() || visit.tab !== 'chat' || visit.chatScope !== 'global') return;
+    if (
+      !visit ||
+      pending ||
+      closing ||
+      !enabled() ||
+      visit.tab !== 'chat' ||
+      visit.chatScope !== 'global'
+    )
+      return;
     const page = (event as CustomEvent<PageSession>).detail;
     if (visit.task && !samePage(visit.task, page)) return;
     visit.page = page;
@@ -95,9 +105,13 @@ export function bindH5History(options: Options) {
     const current = entries[index];
     if (!current) return write({ visit });
     const prior = current.visit;
-    const same = prior.tab === visit.tab && prior.chatScope === visit.chatScope
-      && prior.workspaceId === visit.workspaceId && prior.reader === visit.reader
-      && samePage(prior.page, visit.page) && Boolean(prior.task) === Boolean(visit.task);
+    const same =
+      prior.tab === visit.tab &&
+      prior.chatScope === visit.chatScope &&
+      prior.workspaceId === visit.workspaceId &&
+      prior.reader === visit.reader &&
+      samePage(prior.page, visit.page) &&
+      Boolean(prior.task) === Boolean(visit.task);
     if (same && !replace) return;
     // Replace a provisional entry when the first workspace manifest arrives.
     if (replace && !prior.workspaceId) {
@@ -116,8 +130,9 @@ export function bindH5History(options: Options) {
 
   function topLayer() {
     if (dialog.open) return dialog;
-    const active = Array.from(document.body.children).reverse().find(child =>
-      child.matches(sheets) || (child.matches(animated) && !exiting.has(child)));
+    const active = Array.from(document.body.children)
+      .reverse()
+      .find((child) => child.matches(sheets) || (child.matches(animated) && !exiting.has(child)));
     if (active instanceof HTMLElement) return active;
     if (today && !today.hidden) return today;
     return undefined;
@@ -127,9 +142,19 @@ export function bindH5History(options: Options) {
     if (!enabled() || closing || restoring || pending) return;
     const current = entries[index];
     if (!current) return;
+    if (root.dataset.pulseMobileTerminal === 'true') {
+      if (current.layer === 'mobile-terminal') return;
+      remember();
+      write({ visit: current.visit, layer: 'mobile-terminal' }, Boolean(current.layer));
+      return;
+    }
     const top = topLayer();
-    const layer = top === dialog ? 'switch' : top === today && today ? 'today'
-      : top?.id || root.dataset.pulseH5CanvasChat;
+    const layer =
+      top === dialog
+        ? 'switch'
+        : top === today && today
+          ? 'today'
+          : top?.id || root.dataset.pulseH5CanvasChat;
     if (current.layer === layer) return;
     if (!layer) return consume();
     remember();
@@ -137,11 +162,22 @@ export function bindH5History(options: Options) {
   }
 
   function dismiss() {
+    if (root.dataset.pulseMobileTerminal === 'true') {
+      document
+        .querySelector<HTMLButtonElement>(
+          '[data-h5-worker-terminal] .orca-term__topbar .orca-term__circle-btn',
+        )
+        ?.click();
+      return;
+    }
     const top = topLayer();
     if (top === dialog) options.cancelSwitch();
-    else if (top === today && today) today.querySelector<HTMLButtonElement>('[data-h5-action="close-today"]')?.click();
+    else if (top === today && today)
+      today.querySelector<HTMLButtonElement>('[data-h5-action="close-today"]')?.click();
     else if (top) {
-      const expanded = top.querySelector<HTMLButtonElement>('[data-session-more][aria-expanded="true"]');
+      const expanded = top.querySelector<HTMLButtonElement>(
+        '[data-session-more][aria-expanded="true"]',
+      );
       if (expanded) expanded.click();
       else top.click();
     } else if (root.dataset.pulseH5CanvasChat) options.closeCanvasChat();
@@ -165,10 +201,14 @@ export function bindH5History(options: Options) {
     window.cancelAnimationFrame(frame);
     frame = window.requestAnimationFrame(() => {
       if (visit !== entries[index]?.visit) return;
-      if (visit.cardsTop !== undefined) host.querySelector<HTMLElement>('.pulse-h5-card-scroll')!.scrollTop = visit.cardsTop;
-      if (visit.readerTop !== undefined) host.querySelector<HTMLElement>('[data-h5-reader-body]')!.scrollTop = visit.readerTop;
+      if (visit.cardsTop !== undefined)
+        host.querySelector<HTMLElement>('.pulse-h5-card-scroll')!.scrollTop = visit.cardsTop;
+      if (visit.readerTop !== undefined)
+        host.querySelector<HTMLElement>('[data-h5-reader-body]')!.scrollTop = visit.readerTop;
       if (visit.chatScope === 'workspace' && visit.threadTop !== undefined) {
-        const thread = document.querySelector<HTMLElement>('.right-dock .chat-panel .chat-messages');
+        const thread = document.querySelector<HTMLElement>(
+          '.right-dock .chat-panel .chat-messages',
+        );
         if (thread) thread.scrollTop = visit.threadTop;
       }
     });
@@ -194,7 +234,7 @@ export function bindH5History(options: Options) {
     if (next.layer) reopen(next.layer);
   }
 
-  const observer = new MutationObserver(records => {
+  const observer = new MutationObserver((records) => {
     for (const record of records) {
       // Animated panels remain in the DOM during exit. A newly inserted
       // panel is already interactive before its first animation frame.
@@ -216,7 +256,9 @@ export function bindH5History(options: Options) {
     syncLayers();
   });
   observer.observe(document.body, { childList: true });
-  observer.observe(root, { attributeFilter: ['data-pulse-h5-canvas-chat'] });
+  observer.observe(root, {
+    attributeFilter: ['data-pulse-h5-canvas-chat', 'data-pulse-mobile-terminal'],
+  });
   observer.observe(dialog, { attributeFilter: ['open'] });
   if (today) observer.observe(today, { attributeFilter: ['hidden'] });
   window.addEventListener('popstate', pop);
@@ -225,8 +267,11 @@ export function bindH5History(options: Options) {
   document.addEventListener('pointerdown', remember, true);
   record();
   return {
-    record, consume,
-    defer(visit: Visit) { pending = visit; },
+    record,
+    consume,
+    defer(visit: Visit) {
+      pending = visit;
+    },
     commit(id: string) {
       if (!pending || pending.workspaceId !== id) return false;
       const visit = pending;

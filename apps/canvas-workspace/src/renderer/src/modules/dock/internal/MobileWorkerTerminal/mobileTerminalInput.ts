@@ -1,5 +1,40 @@
 import type { Terminal } from '@xterm/xterm';
 
+export interface MobilePtyResizeDecisionInput {
+  cols: number;
+  rows: number;
+  lastSent: { cols: number; rows: number } | null;
+  isAlternateBuffer: boolean;
+  keyboardOpen: boolean;
+  force?: boolean;
+}
+
+const FULL_HEIGHT_EXPANSION_THRESHOLD_ROWS = 6;
+
+/**
+ * Decide whether a local xterm geometry change should propagate to the remote PTY.
+ *
+ * On mobile web/H5, opening or closing the soft keyboard or accessory subbars
+ * (Ctrl / D-pad / Compose) changes container height while `cols` stays fixed.
+ * Sending `pty.resize()` (`SIGWINCH`) for those height-only transitions causes
+ * Ink/TUI CLIs (Claude Code, Codex, etc.) to clear and redraw their full history
+ * from top to bottom on every keyboard toggle.
+ */
+export function shouldSendMobilePtyResize({
+  cols,
+  rows,
+  lastSent,
+  isAlternateBuffer,
+  keyboardOpen,
+  force = false,
+}: MobilePtyResizeDecisionInput): boolean {
+  if (!lastSent) return true;
+  if (cols === lastSent.cols && rows === lastSent.rows) return force;
+  if (cols !== lastSent.cols) return true;
+  if (isAlternateBuffer) return true;
+  return !keyboardOpen && rows - lastSent.rows >= FULL_HEIGHT_EXPANSION_THRESHOLD_ROWS;
+}
+
 /**
  * Fallback bridge for @xterm/xterm@6.0.0 on iOS/mobile virtual keyboards.
  *
@@ -18,6 +53,7 @@ export function installMobileTerminalInputBridge(term: Terminal): () => void {
   if (!textarea) return () => {};
 
   textarea.setAttribute('autocomplete', 'off');
+  textarea.setAttribute('enterkeyhint', 'send');
 
   let isComposing = false;
   let handledInTurn = false;
@@ -85,10 +121,30 @@ export function installMobileTerminalInputBridge(term: Terminal): () => void {
 
   const onInput = (rawEvent: Event) => {
     const event = rawEvent as InputEvent;
-    const skip = isComposing || event.isComposing || handledInTurn || pendingImeKeyDown;
+    const isControlInput =
+      event.inputType === 'deleteContentBackward' ||
+      event.inputType === 'insertLineBreak' ||
+      event.inputType === 'insertParagraph';
+    // Android Gboard fires keydown(229) before deleteContentBackward / insertLineBreak
+    // while textarea.value is empty, so xterm's CompositionHelper ignores it.
+    const allowEmptyControl =
+      isControlInput && !isComposing && !event.isComposing && textarea.value.length === 0;
+    const skip =
+      isComposing ||
+      event.isComposing ||
+      handledInTurn ||
+      (pendingImeKeyDown && !allowEmptyControl);
+    const wasHandled = handledInTurn;
     handledInTurn = false;
     if (!isComposing) pendingImeKeyDown = false;
-    if (skip) return;
+    if (skip) {
+      // Clear stale characters when xterm already consumed the key so mobile
+      // predictive keyboards do not later issue duplicate insertReplacementText.
+      if (wasHandled && !isComposing && !event.isComposing) {
+        textarea.value = '';
+      }
+      return;
+    }
 
     let payload: string | null = null;
     if (
@@ -97,7 +153,7 @@ export function installMobileTerminalInputBridge(term: Terminal): () => void {
       event.data.length > 0
     ) {
       payload = event.data;
-    } else if (event.inputType === 'insertLineBreak') {
+    } else if (event.inputType === 'insertLineBreak' || event.inputType === 'insertParagraph') {
       payload = '\r';
     } else if (event.inputType === 'deleteContentBackward') {
       payload = '\x7f';
@@ -130,7 +186,13 @@ export function installMobileTerminalInputBridge(term: Terminal): () => void {
 const TOUCH_SCROLL_SLOP_PX = 6;
 const MIN_INERTIA_VELOCITY_PX_PER_MS = 0.15;
 const STOP_INERTIA_VELOCITY_PX_PER_MS = 0.04;
+const MAX_INERTIA_VELOCITY_PX_PER_MS = 3.5;
 const INERTIA_FRICTION_PER_16MS = 0.92;
+
+export interface MobileTouchScrollHandle {
+  dispose: () => void;
+  stopInertia: () => void;
+}
 
 /**
  * Enable native-feeling single-finger touch-swipe scrolling (with momentum) on
@@ -141,7 +203,7 @@ const INERTIA_FRICTION_PER_16MS = 0.92;
 export function installMobileTerminalTouchScroll(
   container: HTMLElement,
   term: Terminal,
-): () => void {
+): MobileTouchScrollHandle {
   let tracking = false;
   let dragging = false;
   let activeTouchId: number | null = null;
@@ -169,15 +231,35 @@ export function installMobileTerminalTouchScroll(
     return Math.max(10, fontSize * lineHeight);
   };
 
-  const scrollByPixels = (deltaPx: number) => {
-    if (term.buffer?.active?.type === 'alternate') return;
+  const isAtScrollBoundary = (lines: number): boolean => {
+    const buf = term.buffer?.active;
+    if (!buf || buf.type === 'alternate') return false;
+    if (buf.baseY <= 0) return true;
+    if (lines < 0 && buf.viewportY <= 0) return true;
+    if (lines > 0 && buf.viewportY >= buf.baseY) return true;
+    return false;
+  };
+
+  const scrollByPixels = (deltaPx: number): boolean => {
     const cellHeight = getCellHeight();
     accumulatedPx += deltaPx;
     const lines = Math.trunc(accumulatedPx / cellHeight);
-    if (lines !== 0) {
-      accumulatedPx -= lines * cellHeight;
-      term.scrollLines(lines);
+    if (lines === 0) return true;
+    accumulatedPx -= lines * cellHeight;
+
+    if (term.buffer?.active?.type === 'alternate') {
+      // Translate vertical swipes in full-screen alternate-buffer TUIs (less/vim/htop)
+      // into arrow key steps so mobile users can still scroll them.
+      if (typeof term.input === 'function') {
+        const seq = lines > 0 ? '\x1b[B' : '\x1b[A';
+        const steps = Math.min(6, Math.abs(lines));
+        term.input(seq.repeat(steps), true);
+      }
+      return false;
     }
+    if (isAtScrollBoundary(lines)) return false;
+    term.scrollLines(lines);
+    return !isAtScrollBoundary(lines);
   };
 
   const findTouch = (list: TouchList): Touch | null => {
@@ -188,6 +270,9 @@ export function installMobileTerminalTouchScroll(
     }
     return null;
   };
+
+  const eventTime = (event: TouchEvent): number =>
+    Number.isFinite(event.timeStamp) && event.timeStamp > 0 ? event.timeStamp : performance.now();
 
   const onTouchStart = (event: TouchEvent) => {
     stopInertia();
@@ -212,7 +297,7 @@ export function installMobileTerminalTouchScroll(
     activeTouchId = touch.identifier;
     startY = touch.clientY;
     lastY = touch.clientY;
-    lastTime = performance.now();
+    lastTime = eventTime(event);
     velocity = 0;
     accumulatedPx = 0;
   };
@@ -221,20 +306,38 @@ export function installMobileTerminalTouchScroll(
     if (!tracking) return;
     const touch = findTouch(event.touches);
     if (!touch) return;
-    const now = performance.now();
-    const dy = touch.clientY - lastY;
-    if (!dragging && Math.abs(touch.clientY - startY) < TOUCH_SCROLL_SLOP_PX) {
-      return;
+    const now = eventTime(event);
+    if (!dragging) {
+      if (Math.abs(touch.clientY - startY) < TOUCH_SCROLL_SLOP_PX) {
+        return;
+      }
+      dragging = true;
+      // Anchor velocity measurement at slop-crossing so dwell time does not distort flicks.
+      lastY = startY;
+      lastTime = now - 16;
     }
-    dragging = true;
+    const dy = touch.clientY - lastY;
     if (event.cancelable) event.preventDefault();
-    const dt = Math.max(1, now - lastTime);
+    const dt = Math.max(4, now - lastTime);
     // Natural scrolling: swipe finger down (dy > 0) scrolls up into history (negative lines).
     const scrollDeltaPx = -dy;
-    velocity = velocity * 0.4 + (scrollDeltaPx / dt) * 0.6;
+    const instantVelocity = Math.max(
+      -MAX_INERTIA_VELOCITY_PX_PER_MS,
+      Math.min(MAX_INERTIA_VELOCITY_PX_PER_MS, scrollDeltaPx / dt),
+    );
+    velocity = velocity * 0.4 + instantVelocity * 0.6;
     lastY = touch.clientY;
     lastTime = now;
     scrollByPixels(scrollDeltaPx);
+  };
+
+  const cancelTouch = () => {
+    stopInertia();
+    tracking = false;
+    dragging = false;
+    activeTouchId = null;
+    velocity = 0;
+    accumulatedPx = 0;
   };
 
   const finishTouch = (event: TouchEvent) => {
@@ -242,21 +345,27 @@ export function installMobileTerminalTouchScroll(
     const ended = findTouch(event.changedTouches);
     if (!ended && event.touches.length > 0) return;
     const wasDragging = dragging;
-    const releaseVelocity = performance.now() - lastTime > 80 ? 0 : velocity;
+    const releaseVelocity = eventTime(event) - lastTime > 80 ? 0 : velocity;
     tracking = false;
     dragging = false;
     activeTouchId = null;
 
-    if (!wasDragging || Math.abs(releaseVelocity) < MIN_INERTIA_VELOCITY_PX_PER_MS) return;
+    if (
+      !wasDragging ||
+      term.buffer?.active?.type === 'alternate' ||
+      Math.abs(releaseVelocity) < MIN_INERTIA_VELOCITY_PX_PER_MS
+    ) {
+      return;
+    }
 
     let currentVelocity = releaseVelocity;
     let prevFrameTime = performance.now();
     const step = (now: number) => {
       const dt = Math.min(48, Math.max(1, now - prevFrameTime));
       prevFrameTime = now;
-      scrollByPixels(currentVelocity * dt);
+      const canContinue = scrollByPixels(currentVelocity * dt);
       currentVelocity *= Math.pow(INERTIA_FRICTION_PER_16MS, dt / 16);
-      if (Math.abs(currentVelocity) >= STOP_INERTIA_VELOCITY_PX_PER_MS) {
+      if (canContinue && Math.abs(currentVelocity) >= STOP_INERTIA_VELOCITY_PX_PER_MS) {
         inertiaFrame = window.requestAnimationFrame(step);
       } else {
         inertiaFrame = null;
@@ -268,13 +377,16 @@ export function installMobileTerminalTouchScroll(
   container.addEventListener('touchstart', onTouchStart, { passive: true });
   container.addEventListener('touchmove', onTouchMove, { passive: false });
   container.addEventListener('touchend', finishTouch, { passive: true });
-  container.addEventListener('touchcancel', finishTouch, { passive: true });
+  container.addEventListener('touchcancel', cancelTouch, { passive: true });
 
-  return () => {
-    stopInertia();
-    container.removeEventListener('touchstart', onTouchStart);
-    container.removeEventListener('touchmove', onTouchMove);
-    container.removeEventListener('touchend', finishTouch);
-    container.removeEventListener('touchcancel', finishTouch);
+  return {
+    stopInertia,
+    dispose: () => {
+      stopInertia();
+      container.removeEventListener('touchstart', onTouchStart);
+      container.removeEventListener('touchmove', onTouchMove);
+      container.removeEventListener('touchend', finishTouch);
+      container.removeEventListener('touchcancel', cancelTouch);
+    },
   };
 }

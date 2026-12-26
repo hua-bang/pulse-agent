@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button, Portal } from '../../../../components/ui';
 import { isH5AgentTab } from '../../../../shared/canvasMotion';
 import { AgentIcon } from '../../../coding-agent/icon';
@@ -45,6 +45,14 @@ export const TerminalTopBar = ({
   const [menuOpen, setMenuOpen] = useState(false);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [armedStop, setArmedStop] = useState(false);
+
+  useEffect(() => {
+    if (!menuOpen) setArmedStop(false);
+  }, [menuOpen]);
+
+  useEffect(() => {
+    setArmedStop(false);
+  }, [target.ptySessionId]);
 
   const cwdLabel = shortCwdName(target.cwd);
   const subtitle = exited ? (zh ? '已退出' : 'Exited') : cwdLabel || target.agentType;

@@ -68,16 +68,17 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
       state !== 'unavailable',
   );
   const bound = Boolean(entry.agentType === 'codex' ? entry.codexSessionId : entry.cliSessionId);
-  const writable =
-    canControlWorker() &&
-    isWebWorkerPty(window.canvasWorkspace?.pty);
+  const writable = canControlWorker() && isWebWorkerPty(window.canvasWorkspace?.pty);
   const canSend = writable && known && (live || (mode === 'structured' && (active || bound)));
   const canTakeOver = writable && known && mode === 'structured' && bound;
   const pending = draft.delivery === 'pending';
   const review = draft.delivery === 'accepted' || draft.delivery === 'unknown';
   useEffect(() => {
     mounted.current = true;
-    if (desktop) return () => { mounted.current = false; };
+    if (desktop)
+      return () => {
+        mounted.current = false;
+      };
     document.documentElement.dataset.pulseH5WorkerSheet = 'true';
     const syncTab = () => {
       if (!hasWorkerViews()) close?.();
@@ -245,8 +246,10 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
       labelledBy={titleId}
       onClose={close}
       className={desktop ? 'desktop-worker-modal' : 'h5-worker-modal'}
-      ignoreEscape={(event) => desktop && event.target instanceof Element &&
-        Boolean(event.target.closest('.h5-worker-terminal .xterm'))}
+      ignoreEscape={(event) =>
+        event.target instanceof Element &&
+        Boolean(event.target.closest('.h5-worker-terminal .xterm'))
+      }
     >
       <section className="h5-worker" data-view={view} data-worker-detail-id={dispatchId}>
         <H5WorkerHeader
@@ -333,7 +336,11 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
                   <small>{zh ? '等待会话绑定' : 'Waiting for session binding'}</small>
                 )}
                 {Terminal && known && writable && !opening && !confirm && (live || canTakeOver) && (
-                  <Button variant="secondary" disabled={pending} onClick={() => void openTerminal()}>
+                  <Button
+                    variant="secondary"
+                    disabled={pending}
+                    onClick={() => void openTerminal()}
+                  >
                     {live
                       ? zh
                         ? '连接现有终端'
@@ -438,7 +445,9 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
                         </Button>
                       ) : (
                         <Button
-                          className={mode === 'structured' && !active ? undefined : 'h5-worker-send'}
+                          className={
+                            mode === 'structured' && !active ? undefined : 'h5-worker-send'
+                          }
                           aria-label={
                             mode === 'structured' && !active
                               ? zh

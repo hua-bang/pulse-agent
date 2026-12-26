@@ -16,12 +16,20 @@ import { TerminalAccessoryBar } from './TerminalAccessoryBar';
 import {
   installMobileTerminalInputBridge,
   installMobileTerminalTouchScroll,
+  shouldSendMobilePtyResize,
+  type MobileTouchScrollHandle,
 } from './mobileTerminalInput';
 import './index.css';
+
+export {
+  shouldSendMobilePtyResize,
+  type MobilePtyResizeDecisionInput,
+} from './mobileTerminalInput';
 
 interface MobileWorkerTerminalProps {
   target: WorkerTerminalTarget;
   embedded?: boolean;
+  visible?: boolean;
   actionsHost?: HTMLElement | null;
   sessions?: readonly WorkerTerminalTarget[];
   onSelectSession?: (target: WorkerTerminalTarget) => void;
@@ -76,46 +84,10 @@ function toControlChar(data: string): string | null {
   return null;
 }
 
-export interface MobilePtyResizeDecisionInput {
-  cols: number;
-  rows: number;
-  lastSent: { cols: number; rows: number } | null;
-  isAlternateBuffer: boolean;
-  keyboardOpen: boolean;
-  force?: boolean;
-}
-
-const FULL_HEIGHT_EXPANSION_THRESHOLD_ROWS = 6;
-
-/**
- * Decide whether a local xterm geometry change should propagate to the remote PTY.
- *
- * On mobile web/H5, opening or closing the soft keyboard or accessory subbars
- * (Ctrl / D-pad / Compose) changes container height while `cols` stays fixed.
- * Sending `pty.resize()` (`SIGWINCH`) for those height-only transitions causes
- * Ink/TUI CLIs (Claude Code, Codex, etc.) to clear and redraw their full history
- * from top to bottom on every keyboard toggle.
- */
-export function shouldSendMobilePtyResize({
-  cols,
-  rows,
-  lastSent,
-  isAlternateBuffer,
-  keyboardOpen,
-  force = false,
-}: MobilePtyResizeDecisionInput): boolean {
-  if (!lastSent) return true;
-  if (cols === lastSent.cols && rows === lastSent.rows) return force;
-  if (cols !== lastSent.cols) return true;
-  if (isAlternateBuffer) return true;
-  // Normal buffer, height-only change: allow a one-time expansion if the terminal
-  // initially mounted while the soft keyboard was already open.
-  return !keyboardOpen && rows - lastSent.rows >= FULL_HEIGHT_EXPANSION_THRESHOLD_ROWS;
-}
-
 export const MobileWorkerTerminal = ({
   target,
   embedded = false,
+  visible = true,
   actionsHost,
   sessions = [],
   onSelectSession,
@@ -127,6 +99,7 @@ export const MobileWorkerTerminal = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
+  const touchScrollRef = useRef<MobileTouchScrollHandle | null>(null);
   const leaseIdRef = useRef<string | undefined>(undefined);
   const ctrlArmedRef = useRef(false);
   const keyboardOpenRef = useRef(false);
@@ -207,6 +180,7 @@ export const MobileWorkerTerminal = ({
 
   useEffect(() => {
     setExited(false);
+    leaseIdRef.current = undefined;
     lastSentPtySizeRef.current = null;
     const container = containerRef.current;
     const api = window.canvasWorkspace?.pty;
@@ -226,7 +200,19 @@ export const MobileWorkerTerminal = ({
     termRef.current = term;
     fitRef.current = fitAddon;
     const disposeInputBridge = installMobileTerminalInputBridge(term);
-    const disposeTouchScroll = installMobileTerminalTouchScroll(container, term);
+    const touchScroll = installMobileTerminalTouchScroll(container, term);
+    touchScrollRef.current = touchScroll;
+
+    const syncScrollbackAttr = () => {
+      if (disposed) return;
+      const buf = term.buffer?.active;
+      const hasScrollback = Boolean(buf && buf.type !== 'alternate' && buf.baseY > 0);
+      if (hasScrollback) {
+        if (container.dataset.hasScrollback !== 'true') container.dataset.hasScrollback = 'true';
+      } else if ('hasScrollback' in container.dataset) {
+        delete container.dataset.hasScrollback;
+      }
+    };
 
     const syncPtySize = (cols: number, rows: number, force = false) => {
       if (disposed) return;
@@ -256,6 +242,7 @@ export const MobileWorkerTerminal = ({
       const prevCols = term.cols;
       const prevRows = term.rows;
       if (!fitTerminalIfSane(term, fitAddon)) return;
+      syncScrollbackAttr();
       if (forceResize && term.cols === prevCols && term.rows === prevRows) {
         syncPtySize(term.cols, term.rows, true);
       }
@@ -265,6 +252,20 @@ export const MobileWorkerTerminal = ({
     const debouncedRefit = createDebouncedTerminalRefit(() => applyFit(false));
     const observer = new ResizeObserver(() => debouncedRefit.schedule());
     observer.observe(container);
+
+    const scrollDisp =
+      typeof term.onScroll === 'function' ? term.onScroll(syncScrollbackAttr) : undefined;
+    const writeDisp =
+      typeof term.onWriteParsed === 'function' ? term.onWriteParsed(syncScrollbackAttr) : undefined;
+    const bufferDisp =
+      typeof term.buffer?.onBufferChange === 'function'
+        ? term.buffer.onBufferChange(() => {
+            syncScrollbackAttr();
+            if (term.buffer?.active?.type === 'alternate') {
+              syncPtySize(term.cols, term.rows, false);
+            }
+          })
+        : undefined;
 
     let removeData: (() => void) | undefined;
     let removeExit: (() => void) | undefined;
@@ -309,8 +310,9 @@ export const MobileWorkerTerminal = ({
       }
       inputDisp = term.onData((data) => {
         if (ctrlArmedRef.current) {
-          const ctrlChar = toControlChar(data);
+          ctrlArmedRef.current = false;
           setCtrlArmed(false);
+          const ctrlChar = toControlChar(data);
           if (ctrlChar) {
             api.write(target.ptySessionId, ctrlChar);
             return;
@@ -319,6 +321,7 @@ export const MobileWorkerTerminal = ({
         api.write(target.ptySessionId, data);
       });
       resizeDisp = term.onResize(({ cols, rows }) => {
+        syncScrollbackAttr();
         syncPtySize(cols, rows, false);
       });
       applyFit(true);
@@ -328,20 +331,42 @@ export const MobileWorkerTerminal = ({
       disposed = true;
       termRef.current = null;
       fitRef.current = null;
+      touchScrollRef.current = null;
       lastSentPtySizeRef.current = null;
       debouncedRefit.cancel();
       observer.disconnect();
+      scrollDisp?.dispose();
+      writeDisp?.dispose();
+      bufferDisp?.dispose();
       disposeInputBridge();
-      disposeTouchScroll();
+      touchScroll.dispose();
       removeData?.();
       removeExit?.();
       inputDisp?.dispose();
       resizeDisp?.dispose();
       // Pass leaseId so closing the H5 overlay only detaches and keeps the daemon PTY alive.
-      if (!target.subscribe) api.kill(target.ptySessionId, leaseIdRef.current ?? 'h5-detach');
+      const leaseId = leaseIdRef.current;
+      leaseIdRef.current = undefined;
+      if (!target.subscribe) api.kill(target.ptySessionId, leaseId ?? 'h5-detach');
       term.dispose();
     };
   }, [target.cwd, target.ptySessionId, target.workspaceId, target.subscribe]);
+
+  // Stop inertia on hide and repaint xterm canvas when embedded tab becomes visible again.
+  useEffect(() => {
+    if (!visible) {
+      touchScrollRef.current?.stopInertia();
+      return;
+    }
+    const term = termRef.current;
+    if (term && typeof term.refresh === 'function') {
+      try {
+        term.refresh(0, Math.max(0, term.rows - 1));
+      } catch {
+        // Ignore refresh errors during mount/dispose races.
+      }
+    }
+  }, [visible]);
 
   // Apply font size changes live without re-spawning the PTY.
   useEffect(() => {
@@ -349,21 +374,7 @@ export const MobileWorkerTerminal = ({
     const fit = fitRef.current;
     if (!term || term.options.fontSize === fontSize) return;
     term.options.fontSize = fontSize;
-    if (fit && fitTerminalIfSane(term, fit)) {
-      const isAlternateBuffer = term.buffer?.active?.type === 'alternate';
-      if (
-        shouldSendMobilePtyResize({
-          cols: term.cols,
-          rows: term.rows,
-          lastSent: lastSentPtySizeRef.current,
-          isAlternateBuffer,
-          keyboardOpen: keyboardOpenRef.current,
-        })
-      ) {
-        lastSentPtySizeRef.current = { cols: term.cols, rows: term.rows };
-        window.canvasWorkspace?.pty?.resize(target.ptySessionId, term.cols, term.rows);
-      }
-    }
+    if (fit) fitTerminalIfSane(term, fit);
   }, [fontSize, target.ptySessionId]);
 
   const sendRaw = useCallback(
@@ -397,10 +408,12 @@ export const MobileWorkerTerminal = ({
   }, [sendRaw]);
 
   const handleScrollToBottom = useCallback(() => {
+    touchScrollRef.current?.stopInertia();
     termRef.current?.scrollToBottom();
   }, []);
 
   const handleHistoryOrBottom = useCallback(() => {
+    touchScrollRef.current?.stopInertia();
     const term = termRef.current;
     if (term) {
       const buf = term.buffer.active;
@@ -424,6 +437,10 @@ export const MobileWorkerTerminal = ({
       setKeyboardOpen(true);
     }
   }, [keyboardOpen]);
+
+  const handleRefocusTerminal = useCallback(() => {
+    termRef.current?.focus();
+  }, []);
 
   const stopProcess = useCallback(() => {
     window.canvasWorkspace?.pty?.kill(target.ptySessionId);
@@ -466,6 +483,7 @@ export const MobileWorkerTerminal = ({
         onPaste={handlePaste}
         onHistoryOrBottom={handleHistoryOrBottom}
         onToggleKeyboard={handleToggleKeyboard}
+        onRefocusTerminal={handleRefocusTerminal}
       />
     </div>
   );
