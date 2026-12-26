@@ -1,5 +1,6 @@
 import { bindH5History, type Visit } from './mobile/navigation/history';
 import { bindCardGrid } from './mobile/navigation/cards';
+import { replaceChildrenFromHtml } from './mobile/navigation/domHtml';
 import { createReaderOverlay } from './mobile/navigation/readerOverlay';
 import type { CanvasSaveData } from '../../../../shared/canvas';
 import { createWorkspaceSwitch, type MobileApi } from './mobile/workspaceSwitch';
@@ -51,7 +52,10 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
   const canEdit = session.role !== 'viewer';
   const canUseRuntime = session.role === 'admin' || session.role === 'collaborator';
 
-  host.innerHTML = renderMobileShellHtml({ canCreateWorkspace, canEdit, showDuty: canUseRuntime, showInbox: usesGlobalChat });
+  replaceChildrenFromHtml(
+    host,
+    renderMobileShellHtml({ canCreateWorkspace, canEdit, showDuty: canUseRuntime, showInbox: usesGlobalChat }),
+  );
   document.body.appendChild(host);
   if (canUseRuntime) document.documentElement.dataset.pulseH5Runtime = 'true';
 

@@ -54,16 +54,30 @@ export function createCanvasChatDrawer(
     const copy = h5Copy();
     const bar = document.createElement('div');
     bar.className = HANDLE_CLASS;
-    bar.innerHTML = [
-      '<div class="pulse-h5-canvas-chat-handle__grip" aria-hidden="true"></div>',
-      '<div class="pulse-h5-canvas-chat-handle__row">',
-      '  <span class="pulse-h5-canvas-chat-handle__title">Pulse Agent</span>',
-      '  <div class="pulse-h5-canvas-chat-handle__actions">',
-      `    <button type="button" class="pulse-h5-canvas-chat-handle__btn" data-h5-canvas-chat="toggle">${copy.expandFull}</button>`,
-      `    <button type="button" class="pulse-h5-canvas-chat-handle__btn" data-h5-canvas-chat="close" aria-label="${copy.closeChat}">✕</button>`,
-      '  </div>',
-      '</div>',
-    ].join('');
+
+    const grip = document.createElement('div');
+    grip.className = 'pulse-h5-canvas-chat-handle__grip';
+    grip.setAttribute('aria-hidden', 'true');
+
+    const row = document.createElement('div');
+    row.className = 'pulse-h5-canvas-chat-handle__row';
+
+    const title = document.createElement('span');
+    title.className = 'pulse-h5-canvas-chat-handle__title';
+    title.textContent = 'Pulse Agent';
+
+    const actions = document.createElement('div');
+    actions.className = 'pulse-h5-canvas-chat-handle__actions';
+
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'pulse-h5-canvas-chat-handle__btn';
+    toggleBtn.dataset.h5CanvasChat = 'toggle';
+    toggleBtn.textContent = copy.expandFull;
+    toggleBtn.addEventListener('click', () => {
+      if (!mode) return;
+      open(mode === 'full' ? 'half' : 'full');
+    });
 
     const dismissKeyboard = () => {
       const active = document.activeElement;
@@ -75,16 +89,20 @@ export function createCanvasChatDrawer(
     keyboard.dataset.h5CanvasChat = 'keyboard';
     keyboard.textContent = copy.hideKeyboard;
     keyboard.addEventListener('click', dismissKeyboard);
-    bar.querySelector('[data-h5-canvas-chat="toggle"]')?.after(keyboard);
 
-    bar.querySelector('[data-h5-canvas-chat="toggle"]')?.addEventListener('click', () => {
-      if (!mode) return;
-      open(mode === 'full' ? 'half' : 'full');
-    });
-    bar.querySelector('[data-h5-canvas-chat="close"]')?.addEventListener('click', () => {
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'pulse-h5-canvas-chat-handle__btn';
+    closeBtn.dataset.h5CanvasChat = 'close';
+    closeBtn.setAttribute('aria-label', copy.closeChat);
+    closeBtn.textContent = '✕';
+    closeBtn.addEventListener('click', () => {
       dismissKeyboard();
       close();
     });
+    actions.append(toggleBtn, keyboard, closeBtn);
+    row.append(title, actions);
+    bar.append(grip, row);
 
     let dragDelta = 0;
     bar.addEventListener(

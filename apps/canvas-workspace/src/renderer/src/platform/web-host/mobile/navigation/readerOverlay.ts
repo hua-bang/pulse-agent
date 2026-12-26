@@ -7,6 +7,7 @@ import { h5Copy } from '../h5Copy';
 import { bindMobileReaderBodyActions } from '../readerActions';
 import { createReaderDrafts } from '../readerDrafts';
 import type { MobileApi } from '../workspaceSwitch';
+import { replaceChildrenFromHtml } from './domHtml';
 
 export interface ReaderOverlayDeps {
   host: HTMLElement;
@@ -88,9 +89,12 @@ export function createReaderOverlay(deps: ReaderOverlayDeps) {
     const canOpenTerminal = Boolean(
       deps.canEdit && deps.onOpenTerminal && (node.type === 'terminal' || node.type === 'agent') && resolveNodePtySessionId(node),
     );
-    readerBodyEl.innerHTML = editingReader
-      ? renderReaderEditorHtml(node, deps.getWorkspaceName())
-      : renderReaderHtml(node, deps.getWorkspaceName(), terminalOutput, mindmapZoom, artifactState, canOpenTerminal);
+    replaceChildrenFromHtml(
+      readerBodyEl,
+      editingReader
+        ? renderReaderEditorHtml(node, deps.getWorkspaceName())
+        : renderReaderHtml(node, deps.getWorkspaceName(), terminalOutput, mindmapZoom, artifactState, canOpenTerminal),
+    );
     if (editingReader) drafts.bind(readerBodyEl, wsId, node.id);
     setOpen(deps.isCardsTab());
   }

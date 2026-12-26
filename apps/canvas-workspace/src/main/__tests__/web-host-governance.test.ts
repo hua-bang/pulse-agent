@@ -20,7 +20,7 @@ const DESKTOP_CHROME_QUERY_PATTERN =
 const RATCHET_BASELINE = {
   mobileCssImportantDeclarations: 127,
   mobileCssLineCount: 1897,
-  webHostInnerHtmlAssignments: 12,
+  webHostInnerHtmlAssignments: 0,
   webHostDesktopDomQueries: 12,
 } as const;
 

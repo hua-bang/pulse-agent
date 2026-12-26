@@ -1,9 +1,7 @@
 import { parseInviteInput, saveWebHostCredentials, verifyWebHostCredentials } from './authGate';
 import './mobile/deviceSwitcher.css';
 import { openDeviceSwitcherSheet } from './mobile/deviceSwitcherSheet';
-import { canUseInAppQrScanner, startInAppQrScan } from './mobile/qrScanner';
-import { acquireH5ModalLock, registerH5EscapeHandler } from './mobile/views/modalLock';
-import { exchangePairingCode, extractPairingInput } from './pairing';
+import { mountBindPrimaryHostSheet } from './mobile/views/H5BindPrimarySheet';
 import {
   WEB_HOST_OWNED_HOSTS_KEY,
   WEB_HOST_PRIMARY_KEY,
@@ -282,8 +280,6 @@ export function renderPrimaryHostDrawerHtml(
     </div>`;
 }
 
-let activeBindSheetClose: (() => void) | null = null;
-
 /** Open a clean bottom sheet for adding/binding an owned Mac or VPS (via pairing link, camera QR scan, or token). */
 export function openBindPrimaryHostSheet(
   verify: (creds: WebHostStoredCredentials) => Promise<{ ok: true; session: WebHostAuthSession } | { ok: false; error: string }>,
@@ -291,152 +287,13 @@ export function openBindPrimaryHostSheet(
   saveActiveCreds: (creds: WebHostStoredCredentials) => void,
   onToast: (msg: string) => void,
 ): void {
-  const SHEET_ID = 'pulse-h5-bind-primary-sheet';
-  activeBindSheetClose?.();
-  document.getElementById(SHEET_ID)?.remove();
-  const canScanQr = canUseInAppQrScanner();
-  const backdrop = document.createElement('div');
-  backdrop.id = SHEET_ID;
-  backdrop.className = 'pulse-h5-sheet-backdrop is-open';
-  backdrop.innerHTML = `
-    <div class="pulse-h5-sheet is-open" role="dialog" aria-label="添加设备">
-      <div class="pulse-h5-sheet-handle"></div>
-      <div class="pulse-h5-sheet-head">
-        <span class="pulse-h5-sheet-title">添加我的设备（Mac / VPS）</span>
-        <button type="button" class="pulse-h5-sheet-close" data-bind-close aria-label="关闭">✕</button>
-      </div>
-      <form class="pulse-h5-bind-form" data-bind-form>
-        <p class="pulse-h5-primary-desc">${
-          canScanQr
-            ? '可直接扫码或粘贴电脑端「复制配对链接」生成的地址，也支持手动输入地址与 Admin Token。'
-            : '直接粘贴电脑端「复制配对链接」生成的地址，或用手机系统相机直接扫电脑端二维码打开。'
-        }</p>
-        ${
-          canScanQr
-            ? '<div class="pulse-h5-bind-scan-row"><button type="button" class="pulse-h5-primary-btn is-accent" data-bind-scan>扫码添加设备</button></div><div data-bind-scanner-slot hidden></div>'
-            : ''
-        }
-        <input type="text" name="token" class="pulse-h5-bind-input" placeholder="粘贴配对链接（?pair=...）或 Admin Token" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" required />
-        <input type="url" name="endpoint" class="pulse-h5-bind-input" placeholder="设备地址（粘贴配对链接时可留空）" inputmode="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" />
-        <div class="pulse-h5-primary-err" data-bind-err hidden></div>
-        <button type="submit" class="pulse-h5-bind-submit" data-bind-submit>验证并连接</button>
-      </form>
-    </div>`;
-  document.body.appendChild(backdrop);
-  const releaseLock = acquireH5ModalLock();
-
-  let stopScan: (() => void) | null = null;
-  let closed = false;
-  const close = () => {
-    if (closed) return;
-    closed = true;
-    if (activeBindSheetClose === close) activeBindSheetClose = null;
-    unregisterEscape();
-    releaseLock();
-    stopScan?.();
-    stopScan = null;
-    backdrop.remove();
-  };
-  activeBindSheetClose = close;
-  const unregisterEscape = registerH5EscapeHandler(close);
-  backdrop.addEventListener('click', (e) => {
-    if (e.target === backdrop) close();
-  });
-  backdrop.querySelector('[data-bind-close]')?.addEventListener('click', close);
-
-  const form = backdrop.querySelector<HTMLFormElement>('[data-bind-form]');
-  const tokenInput = backdrop.querySelector<HTMLInputElement>('input[name="token"]');
-  const errEl = backdrop.querySelector<HTMLElement>('[data-bind-err]');
-  const submitBtn = backdrop.querySelector<HTMLButtonElement>('[data-bind-submit]');
-  const scanBtn = backdrop.querySelector<HTMLButtonElement>('[data-bind-scan]');
-  const scannerSlot = backdrop.querySelector<HTMLElement>('[data-bind-scanner-slot]');
-
-  scanBtn?.addEventListener('click', () => {
-    if (!scannerSlot || !errEl) return;
-    errEl.hidden = true;
-    if (stopScan) {
-      stopScan();
-      stopScan = null;
-      scanBtn.textContent = '扫码添加设备';
-      return;
-    }
-    scanBtn.textContent = '关闭相机';
-    stopScan = startInAppQrScan(
-      scannerSlot,
-      (rawValue) => {
-        stopScan = null;
-        scanBtn.textContent = '扫码添加设备';
-        if (tokenInput) tokenInput.value = rawValue;
-        form?.requestSubmit();
-      },
-      (message) => {
-        stopScan = null;
-        scanBtn.textContent = '扫码添加设备';
-        errEl.textContent = message;
-        errEl.hidden = false;
-      },
-    );
-  });
-
-  form?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    stopScan?.();
-    stopScan = null;
-    if (scanBtn) scanBtn.textContent = '扫码添加设备';
-
-    const fd = new FormData(form);
-    const rawEndpoint = String(fd.get('endpoint') ?? '').trim();
-    const rawToken = String(fd.get('token') ?? '').trim();
-    if (!rawToken || !submitBtn || !errEl) return;
-
-    errEl.hidden = true;
-    submitBtn.disabled = true;
-    submitBtn.textContent = '验证中…';
-    try {
-      let endpoint = '';
-      let token = '';
-      const pairing = extractPairingInput(rawToken);
-      if (pairing) {
-        const exchanged = await exchangePairingCode({
-          code: pairing.code,
-          endpoint: rawEndpoint || pairing.endpoint,
-        });
-        if (!exchanged.ok) {
-          errEl.textContent = exchanged.error;
-          errEl.hidden = false;
-          return;
-        }
-        endpoint = exchanged.creds.endpoint;
-        token = exchanged.creds.token;
-      } else {
-        const parsed = parseInput(rawToken);
-        endpoint = normalizeEndpoint(rawEndpoint || parsed.endpoint || '');
-        token = parsed.token.trim();
-      }
-      if (!token) return;
-
-      const result = await verify({ endpoint, token });
-      if (!result.ok) {
-        errEl.textContent = result.error;
-        errEl.hidden = false;
-        return;
-      }
-      if (result.session.role !== 'admin' || result.session.workspaceId) {
-        errEl.textContent = '请粘贴设备的配对链接或 Admin Token（当前输入的是单个工作区分享链接）。';
-        errEl.hidden = false;
-        return;
-      }
-      const creds: WebHostStoredCredentials = { endpoint, token, senderName: result.session.senderName };
-      savePrimaryHost(creds);
-      saveActiveCreds(creds);
-      await syncPrimaryHostMounts(creds);
-      close();
-      onToast('已连接设备并同步工作区');
-      window.location.reload();
-    } finally {
-      submitBtn.disabled = false;
-      submitBtn.textContent = '验证并连接';
-    }
+  mountBindPrimaryHostSheet({
+    verify,
+    parseInput,
+    savePrimaryHost,
+    saveActiveCreds,
+    syncPrimaryHostMounts,
+    onToast,
   });
 }
 
