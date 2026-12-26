@@ -1,6 +1,8 @@
 import type { CanvasNode, MindmapNodeData, MindmapTopic } from '../../../../shared/canvas';
+import { isEnglishUi } from './mobile/h5Copy';
 
 const BRANCH_COLORS = ['#D9A13B', '#9AA0A6', '#E07B4A', '#3B8FD6', '#4CAF50', '#9B6BCC'];
+let mindmapClipSeq = 0;
 
 interface Box {
   x: number;
@@ -27,7 +29,7 @@ function escapeXml(value: string): string {
 }
 
 function truncateLabel(text: string, maxChars: number): string {
-  const clean = text.replace(/\s+/g, ' ').trim() || '未命名主题';
+  const clean = text.replace(/\s+/g, ' ').trim() || (isEnglishUi() ? 'Untitled' : '未命名主题');
   if (clean.length <= maxChars) return clean;
   return `${clean.slice(0, maxChars - 1)}…`;
 }
@@ -129,10 +131,11 @@ function buildMindmapSvg(root: MindmapTopic, compact: boolean): { svg: string; w
 
   const fontSize = compact ? 11 : 13;
   const maxChars = compact ? 9 : 12;
+  const clipPrefix = `mm-clip-${compact ? 'c' : 'r'}-${++mindmapClipSeq}`;
   const clipDefs = layout.topics
     .map(
       (t, idx) =>
-        `<clipPath id="mm-clip-${compact ? 'c' : 'r'}-${idx}"><rect x="${t.x + 6}" y="${t.y}" width="${Math.max(20, t.width - 12)}" height="${t.height}" /></clipPath>`,
+        `<clipPath id="${clipPrefix}-${idx}"><rect x="${t.x + 6}" y="${t.y}" width="${Math.max(20, t.width - 12)}" height="${t.height}" /></clipPath>`,
     )
     .join('');
   const topicsXml = layout.topics
@@ -148,7 +151,7 @@ function buildMindmapSvg(root: MindmapTopic, compact: boolean): { svg: string; w
       return `
         <g>
           <rect x="${t.x}" y="${t.y}" width="${t.width}" height="${t.height}" rx="${rx}" fill="${fill}" stroke="${stroke}" stroke-width="${isRoot ? 1.5 : 1.4}" />
-          <text x="${cx}" y="${cy}" text-anchor="middle" font-size="${fontSize}" font-weight="500" fill="${textFill}" clip-path="url(#mm-clip-${compact ? 'c' : 'r'}-${idx})">${label}</text>
+          <text x="${cx}" y="${cy}" text-anchor="middle" font-size="${fontSize}" font-weight="500" fill="${textFill}" clip-path="url(#${clipPrefix}-${idx})">${label}</text>
         </g>
       `;
     })

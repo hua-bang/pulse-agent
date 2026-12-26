@@ -1,6 +1,7 @@
 import type { CanvasModelStatus } from '../../../../shared/model-config';
 import './modelSettings.css';
 import { isEnglishUi } from './mobile/h5Copy';
+import { acquireH5ModalLock, registerH5EscapeHandler } from './mobile/views/modalLock';
 import { showH5Toast } from './mobileDrawer';
 import type { WebHostAuthSession } from './types';
 
@@ -253,17 +254,16 @@ export function openWebModelSettingsModal(session: WebHostAuthSession): void {
 
   backdrop.setAttribute('role', 'dialog');
   backdrop.setAttribute('aria-modal', 'true');
-  document.documentElement.dataset.pulseH5Modal = 'true';
+  const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const releaseLock = acquireH5ModalLock();
 
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === 'Escape') close();
-  };
   const close = () => {
-    window.removeEventListener('keydown', onKeyDown);
-    delete document.documentElement.dataset.pulseH5Modal;
+    unregisterEscape();
+    releaseLock();
     backdrop.remove();
+    if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
   };
-  window.addEventListener('keydown', onKeyDown);
+  const unregisterEscape = registerH5EscapeHandler(close);
   cancelBtn.addEventListener('click', close);
   backdrop.addEventListener('click', (e) => {
     if (e.target === backdrop) close();

@@ -9,18 +9,23 @@ html[data-pulse-web='true'] #root {
 
 /* Auth gate shown in browser before connecting to vps-daemon */
 .pulse-web-auth-backdrop {
-  min-height: 100dvh;
+  height: 100dvh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
-  padding: 20px;
+  padding: max(20px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(20px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
   background: var(--bg);
   color: var(--text);
+  box-sizing: border-box;
 }
 
 .pulse-web-auth-card {
   width: 100%;
   max-width: 400px;
+  margin: auto 0;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -28,6 +33,7 @@ html[data-pulse-web='true'] #root {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
 }
 
 .pulse-web-auth-header {
@@ -92,12 +98,13 @@ html[data-pulse-web='true'] #root {
 
 .pulse-web-auth-row input {
   width: 100%;
+  min-height: 44px;
   padding: 8px 10px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--text);
-  font-size: 13px;
+  font-size: 16px;
   outline: none;
   box-sizing: border-box;
 }
@@ -115,7 +122,10 @@ html[data-pulse-web='true'] #root {
 
 .pulse-web-auth-advanced summary {
   cursor: pointer;
-  margin-bottom: 8px;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  margin-bottom: 4px;
   user-select: none;
 }
 
@@ -127,12 +137,13 @@ html[data-pulse-web='true'] #root {
 
 .pulse-web-auth-submit {
   width: 100%;
+  min-height: 44px;
   padding: 9px 14px;
   border: none;
   border-radius: var(--radius-md);
   background: var(--accent);
   color: var(--ink-contrast);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
   cursor: pointer;
 }
@@ -182,6 +193,7 @@ html[data-pulse-web='true'] .canvas-container {
 
   html[data-pulse-web='true'][data-pulse-h5-modal='true'] body,
   html[data-pulse-web='true'][data-pulse-h5-modal='true'] .chat-messages,
+  html[data-pulse-web='true'][data-pulse-h5-modal='true'] .pulse-h5-inbox-scroll,
   html[data-pulse-web='true'][data-pulse-h5-modal='true'] .pulse-h5-card-scroll,
   html[data-pulse-web='true'][data-pulse-h5-modal='true'] .pulse-h5-reader {
     overflow: hidden;
@@ -1255,7 +1267,7 @@ html[data-pulse-web='true'] .canvas-container {
     position: fixed;
     inset: 0;
     background-color: transparent;
-    z-index: calc(var(--layer-search) + 10);
+    z-index: calc(var(--layer-search) + 20);
     display: flex;
     align-items: flex-end;
     justify-content: center;

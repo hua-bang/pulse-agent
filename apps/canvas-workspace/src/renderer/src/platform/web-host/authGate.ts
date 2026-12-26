@@ -318,7 +318,7 @@ function mountAuthGate(
             <p class="pulse-web-auth-subtitle">${copy.subtitle}</p>
             <label class="pulse-web-auth-row">
               <span>${copy.tokenLabel}</span>
-              <input id="pulse-web-token" type="password" autocomplete="off" required placeholder="${copy.tokenPlaceholder}" value="" />
+              <input id="pulse-web-token" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" required placeholder="${copy.tokenPlaceholder}" value="" />
             </label>
             <label class="pulse-web-auth-row">
               <span>${copy.nameLabel}</span>
@@ -328,7 +328,7 @@ function mountAuthGate(
               <summary>${copy.advanced}</summary>
               <label class="pulse-web-auth-row">
                 <span>${copy.endpointLabel}</span>
-                <input id="pulse-web-endpoint" type="url" placeholder="${window.location.origin}" value="" />
+                <input id="pulse-web-endpoint" type="url" inputmode="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="${window.location.origin}" value="" />
               </label>
             </details>
             <div id="pulse-web-auth-error" class="pulse-web-auth-error" role="alert"></div>
@@ -490,9 +490,10 @@ export async function resolveWebHostSession(root: HTMLElement): Promise<WebHostA
     }
   }
 
-  const session = await mountAuthGate(root, firstCandidate ?? {}, firstError);
+  const initialGate = firstError?.includes('401') && firstCandidate ? { ...firstCandidate, token: '' } : (firstCandidate ?? {});
+  const session = await mountAuthGate(root, initialGate, firstError);
   return finalizeAuthenticatedSession(
-    { endpoint: session.endpoint, token: session.token, senderName: session.senderName },
+    { endpoint: session.endpoint, token: session.token, senderName: session.senderName, ...(session.workspaceName ? { workspaceName: session.workspaceName } : {}) },
     session,
   );
 }

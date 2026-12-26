@@ -97,6 +97,14 @@ export function mountRemoteConnectionBanner(): () => void {
     btn.className = 'pulse-remote-status-banner__action';
     btn.textContent = actionLabel;
     btn.addEventListener('click', () => {
+      if (status === 'auth-expired') {
+        try {
+          localStorage.removeItem('pulse-web-host:auth-v1');
+          localStorage.removeItem('pulse-web-host:primary-v1');
+        } catch {
+          // ignore storage errors
+        }
+      }
       window.location.reload();
     });
 
@@ -107,11 +115,20 @@ export function mountRemoteConnectionBanner(): () => void {
   const onNetworkChange = () => notifyIfChanged();
   window.addEventListener('online', onNetworkChange);
   window.addEventListener('offline', onNetworkChange);
+  const langObserver =
+    typeof MutationObserver !== 'undefined'
+      ? new MutationObserver(() => {
+          const current = computeOverallStatus();
+          if (current !== 'connected') render(current);
+        })
+      : null;
+  langObserver?.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
   const unsubscribe = subscribeRemoteConnectionState(render);
   render(computeOverallStatus());
 
   return () => {
     unsubscribe();
+    langObserver?.disconnect();
     window.removeEventListener('online', onNetworkChange);
     window.removeEventListener('offline', onNetworkChange);
     banner?.remove();

@@ -26,7 +26,7 @@ export interface H5InboxProps {
   refreshTick: number;
   sessionState: (workspaceId: string, sessionId: string) => H5SessionState | undefined;
   onOpenSession: (workspaceId: string, sessionId: string) => void;
-  onStartNewSession: (workspaceId: string, prompt: string) => Promise<void>;
+  onStartNewSession: (workspaceId: string, prompt: string) => Promise<boolean | void>;
   onOpenCanvas: (workspaceId: string) => void;
   onOpenSettings: () => void;
   onOpenTodaySheet?: () => void;
@@ -60,6 +60,7 @@ export function H5InboxView({
 }: H5InboxProps) {
   const [groups, setGroups] = useState<H5InboxGroup[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [todayOnly, setTodayOnly] = useState(false);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [devicesOpen, setDevicesOpen] = useState(false);
@@ -85,16 +86,20 @@ export function H5InboxView({
     }
     if (targets.length === 0) {
       setGroups([]);
+      setLoadFailed(false);
       return;
     }
     setLoading(true);
+    setLoadFailed(false);
     try {
+      let failedCount = 0;
       const results = await Promise.all(
         targets.map(async (target) => {
           const scope = target.isGlobal
             ? { kind: 'global' as const }
             : { kind: 'workspace' as const, workspaceId: target.id };
           const res = await api.agent?.listSessions?.({ scope }).catch(() => null);
+          if (!res?.ok) failedCount += 1;
           return {
             ...target,
             sessions: res?.ok && Array.isArray(res.sessions) ? res.sessions : [],
@@ -103,6 +108,7 @@ export function H5InboxView({
       );
       if (seq !== loadSeqRef.current) return;
       setGroups(results);
+      setLoadFailed(failedCount === targets.length);
     } finally {
       if (seq === loadSeqRef.current) setLoading(false);
     }
@@ -294,6 +300,17 @@ export function H5InboxView({
             <div className="pulse-h5-inbox-empty">
               {en ? 'Loading conversations…' : '正在加载会话…'}
             </div>
+          ) : loadFailed && visibleGroups.length === 0 ? (
+            <div className="pulse-h5-inbox-empty">
+              <p>{en ? 'Could not load conversations.' : '会话加载失败，请检查网络连接'}</p>
+              <button
+                type="button"
+                className="pulse-h5-inbox-canvas-chip"
+                onClick={() => void loadAllSessions()}
+              >
+                {en ? 'Retry' : '重试'}
+              </button>
+            </div>
           ) : visibleGroups.length === 0 ? (
             <div className="pulse-h5-inbox-empty">
               {todayOnly
@@ -384,8 +401,8 @@ export function H5InboxView({
         onOpenDevices={() => setDevicesOpen(true)}
         onOpenSettings={onOpenSettings}
         onSubmit={async (workspaceId, prompt) => {
-          setNewOpen(false);
-          await onStartNewSession(workspaceId, prompt);
+          const ok = await onStartNewSession(workspaceId, prompt);
+          if (ok !== false) setNewOpen(false);
         }}
       />
 

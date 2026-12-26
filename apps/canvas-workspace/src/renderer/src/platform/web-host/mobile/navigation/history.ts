@@ -122,10 +122,30 @@ export function bindH5History(options: Options) {
     write({ visit }, replace || Boolean(current.layer || prior.task));
   }
 
+  let closingTimer: number | null = null;
+
   function consume() {
     if (!enabled() || restoring || closing || index <= 0) return;
     closing = true;
+    if (closingTimer !== null) window.clearTimeout(closingTimer);
+    closingTimer = window.setTimeout(() => {
+      closingTimer = null;
+      closing = false;
+    }, 400);
     history.back();
+  }
+
+  function topReactOverlay(): HTMLElement | undefined {
+    const selectors = [
+      '[data-h5-devices-sheet]',
+      '[data-h5-new-session-modal]',
+      '[data-h5-search-modal]',
+    ];
+    for (const sel of selectors) {
+      const el = host.querySelector<HTMLElement>(sel);
+      if (el) return el;
+    }
+    return undefined;
   }
 
   function topLayer() {
@@ -135,6 +155,8 @@ export function bindH5History(options: Options) {
       .find((child) => child.matches(sheets) || (child.matches(animated) && !exiting.has(child)));
     if (active instanceof HTMLElement) return active;
     if (today && !today.hidden) return today;
+    const reactOverlay = topReactOverlay();
+    if (reactOverlay) return reactOverlay;
     return undefined;
   }
 
@@ -154,7 +176,13 @@ export function bindH5History(options: Options) {
         ? 'switch'
         : top === today && today
           ? 'today'
-          : top?.id || root.dataset.pulseH5CanvasChat;
+          : top?.matches('[data-h5-devices-sheet]')
+            ? 'react-devices'
+            : top?.matches('[data-h5-new-session-modal]')
+              ? 'react-new-session'
+              : top?.matches('[data-h5-search-modal]')
+                ? 'react-search'
+                : top?.id || root.dataset.pulseH5CanvasChat;
     if (current.layer === layer) return;
     if (!layer) return consume();
     remember();
@@ -174,6 +202,12 @@ export function bindH5History(options: Options) {
     if (top === dialog) options.cancelSwitch();
     else if (top === today && today)
       today.querySelector<HTMLButtonElement>('[data-h5-action="close-today"]')?.click();
+    else if (top?.matches('[data-h5-devices-sheet]'))
+      top.querySelector<HTMLButtonElement>('[data-h5-devices-close]')?.click();
+    else if (top?.matches('[data-h5-new-session-modal]'))
+      top.querySelector<HTMLButtonElement>('[data-h5-new-close]')?.click();
+    else if (top?.matches('[data-h5-search-modal]'))
+      top.querySelector<HTMLButtonElement>('[data-h5-search-cancel]')?.click();
     else if (top) {
       const expanded = top.querySelector<HTMLButtonElement>(
         '[data-session-more][aria-expanded="true"]',
@@ -215,13 +249,18 @@ export function bindH5History(options: Options) {
   }
 
   function pop(event: PopStateEvent) {
+    const wasClosing = closing;
+    closing = false;
+    if (closingTimer !== null) {
+      window.clearTimeout(closingTimer);
+      closingTimer = null;
+    }
     const marker = event.state?.pulseH5;
     if (!enabled() || marker?.owner !== owner || !entries[marker.index]) return;
     const old = entries[index];
     const next = entries[marker.index];
     index = marker.index;
-    if (closing) {
-      closing = false;
+    if (wasClosing) {
       syncLayers();
       return;
     }
@@ -261,6 +300,8 @@ export function bindH5History(options: Options) {
   });
   observer.observe(dialog, { attributeFilter: ['open'] });
   if (today) observer.observe(today, { attributeFilter: ['hidden'] });
+  const inboxView = host.querySelector<HTMLElement>('[data-h5-view="inbox"]');
+  if (inboxView) observer.observe(inboxView, { childList: true });
   window.addEventListener('popstate', pop);
   window.addEventListener('pulse-h5-session-resolved', resolved);
   document.addEventListener('scroll', remember, true);
@@ -282,6 +323,7 @@ export function bindH5History(options: Options) {
     destroy() {
       observer.disconnect();
       window.cancelAnimationFrame(frame);
+      if (closingTimer !== null) window.clearTimeout(closingTimer);
       window.removeEventListener('popstate', pop);
       window.removeEventListener('pulse-h5-session-resolved', resolved);
       document.removeEventListener('scroll', remember, true);

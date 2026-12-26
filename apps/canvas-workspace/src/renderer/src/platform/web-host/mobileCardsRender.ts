@@ -150,7 +150,7 @@ export function renderReaderHtml(
     contentHtml = `<img class="pulse-h5-reader-img" src="${escapeHtml(imgSrc)}" alt="${escapeHtml(node.title || copy.typeImage)}" />`;
   } else if ((artifactId && !urlStr) || extractNodeMcpAppBinding(node)) {
     contentHtml = renderArtifactPreviewHtml(node, artifactState);
-  } else if (urlStr) {
+  } else if (urlStr && /^https?:\/\//i.test(urlStr)) {
     contentHtml = `
       <div class="pulse-h5-reader-link-box">
         <div class="pulse-h5-reader-link-host">${escapeHtml(extractHostname(urlStr))}</div>
@@ -177,7 +177,7 @@ export function renderReaderHtml(
 export function renderReaderEditorHtml(node: CanvasNode, workspaceName: string): string {
   const copy = h5Copy();
   const data = nodeData(node);
-  const isUrl = node.type === 'iframe';
+  const isUrl = node.type === 'iframe' && !extractNodeArtifactId(node);
   const bodyVal = isUrl
     ? typeof data.url === 'string'
       ? data.url
@@ -188,7 +188,7 @@ export function renderReaderEditorHtml(node: CanvasNode, workspaceName: string):
         ? data.text
         : '';
   const bodyField = isUrl
-    ? `<input id="pulse-h5-edit-body" class="pulse-h5-field" type="url" value="${escapeHtml(bodyVal)}" placeholder="https://..." />`
+    ? `<input id="pulse-h5-edit-body" class="pulse-h5-field" type="url" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" value="${escapeHtml(bodyVal)}" placeholder="https://..." />`
     : node.type === 'text' || node.type === 'file'
       ? `<textarea id="pulse-h5-edit-body" class="pulse-h5-field pulse-h5-textarea" rows="10" placeholder="${copy.markdownPlaceholder}">${escapeHtml(bodyVal)}</textarea>`
       : '';

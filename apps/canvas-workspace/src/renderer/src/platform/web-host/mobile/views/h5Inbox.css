@@ -444,7 +444,7 @@
     border-top: 1px solid var(--border);
     box-shadow: var(--shadow-lg);
     padding: 10px 16px calc(22px + env(safe-area-inset-bottom, 0px));
-    max-height: 82vh;
+    max-height: min(82vh, calc(var(--h5-vv-height, 100dvh) - 24px));
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -510,7 +510,7 @@
     border: 0;
     background: transparent;
     color: var(--text);
-    font-size: 14px;
+    font-size: 16px;
     outline: none;
   }
 
@@ -796,13 +796,16 @@
   /* Search Overlay */
   .pulse-h5-search-modal {
     position: fixed;
-    inset: 0;
+    top: var(--h5-vv-offset-top, 0px);
+    left: 0;
+    right: 0;
+    height: var(--h5-vv-height, 100dvh);
     z-index: calc(var(--layer-search) + 14);
     background: var(--bg);
     color: var(--text);
     display: flex;
     flex-direction: column;
-    padding-top: max(env(safe-area-inset-top, 0px), var(--h5-vv-offset-top, 0px));
+    padding-top: env(safe-area-inset-top, 0px);
   }
 
   .pulse-h5-search-head {

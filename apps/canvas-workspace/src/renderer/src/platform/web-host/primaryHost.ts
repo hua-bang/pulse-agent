@@ -2,6 +2,7 @@ import { parseInviteInput, saveWebHostCredentials, verifyWebHostCredentials } fr
 import './mobile/deviceSwitcher.css';
 import { openDeviceSwitcherSheet } from './mobile/deviceSwitcherSheet';
 import { canUseInAppQrScanner, startInAppQrScan } from './mobile/qrScanner';
+import { acquireH5ModalLock, registerH5EscapeHandler } from './mobile/views/modalLock';
 import { exchangePairingCode, extractPairingInput } from './pairing';
 import {
   WEB_HOST_OWNED_HOSTS_KEY,
@@ -312,20 +313,24 @@ export function openBindPrimaryHostSheet(
             ? '<div class="pulse-h5-bind-scan-row"><button type="button" class="pulse-h5-primary-btn is-accent" data-bind-scan>扫码添加设备</button></div><div data-bind-scanner-slot hidden></div>'
             : ''
         }
-        <input type="text" name="token" class="pulse-h5-bind-input" placeholder="粘贴配对链接（?pair=...）或 Admin Token" autocomplete="off" required />
-        <input type="url" name="endpoint" class="pulse-h5-bind-input" placeholder="设备地址（粘贴配对链接时可留空）" autocomplete="off" />
+        <input type="text" name="token" class="pulse-h5-bind-input" placeholder="粘贴配对链接（?pair=...）或 Admin Token" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" required />
+        <input type="url" name="endpoint" class="pulse-h5-bind-input" placeholder="设备地址（粘贴配对链接时可留空）" inputmode="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" />
         <div class="pulse-h5-primary-err" data-bind-err hidden></div>
         <button type="submit" class="pulse-h5-bind-submit" data-bind-submit>验证并连接</button>
       </form>
     </div>`;
   document.body.appendChild(backdrop);
+  const releaseLock = acquireH5ModalLock();
 
   let stopScan: (() => void) | null = null;
   const close = () => {
+    unregisterEscape();
+    releaseLock();
     stopScan?.();
     stopScan = null;
     backdrop.remove();
   };
+  const unregisterEscape = registerH5EscapeHandler(close);
   backdrop.addEventListener('click', (e) => {
     if (e.target === backdrop) close();
   });

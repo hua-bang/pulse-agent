@@ -44,11 +44,15 @@ export function buildArtifactSrcdoc(artifact: Artifact): string {
     artifact.versions.find((v) => v.id === artifact.currentVersionId) ??
     artifact.versions[artifact.versions.length - 1];
   const raw = version?.content ?? '';
+  const dark = typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
   if (artifact.type === 'svg') {
-    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;padding:12px;background:#fff;display:flex;align-items:center;justify-content:center;min-height:100vh;box-sizing:border-box}svg{max-width:100%;height:auto}</style></head><body>${raw}</body></html>`;
+    const bg = dark ? '#242423' : '#fff';
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;padding:12px;background:${bg};display:flex;align-items:center;justify-content:center;min-height:100vh;box-sizing:border-box}@media (prefers-color-scheme:dark){html,body{background:#242423}}svg{max-width:100%;height:auto}</style></head><body>${raw}</body></html>`;
   }
   if (artifact.type === 'mermaid') {
-    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;padding:16px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;line-height:1.5;background:#f8fafc;color:#0f172a;white-space:pre-wrap}</style></head><body>${escapeAttr(raw)}</body></html>`;
+    const bg = dark ? '#242423' : '#f8fafc';
+    const fg = dark ? '#ecece8' : '#0f172a';
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;padding:16px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;line-height:1.5;background:${bg};color:${fg};white-space:pre-wrap}@media (prefers-color-scheme:dark){body{background:#242423;color:#ecece8}}</style></head><body>${escapeAttr(raw)}</body></html>`;
   }
   return raw;
 }
@@ -57,13 +61,14 @@ export function renderArtifactPreviewHtml(
   node: CanvasNode,
   state?: MobileArtifactPreviewState,
 ): string {
+  const en = typeof document !== 'undefined' && document.documentElement.lang.toLowerCase().startsWith('en');
   if (!state || state.status === 'loading') {
-    return '<p class="pulse-h5-empty">正在加载可视化产物…</p>';
+    return `<p class="pulse-h5-empty">${en ? 'Loading visual artifact…' : '正在加载可视化产物…'}</p>`;
   }
   if (state.status === 'error' || !state.srcdoc) {
-    return `<p class="pulse-h5-empty">${escapeAttr(state.error || '产物内容加载失败')}</p>`;
+    return `<p class="pulse-h5-empty">${escapeAttr(state.error || (en ? 'Failed to load artifact' : '产物内容加载失败'))}</p>`;
   }
-  const title = escapeAttr(node.title || 'Artifact 预览');
+  const title = escapeAttr(node.title || (en ? 'Artifact preview' : 'Artifact 预览'));
   return `<iframe class="pulse-h5-reader-iframe" title="${title}" sandbox="allow-scripts allow-forms" srcdoc="${escapeAttr(state.srcdoc)}"></iframe>`;
 }
 
@@ -107,7 +112,9 @@ export function createMobileArtifactCache(api: CanvasWorkspaceApi): {
                   const { renderMermaidSource } = await import('../../../utils/mermaid');
                   const rendered = await renderMermaidSource(version.content);
                   if (rendered.ok) {
-                    srcdoc = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;padding:12px;background:#fff;display:flex;align-items:center;justify-content:center;min-height:100vh;box-sizing:border-box}svg{max-width:100%;height:auto}</style></head><body>${rendered.svg}</body></html>`;
+                    const dark = typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
+                    const bg = dark ? '#242423' : '#fff';
+                    srcdoc = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;padding:12px;background:${bg};display:flex;align-items:center;justify-content:center;min-height:100vh;box-sizing:border-box}@media (prefers-color-scheme:dark){html,body{background:#242423}}svg{max-width:100%;height:auto}</style></head><body>${rendered.svg}</body></html>`;
                   }
                 } catch {
                   // Keep source fallback srcdoc.
@@ -116,7 +123,8 @@ export function createMobileArtifactCache(api: CanvasWorkspaceApi): {
             }
             cache.set(key, { status: 'ready', srcdoc });
           } else {
-            cache.set(key, { status: 'error', error: res.error || '未找到该产物' });
+            const en = typeof document !== 'undefined' && document.documentElement.lang.toLowerCase().startsWith('en');
+            cache.set(key, { status: 'error', error: res.error || (en ? 'Artifact not found' : '未找到该产物') });
           }
           onUpdate();
         })

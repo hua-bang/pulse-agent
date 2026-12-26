@@ -208,6 +208,11 @@ export function bindReaderEdgeSwipe(
     (e) => {
       reset();
       if (e.touches.length !== 1 || !isOpen()) return;
+      let node = e.target instanceof Element ? e.target : null;
+      while (node && node !== readerOverlay) {
+        if (node.scrollLeft > 0 && node.scrollWidth > node.clientWidth + 2) return;
+        node = node.parentElement;
+      }
       const x = e.touches[0].clientX;
       start = x < 36 ? { x, y: e.touches[0].clientY } : null;
     },

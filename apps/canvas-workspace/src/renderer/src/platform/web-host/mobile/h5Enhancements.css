@@ -860,9 +860,43 @@
     min-width: 44px;
   }
 
-  html[data-pulse-h5-keyboard='true'] [data-h5-view='cards'] {
+  html[data-pulse-h5-keyboard='true'] [data-h5-view='cards'],
+  html[data-pulse-h5-keyboard='true'] [data-h5-view='reader'] {
     top: var(--h5-vv-offset-top, 0px);
+    bottom: auto;
     height: var(--h5-vv-height, 100dvh);
+  }
+
+  html[data-pulse-web='true'] .canvas-fullscreen-chip__btn {
+    width: 38px;
+    height: 38px;
+  }
+
+  .pulse-h5-quote {
+    margin: 8px 0;
+    padding: 6px 12px;
+    border-left: 3px solid var(--border);
+    color: var(--text-secondary);
+    background: var(--surface-alt);
+    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  }
+
+  .pulse-h5-hr {
+    border: 0;
+    border-top: 1px solid var(--border);
+    margin: 12px 0;
+  }
+
+  .pulse-h5-term-head {
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .pulse-h5-term-head > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   html[data-pulse-h5-keyboard='true'] [data-h5-view='cards'] .pulse-h5-fab {

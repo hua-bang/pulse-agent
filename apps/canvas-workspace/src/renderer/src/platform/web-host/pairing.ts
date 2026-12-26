@@ -56,12 +56,11 @@ export function readPairingCodeFromUrl(): PairingUrlInput | null {
 export function extractPairingInput(raw: string): PairingUrlInput | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
-  if (/^pair_[A-Za-z0-9_-]{8,}$/.test(trimmed)) {
-    return { code: trimmed, endpoint: '' };
-  }
-  if (/^https?:\/\//i.test(trimmed)) {
+  const urlMatch = trimmed.match(/https?:\/\/[^\s"'<>]*[?&#]pair=[^\s"'<>]+/i);
+  const candidateUrl = urlMatch ? urlMatch[0] : /^https?:\/\//i.test(trimmed) ? trimmed : null;
+  if (candidateUrl) {
     try {
-      const parsed = new URL(trimmed);
+      const parsed = new URL(candidateUrl);
       const hashParams = new URLSearchParams(parsed.hash.replace(/^#/, ''));
       const code = (parsed.searchParams.get('pair') ?? hashParams.get('pair') ?? '').trim();
       if (!code) return null;
@@ -79,13 +78,21 @@ export function extractPairingInput(raw: string): PairingUrlInput | null {
       return null;
     }
   }
+  const codeMatch = trimmed.match(/\b(pair_[A-Za-z0-9_-]{8,})\b/);
+  if (codeMatch) {
+    return { code: codeMatch[1], endpoint: '' };
+  }
   return null;
 }
 
 export async function exchangePairingCode(
   input: PairingUrlInput,
 ): Promise<{ ok: true; creds: WebHostStoredCredentials } | { ok: false; error: string }> {
-  const isZh = typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('zh');
+  const savedLang =
+    typeof localStorage !== 'undefined' ? localStorage.getItem('pulse-canvas.language') : null;
+  const isZh = savedLang
+    ? savedLang.toLowerCase().startsWith('zh')
+    : typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('zh');
   const endpoint = normalizeEndpoint(input.endpoint);
   const code = input.code.trim();
   if (!code) {
@@ -134,10 +141,13 @@ export async function exchangePairingCode(
       },
     };
   } catch (err) {
+    const isNetworkOrTimeout =
+      err instanceof TypeError ||
+      (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError'));
     return {
       ok: false,
       error:
-        err instanceof Error && err.message
+        !isNetworkOrTimeout && err instanceof Error && err.message
           ? err.message
           : isZh
             ? '无法连接到宿主机，请确认处于同一局域网或已开启 Tailscale。'

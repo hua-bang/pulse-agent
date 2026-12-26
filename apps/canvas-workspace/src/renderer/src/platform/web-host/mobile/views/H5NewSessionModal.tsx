@@ -70,10 +70,11 @@ export function H5NewSessionModal({
       : workspaces.find((w) => w.id === selectedWs)?.name || globalLabel;
 
   const handleSend = async () => {
-    if (submitting) return;
+    const trimmed = prompt.trim();
+    if (submitting || !trimmed) return;
     setSubmitting(true);
     try {
-      await onSubmit(selectedWs, prompt.trim());
+      await onSubmit(selectedWs, trimmed);
     } finally {
       setSubmitting(false);
     }

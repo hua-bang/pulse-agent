@@ -54,7 +54,8 @@ export function bindMobileChatUx(
   // Scroll-dismiss keyboard: vertical drag on messages while composer is focused blurs input smoothly
   // in both full-screen Chat tab and the Canvas half/full-screen chat drawer.
   const onTouchStart = (event: TouchEvent) => {
-    if (event.touches.length !== 1) return;
+    if (event.touches.length !== 1 || window.innerWidth > 768) return;
+    if (getActiveTab() !== 'chat' && !document.documentElement.dataset.pulseH5CanvasChat) return;
     const target = event.target as Element | null;
     if (!target?.closest('.chat-messages, .chat-empty-state')) return;
     touchStartX = event.touches[0].clientX;
