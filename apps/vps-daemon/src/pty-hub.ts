@@ -1,4 +1,7 @@
-import { formatWorkerSubmission, sharedStructuredWorkerManager } from '@pulse-coder/canvas-agent-tools';
+import {
+  formatWorkerSubmission,
+  sharedStructuredWorkerManager,
+} from '@pulse-coder/canvas-agent-tools';
 import { withUtf8Locale } from '@pulse-coder/canvas-agent-tools/pty-locale';
 import { execFile } from 'node:child_process';
 import { accessSync, chmodSync, constants, existsSync, readdirSync } from 'node:fs';
@@ -150,7 +153,10 @@ export function parseLsofCwdOutput(stdout: string): string | null {
  * scrollback (or `since` is ahead of a restarted same-id session), replay the
  * whole scrollback.
  */
-export function missedOutput(record: { scrollback: string; outputChars: number }, since: number): string {
+export function missedOutput(
+  record: { scrollback: string; outputChars: number },
+  since: number,
+): string {
   const missed = record.outputChars - since;
   if (missed <= 0) return '';
   return missed >= record.scrollback.length ? record.scrollback : record.scrollback.slice(-missed);
@@ -276,11 +282,18 @@ export class PtyHub {
   private canAccessSession(id: string, principal: AuthPrincipal): boolean {
     if (principal.kind === 'admin') return true;
     const snapshot = sharedStructuredWorkerManager.getSnapshot(id);
-    if (snapshot?.ownerScopeId && snapshot.workspaceId &&
-        resolveStorageScopeId(principal, snapshot.workspaceId) !== snapshot.ownerScopeId) return false;
+    if (
+      snapshot?.ownerScopeId &&
+      snapshot.workspaceId &&
+      resolveStorageScopeId(principal, snapshot.workspaceId) !== snapshot.ownerScopeId
+    )
+      return false;
     const existing = this.sessions.get(id);
-    if (!existing && snapshot?.interactive) return snapshot.workspaceId === principal.share.workspaceId ||
-      snapshot.ownerScopeId === resolveStorageScopeId(principal, '__global_chat__');
+    if (!existing && snapshot?.interactive)
+      return (
+        snapshot.workspaceId === principal.share.workspaceId ||
+        snapshot.ownerScopeId === resolveStorageScopeId(principal, '__global_chat__')
+      );
     if (!existing) return true;
     return existing.workspaceId === principal.share.workspaceId;
   }
@@ -300,8 +313,7 @@ export class PtyHub {
     // Internal only. Never use request-body fields to choose a program.
     worker?: { command: string; args: string[] },
   ): Promise<
-    | { ok: true; pid: number; reused: boolean }
-    | { ok: false; error: string; forbidden?: boolean }
+    { ok: true; pid: number; reused: boolean } | { ok: false; error: string; forbidden?: boolean }
   > {
     const id = payload.id?.trim();
     if (!id) return { ok: false, error: 'Missing PTY session id' };
@@ -338,12 +350,13 @@ export class PtyHub {
 
     // Web clients do not know the workspace folder, so a workspace terminal
     // opens where that workspace's agent runs, not in the daemon default.
-    const cwd = effectiveWorkspaceId && this.workspaceDirs
-      ? resolveSpawnCwd(
-          [payload.cwd],
-          await this.workspaceDirs.resolve(effectiveWorkspaceId, payload.fallbackCwd, principal),
-        )
-      : resolveSpawnCwd([payload.cwd, payload.fallbackCwd], this.defaultCwd);
+    const cwd =
+      effectiveWorkspaceId && this.workspaceDirs
+        ? resolveSpawnCwd(
+            [payload.cwd],
+            await this.workspaceDirs.resolve(effectiveWorkspaceId, payload.fallbackCwd, principal),
+          )
+        : resolveSpawnCwd([payload.cwd, payload.fallbackCwd], this.defaultCwd);
     const baseEnv: Record<string, string> = {};
     for (const [k, v] of Object.entries(process.env)) {
       if (typeof v === 'string') baseEnv[k] = v;
@@ -465,11 +478,16 @@ export class PtyHub {
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
     });
-    const replay = since === undefined
-      ? (includeScrollback ? record.scrollback : '')
-      : missedOutput(record, since);
+    const replay =
+      since === undefined
+        ? includeScrollback
+          ? record.scrollback
+          : ''
+        : missedOutput(record, since);
     if (replay.length > 0 || since !== undefined) {
-      res.write(`event: data\ndata: ${JSON.stringify({ data: replay, offset: record.outputChars })}\n\n`);
+      res.write(
+        `event: data\ndata: ${JSON.stringify({ data: replay, offset: record.outputChars })}\n\n`,
+      );
     }
     if (record.exited) {
       res.write(`event: exit\ndata: ${JSON.stringify({ exitCode: record.exitCode ?? 0 })}\n\n`);
@@ -503,8 +521,11 @@ export class PtyHub {
   resize(id: string, cols: number, rows: number): boolean {
     const record = this.sessions.get(id);
     if (!record || record.exited) return false;
+    if (!Number.isFinite(cols) || !Number.isFinite(rows)) return false;
+    const safeCols = Math.min(500, Math.max(2, Math.floor(cols)));
+    const safeRows = Math.min(200, Math.max(1, Math.floor(rows)));
     try {
-      record.proc.resize(cols, rows);
+      record.proc.resize(safeCols, safeRows);
       return true;
     } catch {
       return false;
@@ -569,10 +590,13 @@ export class PtyHub {
     const includeScrollback = url.searchParams.get('scrollback') !== '0';
     const sinceRaw = url.searchParams.get('since');
     const since = sinceRaw !== null && /^\d+$/.test(sinceRaw) ? Number(sinceRaw) : undefined;
-    const replay = since === undefined
-      ? (includeScrollback ? record.scrollback : '')
-      : missedOutput(record, since);
-    if (replay.length > 0 || since !== undefined) {
+    const replay =
+      since === undefined
+        ? includeScrollback
+          ? record.scrollback
+          : ''
+        : missedOutput(record, since);
+    if (replay.length > 0 || since !== undefined || includeScrollback) {
       ws.sendText(JSON.stringify({ type: 'data', data: replay, offset: record.outputChars }));
     }
     if (record.exited) {
@@ -583,12 +607,25 @@ export class PtyHub {
     record.wsSubscribers.add(ws);
     const canWrite = principal.kind === 'admin' || principal.share.role === 'collaborator';
     ws.onMessage((text) => {
-      if (!canWrite) return;
       try {
-        const msg = JSON.parse(text) as { type?: string; data?: string; cols?: number; rows?: number };
+        const msg = JSON.parse(text) as {
+          type?: string;
+          data?: string;
+          cols?: number;
+          rows?: number;
+        };
+        if (msg.type === 'ping') {
+          ws.sendText(JSON.stringify({ type: 'pong' }));
+          return;
+        }
+        if (!canWrite) return;
         if (msg.type === 'input' && typeof msg.data === 'string') {
           this.write(sessionId, msg.data);
-        } else if (msg.type === 'resize' && typeof msg.cols === 'number' && typeof msg.rows === 'number') {
+        } else if (
+          msg.type === 'resize' &&
+          typeof msg.cols === 'number' &&
+          typeof msg.rows === 'number'
+        ) {
           this.resize(sessionId, msg.cols, msg.rows);
         }
       } catch {
@@ -674,7 +711,12 @@ export class PtyHub {
         });
       });
     return (async () => {
-      const fromLoginShell = await runProbe(shell, ['-lc', 'command -v "$1" 2>/dev/null', '--', cleaned]);
+      const fromLoginShell = await runProbe(shell, [
+        '-lc',
+        'command -v "$1" 2>/dev/null',
+        '--',
+        cleaned,
+      ]);
       if (fromLoginShell) return { ok: true as const, available: true, path: fromLoginShell };
       const fromWhich = await runProbe('which', [cleaned]);
       if (fromWhich) return { ok: true as const, available: true, path: fromWhich };
@@ -770,19 +812,25 @@ export class PtyHub {
       }>(req);
       const identity = body.worker;
       const worker = this.reconcileDeadTerminal(sessionId);
-      if (identity && (!worker || worker.dispatchId !== identity.dispatchId ||
-          worker.sessionId !== identity.sessionId || worker.startedAt !== identity.startedAt ||
-          worker.mode !== identity.mode || !this.canAccessSession(sessionId, principal) ||
-          (worker.mode === 'terminal') !== this.sessions.has(sessionId))) {
+      if (
+        identity &&
+        (!worker ||
+          worker.dispatchId !== identity.dispatchId ||
+          worker.sessionId !== identity.sessionId ||
+          worker.startedAt !== identity.startedAt ||
+          worker.mode !== identity.mode ||
+          !this.canAccessSession(sessionId, principal) ||
+          (worker.mode === 'terminal') !== this.sessions.has(sessionId))
+      ) {
         sendJson(res, 409, { ok: false, code: 'worker_changed' });
         return true;
       }
       // Frame only identified chat submissions. Record the original text below,
       // and leave raw terminal keystrokes and permission responses alone.
-      const data = identity && worker?.interactive &&
-          typeof body.data === 'string' && body.data.endsWith('\r')
-        ? formatWorkerSubmission(worker.agentType, body.data.slice(0, -1), worker.state)
-        : body.data;
+      const data =
+        identity && worker?.interactive && typeof body.data === 'string' && body.data.endsWith('\r')
+          ? formatWorkerSubmission(worker.agentType, body.data.slice(0, -1), worker.state)
+          : body.data;
       let ok = typeof data === 'string' && this.write(sessionId, data);
       if (ok && identity && worker?.interactive && body.data) {
         sharedStructuredWorkerManager.recordTerminalFollowUp(sessionId, body.data);

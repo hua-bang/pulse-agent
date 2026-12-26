@@ -1,6 +1,8 @@
 import { submitWorkerInput } from './mobile/worker/workerInput';
 import type { WebWorkerPty } from '../../shared/workerTerminalEvents';
 import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
+import { bindWebPtyResumeProbe } from './clients/webPtyResumeProbe';
+import { runWebPtySseStream } from './clients/webPtySseStream';
 import type { WebHostAuthSession } from './types';
 
 type PtyApi = CanvasWorkspaceApi['pty'];
@@ -61,9 +63,16 @@ export function createWebPtyClient(
   // `since` so the daemon replays exactly what was missed while offline.
   const lastOffsets = new Map<string, number>();
   let wsUnsupported = typeof WebSocket === 'undefined';
+  const resumeProbe = bindWebPtyResumeProbe(sockets, (id) => {
+    if (!exitedSessions.has(id) && dataListeners.has(id)) {
+      startStream(id, lastOffsets.get(id) === undefined);
+    }
+  });
 
   const toWsUrl = (id: string, includeScrollback: boolean): string => {
-    const base = session.endpoint.replace(/^http/i, (m) => (m.toLowerCase() === 'https' ? 'wss' : 'ws'));
+    const base = session.endpoint.replace(/^http/i, (m) =>
+      m.toLowerCase() === 'https' ? 'wss' : 'ws',
+    );
     const qs = new URLSearchParams({ token: session.token });
     const since = includeScrollback ? undefined : lastOffsets.get(id);
     if (since !== undefined) qs.set('since', String(since));
@@ -112,85 +121,48 @@ export function createWebPtyClient(
     const since = includeScrollback ? undefined : lastOffsets.get(id);
     const qs = since !== undefined ? `?since=${since}` : includeScrollback ? '' : '?scrollback=0';
     const url = `${session.endpoint}/v1/pty/${encodeURIComponent(id)}/stream${qs}`;
-    void (async () => {
-      let sawExit = false;
-      try {
-        const res = await fetch(url, {
-          headers: {
-            Authorization: `Bearer ${session.token}`,
-            Accept: 'text/event-stream',
-          },
-          signal: controller.signal,
-        });
-        if (!res.ok || !res.body) {
-          if (res.status === 404) {
-            sawExit = true;
-            exitedSessions.add(id);
-            emitExit(id, 0);
-          }
-          return;
-        }
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            let sep = buffer.indexOf('\n\n');
-            while (sep !== -1) {
-              const block = buffer.slice(0, sep);
-              buffer = buffer.slice(sep + 2);
-              let eventName = 'message';
-              const dataLines: string[] = [];
-              for (const line of block.split(/\r?\n/)) {
-                if (line.startsWith('event:')) eventName = line.slice(6).trim();
-                else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
-              }
-              if (dataLines.length > 0) {
-                try {
-                  const parsed = JSON.parse(dataLines.join('\n')) as {
-                    data?: string;
-                    offset?: number;
-                    exitCode?: number;
-                  };
-                  if (eventName === 'data' && typeof parsed.data === 'string') {
-                    if (typeof parsed.offset === 'number') lastOffsets.set(id, parsed.offset);
-                    if (parsed.data) emitData(id, parsed.data);
-                  } else if (eventName === 'exit') {
-                    sawExit = true;
-                    exitedSessions.add(id);
-                    emitExit(id, typeof parsed.exitCode === 'number' ? parsed.exitCode : 0);
-                  }
-                } catch {
-                  // Ignore malformed SSE frames.
-                }
-              }
-              sep = buffer.indexOf('\n\n');
+    void runWebPtySseStream({
+      url,
+      token: session.token,
+      signal: controller.signal,
+      onData: (data, offset) => {
+        if (typeof offset === 'number') lastOffsets.set(id, offset);
+        if (data) emitData(id, data);
+      },
+      onExit: (exitCode) => {
+        exitedSessions.add(id);
+        emitExit(id, exitCode);
+      },
+      onComplete: (sawExit) => {
+        if (streamControllers.get(id) !== controller) return;
+        streamControllers.delete(id);
+        if (
+          !controller.signal.aborted &&
+          !sawExit &&
+          !exitedSessions.has(id) &&
+          dataListeners.has(id)
+        ) {
+          window.setTimeout(() => {
+            if (
+              !streamControllers.has(id) &&
+              !sockets.has(id) &&
+              !exitedSessions.has(id) &&
+              dataListeners.has(id)
+            ) {
+              startStream(id, lastOffsets.get(id) === undefined);
             }
-          }
-        } finally {
-          reader.releaseLock();
+          }, 1200);
         }
-      } catch {
-        // Ignore aborted or dropped streams.
-      } finally {
-        if (streamControllers.get(id) === controller) {
-          streamControllers.delete(id);
-          if (!controller.signal.aborted && !sawExit && !exitedSessions.has(id) && dataListeners.has(id)) {
-            window.setTimeout(() => {
-              if (!streamControllers.has(id) && !exitedSessions.has(id) && dataListeners.has(id)) {
-                startSseStream(id, false);
-              }
-            }, 1200);
-          }
-        }
-      }
-    })();
+      },
+    });
   }
 
   function startStream(id: string, includeScrollback = true): void {
+    const existingCtrl = streamControllers.get(id);
+    if (existingCtrl) {
+      existingCtrl.abort();
+      streamControllers.delete(id);
+    }
     if (wsUnsupported) {
       startSseStream(id, includeScrollback);
       return;
@@ -198,6 +170,7 @@ export function createWebPtyClient(
     const existingWs = sockets.get(id);
     if (existingWs) {
       sockets.delete(id);
+      resumeProbe.clear(id);
       try {
         existingWs.close();
       } catch {
@@ -221,6 +194,7 @@ export function createWebPtyClient(
     ws.onopen = () => {
       if (sockets.get(id) !== ws) return;
       opened = true;
+      resumeProbe.markAlive(id);
       const queuedResize = pendingResizes.get(id);
       if (queuedResize) {
         pendingResizes.delete(id);
@@ -235,6 +209,7 @@ export function createWebPtyClient(
 
     ws.onmessage = (event) => {
       if (sockets.get(id) !== ws || typeof event.data !== 'string') return;
+      resumeProbe.markAlive(id);
       try {
         const parsed = JSON.parse(event.data) as {
           type?: string;
@@ -258,18 +233,24 @@ export function createWebPtyClient(
     ws.onclose = () => {
       if (sockets.get(id) !== ws) return;
       sockets.delete(id);
+      resumeProbe.clear(id);
       if (sawExit || exitedSessions.has(id)) return;
       if (!opened) {
         // Fall back to SSE + POST for this session without permanently disabling
         // WebSockets page-wide (a single 404 or transient blip can close before open).
         startSseStream(id, includeScrollback);
+        const queuedResize = pendingResizes.get(id);
+        if (queuedResize) {
+          pendingResizes.delete(id);
+          client.resize(id, queuedResize.cols, queuedResize.rows);
+        }
         if (pendingWrites.has(id)) void flushHttpWrites(id);
         return;
       }
       if (dataListeners.has(id)) {
         window.setTimeout(() => {
           if (!sockets.has(id) && !exitedSessions.has(id) && dataListeners.has(id)) {
-            startStream(id, false);
+            startStream(id, lastOffsets.get(id) === undefined);
           }
         }, 1200);
       }
@@ -392,12 +373,17 @@ export function createWebPtyClient(
     getScrollback: async (id, maxChars) => {
       try {
         const q = typeof maxChars === 'number' ? `?maxChars=${maxChars}` : '';
-        const res = await fetch(`${session.endpoint}/v1/pty/${encodeURIComponent(id)}/scrollback${q}`, {
-          headers: { Authorization: `Bearer ${session.token}` },
-        });
+        const res = await fetch(
+          `${session.endpoint}/v1/pty/${encodeURIComponent(id)}/scrollback${q}`,
+          {
+            headers: { Authorization: `Bearer ${session.token}` },
+          },
+        );
         if (!res.ok) {
           const cached = snapshots.get(id);
-          return cached !== undefined ? { ok: true, text: cached } : { ok: false, error: `HTTP ${res.status}` };
+          return cached !== undefined
+            ? { ok: true, text: cached }
+            : { ok: false, error: `HTTP ${res.status}` };
         }
         const body = (await res.json()) as { ok?: boolean; text?: string; error?: string };
         return { ok: Boolean(body.ok), text: body.text, error: body.error };
@@ -440,12 +426,19 @@ export function createWebPtyClient(
         set?.delete(callback);
         if (set && set.size === 0) {
           dataListeners.delete(id);
+          pendingData.delete(id);
+          resumeProbe.clear(id);
           queueMicrotask(() => {
             if (dataListeners.has(id)) return;
+            pendingData.delete(id);
             const ws = sockets.get(id);
             if (ws) {
               sockets.delete(id);
-              try { ws.close(); } catch { /* ignore */ }
+              try {
+                ws.close();
+              } catch {
+                /* ignore */
+              }
             }
             const ctrl = streamControllers.get(id);
             if (ctrl) {

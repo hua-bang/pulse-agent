@@ -215,7 +215,10 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
     cancelMention = requestNodeMention(activeWorkspaceId, nodeId, () => showH5Toast('未能引用卡片，请返回重试'));
   }
 
-  const { subscribe } = createWebPtyClient(session, () => activeWorkspaceId);
+  const sharedPty = window.canvasWorkspace?.pty as Partial<ReturnType<typeof createWebPtyClient>> | undefined;
+  const subscribe = typeof sharedPty?.subscribe === 'function'
+    ? sharedPty.subscribe.bind(sharedPty)
+    : createWebPtyClient(session, () => activeWorkspaceId).subscribe;
   const openNodeTerminal = (node: CanvasSaveData['nodes'][number]): boolean => {
     if ((node.type !== 'agent' && node.type !== 'terminal') || !canEdit || !isMobileH5Viewport()) return false;
     const terminal = nodeTerminalTarget(node, activeWorkspaceId);
