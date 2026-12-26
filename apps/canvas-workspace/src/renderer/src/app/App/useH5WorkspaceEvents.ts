@@ -183,40 +183,24 @@ export function useH5WorkspaceEvents(actions: H5WorkspaceActions): void {
 
 /**
  * Tracks whether the renderer is running inside the narrow mobile Web/H5 shell
- * and whether the Canvas tab has been entered at least once, so mobile startup
- * skips mounting hidden desktop chrome and defers Workbench until needed.
+ * so mobile startup skips mounting hidden desktop chrome.
  */
-export function useMobileWebMountState(): { isMobileWeb: boolean; mobileCanvasMounted: boolean } {
+export function useMobileWebMountState(): { isMobileWeb: boolean } {
   const [isMobileWeb, setIsMobileWeb] = useState(() => isMobileWebViewport());
-  const [mobileCanvasMounted, setMobileCanvasMounted] = useState(
-    () => !isMobileWebViewport() || document.documentElement.dataset.pulseH5Tab === 'canvas',
-  );
 
   useEffect(() => {
     if (typeof __PULSE_WEB_HOST__ !== 'undefined' && !__PULSE_WEB_HOST__) return undefined;
     if (document.documentElement.dataset.pulseWeb !== 'true') return undefined;
-    const syncViewport = () => {
-      const mobile = isMobileWebViewport();
-      setIsMobileWeb(mobile);
-      if (!mobile || document.documentElement.dataset.pulseH5Tab === 'canvas') {
-        setMobileCanvasMounted(true);
-      }
-    };
-    const onTabChange = (event: Event) => {
-      const tab = (event as CustomEvent<string>).detail ?? document.documentElement.dataset.pulseH5Tab;
-      if (tab === 'canvas') setMobileCanvasMounted(true);
-    };
+    const syncViewport = () => setIsMobileWeb(isMobileWebViewport());
     syncViewport();
     const mq = typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 768px)') : null;
     mq?.addEventListener?.('change', syncViewport);
     window.addEventListener('resize', syncViewport);
-    window.addEventListener('pulse-h5-tab-change', onTabChange);
     return () => {
       mq?.removeEventListener?.('change', syncViewport);
       window.removeEventListener('resize', syncViewport);
-      window.removeEventListener('pulse-h5-tab-change', onTabChange);
     };
   }, []);
 
-  return { isMobileWeb, mobileCanvasMounted };
+  return { isMobileWeb };
 }

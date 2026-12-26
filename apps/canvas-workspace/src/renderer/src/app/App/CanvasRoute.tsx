@@ -14,7 +14,6 @@ type WorkbenchProps = ComponentProps<typeof WorkbenchComponent>;
 
 export interface CanvasRouteProps {
   isMobileWeb: boolean;
-  mobileCanvasMounted: boolean;
   workspaces: TabsProps['workspaces'];
   folders: TabsProps['folders'];
   activeId: string;
@@ -42,7 +41,6 @@ export interface CanvasRouteProps {
 
 export function CanvasRoute({
   isMobileWeb,
-  mobileCanvasMounted,
   workspaces,
   folders,
   activeId,
@@ -92,28 +90,28 @@ export function CanvasRoute({
           />
         </Suspense>
       )}
-      {/* The Library drawer and the canvas sit side by side under the tabs. */}
+      {/* The Library drawer and the canvas sit side by side under the tabs.
+       * Workbench stays mounted on mobile so its portaled RightDock ChatPanel is ready;
+       * Workbench itself lazy-loads <Canvas> only when the mobile Canvas tab opens. */}
       <div className="canvas-route__body">
-        {(!isMobileWeb || mobileCanvasMounted) && (
-          <Suspense fallback={null}>
-            <Workbench
-              activeWorkspaceId={activeId}
-              canvasHostActive={canvasHostActive}
-              workspaces={workspaces}
-              controller={workbench}
-              knowledgeChatContext={knowledgeChatContext}
-              onRemoveKnowledgeChatContext={onRemoveKnowledgeChatContext}
-              onKnowledgeComposerRequestHandled={onKnowledgeComposerRequestHandled}
-              onSelectWorkspace={onSelectWorkspace}
-              onActivateWorkspace={onActivateWorkspace}
-              onOpenAppSettings={onOpenAppSettings}
-              onOpenWorkspaceSettings={onOpenWorkspaceSettings}
-              onOpenSessionInScope={onOpenSessionInScope}
-              onSetActiveRootFolder={onSetActiveRootFolder}
-              onFullscreenChange={onFullscreenChange}
-            />
-          </Suspense>
-        )}
+        <Suspense fallback={null}>
+          <Workbench
+            activeWorkspaceId={activeId}
+            canvasHostActive={canvasHostActive}
+            workspaces={workspaces}
+            controller={workbench}
+            knowledgeChatContext={knowledgeChatContext}
+            onRemoveKnowledgeChatContext={onRemoveKnowledgeChatContext}
+            onKnowledgeComposerRequestHandled={onKnowledgeComposerRequestHandled}
+            onSelectWorkspace={onSelectWorkspace}
+            onActivateWorkspace={onActivateWorkspace}
+            onOpenAppSettings={onOpenAppSettings}
+            onOpenWorkspaceSettings={onOpenWorkspaceSettings}
+            onOpenSessionInScope={onOpenSessionInScope}
+            onSetActiveRootFolder={onSetActiveRootFolder}
+            onFullscreenChange={onFullscreenChange}
+          />
+        </Suspense>
       </div>
     </div>
   );

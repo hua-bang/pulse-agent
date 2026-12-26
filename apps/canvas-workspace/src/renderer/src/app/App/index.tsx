@@ -233,12 +233,10 @@ const AppContent = () => {
 
   useScheduledRunChatOpener({ activeView, chatRoute: ROUTE_CHAT, onOpenSessionInScope: openSessionInOwningScope });
 
-  const { isMobileWeb, mobileCanvasMounted } = useMobileWebMountState();
+  const { isMobileWeb } = useMobileWebMountState();
   useEffect(() => {
-    if (!isMobileWeb || mobileCanvasMounted) {
-      ensureWorkspaceNodesLoaded(activeId);
-    }
-  }, [activeId, ensureWorkspaceNodesLoaded, isMobileWeb, mobileCanvasMounted]);
+    ensureWorkspaceNodesLoaded(activeId);
+  }, [activeId, ensureWorkspaceNodesLoaded]);
 
   useEffect(() => (isMobileWebViewport() ? undefined : preloadRoutePages()), []);
 
@@ -357,7 +355,6 @@ const AppContent = () => {
           <PulseRouterView name='canvas' keepAlive>
             <CanvasRoute
               isMobileWeb={isMobileWeb}
-              mobileCanvasMounted={mobileCanvasMounted}
               workspaces={workspaces}
               folders={folders}
               activeId={activeId}
