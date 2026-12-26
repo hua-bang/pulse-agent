@@ -126,3 +126,155 @@ export function installMobileTerminalInputBridge(term: Terminal): () => void {
     textarea.removeEventListener('input', onInput);
   };
 }
+
+const TOUCH_SCROLL_SLOP_PX = 6;
+const MIN_INERTIA_VELOCITY_PX_PER_MS = 0.15;
+const STOP_INERTIA_VELOCITY_PX_PER_MS = 0.04;
+const INERTIA_FRICTION_PER_16MS = 0.92;
+
+/**
+ * Enable native-feeling single-finger touch-swipe scrolling (with momentum) on
+ * `@xterm/xterm@6.0.0`, whose custom `SmoothScrollableElement` only binds wheel
+ * events and scrollbar pointer drags. Touches originating on `.scrollbar` are
+ * left untouched so xterm's own slider drag handler remains in control.
+ */
+export function installMobileTerminalTouchScroll(
+  container: HTMLElement,
+  term: Terminal,
+): () => void {
+  let tracking = false;
+  let dragging = false;
+  let activeTouchId: number | null = null;
+  let startY = 0;
+  let lastY = 0;
+  let lastTime = 0;
+  let velocity = 0;
+  let accumulatedPx = 0;
+  let inertiaFrame: number | null = null;
+
+  const stopInertia = () => {
+    if (inertiaFrame !== null) {
+      window.cancelAnimationFrame(inertiaFrame);
+      inertiaFrame = null;
+    }
+  };
+
+  const getCellHeight = (): number => {
+    const rows = Math.max(1, term.rows || 24);
+    const measured = container.clientHeight > 0 ? container.clientHeight / rows : 0;
+    if (Number.isFinite(measured) && measured >= 8 && measured <= 64) return measured;
+    const fontSize = typeof term.options?.fontSize === 'number' ? term.options.fontSize : 13;
+    const lineHeight =
+      typeof term.options?.lineHeight === 'number' ? term.options.lineHeight : 1.32;
+    return Math.max(10, fontSize * lineHeight);
+  };
+
+  const scrollByPixels = (deltaPx: number) => {
+    if (term.buffer?.active?.type === 'alternate') return;
+    const cellHeight = getCellHeight();
+    accumulatedPx += deltaPx;
+    const lines = Math.trunc(accumulatedPx / cellHeight);
+    if (lines !== 0) {
+      accumulatedPx -= lines * cellHeight;
+      term.scrollLines(lines);
+    }
+  };
+
+  const findTouch = (list: TouchList): Touch | null => {
+    if (activeTouchId === null) return null;
+    for (let i = 0; i < list.length; i += 1) {
+      const item = list.item(i);
+      if (item && item.identifier === activeTouchId) return item;
+    }
+    return null;
+  };
+
+  const onTouchStart = (event: TouchEvent) => {
+    stopInertia();
+    if (event.touches.length !== 1) {
+      tracking = false;
+      dragging = false;
+      activeTouchId = null;
+      return;
+    }
+    const target = event.target instanceof Element ? event.target : null;
+    // Let xterm's AbstractScrollbar handle direct finger drags on the scrollbar track/slider.
+    if (target?.closest('.scrollbar')) {
+      tracking = false;
+      dragging = false;
+      activeTouchId = null;
+      return;
+    }
+    const touch = event.touches.item(0);
+    if (!touch) return;
+    tracking = true;
+    dragging = false;
+    activeTouchId = touch.identifier;
+    startY = touch.clientY;
+    lastY = touch.clientY;
+    lastTime = performance.now();
+    velocity = 0;
+    accumulatedPx = 0;
+  };
+
+  const onTouchMove = (event: TouchEvent) => {
+    if (!tracking) return;
+    const touch = findTouch(event.touches);
+    if (!touch) return;
+    const now = performance.now();
+    const dy = touch.clientY - lastY;
+    if (!dragging && Math.abs(touch.clientY - startY) < TOUCH_SCROLL_SLOP_PX) {
+      return;
+    }
+    dragging = true;
+    if (event.cancelable) event.preventDefault();
+    const dt = Math.max(1, now - lastTime);
+    // Natural scrolling: swipe finger down (dy > 0) scrolls up into history (negative lines).
+    const scrollDeltaPx = -dy;
+    velocity = velocity * 0.4 + (scrollDeltaPx / dt) * 0.6;
+    lastY = touch.clientY;
+    lastTime = now;
+    scrollByPixels(scrollDeltaPx);
+  };
+
+  const finishTouch = (event: TouchEvent) => {
+    if (!tracking) return;
+    const ended = findTouch(event.changedTouches);
+    if (!ended && event.touches.length > 0) return;
+    const wasDragging = dragging;
+    const releaseVelocity = performance.now() - lastTime > 80 ? 0 : velocity;
+    tracking = false;
+    dragging = false;
+    activeTouchId = null;
+
+    if (!wasDragging || Math.abs(releaseVelocity) < MIN_INERTIA_VELOCITY_PX_PER_MS) return;
+
+    let currentVelocity = releaseVelocity;
+    let prevFrameTime = performance.now();
+    const step = (now: number) => {
+      const dt = Math.min(48, Math.max(1, now - prevFrameTime));
+      prevFrameTime = now;
+      scrollByPixels(currentVelocity * dt);
+      currentVelocity *= Math.pow(INERTIA_FRICTION_PER_16MS, dt / 16);
+      if (Math.abs(currentVelocity) >= STOP_INERTIA_VELOCITY_PX_PER_MS) {
+        inertiaFrame = window.requestAnimationFrame(step);
+      } else {
+        inertiaFrame = null;
+      }
+    };
+    inertiaFrame = window.requestAnimationFrame(step);
+  };
+
+  container.addEventListener('touchstart', onTouchStart, { passive: true });
+  container.addEventListener('touchmove', onTouchMove, { passive: false });
+  container.addEventListener('touchend', finishTouch, { passive: true });
+  container.addEventListener('touchcancel', finishTouch, { passive: true });
+
+  return () => {
+    stopInertia();
+    container.removeEventListener('touchstart', onTouchStart);
+    container.removeEventListener('touchmove', onTouchMove);
+    container.removeEventListener('touchend', finishTouch);
+    container.removeEventListener('touchcancel', finishTouch);
+  };
+}

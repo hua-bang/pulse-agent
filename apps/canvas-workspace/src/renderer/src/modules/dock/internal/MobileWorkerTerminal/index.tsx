@@ -13,7 +13,10 @@ import { useI18n } from '../../../../i18n';
 import type { WorkerTerminalTarget } from '../../../../shared/workerTerminalEvents';
 import { TerminalTopBar } from './TerminalTopBar';
 import { TerminalAccessoryBar } from './TerminalAccessoryBar';
-import { installMobileTerminalInputBridge } from './mobileTerminalInput';
+import {
+  installMobileTerminalInputBridge,
+  installMobileTerminalTouchScroll,
+} from './mobileTerminalInput';
 import './index.css';
 
 interface MobileWorkerTerminalProps {
@@ -223,6 +226,7 @@ export const MobileWorkerTerminal = ({
     termRef.current = term;
     fitRef.current = fitAddon;
     const disposeInputBridge = installMobileTerminalInputBridge(term);
+    const disposeTouchScroll = installMobileTerminalTouchScroll(container, term);
 
     const syncPtySize = (cols: number, rows: number, force = false) => {
       if (disposed) return;
@@ -328,6 +332,7 @@ export const MobileWorkerTerminal = ({
       debouncedRefit.cancel();
       observer.disconnect();
       disposeInputBridge();
+      disposeTouchScroll();
       removeData?.();
       removeExit?.();
       inputDisp?.dispose();

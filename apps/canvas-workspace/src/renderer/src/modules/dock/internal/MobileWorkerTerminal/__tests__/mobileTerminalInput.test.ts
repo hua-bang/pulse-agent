@@ -200,3 +200,73 @@ describe('installMobileTerminalInputBridge', () => {
     dispose();
   });
 });
+
+describe('installMobileTerminalTouchScroll', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  function dispatchTouch(
+    target: EventTarget,
+    type: 'touchstart' | 'touchmove' | 'touchend',
+    clientY: number,
+  ) {
+    const touch = { identifier: 1, clientY } as unknown as Touch;
+    const list =
+      type === 'touchend'
+        ? { length: 0, item: () => null }
+        : { length: 1, item: (i: number) => (i === 0 ? touch : null) };
+    const changed = { length: 1, item: (i: number) => (i === 0 ? touch : null) };
+    const ev = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(ev, 'touches', { value: list });
+    Object.defineProperty(ev, 'changedTouches', { value: changed });
+    target.dispatchEvent(ev);
+    return ev;
+  }
+
+  it('scrolls xterm lines on vertical touch swipe while leaving scrollbar drags and taps alone', async () => {
+    const { installMobileTerminalTouchScroll } = await import('../mobileTerminalInput');
+    const container = document.createElement('div');
+    const screen = document.createElement('div');
+    const scrollbar = document.createElement('div');
+    scrollbar.className = 'scrollbar vertical';
+    container.appendChild(screen);
+    container.appendChild(scrollbar);
+    document.body.appendChild(container);
+    Object.defineProperty(container, 'clientHeight', { value: 400, configurable: true });
+
+    const scrollLines = vi.fn();
+    const term = {
+      rows: 20, // cellHeight = 20px
+      options: { fontSize: 13, lineHeight: 1.32 },
+      buffer: { active: { type: 'normal' } },
+      scrollLines,
+    } as unknown as Terminal;
+
+    const dispose = installMobileTerminalTouchScroll(container, term);
+
+    // 1. Swipe finger down by 60px -> natural scroll up into history (-3 lines)
+    dispatchTouch(screen, 'touchstart', 200);
+    const moveEv = dispatchTouch(screen, 'touchmove', 260);
+    dispatchTouch(screen, 'touchend', 260);
+    expect(moveEv.defaultPrevented).toBe(true);
+    expect(scrollLines).toHaveBeenCalledWith(-3);
+
+    // 2. Touch starting on .scrollbar is delegated to xterm's own slider drag handler
+    scrollLines.mockClear();
+    dispatchTouch(scrollbar, 'touchstart', 300);
+    const sbMove = dispatchTouch(scrollbar, 'touchmove', 150);
+    dispatchTouch(scrollbar, 'touchend', 150);
+    expect(sbMove.defaultPrevented).toBe(false);
+    expect(scrollLines).not.toHaveBeenCalled();
+
+    // 3. Small tap (< 6px) does not preventDefault or scroll
+    dispatchTouch(screen, 'touchstart', 100);
+    const tapMove = dispatchTouch(screen, 'touchmove', 102);
+    dispatchTouch(screen, 'touchend', 102);
+    expect(tapMove.defaultPrevented).toBe(false);
+    expect(scrollLines).not.toHaveBeenCalled();
+
+    dispose();
+  });
+});
