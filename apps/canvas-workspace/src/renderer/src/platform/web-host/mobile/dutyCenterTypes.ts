@@ -70,3 +70,35 @@ export function formatTriggerCadence(trigger: DutyTrigger): string {
   }
   return `每 ${trigger.intervalMinutes} 分钟看一眼`;
 }
+
+export function escapeDutyHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function formatDutyShortTime(ts: number): string {
+  const d = new Date(ts);
+  const date = d.toDateString() === new Date().toDateString() ? '' : `${d.getMonth() + 1}/${d.getDate()} `;
+  return `${date}${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+export async function fetchDutyDaemonJson<T>(
+  session: { endpoint: string; token: string },
+  path: string,
+  init?: RequestInit,
+): Promise<{ ok: boolean; body: T }> {
+  const res = await fetch(`${session.endpoint}${path}`, {
+    signal: AbortSignal.timeout(30_000),
+    ...init,
+    headers: {
+      Authorization: `Bearer ${session.token}`,
+      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+    },
+  });
+  const body = await res.json();
+  return { ok: res.ok && body?.ok === true, body };
+}

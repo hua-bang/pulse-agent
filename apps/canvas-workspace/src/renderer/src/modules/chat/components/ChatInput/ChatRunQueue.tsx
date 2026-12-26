@@ -28,7 +28,11 @@ function QueueRow({
   const text = edit ?? input.text;
 
   return (
-    <div className="chat-run-queue-row" data-queue-state={status}>
+    <div
+      className="chat-run-queue-row"
+      data-queue-state={status}
+      data-queue-editing={edit !== undefined ? 'true' : undefined}
+    >
       <div className="chat-run-queue-text">
         {!pending && <span className="chat-run-queue-status">{t(`chat.queue.${status}`)}</span>}
         {edit === undefined ? (

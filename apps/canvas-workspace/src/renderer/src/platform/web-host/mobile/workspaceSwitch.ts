@@ -3,7 +3,7 @@ import type { CanvasSaveData } from '../../../../../shared/canvas';
 import type { CanvasWorkspaceApi } from '../../../../../shared/api/workspace-api';
 import { readSavedWebWorkspaces } from '../webWorkspaceList';
 import { H5_SELECT_WORKSPACE_EVENT, type H5WorkspaceSelection } from '../types';
-import { h5Copy } from './h5Copy';
+import { h5Copy, isEnglishUi } from './h5Copy';
 
 export type MobileApi = CanvasWorkspaceApi & {
   previewWorkspace?: (id: string) => Promise<CanvasSaveData | null>;
@@ -38,7 +38,9 @@ export function createWorkspaceSwitch(
   }
 
   async function publish(ticket: number, id: string, data: CanvasSaveData | null, restoring: boolean) {
-    if (ticket !== sequence || api.requiresSignIn?.(id)) throw new Error('目标已变化');
+    if (ticket !== sequence || api.requiresSignIn?.(id)) {
+      throw new Error(isEnglishUi() ? 'Target changed' : '目标已变化');
+    }
     const previous = current();
     publishing = true;
     try {
@@ -50,7 +52,7 @@ export function createWorkspaceSwitch(
           await api.store.save('__workspaces__', { activeId: previous });
           if (selected) activate(previous);
         }
-        throw new Error('工作区未激活');
+        throw new Error(isEnglishUi() ? 'Workspace not activated' : '工作区未激活');
       }
       if (restoring) commit(id, data, true);
       else commit(id, data);
@@ -63,14 +65,14 @@ export function createWorkspaceSwitch(
   async function checkRemote(id: string) {
     const saved = () => readSavedWebWorkspaces().find((entry) => entry.workspaceId === id);
     const destination = saved();
-    if (!destination) throw new Error('工作区连接已移除');
+    if (!destination) throw new Error(isEnglishUi() ? 'Workspace connection removed' : '工作区连接已移除');
     const { endpoint, token } = destination;
     const storage = await openRemoteStorage({ endpoint, token, timeoutMs: 5000 });
     try {
       await storage.canvas.read(id);
       const latest = saved();
       if (latest?.endpoint !== endpoint || latest.token !== token || !api.requiresSignIn?.(id)) {
-        throw new Error('工作区连接已更改');
+        throw new Error(isEnglishUi() ? 'Workspace connection changed' : '工作区连接已更改');
       }
     } finally {
       await storage.close();
@@ -82,7 +84,12 @@ export function createWorkspaceSwitch(
     const owner = current();
     const valid = (id = owner) => Boolean(owner) && id === owner && current() === owner
       && ticket === sequence && !pending && !publishing && navigator.onLine !== false;
-    const denied = { ok: false as const, error: '连接或工作区已变化，请重新加载后再试' };
+    const denied = {
+      ok: false as const,
+      error: isEnglishUi()
+        ? 'Connection or workspace changed; please reload and try again'
+        : '连接或工作区已变化，请重新加载后再试',
+    };
     return {
       ...api,
       store: {
@@ -105,6 +112,7 @@ export function createWorkspaceSwitch(
   function close() {
     sequence++;
     pending = '';
+    panel.removeAttribute('aria-busy');
     panel.close();
   }
 
@@ -118,6 +126,7 @@ export function createWorkspaceSwitch(
     message.textContent = '';
     retry.hidden = true;
     back.textContent = copy.backTo(name(current()));
+    panel.setAttribute('aria-busy', 'true');
     if (!panel.open) panel.showModal();
     try {
       if (api.requiresSignIn?.(id)) {
@@ -137,6 +146,7 @@ export function createWorkspaceSwitch(
       await next;
     } catch {
       if (ticket !== sequence) return;
+      panel.removeAttribute('aria-busy');
       title.textContent = copy.loadWorkspaceFailed(name(id));
       message.textContent = copy.loadWorkspaceHint;
       retry.hidden = false;

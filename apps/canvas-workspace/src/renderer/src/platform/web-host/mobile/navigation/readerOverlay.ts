@@ -79,6 +79,7 @@ export function createReaderOverlay(deps: ReaderOverlayDeps) {
     }
     if (editToggleBtn) {
       const copy = h5Copy();
+      editToggleBtn.dataset.h5Editing = editingReader ? 'true' : 'false';
       editToggleBtn.textContent = editingReader ? copy.cancel : copy.edit;
       editToggleBtn.hidden = node.type === 'terminal' || node.type === 'agent' || node.type === 'mindmap';
     }

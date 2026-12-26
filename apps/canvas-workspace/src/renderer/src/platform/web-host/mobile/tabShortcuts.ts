@@ -1,6 +1,5 @@
 import { h5Copy } from './h5Copy';
 import { getInitialLanguage } from './language';
-import './tabShortcuts.css';
 
 const icon = (body: string) =>
   `<svg class="pulse-h5-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
@@ -60,7 +59,9 @@ export function installTabShortcuts(host: HTMLElement): () => void {
     const locate = host.querySelector<HTMLButtonElement>('[data-h5-action="locate-node"]');
     if (locate) locate.textContent = copy.locate;
     const toggleEdit = host.querySelector<HTMLButtonElement>('[data-h5-action="toggle-edit"]');
-    if (toggleEdit) toggleEdit.textContent = copy.edit;
+    if (toggleEdit) {
+      toggleEdit.textContent = toggleEdit.dataset.h5Editing === 'true' ? copy.cancel : copy.edit;
+    }
     const askNode = host.querySelector<HTMLButtonElement>('[data-h5-action="ask-node"]');
     if (askNode) askNode.textContent = copy.askAgent;
     const dutyRefresh = host.querySelector<HTMLButtonElement>('[data-h5-action="duty-refresh"]');

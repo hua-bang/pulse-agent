@@ -126,7 +126,9 @@ export function H5DeviceSheet({ open, session, onClose, onConnectDevice }: H5Dev
         </div>
 
         <div className="pulse-h5-devices-scroll">
-          <div className="pulse-h5-devices-section-label">{en ? 'Online' : '在线设备'}</div>
+          <div className="pulse-h5-devices-section-label">
+            {en ? 'Saved devices' : '已保存设备'}
+          </div>
           {devices.length === 0 ? (
             <div className="pulse-h5-inbox-empty">
               {en ? 'No matching devices' : '未找到匹配的设备'}
@@ -163,7 +165,9 @@ export function H5DeviceSheet({ open, session, onClose, onConnectDevice }: H5Dev
                     <span className="pulse-h5-device-card-text">
                       <span className="pulse-h5-device-card-name">{label}</span>
                       <span className="pulse-h5-device-card-sub">
-                        <span className="pulse-h5-online-dot" aria-hidden="true" />
+                        {active ? (
+                          <span className="pulse-h5-online-dot" aria-hidden="true" />
+                        ) : null}
                         <span>{active ? (en ? 'Connected' : '已连接') : hostAddr}</span>
                       </span>
                     </span>

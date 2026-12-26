@@ -1867,3 +1867,15 @@ html[data-pulse-web='true'] .canvas-container {
     flex-shrink: 0;
   }
 }
+
+@media (max-width: 768px) and (prefers-reduced-motion: reduce) {
+  html[data-pulse-web='true'] .pulse-h5-shell *,
+  html[data-pulse-web='true'] .pulse-h5-sheet-backdrop,
+  html[data-pulse-web='true'] .pulse-h5-sheet,
+  html[data-pulse-web='true'] .pulse-h5-drawer-backdrop,
+  html[data-pulse-web='true'] .pulse-h5-drawer,
+  html[data-pulse-web='true'] .pulse-h5-toast {
+    transition-duration: 0.01ms;
+    animation-duration: 0.01ms;
+  }
+}
