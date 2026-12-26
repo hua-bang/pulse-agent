@@ -12,15 +12,16 @@ import { ChatView } from '..';
 import type { WorkerTerminalTarget } from '../../../../../shared/workerTerminalEvents';
 
 function EmbeddedTerminal({ target }: { target: WorkerTerminalTarget }) {
-  useEffect(
-    () =>
-      target.subscribe?.(
-        target.ptySessionId,
-        () => {},
-        () => {},
-      ),
-    [target],
-  );
+  useEffect(() => {
+    const sub =
+      target.subscribe ??
+      (target.attachMode === 'attach' ? window.canvasWorkspace?.pty?.subscribe : undefined);
+    return sub?.(
+      target.ptySessionId,
+      () => {},
+      () => {},
+    );
+  }, [target]);
   return <div data-terminal={target.ptySessionId} />;
 }
 

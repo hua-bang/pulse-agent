@@ -260,6 +260,7 @@ describe('MobilePtyPreview', () => {
         title: 'Coding Agent',
         cwd: '/work/wayzao',
         workspaceId: 'ws-1',
+        attachMode: 'attach',
       });
     } finally {
       dispose();

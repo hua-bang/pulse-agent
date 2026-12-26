@@ -418,7 +418,10 @@ function WorkerTerminal({
     <DesktopTerminal
       workspaceId={target.workspaceId || '__global_chat__'}
       externalPtySessionId={target.ptySessionId}
-      subscribeWorker={target.subscribe}
+      subscribeWorker={
+        target.subscribe ??
+        (target.attachMode === 'attach' ? window.canvasWorkspace?.pty?.subscribe : undefined)
+      }
       initialCwd={target.cwd}
       terminalTitle={target.title}
       placement="pane"

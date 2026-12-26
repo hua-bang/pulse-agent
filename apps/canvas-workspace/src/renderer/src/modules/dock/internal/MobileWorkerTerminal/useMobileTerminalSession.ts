@@ -6,7 +6,6 @@ import { TERMINAL_OPTIONS } from '../../../../config/terminalTheme';
 import {
   createDebouncedTerminalRefit,
   fitTerminalIfSane,
-  scheduleTerminalFit,
 } from '../../../coding-agent/terminal';
 import type { WorkerTerminalTarget } from '../../../../shared/workerTerminalEvents';
 import {
@@ -96,6 +95,7 @@ export function useMobileTerminalSession({
   const widthModeRef = useRef<'fit' | 'desktop'>('fit');
   const userWidthOverrideRef = useRef<'fit' | 'desktop' | null>(null);
   const remoteColsRef = useRef<number | undefined>(undefined);
+  const initializedRef = useRef(false);
   const onSessionExitRef = useRef(onSessionExit);
   onSessionExitRef.current = onSessionExit;
 
@@ -115,6 +115,7 @@ export function useMobileTerminalSession({
     widthModeRef.current = 'fit';
     userWidthOverrideRef.current = null;
     remoteColsRef.current = undefined;
+    initializedRef.current = false;
     leaseIdRef.current = undefined;
     lastSentPtySizeRef.current = null;
     const container = containerRef.current;
@@ -217,7 +218,9 @@ export function useMobileTerminalSession({
       }
     };
 
-    scheduleTerminalFit(fitAddon, term);
+    applyFit(false);
+    const deferredFitFrame = window.requestAnimationFrame(() => applyFit(false));
+    const deferredFitTimers = [80, 240].map((ms) => window.setTimeout(() => applyFit(false), ms));
     const debouncedRefit = createDebouncedTerminalRefit(() => applyFit(false));
     const observer = new ResizeObserver(() => debouncedRefit.schedule());
     observer.observe(container);
@@ -307,6 +310,7 @@ export function useMobileTerminalSession({
         removeData = api.onData(target.ptySessionId, onData);
         removeExit = api.onExit(target.ptySessionId, onExit);
       }
+      initializedRef.current = true;
       inputDisp = term.onData((data) => {
         if (ctrlArmedRef.current) {
           ctrlArmedRef.current = false;
@@ -330,6 +334,8 @@ export function useMobileTerminalSession({
 
     return () => {
       disposed = true;
+      window.cancelAnimationFrame(deferredFitFrame);
+      for (const timer of deferredFitTimers) window.clearTimeout(timer);
       delete container.dataset.hasScrollback;
       termRef.current = null;
       fitRef.current = null;
@@ -423,6 +429,10 @@ export function useMobileTerminalSession({
   }, [target.ptySessionId]);
 
   const reconnect = useCallback(() => {
+    if (!initializedRef.current) {
+      setSessionNonce((n) => n + 1);
+      return;
+    }
     window.canvasWorkspace?.pty?.reconnect?.(target.ptySessionId);
   }, [target.ptySessionId]);
 

@@ -20,6 +20,7 @@ export function createWebPtyClient(
   const pendingResizes = new Map<string, { cols: number; rows: number }>();
   const flushingWrites = new Set<string>();
   const exitedSessions = new Set<string>();
+  const replayOnNextDataListener = new Set<string>();
   const lastOffsets = new Map<string, number>();
   let leaseSeq = 0;
   let wsUnsupported = typeof WebSocket === 'undefined';
@@ -333,7 +334,9 @@ export function createWebPtyClient(
         }
         const leaseId = `web-${id}-${++leaseSeq}`;
         activeLeases.set(id, leaseId);
-        if (!isStreamActive(id)) {
+        if (isStreamActive(id)) {
+          replayOnNextDataListener.add(id);
+        } else {
           startStream(id, true);
         }
         return {
@@ -412,7 +415,25 @@ export function createWebPtyClient(
     publishSnapshot: (id, text) => {
       snapshots.set(id, text);
     },
-    onData: (id, callback) => registry.onData(id, callback),
+    onData: (id, callback) => {
+      let active = true;
+      const unsub = registry.onData(id, callback);
+      if (replayOnNextDataListener.delete(id)) {
+        void client.getScrollback(id).then((res) => {
+          if (active && res.ok && res.text) {
+            try {
+              callback(res.text);
+            } catch {
+              // Isolate subscriber errors.
+            }
+          }
+        });
+      }
+      return () => {
+        active = false;
+        unsub();
+      };
+    },
     onExit: (id, callback) => registry.onExit(id, callback),
     onState: (id, callback) => registry.onState(id, callback),
     onRemoteResize: (id, callback) => registry.onRemoteResize(id, callback),

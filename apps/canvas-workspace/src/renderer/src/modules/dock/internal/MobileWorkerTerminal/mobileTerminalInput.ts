@@ -450,7 +450,8 @@ export function extractTerminalText(term: Terminal, scope: 'screen' | 'recent', 
   for (let i = start; i < end; i += 1) {
     const line = buf.getLine(i);
     if (!line) continue;
-    const text = line.translateToString(true);
+    const nextWrapped = i + 1 < end && Boolean(buf.getLine(i + 1)?.isWrapped);
+    const text = line.translateToString(!nextWrapped);
     if (line.isWrapped && lines.length > 0) {
       lines[lines.length - 1] += text;
     } else {
