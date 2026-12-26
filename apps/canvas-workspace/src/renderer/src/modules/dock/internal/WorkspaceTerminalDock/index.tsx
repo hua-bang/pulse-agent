@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { bindDockPty } from './bindDockPty';
+import { bindDockPty, createDockGeometryTracker } from './bindDockPty';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
@@ -282,13 +282,16 @@ export const WorkspaceTerminalDock = ({
       term.writeln(code < 0 ? '\r\n\x1b[2m[Terminal session is no longer running]\x1b[0m' : `\r\n\x1b[2m[Process exited with code ${code}]\x1b[0m`);
     };
     let detach: () => void;
+    let initialStale = false;
+    const spawnedCols = term.cols;
+    const spawnedRows = term.rows;
     if (subscribeWorker) {
       // The backend owns this PTY. A view must never create or kill it.
       detach = subscribeWorker(sessionId, showOutput, showExit);
       api.resize(sessionId, term.cols, term.rows);
       dismissBooting(true);
     } else {
-      const result = await api.spawn(sessionId, term.cols, term.rows, resolveSpawnCwd(),
+      const result = await api.spawn(sessionId, spawnedCols, spawnedRows, resolveSpawnCwd(),
         workspaceId === GLOBAL_CHAT_STORE_ID ? undefined : workspaceId);
       if (termRef.current !== term) {
         if (result.ok && result.leaseId) api.kill(sessionId, result.leaseId);
@@ -303,21 +306,28 @@ export const WorkspaceTerminalDock = ({
       detach = bindDockPty(api, sessionId, Boolean(externalPtySessionId), result, showOutput, showExit, (text) => {
         if (termRef.current === term) term.write(text);
       });
+      if (!result.reused && (term.cols !== spawnedCols || term.rows !== spawnedRows)) {
+        api.resize(sessionId, term.cols, term.rows);
+      } else if (result.reused && (result.cols !== term.cols || result.rows !== term.rows)) {
+        initialStale = true;
+      }
     }
 
+    const geometry = createDockGeometryTracker(api, sessionId, term, initialStale);
     const inputDisposable = term.onData((data) => {
+      geometry.reclaimIfStale();
       api.write(sessionId, data);
       captureTerminalInput(data);
-      if (data === '\r' || data === '\n') {
-        refreshCwd();
-      }
+      if (data === '\r' || data === '\n') refreshCwd();
     });
     const resizeDisposable = term.onResize(({ cols, rows }) => {
+      geometry.clearStale();
       api.resize(sessionId, cols, rows);
     });
 
     cleanupRef.current = () => {
       detach();
+      geometry.dispose();
       inputDisposable.dispose();
       resizeDisposable.dispose();
     };

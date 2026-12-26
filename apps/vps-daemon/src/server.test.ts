@@ -1576,6 +1576,8 @@ describe('vps-daemon end-to-end', () => {
     expect(writes).toEqual(['codex\r']);
     expect(received).toEqual([
       { type: 'data', data: 'banner\r\n', offset: 8 },
+      { type: 'resize', cols: 80, rows: 24 },
+      { type: 'resize', cols: 52, rows: 30 },
       { type: 'data', data: 'echo:codex\r', offset: 19 },
       { type: 'exit', exitCode: 0 },
     ]);

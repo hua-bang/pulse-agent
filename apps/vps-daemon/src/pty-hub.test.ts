@@ -225,4 +225,37 @@ describe('multi-client PTY liveness and resize guards', () => {
       await daemon.close();
     }
   });
+
+  it('tracks live cols/rows on spawnOrReuse and deduplicates unchanged resize calls', async () => {
+    const resizes: Array<{ cols: number; rows: number }> = [];
+    const spawner: PtySpawner = async () => ({
+      pid: 4242,
+      write() {},
+      resize(cols, rows) {
+        resizes.push({ cols, rows });
+      },
+      kill() {},
+      onData() {},
+      onExit() {},
+    });
+    const hub = new PtyHub(tmpdir(), spawner);
+    const first = await hub.spawnOrReuse({ id: 'geo-1', cols: 120, rows: 36 });
+    expect(first).toEqual({ ok: true, pid: 4242, reused: false, cols: 120, rows: 36 });
+
+    // Identical resize must not trigger SIGWINCH.
+    expect(hub.resize('geo-1', 120, 36)).toBe(true);
+    expect(resizes).toEqual([]);
+
+    // Reusing from a narrower mobile client must preserve desktop geometry and report it.
+    const reused = await hub.spawnOrReuse({ id: 'geo-1', cols: 45, rows: 24 });
+    expect(reused).toEqual({ ok: true, pid: 4242, reused: true, cols: 120, rows: 36 });
+    expect(resizes).toEqual([]);
+
+    // Explicit resize updates stored geometry and deduplicates repeats.
+    expect(hub.resize('geo-1', 80, 28)).toBe(true);
+    expect(hub.resize('geo-1', 80, 28)).toBe(true);
+    expect(resizes).toEqual([{ cols: 80, rows: 28 }]);
+    const reusedAfter = await hub.spawnOrReuse({ id: 'geo-1', cols: 45, rows: 24 });
+    expect(reusedAfter).toEqual({ ok: true, pid: 4242, reused: true, cols: 80, rows: 28 });
+  });
 });

@@ -11,6 +11,7 @@ export interface WorkerTerminalTarget {
   cliSessionId?: string;
   codexSessionMarker?: string;
   workspaceId?: string;
+  attachMode?: 'attach' | 'spawn';
   subscribe?: (id: string, onData: (data: string) => void, onExit: (code: number) => void) => () => void;
 }
 
@@ -28,13 +29,25 @@ export function nodeTerminalTarget(node: CanvasNode, workspaceId?: string): Work
     title: node.title || (node.type === 'agent' ? agentType : 'Terminal'),
     cwd: data?.cwd,
     workspaceId,
+    attachMode: node.type === 'terminal' ? 'spawn' : 'attach',
   };
 }
 
 const OPEN_WORKER_TERMINAL_EVENT = 'pulse:open-worker-terminal';
 
 export function isMobileH5Viewport(): boolean {
-  return typeof window !== 'undefined' && window.innerWidth <= 768;
+  if (typeof window === 'undefined') return false;
+  if (window.innerWidth <= 768) return true;
+  return (
+    Math.min(window.innerWidth, window.innerHeight) <= 768 &&
+    Boolean(window.matchMedia?.('(pointer: coarse)').matches)
+  );
+}
+
+export function canOpenWorkerTerminal(): boolean {
+  if (typeof window === 'undefined') return false;
+  const win = window as unknown as { canvasWorkspace?: { pty?: { workerRuntime?: boolean } } };
+  return win.canvasWorkspace?.pty?.workerRuntime !== false;
 }
 
 export function requestOpenWorkerTerminal(target: WorkerTerminalTarget): void {

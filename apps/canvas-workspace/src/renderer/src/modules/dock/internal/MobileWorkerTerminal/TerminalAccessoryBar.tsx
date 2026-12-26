@@ -94,11 +94,14 @@ export const TerminalAccessoryBar = ({
     onRefocusTerminal?.();
   };
 
-  const handlePasteClick = async () => {
-    const pasted = await onPaste();
-    if (!pasted) {
+  const handlePasteClick = () => {
+    if (typeof navigator.clipboard?.readText !== 'function') {
       openComposeAndFocus();
+      return;
     }
+    void onPaste().then((pasted) => {
+      if (!pasted) openComposeAndFocus();
+    });
   };
 
   return (
@@ -111,7 +114,7 @@ export const TerminalAccessoryBar = ({
               key={combo.label}
               type="button"
               className="orca-term__subbar-key"
-              onMouseDown={(e) => e.preventDefault()}
+              onPointerDown={(e) => e.preventDefault()}
               onClick={() => {
                 onSendRaw(combo.data);
                 onToggleCtrl();
@@ -131,7 +134,7 @@ export const TerminalAccessoryBar = ({
               type="button"
               className="orca-term__subbar-key"
               aria-label={item.aria}
-              onMouseDown={(e) => e.preventDefault()}
+              onPointerDown={(e) => e.preventDefault()}
               onClick={() => onSendRaw(item.data)}
             >
               {item.label}
@@ -162,7 +165,7 @@ export const TerminalAccessoryBar = ({
             type="button"
             className="orca-term__compose-send"
             aria-label={zh ? '发送' : 'Send'}
-            onMouseDown={(e) => e.preventDefault()}
+            onPointerDown={(e) => e.preventDefault()}
             onClick={submitDraft}
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -183,7 +186,7 @@ export const TerminalAccessoryBar = ({
           type="button"
           className={`orca-term__pill-btn orca-term__pill-text${ctrlArmed ? ' is-active' : ''}`}
           aria-pressed={ctrlArmed}
-          onMouseDown={(e) => e.preventDefault()}
+          onPointerDown={(e) => e.preventDefault()}
           onClick={onToggleCtrl}
         >
           Ctrl
@@ -192,7 +195,7 @@ export const TerminalAccessoryBar = ({
         <button
           type="button"
           className="orca-term__pill-btn orca-term__pill-text"
-          onMouseDown={(e) => e.preventDefault()}
+          onPointerDown={(e) => e.preventDefault()}
           onClick={() => onSendRaw('\x1b')}
         >
           Esc
@@ -201,7 +204,7 @@ export const TerminalAccessoryBar = ({
         <button
           type="button"
           className="orca-term__pill-btn orca-term__pill-text"
-          onMouseDown={(e) => e.preventDefault()}
+          onPointerDown={(e) => e.preventDefault()}
           onClick={() => onSendRaw('\t')}
         >
           Tab
@@ -212,7 +215,7 @@ export const TerminalAccessoryBar = ({
           className={`orca-term__pill-btn${dpadOpen ? ' is-active' : ''}`}
           aria-label={zh ? '方向键与快捷确认' : 'Arrow keys'}
           aria-pressed={dpadOpen}
-          onMouseDown={(e) => e.preventDefault()}
+          onPointerDown={(e) => e.preventDefault()}
           onClick={() => {
             setComposeOpen(false);
             setDpadOpen((prev) => !prev);
@@ -234,7 +237,7 @@ export const TerminalAccessoryBar = ({
           className={`orca-term__pill-btn${composeOpen ? ' is-active' : ''}`}
           aria-label={zh ? '中文 / 多行输入' : 'Compose input'}
           aria-pressed={composeOpen}
-          onMouseDown={(e) => e.preventDefault()}
+          onPointerDown={(e) => e.preventDefault()}
           onClick={() => {
             if (composeOpen) {
               setComposeOpen(false);
@@ -264,7 +267,7 @@ export const TerminalAccessoryBar = ({
           type="button"
           className="orca-term__pill-btn"
           aria-label={zh ? '粘贴' : 'Paste'}
-          onMouseDown={(e) => e.preventDefault()}
+          onPointerDown={(e) => e.preventDefault()}
           onClick={() => void handlePasteClick()}
         >
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -289,7 +292,7 @@ export const TerminalAccessoryBar = ({
           type="button"
           className="orca-term__pill-btn"
           aria-label={zh ? '回到底部 / 上一条命令' : 'Scroll to bottom or history'}
-          onMouseDown={(e) => e.preventDefault()}
+          onPointerDown={(e) => e.preventDefault()}
           onClick={onHistoryOrBottom}
         >
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -316,7 +319,7 @@ export const TerminalAccessoryBar = ({
           className={`orca-term__pill-btn${keyboardOpen ? ' is-active' : ''}`}
           aria-label={zh ? '切换键盘' : 'Toggle keyboard'}
           aria-pressed={keyboardOpen}
-          onMouseDown={(e) => e.preventDefault()}
+          onPointerDown={(e) => e.preventDefault()}
           onClick={onToggleKeyboard}
         >
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">

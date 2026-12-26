@@ -2,7 +2,8 @@ import { submitWorkerInput } from './mobile/worker/workerInput';
 import type { WebWorkerPty } from '../../shared/workerTerminalEvents';
 import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
 import { bindWebPtyResumeProbe } from './clients/webPtyResumeProbe';
-import { runWebPtySseStream } from './clients/webPtySseStream';
+import { createWebPtySessionRegistry } from './clients/webPtySessionRegistry';
+import { createWebPtyQueryHelpers, runWebPtySseStream } from './clients/webPtySseStream';
 import type { WebHostAuthSession } from './types';
 
 type PtyApi = CanvasWorkspaceApi['pty'];
@@ -11,60 +12,62 @@ export function createWebPtyClient(
   session: WebHostAuthSession,
   getActiveWorkspaceId: () => string | undefined,
 ): PtyApi & WebWorkerPty {
-  const dataListeners = new Map<string, Set<(data: string) => void>>();
-  const exitListeners = new Map<string, Set<(exitCode: number) => void>>();
   const streamControllers = new Map<string, AbortController>();
   const snapshots = new Map<string, string>();
   const activeLeases = new Map<string, string>();
+  const sockets = new Map<string, WebSocket>();
+  const pendingWrites = new Map<string, string>();
+  const pendingResizes = new Map<string, { cols: number; rows: number }>();
+  const flushingWrites = new Set<string>();
+  const exitedSessions = new Set<string>();
+  const replayOnNextDataListener = new Set<string>();
+  const lastOffsets = new Map<string, number>();
   let leaseSeq = 0;
+  let wsUnsupported = typeof WebSocket === 'undefined';
 
   const authHeaders = () => ({
     Authorization: `Bearer ${session.token}`,
     'Content-Type': 'application/json',
   });
 
-  const pendingData = new Map<string, string[]>();
-
-  const emitData = (id: string, chunk: string) => {
-    const set = dataListeners.get(id);
-    if (!set || set.size === 0) {
-      const queued = pendingData.get(id) ?? [];
-      queued.push(chunk);
-      pendingData.set(id, queued);
-      return;
-    }
-    for (const cb of [...set]) {
+  const closeTransport = (id: string) => {
+    resumeProbe.clear(id);
+    const ws = sockets.get(id);
+    if (ws) {
+      sockets.delete(id);
       try {
-        cb(chunk);
+        ws.close();
       } catch {
-        // Isolate subscriber errors.
+        /* ignore */
       }
+    }
+    const ctrl = streamControllers.get(id);
+    if (ctrl) {
+      ctrl.abort();
+      streamControllers.delete(id);
     }
   };
 
-  const emitExit = (id: string, exitCode: number) => {
-    const set = exitListeners.get(id);
-    if (!set) return;
-    for (const cb of [...set]) {
-      try {
-        cb(exitCode);
-      } catch {
-        // Isolate subscriber errors.
-      }
+  const registry = createWebPtySessionRegistry((id) => {
+    resumeProbe.clear(id);
+    queueMicrotask(() => {
+      if (registry.hasDataListeners(id)) return;
+      registry.clearPendingData(id);
+      closeTransport(id);
+    });
+  });
+
+  const isStreamActive = (id: string): boolean => {
+    const ws = sockets.get(id);
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+      return true;
     }
+    return streamControllers.has(id);
   };
 
-  const sockets = new Map<string, WebSocket>();
-  const pendingWrites = new Map<string, string>();
-  const pendingResizes = new Map<string, { cols: number; rows: number }>();
-  const flushingWrites = new Set<string>();
-  const exitedSessions = new Set<string>();
-  // End offset of the last output chunk per session. A reconnect sends it as
-  // `since` so the daemon replays exactly what was missed while offline.
-  const lastOffsets = new Map<string, number>();
-  let wsUnsupported = typeof WebSocket === 'undefined';
   const resumeProbe = bindWebPtyResumeProbe(sockets, (id) => {
-    if (!exitedSessions.has(id) && dataListeners.has(id)) {
+    if (!exitedSessions.has(id) && registry.hasDataListeners(id)) {
+      registry.clearReconnect(id);
       startStream(id, lastOffsets.get(id) === undefined);
     }
   });
@@ -117,6 +120,7 @@ export function createWebPtyClient(
     const controller = new AbortController();
     streamControllers.set(id, controller);
     exitedSessions.delete(id);
+    registry.clearReconnect(id);
 
     const since = includeScrollback ? undefined : lastOffsets.get(id);
     const qs = since !== undefined ? `?since=${since}` : includeScrollback ? '' : '?scrollback=0';
@@ -125,39 +129,62 @@ export function createWebPtyClient(
       url,
       token: session.token,
       signal: controller.signal,
+      onOpen: () => {
+        if (streamControllers.get(id) !== controller) return;
+        registry.resetAttempts(id);
+        registry.setState(id, { status: 'live', transport: 'sse' });
+      },
       onData: (data, offset) => {
         if (typeof offset === 'number') lastOffsets.set(id, offset);
-        if (data) emitData(id, data);
+        if (data) registry.emitData(id, data);
+      },
+      onResize: (cols, rows) => {
+        registry.setRemoteSize(id, cols, rows);
       },
       onExit: (exitCode) => {
         exitedSessions.add(id);
-        emitExit(id, exitCode);
+        registry.setState(id, {
+          status: 'exited',
+          exitCode,
+          reason: exitCode < 0 ? 'not_found' : 'process',
+        });
+        registry.emitExit(id, exitCode);
       },
-      onComplete: (sawExit) => {
+      onError: (status, message) => {
+        if (status === 404) return;
+        if (status === 401 || status === 403) {
+          exitedSessions.add(id);
+          registry.setState(id, { status: 'error', message, retryable: false });
+        }
+      },
+      onComplete: (sawExit, fatal) => {
         if (streamControllers.get(id) !== controller) return;
         streamControllers.delete(id);
         if (
           !controller.signal.aborted &&
           !sawExit &&
+          !fatal &&
           !exitedSessions.has(id) &&
-          dataListeners.has(id)
+          registry.hasDataListeners(id)
         ) {
-          window.setTimeout(() => {
+          registry.scheduleReconnect(id, () => {
             if (
               !streamControllers.has(id) &&
               !sockets.has(id) &&
               !exitedSessions.has(id) &&
-              dataListeners.has(id)
+              registry.hasDataListeners(id)
             ) {
               startStream(id, lastOffsets.get(id) === undefined);
             }
-          }, 1200);
+          });
         }
       },
     });
   }
 
   function startStream(id: string, includeScrollback = true): void {
+    registry.clearReconnect(id);
+    registry.setState(id, { status: 'connecting' });
     const existingCtrl = streamControllers.get(id);
     if (existingCtrl) {
       existingCtrl.abort();
@@ -194,6 +221,8 @@ export function createWebPtyClient(
     ws.onopen = () => {
       if (sockets.get(id) !== ws) return;
       opened = true;
+      registry.resetAttempts(id);
+      registry.setState(id, { status: 'live', transport: 'ws' });
       resumeProbe.markAlive(id);
       const queuedResize = pendingResizes.get(id);
       if (queuedResize) {
@@ -216,14 +245,24 @@ export function createWebPtyClient(
           data?: string;
           offset?: number;
           exitCode?: number;
+          cols?: number;
+          rows?: number;
         };
         if (parsed.type === 'data' && typeof parsed.data === 'string') {
           if (typeof parsed.offset === 'number') lastOffsets.set(id, parsed.offset);
-          if (parsed.data) emitData(id, parsed.data);
+          if (parsed.data) registry.emitData(id, parsed.data);
+        } else if (
+          parsed.type === 'resize' &&
+          typeof parsed.cols === 'number' &&
+          typeof parsed.rows === 'number'
+        ) {
+          registry.setRemoteSize(id, parsed.cols, parsed.rows);
         } else if (parsed.type === 'exit') {
           sawExit = true;
           exitedSessions.add(id);
-          emitExit(id, typeof parsed.exitCode === 'number' ? parsed.exitCode : 0);
+          const code = typeof parsed.exitCode === 'number' ? parsed.exitCode : 0;
+          registry.setState(id, { status: 'exited', exitCode: code, reason: 'process' });
+          registry.emitExit(id, code);
         }
       } catch {
         // Ignore malformed frames.
@@ -236,8 +275,6 @@ export function createWebPtyClient(
       resumeProbe.clear(id);
       if (sawExit || exitedSessions.has(id)) return;
       if (!opened) {
-        // Fall back to SSE + POST for this session without permanently disabling
-        // WebSockets page-wide (a single 404 or transient blip can close before open).
         startSseStream(id, includeScrollback);
         const queuedResize = pendingResizes.get(id);
         if (queuedResize) {
@@ -247,12 +284,17 @@ export function createWebPtyClient(
         if (pendingWrites.has(id)) void flushHttpWrites(id);
         return;
       }
-      if (dataListeners.has(id)) {
-        window.setTimeout(() => {
-          if (!sockets.has(id) && !exitedSessions.has(id) && dataListeners.has(id)) {
+      if (registry.hasDataListeners(id)) {
+        registry.scheduleReconnect(id, () => {
+          if (
+            !sockets.has(id) &&
+            !streamControllers.has(id) &&
+            !exitedSessions.has(id) &&
+            registry.hasDataListeners(id)
+          ) {
             startStream(id, lastOffsets.get(id) === undefined);
           }
-        }, 1200);
+        });
       }
     };
   }
@@ -280,15 +322,31 @@ export function createWebPtyClient(
           ok?: boolean;
           pid?: number;
           reused?: boolean;
+          cols?: number;
+          rows?: number;
           error?: string;
         };
         if (!res.ok || !body.ok) {
           return { ok: false, error: body.error || `PTY spawn failed (HTTP ${res.status})` };
         }
+        if (typeof body.cols === 'number' && typeof body.rows === 'number') {
+          registry.setRemoteSize(id, body.cols, body.rows);
+        }
         const leaseId = `web-${id}-${++leaseSeq}`;
         activeLeases.set(id, leaseId);
-        startStream(id, true);
-        return { ok: true, pid: body.pid, reused: body.reused, leaseId };
+        if (isStreamActive(id)) {
+          replayOnNextDataListener.add(id);
+        } else {
+          startStream(id, true);
+        }
+        return {
+          ok: true,
+          pid: body.pid,
+          reused: body.reused,
+          leaseId,
+          cols: body.cols,
+          rows: body.rows,
+        };
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
@@ -326,140 +384,65 @@ export function createWebPtyClient(
       }).catch(() => undefined);
     },
     kill: (id, leaseId) => {
-      if (leaseId && activeLeases.get(id) && activeLeases.get(id) !== leaseId) return;
+      if (leaseId) {
+        if (activeLeases.get(id) && activeLeases.get(id) !== leaseId) return;
+        activeLeases.delete(id);
+        // Never tear down the shared stream while other listeners are still attached.
+        if (registry.hasDataListeners(id)) return;
+        lastOffsets.delete(id);
+        registry.clearPendingData(id);
+        pendingWrites.delete(id);
+        pendingResizes.delete(id);
+        closeTransport(id);
+        return;
+      }
+      if (session.role === 'viewer') return;
       activeLeases.delete(id);
       lastOffsets.delete(id);
-      pendingData.delete(id);
+      registry.clearPendingData(id);
       pendingWrites.delete(id);
       pendingResizes.delete(id);
-      const ws = sockets.get(id);
-      if (ws) {
-        sockets.delete(id);
-        try {
-          ws.close();
-        } catch {
-          /* ignore */
-        }
-      }
-      const ctrl = streamControllers.get(id);
-      if (ctrl) {
-        ctrl.abort();
-        streamControllers.delete(id);
-      }
-      // Lease release (component unmount / tab switch) only detaches the local
-      // stream so the daemon PTY stays alive for other clients and reloads.
-      if (leaseId || session.role === 'viewer') return;
+      registry.clearReconnect(id);
+      closeTransport(id);
       exitedSessions.add(id);
+      registry.setState(id, { status: 'exited', exitCode: 0, reason: 'stopped' });
       void fetch(`${session.endpoint}/v1/pty/${encodeURIComponent(id)}/kill`, {
         method: 'POST',
         headers: authHeaders(),
       }).catch(() => undefined);
     },
-    getCwd: async (id) => {
-      try {
-        const res = await fetch(`${session.endpoint}/v1/pty/${encodeURIComponent(id)}/cwd`, {
-          headers: { Authorization: `Bearer ${session.token}` },
-        });
-        if (!res.ok) return { ok: false, cwd: null };
-        const body = (await res.json()) as { ok?: boolean; cwd?: string | null };
-        return { ok: Boolean(body.ok), cwd: body.cwd ?? null };
-      } catch {
-        return { ok: false, cwd: null };
-      }
-    },
+    ...createWebPtyQueryHelpers(session.endpoint, session.token, snapshots),
     publishSnapshot: (id, text) => {
       snapshots.set(id, text);
     },
-    getScrollback: async (id, maxChars) => {
-      try {
-        const q = typeof maxChars === 'number' ? `?maxChars=${maxChars}` : '';
-        const res = await fetch(
-          `${session.endpoint}/v1/pty/${encodeURIComponent(id)}/scrollback${q}`,
-          {
-            headers: { Authorization: `Bearer ${session.token}` },
-          },
-        );
-        if (!res.ok) {
-          const cached = snapshots.get(id);
-          return cached !== undefined
-            ? { ok: true, text: cached }
-            : { ok: false, error: `HTTP ${res.status}` };
-        }
-        const body = (await res.json()) as { ok?: boolean; text?: string; error?: string };
-        return { ok: Boolean(body.ok), text: body.text, error: body.error };
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) };
-      }
-    },
-    checkCommand: async (command) => {
-      try {
-        const res = await fetch(
-          `${session.endpoint}/v1/runtime/check-command?command=${encodeURIComponent(command)}`,
-          { headers: { Authorization: `Bearer ${session.token}` } },
-        );
-        if (!res.ok) return { ok: false, available: false };
-        const body = (await res.json()) as { ok?: boolean; available?: boolean; path?: string };
-        return { ok: Boolean(body.ok), available: Boolean(body.available), path: body.path };
-      } catch {
-        return { ok: false, available: false };
-      }
-    },
     onData: (id, callback) => {
-      let set = dataListeners.get(id);
-      if (!set) {
-        set = new Set();
-        dataListeners.set(id, set);
-      }
-      set.add(callback);
-      const buffered = pendingData.get(id);
-      if (buffered && buffered.length > 0) {
-        pendingData.delete(id);
-        for (const chunk of buffered) {
-          try {
-            callback(chunk);
-          } catch {
-            // Isolate subscriber errors.
+      let active = true;
+      const unsub = registry.onData(id, callback);
+      if (replayOnNextDataListener.delete(id)) {
+        void client.getScrollback(id).then((res) => {
+          if (active && res.ok && res.text) {
+            try {
+              callback(res.text);
+            } catch {
+              // Isolate subscriber errors.
+            }
           }
-        }
+        });
       }
       return () => {
-        set?.delete(callback);
-        if (set && set.size === 0) {
-          dataListeners.delete(id);
-          pendingData.delete(id);
-          resumeProbe.clear(id);
-          queueMicrotask(() => {
-            if (dataListeners.has(id)) return;
-            pendingData.delete(id);
-            const ws = sockets.get(id);
-            if (ws) {
-              sockets.delete(id);
-              try {
-                ws.close();
-              } catch {
-                /* ignore */
-              }
-            }
-            const ctrl = streamControllers.get(id);
-            if (ctrl) {
-              ctrl.abort();
-              streamControllers.delete(id);
-            }
-          });
-        }
+        active = false;
+        unsub();
       };
     },
-    onExit: (id, callback) => {
-      let set = exitListeners.get(id);
-      if (!set) {
-        set = new Set();
-        exitListeners.set(id, set);
-      }
-      set.add(callback);
-      return () => {
-        set?.delete(callback);
-        if (set && set.size === 0) exitListeners.delete(id);
-      };
+    onExit: (id, callback) => registry.onExit(id, callback),
+    onState: (id, callback) => registry.onState(id, callback),
+    onRemoteResize: (id, callback) => registry.onRemoteResize(id, callback),
+    reconnect: (id) => {
+      if (session.role === 'viewer') return;
+      exitedSessions.delete(id);
+      registry.resetAttempts(id);
+      registry.clearReconnect(id);
+      startStream(id, lastOffsets.get(id) === undefined);
     },
   };
 
@@ -469,10 +452,27 @@ export function createWebPtyClient(
     submitWorkerInput: (id, data, worker) => submitWorkerInput(session, id, data, worker),
     subscribe(id, onData, onExit) {
       if (session.role === 'viewer') return () => {};
+      let active = true;
+      const alreadyStreaming = isStreamActive(id);
       const removeData = client.onData(id, onData);
       const removeExit = client.onExit(id, onExit);
-      startStream(id, true);
+      if (alreadyStreaming) {
+        // Replay existing scrollback only to this new subscriber without tearing
+        // down the shared WebSocket for already-mounted views.
+        void client.getScrollback(id).then((res) => {
+          if (active && res.ok && res.text) {
+            try {
+              onData(res.text);
+            } catch {
+              // Isolate subscriber errors.
+            }
+          }
+        });
+      } else {
+        startStream(id, true);
+      }
       return () => {
+        active = false;
         removeData();
         removeExit();
       };

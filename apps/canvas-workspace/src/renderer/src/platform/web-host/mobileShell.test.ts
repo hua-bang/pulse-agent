@@ -141,7 +141,7 @@ describe('mountMobileWebShell', () => {
       if (opens) {
         expect(open).toHaveBeenCalledWith({
           dispatchId: 'agent-1', ptySessionId: 'pty-42', workspaceId: 'ws-1',
-          agentType: 'agy', title: 'AGY', cwd: '/work', subscribe: expect.any(Function),
+          agentType: 'agy', title: 'AGY', cwd: '/work', attachMode: 'attach',
         });
       }
       if (!opens) {
@@ -177,7 +177,7 @@ describe('mountMobileWebShell', () => {
       expect(open).toHaveBeenCalledTimes(1);
       expect(open).toHaveBeenCalledWith({
         dispatchId: 'agent-canvas', ptySessionId: 'pty-canvas-1', workspaceId: 'ws-1',
-        agentType: 'agy', title: 'Coding Agent', cwd: '/work/wayzao', subscribe: expect.any(Function),
+        agentType: 'agy', title: 'Coding Agent', cwd: '/work/wayzao', attachMode: 'attach',
       });
       expect(document.querySelector('[data-h5-view="reader"]')?.classList.contains('is-open')).toBe(false);
     } finally {

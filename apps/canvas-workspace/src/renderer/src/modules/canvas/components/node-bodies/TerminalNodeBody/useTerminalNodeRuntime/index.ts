@@ -304,13 +304,24 @@ export function useTerminalNodeRuntime({
     }
 
     let hasUserInput = false;
+    let geometryStale = Boolean(
+      reusedSession && (result.cols !== term.cols || result.rows !== term.rows),
+    );
+    const removeRemoteResize = api.onRemoteResize?.(sessionId, ({ cols, rows }) => {
+      if (cols !== term.cols || rows !== term.rows) geometryStale = true;
+    });
     term.onData((input: string) => {
       hasUserInput = true;
+      if (geometryStale) {
+        geometryStale = false;
+        api.resize(sessionId, term.cols, term.rows);
+      }
       api.write(sessionId, input);
       captureTerminalInput(input);
     });
     term.onResize(({ cols, rows }) => {
       if (!reusedSession || hasUserInput) {
+        geometryStale = false;
         api.resize(sessionId, cols, rows);
       }
     });
@@ -332,6 +343,7 @@ export function useTerminalNodeRuntime({
         removePrompt?.();
         removeData?.();
         removeExit();
+        removeRemoteResize?.();
       });
     };
     killSessionRef.current = () => {

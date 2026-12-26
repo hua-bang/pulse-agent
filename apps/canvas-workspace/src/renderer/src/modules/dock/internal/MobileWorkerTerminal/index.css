@@ -27,9 +27,45 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 10px;
+  padding: calc(8px + env(safe-area-inset-top, 0px))
+    calc(14px + env(safe-area-inset-right, 0px)) 10px
+    calc(14px + env(safe-area-inset-left, 0px));
   background: #131519;
   flex: none;
+}
+
+.orca-term__status-banner {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px calc(14px + env(safe-area-inset-right, 0px)) 6px
+    calc(14px + env(safe-area-inset-left, 0px));
+  background: rgba(224, 175, 104, 0.12);
+  border-top: 1px solid rgba(224, 175, 104, 0.22);
+  border-bottom: 1px solid rgba(224, 175, 104, 0.22);
+  font-size: 12px;
+  color: #f0c47e;
+}
+
+.orca-term__status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orca-term__status-action {
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(240, 196, 126, 0.4);
+  background: rgba(240, 196, 126, 0.16);
+  color: #fff3da;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
 }
 
 .orca-term__circle-btn {
@@ -207,6 +243,15 @@
   cursor: pointer;
 }
 
+.orca-term__body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  overflow: hidden;
+}
+
 .orca-term__viewport {
   flex: 1;
   min-height: 0;
@@ -215,6 +260,10 @@
   overscroll-behavior: contain;
   touch-action: none;
   background: #191c22;
+}
+
+.orca-term__viewport[data-width-mode="desktop"] {
+  overflow-x: auto;
 }
 
 .orca-term__viewport .xterm {
@@ -229,7 +278,14 @@
 }
 
 .orca-term__viewport .xterm-helper-textarea {
-  font-size: 16px;
+  position: fixed !important;
+  left: 0 !important;
+  top: 0 !important;
+  width: 1px !important;
+  height: 1px !important;
+  font-size: 16px !important;
+  opacity: 0 !important;
+  pointer-events: none;
 }
 
 .orca-term__viewport .xterm-scrollable-element > .scrollbar.vertical {
@@ -241,7 +297,7 @@
 .orca-term__viewport[data-has-scrollback="true"] .xterm-scrollable-element > .scrollbar.vertical {
   pointer-events: auto;
   opacity: 0.55;
-  width: 22px !important;
+  width: 14px !important;
 }
 
 .orca-term__viewport[data-has-scrollback="true"]
@@ -252,6 +308,8 @@
 
 .orca-term__viewport .xterm-scrollable-element > .scrollbar.vertical > .slider {
   touch-action: none;
+  left: 0 !important;
+  width: 100% !important;
   border-radius: 999px;
 }
 
@@ -261,12 +319,92 @@
   background: #191c22 !important;
 }
 
+.orca-term__scroll-bottom {
+  position: absolute;
+  right: 22px;
+  bottom: 12px;
+  z-index: 12;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(122, 162, 247, 0.35);
+  background: rgba(25, 28, 34, 0.92);
+  color: #e6e9ef;
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.orca-term__copy-sheet {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  background: #131519;
+  color: #e6e9ef;
+}
+
+.orca-term__copy-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.orca-term__copy-tabs,
+.orca-term__copy-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.orca-term__copy-tab,
+.orca-term__copy-btn {
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #1f222a;
+  color: #c8cedb;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.orca-term__copy-tab.is-active,
+.orca-term__copy-btn.is-primary {
+  background: #3186ff;
+  border-color: #3186ff;
+  color: #ffffff;
+}
+
+.orca-term__copy-body {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 12px 14px calc(16px + env(safe-area-inset-bottom, 0px));
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-touch-callout: default;
+}
+
 .orca-term__dock {
   flex: none;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+  padding: 8px calc(12px + env(safe-area-inset-right, 0px))
+    calc(10px + env(safe-area-inset-bottom, 0px))
+    calc(12px + env(safe-area-inset-left, 0px));
   background: #131519;
 }
 

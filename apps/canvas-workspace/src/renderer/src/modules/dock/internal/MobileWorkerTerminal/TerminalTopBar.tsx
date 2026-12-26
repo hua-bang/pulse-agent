@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { PtyConnectionState } from '../../../../../../shared/api/workspace-api';
 import { Button, Portal } from '../../../../components/ui';
 import { isH5AgentTab } from '../../../../shared/canvasMotion';
 import { AgentIcon } from '../../../coding-agent/icon';
@@ -9,7 +10,11 @@ interface TerminalTopBarProps {
   embedded?: boolean;
   actionsHost?: HTMLElement | null;
   sessions: readonly WorkerTerminalTarget[];
-  exited: boolean;
+  connState: PtyConnectionState;
+  widthMode: 'fit' | 'desktop';
+  remoteCols?: number;
+  canToggleWidthMode?: boolean;
+  canRestart?: boolean;
   zh: boolean;
   fontSize: number;
   onClose: () => void;
@@ -17,6 +22,10 @@ interface TerminalTopBarProps {
   onFontSizeChange: (delta: number) => void;
   onSendRaw: (data: string) => void;
   onScrollToBottom: () => void;
+  onOpenCopyMode: () => void;
+  onToggleWidthMode?: () => void;
+  onReconnect?: () => void;
+  onRestart?: () => void;
   onStopProcess: () => void;
 }
 
@@ -27,12 +36,40 @@ function shortCwdName(cwd: string | undefined): string {
   return idx >= 0 ? cleaned.slice(idx + 1) : cleaned;
 }
 
+function formatSubtitle(
+  connState: PtyConnectionState,
+  cwdLabel: string,
+  agentType: string,
+  widthMode: 'fit' | 'desktop',
+  remoteCols: number | undefined,
+  zh: boolean,
+): string {
+  if (connState.status === 'connecting') return zh ? '连接中…' : 'Connecting…';
+  if (connState.status === 'reconnecting') {
+    return zh ? `重连中 (#${connState.attempt})…` : `Reconnecting (#${connState.attempt})…`;
+  }
+  if (connState.status === 'exited') {
+    if (connState.reason === 'not_found') return zh ? '未运行' : 'Not running';
+    return zh ? '已退出' : 'Exited';
+  }
+  if (connState.status === 'error') return connState.message || (zh ? '连接失败' : 'Connection error');
+  const base = cwdLabel || agentType;
+  if (widthMode === 'desktop' && remoteCols) {
+    return `${base} · ${remoteCols}${zh ? '列' : ' cols'}`;
+  }
+  return base;
+}
+
 export const TerminalTopBar = ({
   target,
   embedded,
   actionsHost,
   sessions,
-  exited,
+  connState,
+  widthMode,
+  remoteCols,
+  canToggleWidthMode,
+  canRestart,
   zh,
   fontSize,
   onClose,
@@ -40,6 +77,10 @@ export const TerminalTopBar = ({
   onFontSizeChange,
   onSendRaw,
   onScrollToBottom,
+  onOpenCopyMode,
+  onToggleWidthMode,
+  onReconnect,
+  onRestart,
   onStopProcess,
 }: TerminalTopBarProps) => {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -54,8 +95,9 @@ export const TerminalTopBar = ({
     setArmedStop(false);
   }, [target.ptySessionId]);
 
+  const exited = connState.status === 'exited';
   const cwdLabel = shortCwdName(target.cwd);
-  const subtitle = exited ? (zh ? '已退出' : 'Exited') : cwdLabel || target.agentType;
+  const subtitle = formatSubtitle(connState, cwdLabel, target.agentType, widthMode, remoteCols, zh);
   const sessionCount = Math.max(1, sessions.length);
 
   const actions = (
@@ -76,6 +118,36 @@ export const TerminalTopBar = ({
           </button>
         </div>
       </div>
+      <button
+        type="button"
+        className="orca-term__popover-item"
+        onClick={() => {
+          onOpenCopyMode();
+          setMenuOpen(false);
+        }}
+      >
+        <span>{zh ? '选择 / 复制文本' : 'Select & Copy'}</span>
+      </button>
+      {canToggleWidthMode && onToggleWidthMode && (
+        <button
+          type="button"
+          className="orca-term__popover-item"
+          onClick={() => {
+            onToggleWidthMode();
+            setMenuOpen(false);
+          }}
+        >
+          <span>
+            {widthMode === 'desktop'
+              ? zh
+                ? '适配手机宽度'
+                : 'Fit to phone'
+              : zh
+                ? `保持桌面宽度 (${remoteCols ?? ''}列)`
+                : `Desktop width (${remoteCols ?? ''})`}
+          </span>
+        </button>
+      )}
       <button
         type="button"
         className="orca-term__popover-item"
@@ -108,6 +180,32 @@ export const TerminalTopBar = ({
       >
         <span>{zh ? '滚动到底部' : 'Scroll to bottom'}</span>
       </button>
+      {(connState.status === 'reconnecting' ||
+        (connState.status === 'error' && connState.retryable)) &&
+        onReconnect && (
+          <button
+            type="button"
+            className="orca-term__popover-item"
+            onClick={() => {
+              onReconnect();
+              setMenuOpen(false);
+            }}
+          >
+            <span>{zh ? '立即重连' : 'Reconnect now'}</span>
+          </button>
+        )}
+      {exited && canRestart && onRestart && (
+        <button
+          type="button"
+          className="orca-term__popover-item"
+          onClick={() => {
+            onRestart();
+            setMenuOpen(false);
+          }}
+        >
+          <span>{zh ? '重启终端' : 'Restart terminal'}</span>
+        </button>
+      )}
       {!embedded && !exited && (
         <button
           type="button"
@@ -136,51 +234,79 @@ export const TerminalTopBar = ({
     </>
   );
 
+  const showBanner =
+    connState.status === 'reconnecting' ||
+    connState.status === 'error' ||
+    (connState.status === 'exited' && Boolean(canRestart && onRestart));
+
+  const statusBanner = showBanner ? (
+    <div className="orca-term__status-banner" role="status">
+      <span className="orca-term__status-text">{subtitle}</span>
+      {(connState.status === 'reconnecting' ||
+        (connState.status === 'error' && connState.retryable)) &&
+        onReconnect && (
+          <button type="button" className="orca-term__status-action" onClick={onReconnect}>
+            {zh ? '重连' : 'Reconnect'}
+          </button>
+        )}
+      {connState.status === 'exited' && canRestart && onRestart && (
+        <button type="button" className="orca-term__status-action" onClick={onRestart}>
+          {zh ? '重启终端' : 'Restart'}
+        </button>
+      )}
+    </div>
+  ) : null;
+
   if (embedded) {
-    if (!actionsHost) return null;
     return (
-      <Portal target={actionsHost}>
-        <small>
-          {zh ? '终端' : 'Terminal'} · {subtitle}
-        </small>
-        {actions}
-        <Button variant="secondary" onClick={onClose}>
-          {zh ? '断开终端视图' : 'Detach terminal'}
-        </Button>
-      </Portal>
+      <>
+        {statusBanner}
+        {actionsHost && (
+          <Portal target={actionsHost}>
+            <small>
+              {zh ? '终端' : 'Terminal'} · {subtitle}
+            </small>
+            {actions}
+            <Button variant="secondary" onClick={onClose}>
+              {zh ? '断开终端视图' : 'Detach terminal'}
+            </Button>
+          </Portal>
+        )}
+      </>
     );
   }
 
   return (
-    <header className="orca-term__topbar">
-      <button
-        type="button"
-        className="orca-term__circle-btn"
-        aria-label={zh ? '返回' : 'Back'}
-        onClick={onClose}
-      >
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path
-            d="M15 18l-6-6 6-6"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </button>
+    <>
+      <header className="orca-term__topbar">
+        <button
+          type="button"
+          className="orca-term__circle-btn"
+          aria-label={zh ? '返回' : 'Back'}
+          onClick={onClose}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path
+              d="M15 18l-6-6 6-6"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </button>
 
-      <div className="orca-term__title-wrap" title={`${target.dispatchId} · ${target.title}`}>
-        <div className="orca-term__title-row">
-          <AgentIcon id={target.agentType} size={15} />
-          <span className="orca-term__title">{target.title}</span>
+        <div className="orca-term__title-wrap" title={`${target.dispatchId} · ${target.title}`}>
+          <div className="orca-term__title-row">
+            <AgentIcon id={target.agentType} size={15} />
+            <span className="orca-term__title">{target.title}</span>
+          </div>
+          <div className="orca-term__subtitle">
+            {isH5AgentTab() ? `${subtitle} · ${target.dispatchId}` : subtitle}
+          </div>
         </div>
-        <div className="orca-term__subtitle">
-          {isH5AgentTab() ? `${subtitle} · ${target.dispatchId}` : subtitle}
-        </div>
-      </div>
 
-      <div className="orca-term__top-actions">
+        <div className="orca-term__top-actions">
         <button
           type="button"
           className={`orca-term__circle-btn${menuOpen ? ' is-active' : ''}`}
@@ -251,6 +377,8 @@ export const TerminalTopBar = ({
           </div>
         </>
       )}
-    </header>
+      </header>
+      {statusBanner}
+    </>
   );
 };

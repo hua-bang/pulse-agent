@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import type { CanvasNode, CanvasTransform } from '../../../../../../types';
-import { isMobileH5Viewport, nodeTerminalTarget, requestOpenWorkerTerminal } from '../../../../../../shared/workerTerminalEvents';
+import {
+  canOpenWorkerTerminal,
+  isMobileH5Viewport,
+  nodeTerminalTarget,
+  requestOpenWorkerTerminal,
+} from '../../../../../../shared/workerTerminalEvents';
 import { H5_FULLSCREEN_NODE_EVENT } from '../../../../../../platform/web-host/types';
 import { OVERVIEW_SCALE_THRESHOLD } from '../../../../runtime/useCanvas';
 import { FULLSCREEN_NODE_TYPES } from '../../CanvasNodeView/constants';
@@ -61,7 +66,11 @@ export const useCanvasFocusMode = ({
 
   const handleToggleFullscreen = useCallback((nodeId: string) => {
     const node = nodesById.get(nodeId);
-    const target = isMobileH5Viewport() && node && nodeTerminalTarget(node, workspaceId);
+    const target =
+      isMobileH5Viewport() &&
+      canOpenWorkerTerminal() &&
+      node &&
+      nodeTerminalTarget(node, workspaceId);
     if (target) {
       requestOpenWorkerTerminal(target);
       setSelectedNodeIds([nodeId]);

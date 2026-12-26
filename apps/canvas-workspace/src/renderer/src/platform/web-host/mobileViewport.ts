@@ -54,6 +54,14 @@ export function bindMobileViewport(): () => void {
   let lastVvHeight = '';
   let lastVvOffsetTop = '';
 
+  const isMobileViewport = () => {
+    if (window.innerWidth <= 768) return true;
+    return (
+      Math.min(window.innerWidth, window.innerHeight) <= 768 &&
+      Boolean(window.matchMedia?.('(pointer: coarse)').matches)
+    );
+  };
+
   const sync = () => {
     if (Math.abs(window.innerWidth - lastInnerWidth) > 40) {
       lastInnerWidth = window.innerWidth;
@@ -61,7 +69,7 @@ export function bindMobileViewport(): () => void {
     } else if (!isTextEditableElement(document.activeElement)) {
       maxLayoutHeight = Math.max(maxLayoutHeight, currentHeight());
     }
-    if (window.innerWidth > 768) {
+    if (!isMobileViewport()) {
       setKeyboard(false);
       if (lastVvHeight) {
         lastVvHeight = '';
