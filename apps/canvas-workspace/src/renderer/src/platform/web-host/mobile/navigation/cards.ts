@@ -8,6 +8,7 @@ import {
   resolveCardFilterClick,
 } from '../../mobileCardsRender';
 import { bindMobileCardSearch } from '../readerActions';
+import { replaceChildrenFromHtml } from './domHtml';
 
 export function bindCardGrid(host: HTMLElement, canEdit: boolean, data: () => CanvasSaveData | null) {
   let activeFilter: CardFilter = { kind: 'all' };
@@ -31,7 +32,7 @@ export function bindCardGrid(host: HTMLElement, canEdit: boolean, data: () => Ca
     filtersEl.hidden = hasNoCards;
     if (rebuildFilters && !hasNoCards) {
       const prevScrollLeft = filtersEl.scrollLeft;
-      filtersEl.innerHTML = renderFilterChipsHtml(contentNodes, frames, activeFilter);
+      replaceChildrenFromHtml(filtersEl, renderFilterChipsHtml(contentNodes, frames, activeFilter));
       filtersEl.scrollLeft = prevScrollLeft;
     }
 
@@ -40,14 +41,14 @@ export function bindCardGrid(host: HTMLElement, canEdit: boolean, data: () => Ca
 
     if (filtered.length === 0) {
       cardsEl.className = 'pulse-h5-masonry is-empty';
-      cardsEl.innerHTML = renderCardsEmptyHtml(
-        Boolean(searchQuery.trim()) || activeFilter.kind !== 'all',
-        canEdit,
+      replaceChildrenFromHtml(
+        cardsEl,
+        renderCardsEmptyHtml(Boolean(searchQuery.trim()) || activeFilter.kind !== 'all', canEdit),
       );
       return;
     }
     cardsEl.className = 'pulse-h5-masonry';
-    cardsEl.innerHTML = filtered.map((n) => renderCardHtml(n, frames)).join('');
+    replaceChildrenFromHtml(cardsEl, filtered.map((n) => renderCardHtml(n, frames)).join(''));
   }
 
   filtersEl.addEventListener('click', (event) => {

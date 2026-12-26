@@ -12,11 +12,8 @@ import {
   savePrimaryHost,
   syncPrimaryHostMounts,
 } from './primaryHost';
-import {
-  exchangePairingCode,
-  extractPairingInput,
-  readPairingCodeFromUrl,
-} from './pairing';
+import { mountReactAuthGate } from './mobile/views/WebAuthGate';
+import { exchangePairingCode, readPairingCodeFromUrl } from './pairing';
 import {
   readSavedWebWorkspaces,
   removeSavedWebWorkspace,
@@ -273,126 +270,12 @@ function mountAuthGate(
   initial: Partial<WebHostStoredCredentials>,
   initialError?: string,
 ): Promise<WebHostAuthSession> {
-  return new Promise((resolveSession) => {
-    const isZh = typeof navigator !== 'undefined' && navigator.language.toLowerCase().startsWith('zh');
-    const copy = isZh
-      ? {
-          eyebrow: 'PULSE CANVAS · WEB',
-          title: '连接到远程工作区',
-          subtitle: '支持直接粘贴桌面端「Share」生成的 pulse-share://v1/... 邀请码，或 VPS 管理员 Token。',
-          tokenLabel: '共享邀请码 / VPS Token',
-          tokenPlaceholder: '粘贴 pulse-share://v1/... 或 PULSE_VPS_TOKEN',
-          nameLabel: '协作昵称（可选）',
-          namePlaceholder: '例如：Jasper（手机）',
-          advanced: '自定义 VPS 地址（使用邀请码时无需填写）',
-          endpointLabel: 'VPS 地址（留空默认当前域名）',
-          submit: '进入工作区',
-          connecting: '连接中...',
-        }
-      : {
-          eyebrow: 'PULSE CANVAS · WEB',
-          title: 'Connect to Workspace',
-          subtitle: 'Paste a pulse-share://v1/... invite code from desktop Share, or your VPS admin token.',
-          tokenLabel: 'Invite Code or VPS Token',
-          tokenPlaceholder: 'Paste pulse-share://v1/... or PULSE_VPS_TOKEN',
-          nameLabel: 'Display Name (optional)',
-          namePlaceholder: 'e.g. Jasper (Mobile)',
-          advanced: 'Custom VPS Endpoint (optional for invite codes)',
-          endpointLabel: 'VPS Endpoint URL (blank = current origin)',
-          submit: 'Open Workspace',
-          connecting: 'Connecting...',
-        };
-
-    const defaultEndpoint = initial.endpoint?.trim() || '';
-    root.innerHTML = `
-      <div class="pulse-web-auth-backdrop">
-        <form class="pulse-web-auth-card" id="pulse-web-auth-form">
-          <div class="pulse-web-auth-header">
-            <img class="pulse-web-auth-logo" src="/icon.png" alt="Pulse Canvas" />
-            <div class="pulse-web-auth-heading">
-              <span class="pulse-web-auth-eyebrow">${copy.eyebrow}</span>
-              <h1 class="pulse-web-auth-title">${copy.title}</h1>
-            </div>
-          </div>
-          <div class="pulse-web-auth-body">
-            <p class="pulse-web-auth-subtitle">${copy.subtitle}</p>
-            <label class="pulse-web-auth-row">
-              <span>${copy.tokenLabel}</span>
-              <input id="pulse-web-token" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" required placeholder="${copy.tokenPlaceholder}" value="" />
-            </label>
-            <label class="pulse-web-auth-row">
-              <span>${copy.nameLabel}</span>
-              <input id="pulse-web-name" type="text" autocomplete="name" placeholder="${copy.namePlaceholder}" value="" />
-            </label>
-            <details class="pulse-web-auth-advanced" ${defaultEndpoint ? 'open' : ''}>
-              <summary>${copy.advanced}</summary>
-              <label class="pulse-web-auth-row">
-                <span>${copy.endpointLabel}</span>
-                <input id="pulse-web-endpoint" type="url" inputmode="url" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="${window.location.origin}" value="" />
-              </label>
-            </details>
-            <div id="pulse-web-auth-error" class="pulse-web-auth-error" role="alert"></div>
-            <button id="pulse-web-auth-submit" type="submit" class="pulse-web-auth-submit">${copy.submit}</button>
-          </div>
-        </form>
-      </div>
-    `;
-
-    const form = document.getElementById('pulse-web-auth-form') as HTMLFormElement;
-    const tokenInput = document.getElementById('pulse-web-token') as HTMLInputElement;
-    const nameInput = document.getElementById('pulse-web-name') as HTMLInputElement;
-    const endpointInput = document.getElementById('pulse-web-endpoint') as HTMLInputElement;
-    const errorEl = document.getElementById('pulse-web-auth-error') as HTMLDivElement;
-    const submitBtn = document.getElementById('pulse-web-auth-submit') as HTMLButtonElement;
-
-    if (initial.token) tokenInput.value = initial.token;
-    if (initial.senderName) nameInput.value = initial.senderName;
-    if (defaultEndpoint) endpointInput.value = defaultEndpoint;
-    if (initialError) errorEl.textContent = initialError;
-
-    form.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      errorEl.textContent = '';
-      submitBtn.disabled = true;
-      submitBtn.textContent = copy.connecting;
-      try {
-        const pairingInput = extractPairingInput(tokenInput.value);
-        let creds: WebHostStoredCredentials;
-        if (pairingInput) {
-          const exchanged = await exchangePairingCode({
-            code: pairingInput.code,
-            endpoint: pairingInput.endpoint || endpointInput.value.trim(),
-          });
-          if (!exchanged.ok) {
-            errorEl.textContent = exchanged.error;
-            return;
-          }
-          creds = {
-            ...exchanged.creds,
-            ...(nameInput.value.trim() ? { senderName: nameInput.value.trim() } : {}),
-          };
-        } else {
-          const parsed = parseInviteInput(tokenInput.value);
-          creds = {
-            endpoint: parsed.endpoint ?? endpointInput.value.trim(),
-            token: parsed.token,
-            ...(nameInput.value.trim() ? { senderName: nameInput.value.trim() } : {}),
-            ...(parsed.workspaceName ? { workspaceName: parsed.workspaceName } : {}),
-          };
-        }
-        const result = await verifyWebHostCredentials(creds);
-        if (!result.ok) {
-          errorEl.textContent = result.error;
-          return;
-        }
-        saveWebHostCredentials(creds);
-        root.innerHTML = '';
-        resolveSession(result.session);
-      } finally {
-        submitBtn.disabled = false;
-        submitBtn.textContent = copy.submit;
-      }
-    });
+  return mountReactAuthGate(root, {
+    initial,
+    initialError,
+    parseInviteInput,
+    verify: verifyWebHostCredentials,
+    saveCredentials: saveWebHostCredentials,
   });
 }
 

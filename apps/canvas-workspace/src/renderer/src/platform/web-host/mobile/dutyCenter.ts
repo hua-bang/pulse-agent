@@ -10,6 +10,7 @@ import {
 } from './dutyCenterTypes';
 
 import { h5Copy } from './h5Copy';
+import { replaceChildrenFromHtml } from './navigation/domHtml';
 
 export {
   formatScheduledCadence,
@@ -303,7 +304,10 @@ export function createMobileDutyCenter(options: {
         : `<div class="pulse-h5-duty-empty">${copy.noWatchesHint}</div>`;
 
     const warning = tasksUnknown ? `<div class="pulse-h5-duty-hint" role="status">${copy.partialWatchesFailed}</div>` : '';
-    bodyEl.innerHTML = `<div class="pulse-h5-duty-list">${activeSub === 'inbox' ? inboxHtml : warning + tasksHtml}</div>`;
+    replaceChildrenFromHtml(
+      bodyEl,
+      `<div class="pulse-h5-duty-list">${activeSub === 'inbox' ? inboxHtml : warning + tasksHtml}</div>`,
+    );
     syncPending();
     if (!admin) bodyEl.replaceChildren();
     if (activeSub === 'inbox') options.onRenderInbox?.(bodyEl);

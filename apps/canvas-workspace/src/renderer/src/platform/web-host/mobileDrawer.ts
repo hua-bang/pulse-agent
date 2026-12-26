@@ -4,7 +4,6 @@ import type { CanvasNode } from '../../../../shared/canvas';
 import type { MobileTab } from './mobileChatUx';
 import {
   H5_ICONS,
-  escapeHtml,
   nodeTypeLabel,
   type MobileWorkspaceFolder,
   type MobileWorkspaceItem,
@@ -14,6 +13,7 @@ import { renderMobileTodaySheetHtml } from './mobile/dutyCenter';
 import { armTwoTapConfirm, showH5ActionToast } from './mobile/h5SafeDelete';
 import { renderDrawer } from './mobile/drawer/markup';
 import { h5Copy } from './mobile/h5Copy';
+import { replaceChildrenFromHtml } from './mobile/navigation/domHtml';
 import { renderMobileTabbarHtml } from './mobile/tabShortcuts';
 import { acquireH5ModalLock } from './mobile/views/modalLock';
 
@@ -164,7 +164,7 @@ export function openMobileDrawer(opts: MobileDrawerOptions): () => void {
   const backdrop = document.createElement('div');
   backdrop.id = DRAWER_ID;
   backdrop.className = 'pulse-h5-drawer-backdrop';
-  backdrop.innerHTML = renderDrawer(opts);
+  replaceChildrenFromHtml(backdrop, renderDrawer(opts));
   const controller = new AbortController();
   const panel = backdrop.querySelector<HTMLElement>('.pulse-h5-drawer')!;
   const close = mountAnimatedBackdrop(backdrop, panel, 'x', () => controller.abort());
@@ -234,23 +234,47 @@ export function openCanvasNodeSheet(opts: CanvasNodeSheetOptions): void {
   const copy = h5Copy();
   const isTerminalNode = opts.node.type === 'agent' || opts.node.type === 'terminal';
   const primaryLabel = isTerminalNode ? copy.openTerminal : copy.readOrEdit;
-  backdrop.innerHTML = `
-    <div class="pulse-h5-sheet" role="dialog" aria-label="${copy.nodeActions}">
-      <div class="pulse-h5-sheet-handle" aria-hidden="true"></div>
-      <div class="pulse-h5-sheet-head">
-        <span class="pulse-h5-sheet-title">${escapeHtml(opts.node.title || copy.untitledNode)} · ${escapeHtml(nodeTypeLabel(opts.node.type))}</span>
-        <button type="button" class="pulse-h5-sheet-close" data-ns-close aria-label="${copy.close}">${H5_ICONS.close}</button>
-      </div>
-      <div class="pulse-h5-node-sheet-actions">
-        <button type="button" class="pulse-h5-menu-btn" data-ns-action="read">${primaryLabel}</button>
-        ${opts.onFullscreen ? `<button type="button" class="pulse-h5-menu-btn" data-ns-action="fullscreen">${copy.fullscreen}</button>` : ''}
-        ${opts.onAskAgent ? `<button type="button" class="pulse-h5-menu-btn" data-ns-action="ask">${copy.askAgent}</button>` : ''}
-        ${opts.canEdit ? `<button type="button" class="pulse-h5-menu-btn pulse-h5-menu-btn--danger" data-ns-action="delete">${copy.deleteNode}</button>` : ''}
-      </div>
-    </div>
-  `;
+  const sheet = document.createElement('div');
+  sheet.className = 'pulse-h5-sheet';
+  sheet.setAttribute('role', 'dialog');
+  sheet.setAttribute('aria-label', copy.nodeActions);
 
-  const close = mountAnimatedBackdrop(backdrop, backdrop.querySelector<HTMLElement>('.pulse-h5-sheet'), 'y');
+  const handle = document.createElement('div');
+  handle.className = 'pulse-h5-sheet-handle';
+  handle.setAttribute('aria-hidden', 'true');
+
+  const head = document.createElement('div');
+  head.className = 'pulse-h5-sheet-head';
+  const titleEl = document.createElement('span');
+  titleEl.className = 'pulse-h5-sheet-title';
+  titleEl.textContent = `${opts.node.title || copy.untitledNode} · ${nodeTypeLabel(opts.node.type)}`;
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'pulse-h5-sheet-close';
+  closeBtn.dataset.nsClose = '';
+  closeBtn.setAttribute('aria-label', copy.close);
+  replaceChildrenFromHtml(closeBtn, H5_ICONS.close);
+  head.append(titleEl, closeBtn);
+
+  const actions = document.createElement('div');
+  actions.className = 'pulse-h5-node-sheet-actions';
+  const makeBtn = (action: string, label: string, danger = false) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = danger ? 'pulse-h5-menu-btn pulse-h5-menu-btn--danger' : 'pulse-h5-menu-btn';
+    btn.dataset.nsAction = action;
+    btn.textContent = label;
+    return btn;
+  };
+  actions.append(makeBtn('read', primaryLabel));
+  if (opts.onFullscreen) actions.append(makeBtn('fullscreen', copy.fullscreen));
+  if (opts.onAskAgent) actions.append(makeBtn('ask', copy.askAgent));
+  if (opts.canEdit) actions.append(makeBtn('delete', copy.deleteNode, true));
+
+  sheet.append(handle, head, actions);
+  backdrop.append(sheet);
+
+  const close = mountAnimatedBackdrop(backdrop, sheet, 'y');
   backdrop.querySelector('[data-ns-close]')?.addEventListener('click', close);
   backdrop.querySelector('[data-ns-action="read"]')?.addEventListener('click', () => {
     close();
