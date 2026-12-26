@@ -32,6 +32,7 @@ import {
 import { bindSessionDrawer } from './mobile/sessionDrawer';
 import { bindH5Inbox } from './mobile/views/inboxBridge';
 import { consumePendingWebNav } from './webWorkspaceList';
+import { h5Copy } from './mobile/h5Copy';
 import {
   H5_FULLSCREEN_NODE_EVENT,
   H5_OPEN_GLOBAL_CHAT_EVENT,
@@ -74,7 +75,8 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
   let peerCount = 1;
   let inbox: ReturnType<typeof bindH5Inbox> | undefined;
 
-  const workspaceName = (id = activeWorkspaceId) => workspaces.find((item) => item.id === id)?.name || '工作区';
+  const workspaceName = (id = activeWorkspaceId) =>
+    workspaces.find((item) => item.id === id)?.name || h5Copy().workspace;
   const syncModeDataset = () => syncMobileModeDataset(activeTab, chatScope, activeWorkspaceId || undefined);
   const syncInbox = () => inbox?.sync({ visible: activeTab === 'inbox', workspaces, activeWorkspaceId });
 

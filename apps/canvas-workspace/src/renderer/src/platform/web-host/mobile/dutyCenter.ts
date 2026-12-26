@@ -1,6 +1,10 @@
+import { GLOBAL_CHAT_STORE_ID } from '../../../../../shared/agent-chat';
 import type { ScheduledTask } from '../../../../../shared/scheduled';
 import type { WebHostAuthSession } from '../types';
 import {
+  escapeDutyHtml as escapeHtml,
+  fetchDutyDaemonJson as fetchDaemonJson,
+  formatDutyShortTime as formatShortTime,
   formatScheduledCadence,
   formatTriggerCadence,
   type DutyChatTarget,
@@ -8,8 +12,8 @@ import {
   type DutyTrigger,
   type MobileDutyCenterHandle,
 } from './dutyCenterTypes';
-
 import { h5Copy } from './h5Copy';
+import { acquireH5ModalLock, registerH5EscapeHandler } from './views/modalLock';
 import { replaceChildrenFromHtml } from './navigation/domHtml';
 
 export {
@@ -41,38 +45,6 @@ export function renderMobileTodaySheetHtml(): string {
         <div class="pulse-h5-duty-scroll" data-h5-duty-body></div>
       </div>
     </div>`;
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function formatShortTime(ts: number): string {
-  const d = new Date(ts);
-  const date = d.toDateString() === new Date().toDateString() ? '' : `${d.getMonth() + 1}/${d.getDate()} `;
-  return `${date}${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
-
-async function fetchDaemonJson<T>(
-  session: WebHostAuthSession,
-  path: string,
-  init?: RequestInit,
-): Promise<{ ok: boolean; body: T }> {
-  const res = await fetch(`${session.endpoint}${path}`, {
-    signal: AbortSignal.timeout(30_000),
-    ...init,
-    headers: {
-      Authorization: `Bearer ${session.token}`,
-      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
-    },
-  });
-  const body = await res.json();
-  return { ok: res.ok && body?.ok === true, body };
 }
 
 export function createMobileDutyCenter(options: {
@@ -113,10 +85,23 @@ export function createMobileDutyCenter(options: {
   const expandedIds = new Set<string>();
   const techIds = new Set<string>();
 
+  let releaseOverlay: (() => void) | null = null;
   const setVisible = (next: boolean): void => {
+    const wasVisible = visible;
     visible = next;
     overlayEl.hidden = !next;
     overlayEl.classList.toggle('is-open', next);
+    if (next && !wasVisible) {
+      const releaseLock = acquireH5ModalLock();
+      const releaseEsc = registerH5EscapeHandler(() => setVisible(false));
+      releaseOverlay = () => {
+        releaseEsc();
+        releaseLock();
+      };
+    } else if (!next && releaseOverlay) {
+      releaseOverlay();
+      releaseOverlay = null;
+    }
     options.onVisibilityChange?.(next);
     if (next) {
       activeSub = 'inbox';
@@ -194,7 +179,9 @@ export function createMobileDutyCenter(options: {
               )
               .join('')
           : `<div class="pulse-h5-duty-empty">${
-              inboxUnknown ? copy.todaySyncFailed : loading
+              inboxUnknown
+                ? `${copy.todaySyncFailed} <button type="button" class="pulse-h5-duty-link" data-duty-retry>${copy.retry}</button>`
+                : loading
                 ? copy.loadingShort
                 : !tasksUnknown && activeWatches > 0
                   ? `${copy.noPendingPrefix}<button type="button" data-duty-watches>${copy.watchingCount(activeWatches)}</button>`
@@ -303,7 +290,9 @@ export function createMobileDutyCenter(options: {
         : tasksUnknown ? '' : loading ? `<div class="pulse-h5-duty-empty">${copy.loadingWatches}</div>`
         : `<div class="pulse-h5-duty-empty">${copy.noWatchesHint}</div>`;
 
-    const warning = tasksUnknown ? `<div class="pulse-h5-duty-hint" role="status">${copy.partialWatchesFailed}</div>` : '';
+    const warning = tasksUnknown
+      ? `<div class="pulse-h5-duty-hint" role="status">${copy.partialWatchesFailed} <button type="button" class="pulse-h5-duty-link" data-duty-retry>${copy.retry}</button></div>`
+      : '';
     replaceChildrenFromHtml(
       bodyEl,
       `<div class="pulse-h5-duty-list">${activeSub === 'inbox' ? inboxHtml : warning + tasksHtml}</div>`,
@@ -402,6 +391,10 @@ export function createMobileDutyCenter(options: {
 
   bodyEl?.addEventListener('click', (event) => {
     const target = event.target as Element | null;
+    if (target?.closest('[data-duty-retry]')) {
+      void refresh();
+      return;
+    }
     if (target?.closest('[data-duty-watches]')) {
       tabsEl?.querySelector<HTMLButtonElement>('[data-duty-sub="tasks"]')?.click();
       return;
@@ -445,7 +438,7 @@ export function createMobileDutyCenter(options: {
     const chatSchedBtn = target?.closest<HTMLButtonElement>('[data-duty-chat-sched]');
     if (chatSchedBtn?.dataset.dutyChatSched) {
       const found = scheduledTasks.find((s) => s.id === chatSchedBtn.dataset.dutyChatSched);
-      if (found) openTargetChat({ workspaceId: '__global_chat__', sessionId: found.lastSessionId || `sched-${found.id}`, title: found.title });
+      if (found) openTargetChat({ workspaceId: GLOBAL_CHAT_STORE_ID, sessionId: found.lastSessionId || `sched-${found.id}`, title: found.title });
       return;
     }
     const resolveBtn = target?.closest<HTMLButtonElement>('[data-duty-resolve]');
@@ -489,6 +482,8 @@ export function createMobileDutyCenter(options: {
     refresh,
     destroy: () => {
       destroyed = true;
+      releaseOverlay?.();
+      releaseOverlay = null;
       window.clearInterval(pollTimer);
     },
   };

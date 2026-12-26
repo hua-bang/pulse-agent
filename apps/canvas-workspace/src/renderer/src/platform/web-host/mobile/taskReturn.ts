@@ -1,4 +1,5 @@
 import { pauseTaskMention } from './nodeMention';
+import { isEnglishUi } from './h5Copy';
 import type { MobileTab } from '../mobileChatUx';
 import type { DutyChatTarget } from './dutyCenterTypes';
 
@@ -22,7 +23,7 @@ export function createTaskReturn(
   const compactBack = document.createElement('button');
   compactBack.type = 'button';
   compactBack.className = 'pulse-h5-context-pill pulse-h5-keyboard-back';
-  compactBack.textContent = '‹ 返回';
+  compactBack.textContent = isEnglishUi() ? '‹ Back' : '‹ 返回';
   header.prepend(compactBack);
   let page: PageSession | undefined;
   let target: (DutyChatTarget & PageSession) | undefined;
@@ -100,14 +101,23 @@ export function createTaskReturn(
     const edit = reader.querySelector<HTMLInputElement>('#pulse-h5-edit-title');
     const paused = pauseTaskMention();
     mention = paused;
-    const label = reading ? edit ? '继续编辑' : '返回阅读'
-      : origin.tab === 'cards' ? '返回卡片' : origin.tab === 'canvas' ? '返回画布' : '返回原对话';
+    const en = isEnglishUi();
+    compactBack.textContent = en ? '‹ Back' : '‹ 返回';
+    const label = reading
+      ? edit
+        ? en ? 'Resume editing' : '继续编辑'
+        : en ? 'Back to reader' : '返回阅读'
+      : origin.tab === 'cards'
+        ? en ? 'Back to cards' : '返回卡片'
+        : origin.tab === 'canvas'
+          ? en ? 'Back to canvas' : '返回画布'
+          : en ? 'Back to chat' : '返回原对话';
     const title = edit?.value || reader.querySelector('.pulse-h5-reader-title')?.textContent;
     const sourceLabel = document.createElement('span');
     sourceLabel.textContent = reading && title ? title : origin.tab === 'chat'
       ? chatTitle || scopeLabel || (pageChat ? 'Pulse Agent' : origin.project) : origin.project;
     back.replaceChildren(`‹ ${label}`, sourceLabel);
-    const backLabel = `${label}，${sourceLabel.textContent}`;
+    const backLabel = en ? `${label}, ${sourceLabel.textContent}` : `${label}，${sourceLabel.textContent}`;
     compactBack.setAttribute('aria-label', backLabel);
     back.setAttribute('aria-label', backLabel);
     back.hidden = false;

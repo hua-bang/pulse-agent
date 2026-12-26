@@ -248,6 +248,10 @@
   html[data-pulse-h5-keyboard='true'] .chat-run-queue {
     max-height: clamp(64px, calc(var(--h5-vv-height, 100dvh) - 200px), 140px);
   }
+
+  html[data-pulse-h5-keyboard='true'] .chat-run-queue:has([data-queue-editing='true']) {
+    max-height: min(220px, calc(var(--h5-vv-height, 100dvh) - 120px));
+  }
 }
 
 /* ─── Generating state (input while a turn is streaming) ──── */

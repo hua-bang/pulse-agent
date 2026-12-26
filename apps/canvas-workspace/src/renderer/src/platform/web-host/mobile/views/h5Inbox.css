@@ -17,12 +17,6 @@
     display: contents;
   }
 
-  /* Hide floating nav orb on Inbox home so the bottom thumb bar owns the lower edge. */
-  html[data-pulse-web="true"][data-pulse-h5-tab="inbox"] .pulse-h5-nav-orb,
-  html[data-pulse-web="true"][data-pulse-h5-tab="inbox"] .pulse-h5-orb-scrim {
-    display: none;
-  }
-
   /* Full-screen Inbox surface */
   .pulse-h5-inbox {
     position: fixed;
@@ -129,7 +123,7 @@
   .pulse-h5-inbox-twin {
     display: inline-flex;
     align-items: center;
-    height: 44px;
+    min-height: 44px;
     padding: 0 2px;
     border: 4px solid transparent;
     border-radius: var(--radius-pill);
@@ -143,8 +137,8 @@
 
   .pulse-h5-inbox-icon-btn {
     position: relative;
-    width: 38px;
-    height: 36px;
+    min-width: 44px;
+    min-height: 44px;
     border: 0;
     border-radius: var(--radius-pill);
     background: transparent;
@@ -177,7 +171,7 @@
   /* Filter banner */
   .pulse-h5-inbox-filter-banner {
     margin: 0 16px 8px;
-    padding: 8px 12px;
+    padding: 4px 12px;
     border-radius: var(--radius-lg);
     background: var(--surface);
     border: 1px solid var(--border);
@@ -193,16 +187,17 @@
   .pulse-h5-inbox-filter-actions {
     display: inline-flex;
     align-items: center;
-    gap: 10px;
+    gap: 6px;
   }
 
   .pulse-h5-inbox-link-btn {
+    min-height: 44px;
     border: 0;
     background: transparent;
     color: var(--accent);
     font-size: 12.5px;
     font-weight: 500;
-    padding: 4px 2px;
+    padding: 0 6px;
     cursor: pointer;
   }
 
@@ -229,7 +224,7 @@
   .pulse-h5-inbox-group-toggle {
     flex: 1;
     min-width: 0;
-    min-height: 36px;
+    min-height: 44px;
     border: 0;
     background: transparent;
     color: var(--text-secondary);
@@ -252,16 +247,18 @@
   .pulse-h5-inbox-group-right {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 2px;
     flex-shrink: 0;
   }
 
   .pulse-h5-inbox-canvas-chip {
-    min-height: 30px;
-    padding: 0 10px;
-    border: 1px solid var(--border-subtle);
+    min-height: 44px;
+    padding: 0 11px;
+    border: 7px solid transparent;
     border-radius: var(--radius-pill);
     background: var(--surface);
+    background-clip: padding-box;
+    box-shadow: inset 0 0 0 1px var(--border-subtle);
     color: var(--text-secondary);
     font-size: 12px;
     font-weight: 500;
@@ -270,12 +267,13 @@
 
   .pulse-h5-inbox-canvas-chip:active {
     background: var(--surface-alt);
+    background-clip: padding-box;
     color: var(--text);
   }
 
   .pulse-h5-inbox-chevron {
-    width: 28px;
-    height: 28px;
+    width: 44px;
+    height: 44px;
     border: 0;
     background: transparent;
     color: var(--text-muted);
@@ -871,30 +869,5 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  /* Back-to-Inbox button inside Chat / Cards / Canvas topbars */
-  .pulse-h5-back-inbox-btn {
-    pointer-events: auto;
-    width: 44px;
-    height: 44px;
-    border: 4px solid transparent;
-    border-radius: var(--radius-pill);
-    background: var(--chrome-glass);
-    background-clip: padding-box;
-    box-shadow:
-      inset 0 0 0 1px var(--chrome-border),
-      var(--shadow-sm);
-    color: var(--text);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    flex-shrink: 0;
-  }
-
-  .pulse-h5-back-inbox-btn:active {
-    background: var(--surface-hover);
-    background-clip: padding-box;
   }
 }

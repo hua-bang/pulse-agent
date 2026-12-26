@@ -23,11 +23,11 @@ export function formatRelativeTime(session: AgentSessionInfo, en: boolean): stri
   if (!ts) return '';
   const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60_000));
   if (diffMin < 5) return en ? 'now' : '刚刚';
-  if (diffMin < 60) return `${diffMin}m`;
+  if (diffMin < 60) return en ? `${diffMin}m` : `${diffMin}分钟前`;
   const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h`;
+  if (diffHr < 24) return en ? `${diffHr}h` : `${diffHr}小时前`;
   const diffDay = Math.floor(diffHr / 24);
-  return `${diffDay}d`;
+  return en ? `${diffDay}d` : `${diffDay}天前`;
 }
 
 export interface H5InboxGroupListProps {
@@ -137,7 +137,15 @@ export function H5InboxGroupList({
                       ) : st === 'running' || st === 'reply' ? (
                         <span
                           className="pulse-h5-inbox-row-dot"
-                          aria-label={en ? 'Active' : '进行中'}
+                          aria-label={
+                            st === 'reply'
+                              ? en
+                                ? 'Needs reply'
+                                : '待回复'
+                              : en
+                                ? 'Active'
+                                : '进行中'
+                          }
                         />
                       ) : (
                         <span className="pulse-h5-inbox-row-time">
