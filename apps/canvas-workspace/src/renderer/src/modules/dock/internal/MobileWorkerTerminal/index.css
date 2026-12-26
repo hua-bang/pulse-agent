@@ -13,7 +13,7 @@
 }
 
 .orca-term::before {
-  content: '';
+  content: "";
   position: fixed;
   inset: 0;
   z-index: -1;
@@ -211,12 +211,20 @@
   min-height: 0;
   width: 100%;
   overflow: hidden;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
   background: #191c22;
 }
 
 .orca-term__viewport .xterm {
   height: 100%;
   padding: 8px 10px 6px;
+}
+
+.orca-term__viewport .xterm-viewport,
+.orca-term__viewport .xterm-scrollable-element {
+  overscroll-behavior: contain;
+  touch-action: pan-y;
 }
 
 .orca-term__viewport .xterm-viewport {
@@ -234,7 +242,7 @@
   background: #131519;
 }
 
-html[data-pulse-h5-keyboard='true'] .orca-term__dock {
+html[data-pulse-h5-keyboard="true"] .orca-term__dock {
   padding-bottom: 10px;
 }
 

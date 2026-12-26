@@ -9,13 +9,36 @@ const resizeMock = vi.fn();
 const scrollToBottomMock = vi.fn();
 const spawnMock = vi.fn(async () => ({ ok: true, leaseId: 'lease-1' }));
 
+let proposedDims = { cols: 45, rows: 37 };
+let mockBufferType: 'normal' | 'alternate' = 'normal';
+let lastTermInstance: {
+  cols: number;
+  rows: number;
+  options: Record<string, unknown>;
+  buffer: { active: { viewportY: number; baseY: number; type: 'normal' | 'alternate' } };
+  emitResize: (cols: number, rows: number) => void;
+} | null = null;
+
 vi.mock('@xterm/xterm', () => ({
   Terminal: class MockTerminal {
-    cols = 80;
-    rows = 24;
+    cols = 45;
+    rows = 37;
     options: Record<string, unknown> = {};
-    buffer = { active: { viewportY: 10, baseY: 10 } };
+    buffer = {
+      active: {
+        viewportY: 10,
+        baseY: 10,
+        get type() {
+          return mockBufferType;
+        },
+      },
+    };
     private dataCb?: (d: string) => void;
+    private resizeCb?: (size: { cols: number; rows: number }) => void;
+    constructor(opts?: Record<string, unknown>) {
+      if (opts) this.options = { ...opts };
+      lastTermInstance = this;
+    }
     loadAddon() {}
     open() {}
     write() {}
@@ -29,26 +52,36 @@ vi.mock('@xterm/xterm', () => ({
       this.dataCb = cb;
       return { dispose() {} };
     }
-    onResize() {
+    onResize(cb: (size: { cols: number; rows: number }) => void) {
+      this.resizeCb = cb;
       return { dispose() {} };
     }
     emitInput(d: string) {
       this.dataCb?.(d);
+    }
+    emitResize(cols: number, rows: number) {
+      this.cols = cols;
+      this.rows = rows;
+      this.resizeCb?.({ cols, rows });
     }
   },
 }));
 
 vi.mock('@xterm/addon-fit', () => ({
   FitAddon: class MockFitAddon {
-    fit() {}
+    fit() {
+      if (lastTermInstance) {
+        lastTermInstance.emitResize(proposedDims.cols, proposedDims.rows);
+      }
+    }
     proposeDimensions() {
-      return { cols: 80, rows: 24 };
+      return { ...proposedDims };
     }
   },
 }));
 
 import { I18nProvider } from '../../../../../i18n';
-import { MobileWorkerTerminal } from '../index';
+import { MobileWorkerTerminal, shouldSendMobilePtyResize } from '../index';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -58,6 +91,9 @@ describe('MobileWorkerTerminal (Orca UX)', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    proposedDims = { cols: 45, rows: 37 };
+    mockBufferType = 'normal';
+    lastTermInstance = null;
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
@@ -240,5 +276,170 @@ describe('MobileWorkerTerminal (Orca UX)', () => {
       Object.defineProperty(window, 'innerHeight', { value: prevInnerHeight, configurable: true });
       Object.defineProperty(window, 'visualViewport', { value: prevVv, configurable: true });
     }
+  });
+
+  it('suppresses remote PTY resize on normal-buffer keyboard/subbar height transitions but propagates cols and alternate-buffer changes', async () => {
+    vi.useFakeTimers();
+    const callbacks: Array<() => void> = [];
+    const prevRO = globalThis.ResizeObserver;
+    class FakeResizeObserver {
+      private cb: () => void;
+      constructor(cb: ResizeObserverCallback) {
+        this.cb = () => cb([], this as unknown as ResizeObserver);
+      }
+      observe() {
+        callbacks.push(this.cb);
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
+
+    try {
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <MobileWorkerTerminal
+              target={{
+                dispatchId: 'w-cc-resize',
+                ptySessionId: 'worker:w-cc-resize',
+                agentType: 'claude-code',
+                title: 'Claude Code',
+                cwd: '/tmp/project',
+              }}
+              onClose={vi.fn()}
+            />
+          </I18nProvider>,
+        );
+      });
+      await act(async () => {
+        await Promise.resolve();
+        vi.advanceTimersByTime(300);
+      });
+
+      // Initial mount syncs once and disables smoothScrollDuration on mobile
+      expect(lastTermInstance?.options.smoothScrollDuration).toBe(0);
+      expect(resizeMock).toHaveBeenCalledTimes(1);
+      expect(resizeMock).toHaveBeenLastCalledWith('worker:w-cc-resize', 45, 37);
+
+      resizeMock.mockClear();
+      scrollToBottomMock.mockClear();
+
+      // 1. Keyboard opens: height shrinks (rows 37 -> 18), cols unchanged -> local xterm resizes, NO PTY SIGWINCH
+      proposedDims = { cols: 45, rows: 18 };
+      act(() => {
+        for (const cb of callbacks) cb();
+        vi.advanceTimersByTime(150);
+      });
+      expect(lastTermInstance?.rows).toBe(18);
+      expect(resizeMock).not.toHaveBeenCalled();
+      expect(scrollToBottomMock).not.toHaveBeenCalled();
+
+      // 2. Keyboard closes: height restores (rows 18 -> 37), cols unchanged -> NO PTY SIGWINCH
+      proposedDims = { cols: 45, rows: 37 };
+      act(() => {
+        for (const cb of callbacks) cb();
+        vi.advanceTimersByTime(150);
+      });
+      expect(lastTermInstance?.rows).toBe(37);
+      expect(resizeMock).not.toHaveBeenCalled();
+      expect(scrollToBottomMock).not.toHaveBeenCalled();
+
+      // 3. Accessory subbar opens (rows 37 -> 32) -> NO PTY SIGWINCH
+      proposedDims = { cols: 45, rows: 32 };
+      act(() => {
+        for (const cb of callbacks) cb();
+        vi.advanceTimersByTime(150);
+      });
+      expect(lastTermInstance?.rows).toBe(32);
+      expect(resizeMock).not.toHaveBeenCalled();
+
+      // 4. Device rotation (cols 45 -> 92) -> MUST send PTY resize
+      proposedDims = { cols: 92, rows: 20 };
+      act(() => {
+        for (const cb of callbacks) cb();
+        vi.advanceTimersByTime(150);
+      });
+      expect(resizeMock).toHaveBeenCalledTimes(1);
+      expect(resizeMock).toHaveBeenLastCalledWith('worker:w-cc-resize', 92, 20);
+
+      // 5. Alternate screen buffer (e.g. vim/htop) height change -> MUST send PTY resize
+      resizeMock.mockClear();
+      mockBufferType = 'alternate';
+      proposedDims = { cols: 92, rows: 12 };
+      act(() => {
+        for (const cb of callbacks) cb();
+        vi.advanceTimersByTime(150);
+      });
+      expect(resizeMock).toHaveBeenCalledTimes(1);
+      expect(resizeMock).toHaveBeenLastCalledWith('worker:w-cc-resize', 92, 12);
+    } finally {
+      globalThis.ResizeObserver = prevRO;
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('shouldSendMobilePtyResize', () => {
+  it('enforces the mobile height-only SIGWINCH suppression policy', () => {
+    const base = { cols: 45, rows: 37 };
+    expect(
+      shouldSendMobilePtyResize({
+        cols: 45,
+        rows: 37,
+        lastSent: null,
+        isAlternateBuffer: false,
+        keyboardOpen: false,
+      }),
+    ).toBe(true);
+    // Keyboard shrink / subbar shrink / Safari URL bar 2-row expand -> suppress
+    expect(
+      shouldSendMobilePtyResize({
+        cols: 45,
+        rows: 18,
+        lastSent: base,
+        isAlternateBuffer: false,
+        keyboardOpen: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldSendMobilePtyResize({
+        cols: 45,
+        rows: 39,
+        lastSent: base,
+        isAlternateBuffer: false,
+        keyboardOpen: false,
+      }),
+    ).toBe(false);
+    // Mounted while keyboard open (18 rows), then keyboard closes to 37 rows -> expand once
+    expect(
+      shouldSendMobilePtyResize({
+        cols: 45,
+        rows: 37,
+        lastSent: { cols: 45, rows: 18 },
+        isAlternateBuffer: false,
+        keyboardOpen: false,
+      }),
+    ).toBe(true);
+    // Width change -> always send
+    expect(
+      shouldSendMobilePtyResize({
+        cols: 90,
+        rows: 18,
+        lastSent: base,
+        isAlternateBuffer: false,
+        keyboardOpen: true,
+      }),
+    ).toBe(true);
+    // Alternate screen buffer -> always send on row change
+    expect(
+      shouldSendMobilePtyResize({
+        cols: 45,
+        rows: 18,
+        lastSent: base,
+        isAlternateBuffer: true,
+        keyboardOpen: true,
+      }),
+    ).toBe(true);
   });
 });
