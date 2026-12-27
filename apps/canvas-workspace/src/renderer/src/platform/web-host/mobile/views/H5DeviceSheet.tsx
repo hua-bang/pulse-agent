@@ -55,21 +55,24 @@ export function H5DeviceSheet({
     }
   }, [open]);
 
+  const isPrimaryAdminSession = session.role === 'admin' && !session.workspaceId;
+
   const { devices, ownedEndpoints, hasPrimary } = useMemo(() => {
     void revision;
     const owned = readOwnedHosts();
     const ownedSet = new Set(owned.map((host) => normalizeEndpoint(host.endpoint)));
     const activeInList = owned.some((host) => isSameHost(session, host));
-    const merged: WebHostOwnedDevice[] = activeInList
-      ? owned
-      : [
-          {
-            endpoint: session.endpoint,
-            token: session.token,
-            label: formatPrimaryHostLabel(session.endpoint),
-          },
-          ...owned,
-        ];
+    const merged: WebHostOwnedDevice[] =
+      activeInList || !isPrimaryAdminSession
+        ? owned
+        : [
+            {
+              endpoint: session.endpoint,
+              token: session.token,
+              label: formatPrimaryHostLabel(session.endpoint),
+            },
+            ...owned,
+          ];
     const q = query.trim().toLowerCase();
     const filtered = !q
       ? merged
@@ -82,14 +85,17 @@ export function H5DeviceSheet({
       ownedEndpoints: ownedSet,
       hasPrimary: Boolean(readPrimaryHost()),
     };
-  }, [open, query, revision, session]);
+  }, [isPrimaryAdminSession, open, query, revision, session]);
 
   if (!open) return null;
 
   const handleSelectDevice = (host: WebHostOwnedDevice) => {
-    const onActiveAdmin =
-      session.role === 'admin' && !session.workspaceId && isSameHost(session, host);
-    if (onActiveAdmin) {
+    const isSavedOwned = ownedEndpoints.has(normalizeEndpoint(host.endpoint));
+    if (!isSavedOwned && !isPrimaryAdminSession) {
+      onClose();
+      return;
+    }
+    if (isPrimaryAdminSession && isSameHost(session, host)) {
       onClose();
       return;
     }

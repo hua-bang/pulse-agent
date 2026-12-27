@@ -39,6 +39,7 @@ export const useReferenceEntries = ({
   const hydratedWorkspacesRef = useRef(new Set<string>());
   const inFlightHydrationRef = useRef(new Set<string>());
   const lastSavedRef = useRef(new Map<string, ReferenceEntry[]>());
+  const [hydrationTick, setHydrationTick] = useState(0);
 
   useEffect(() => {
     if (!activeIdReady || !activeWorkspaceId) return;
@@ -58,7 +59,10 @@ export const useReferenceEntries = ({
       .then((res) => {
         if (cancelled) return;
         hydratedWorkspacesRef.current.add(activeWorkspaceId);
-        if (!res.ok || !res.references?.length) return;
+        if (!res.ok || !res.references?.length) {
+          setHydrationTick((v) => v + 1);
+          return;
+        }
         const persisted = res.references;
         lastSavedRef.current.set(activeWorkspaceId, persisted);
         setReferencesByWorkspace((prev) => {
@@ -72,7 +76,10 @@ export const useReferenceEntries = ({
         });
       })
       .catch(() => {
-        if (!cancelled) hydratedWorkspacesRef.current.add(activeWorkspaceId);
+        if (!cancelled) {
+          hydratedWorkspacesRef.current.add(activeWorkspaceId);
+          setHydrationTick((v) => v + 1);
+        }
       })
       .finally(() => {
         inFlightHydrationRef.current.delete(activeWorkspaceId);
@@ -83,6 +90,7 @@ export const useReferenceEntries = ({
   }, [activeIdReady, activeWorkspaceId, referenceDrawerOpen]);
 
   useEffect(() => {
+    void hydrationTick;
     if (!activeWorkspaceId || !hydratedWorkspacesRef.current.has(activeWorkspaceId)) return;
     const current = referencesByWorkspace[activeWorkspaceId];
     if (current === undefined) return;
@@ -91,7 +99,7 @@ export const useReferenceEntries = ({
     window.canvasWorkspace?.references?.save(activeWorkspaceId, current).catch(() => {
       // Best-effort write; the next mutation retries with the full list.
     });
-  }, [activeWorkspaceId, referencesByWorkspace]);
+  }, [activeWorkspaceId, hydrationTick, referencesByWorkspace]);
 
   const references = referencesByWorkspace[activeWorkspaceId] ?? EMPTY_REFERENCES;
   const activeReferenceId = activeReferenceIdByWorkspace[activeWorkspaceId];
