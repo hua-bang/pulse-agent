@@ -149,7 +149,11 @@ export function createMobileArtifactCache(api: CanvasWorkspaceApi): {
           if (html) {
             cache.set(key, { status: 'ready', srcdoc: html });
           } else {
-            cache.set(key, { status: 'error', error: res.error || 'MCP App 资源加载失败' });
+            const en = typeof document !== 'undefined' && document.documentElement.lang.toLowerCase().startsWith('en');
+            cache.set(key, {
+              status: 'error',
+              error: res.error || (en ? 'Failed to load MCP App resource' : 'MCP App 资源加载失败'),
+            });
           }
           onUpdate();
         })

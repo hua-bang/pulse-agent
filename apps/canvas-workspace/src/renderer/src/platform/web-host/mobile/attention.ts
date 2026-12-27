@@ -4,7 +4,7 @@ import type { MobileApi } from './workspaceSwitch';
 import { createMobileDutyCenter, type DutyChatTarget } from './dutyCenter';
 import { hideH5Toast } from './chatContinuity';
 import type { H5ToastAction } from './h5SafeDelete';
-import { h5Copy } from './h5Copy';
+import { h5Copy, isEnglishUi } from './h5Copy';
 
 /** Live state of one conversation, as reported by the host's attention feed. */
 export type H5SessionState = 'reply' | 'approval' | 'running';
@@ -19,10 +19,11 @@ type Run = DutyChatTarget & {
 };
 
 function renderTaskInfo(container: HTMLElement, project: string, title: string, summary: string, waiting: boolean) {
+  const en = isEnglishUi();
   const name = document.createElement('strong');
   name.textContent = project;
   const subject = document.createElement('span');
-  subject.textContent = title || '会话';
+  subject.textContent = title || (en ? 'Conversation' : '会话');
   const status = document.createElement('span');
   status.className = 'pulse-h5-task-status';
   status.classList.toggle('has-request', waiting);
@@ -32,6 +33,7 @@ function renderTaskInfo(container: HTMLElement, project: string, title: string, 
 }
 
 async function loadAttention(session: WebHostAuthSession, ids: string[], signal: AbortSignal) {
+  const en = isEnglishUi();
   const scopes = new Set([globalStore, ...(session.workspaceId ? [session.workspaceId] : ids)]);
   const pending = [...scopes];
   const runs = new Map<string, Run>();
@@ -41,11 +43,15 @@ async function loadAttention(session: WebHostAuthSession, ids: string[], signal:
     const response = await fetch(`${session.endpoint}/v1/agent/runs?${query}`, {
       headers: { Authorization: `Bearer ${session.token}` }, signal, cache: 'no-store',
     });
-    if (!response.ok) throw new Error('无法同步会话');
+    if (!response.ok) throw new Error(en ? 'Could not sync sessions' : '无法同步会话');
     const data = await response.json() as { ok: boolean; attention?: Run[] };
-    if (!data.ok || !Array.isArray(data.attention)) throw new Error('此主机未提供任务状态');
+    if (!data.ok || !Array.isArray(data.attention)) {
+      throw new Error(en ? 'Task status not supported on this host' : '此主机未提供任务状态');
+    }
     for (const run of data.attention) {
-      if (!scopes.has(run.workspaceId) || !run.sessionId || !run.runId) throw new Error('无效的会话范围');
+      if (!scopes.has(run.workspaceId) || !run.sessionId || !run.runId) {
+        throw new Error(en ? 'Invalid session scope' : '无效的会话范围');
+      }
       runs.set(JSON.stringify([run.workspaceId, run.sessionId]), run);
     }
   }
@@ -106,7 +112,7 @@ export function mountAttention(options: {
   let disposed = false;
 
   const project = (run: DutyChatTarget) => run.workspaceId === globalStore ? 'Pulse Agent'
-    : workspaces()?.find(entry => entry.id === run.workspaceId)?.name ?? '工作区';
+    : workspaces()?.find(entry => entry.id === run.workspaceId)?.name ?? h5Copy().workspace;
   const stateOf = (run: Run): H5SessionState => run.requestId ? run.kind === 'approval' ? 'approval' : 'reply' : 'running';
   const state = (run: Run) => {
     const copy = h5Copy();
@@ -118,13 +124,19 @@ export function mountAttention(options: {
     for (const button of tabs) {
       const selected = visible ? button === today : button.dataset.h5Tab === options.activeTab();
       button.classList.toggle('is-active', selected);
-      if (selected) button.setAttribute('aria-current', 'page');
-      else button.removeAttribute('aria-current');
+      if (button.getAttribute('role') === 'tab') {
+        button.setAttribute('aria-selected', selected ? 'true' : 'false');
+      } else if (selected) {
+        button.setAttribute('aria-current', 'page');
+      } else {
+        button.removeAttribute('aria-current');
+      }
     }
   }
 
   function syncActions() {
     syncSelection(center.isOpen());
+    const en = isEnglishUi();
     const task = options.current();
     const matches = (run: Run) => run.workspaceId === task?.workspaceId && run.sessionId === task.sessionId;
     const actionable = runs?.filter(row => stateOf(row) !== 'running') ?? [];
@@ -146,13 +158,24 @@ export function mountAttention(options: {
     if (task && another) {
       const name = document.createElement('span');
       name.textContent = `${project(another)} · ${another.title}`;
-      next.replaceChildren('下一项 ›', name);
-      next.setAttribute('aria-label', `下一项，${state(another)}，${project(another)}，${another.title}`);
+      next.replaceChildren(en ? 'Next ›' : '下一项 ›', name);
+      next.setAttribute(
+        'aria-label',
+        en
+          ? `Next, ${state(another)}, ${project(another)}, ${another.title}`
+          : `下一项，${state(another)}，${project(another)}，${another.title}`,
+      );
       next.onclick = () => void visit(another);
     }
     info.hidden = !task;
     if (task) {
-      const summary = active ? state(active) : !runs ? '状态未知' : 'runId' in task ? '已更新' : '任务动态';
+      const summary = active
+        ? state(active)
+        : !runs
+          ? copy.statusUnknown
+          : 'runId' in task
+            ? en ? 'Updated' : '已更新'
+            : en ? 'Activity' : '任务动态';
       renderTaskInfo(info, project(task), task.title, summary, Boolean(active?.requestId));
     }
     return count;
@@ -160,22 +183,27 @@ export function mountAttention(options: {
 
   function render() {
     const waiting = syncActions();
+    const en = isEnglishUi();
     list.replaceChildren();
     const summary = document.createElement('div');
     summary.className = 'pulse-h5-duty-section-title';
-    summary.textContent = !runs ? '会话状态未知，请刷新' : runs.length
-      ? `当前主机 · 待处理 ${waiting} · 运行中 ${runs.length - waiting}`
-      : '当前主机暂无运行会话';
+    summary.textContent = !runs
+      ? en ? 'Session status unknown; tap refresh' : '会话状态未知，请刷新'
+      : runs.length
+        ? en
+          ? `Current host · Pending ${waiting} · Running ${runs.length - waiting}`
+          : `当前主机 · 待处理 ${waiting} · 运行中 ${runs.length - waiting}`
+        : en ? 'No running sessions on current host' : '当前主机暂无运行会话';
     if (!runs || runs.length || session.role !== 'admin') list.append(summary);
     for (const run of runs ?? []) {
       const button = document.createElement('button');
       button.type = 'button';
       const context = document.createElement('strong');
-      context.textContent = `${state(run)} · ${project(run)} / ${run.title || '会话'}`;
+      context.textContent = `${state(run)} · ${project(run)} / ${run.title || (en ? 'Conversation' : '会话')}`;
       const task = options.current();
       if (task?.workspaceId === run.workspaceId && task.sessionId === run.sessionId) {
         button.setAttribute('aria-current', 'true');
-        context.prepend('当前 · ');
+        context.prepend(en ? 'Current · ' : '当前 · ');
       }
       button.classList.toggle('has-request', Boolean(run.requestId));
       button.append(context, run.question ?? '');
@@ -234,7 +262,12 @@ export function mountAttention(options: {
     const current = runs?.find((row) => row.workspaceId === target.workspaceId && row.sessionId === target.sessionId
       && row.runId === target.runId && row.requestId === target.requestId);
     if (!current) {
-      toast(runs ? '任务已更新，请重新选择' : '无法核实任务状态');
+      const en = isEnglishUi();
+      toast(
+        runs
+          ? en ? 'Task updated; please select again' : '任务已更新，请重新选择'
+          : en ? 'Could not verify task status' : '无法核实任务状态',
+      );
       center.setVisible(true);
       return;
     }

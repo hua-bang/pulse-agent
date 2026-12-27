@@ -6,6 +6,7 @@ import './mobile/h5ButtonSystem.css';
 import './mobile/navOrb.css';
 import { resolveWebHostSession } from './authGate';
 import { createWebWorkspaceApi } from './createWebWorkspaceApi';
+import { getInitialLanguage } from './mobile/language';
 import { mountRemoteConnectionBanner } from './mobile/remoteConnectionState';
 import { mountWebModelSettingsTrigger } from './modelSettings';
 import { installMobileTouchBridge } from './touchBridge';
@@ -16,6 +17,7 @@ import { installMobileTouchBridge } from './touchBridge';
  */
 export async function bootstrapWebHost(root: HTMLElement): Promise<void> {
   document.documentElement.dataset.pulseWeb = 'true';
+  document.documentElement.lang = getInitialLanguage() === 'zh' ? 'zh-CN' : 'en';
   installMobileTouchBridge();
   const session = await resolveWebHostSession(root);
   const api = createWebWorkspaceApi(session);

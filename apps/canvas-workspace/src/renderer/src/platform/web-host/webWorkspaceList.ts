@@ -308,7 +308,8 @@ export function createWebWorkspaceList(
     return ids;
   }
 
-  async function manifest(): Promise<WebWorkspaceManifest> {
+  let inflightManifest: Promise<WebWorkspaceManifest> | null = null;
+  async function loadManifest(): Promise<WebWorkspaceManifest> {
     const ids = await list();
     const savedById = new Map(readSavedWebWorkspaces().map((item) => [item.workspaceId, item]));
     const workspaces = ids.map((wsId) => {
@@ -337,6 +338,15 @@ export function createWebWorkspaceList(
       ...(daemonFolders.length > 0 ? { folders: daemonFolders } : {}),
       activeId,
     };
+  }
+
+  function manifest(): Promise<WebWorkspaceManifest> {
+    if (!inflightManifest) {
+      inflightManifest = loadManifest().finally(() => {
+        inflightManifest = null;
+      });
+    }
+    return inflightManifest;
   }
 
   function saveManifest(data: { activeId?: string; workspaces?: ManifestEntry[]; folders?: unknown } | null): {

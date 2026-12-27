@@ -1,6 +1,7 @@
 import './index.css';
 import { ChatView } from '../ChatView';
 import { SharedChatRoomBar } from '../ChatPanel/SharedChatRoomBar';
+import { useH5PromptHandoff } from '../ChatPanel/hooks/usePanelMentions';
 import { useSharedChatRoom } from '../ChatPanel/hooks/useSharedChatRoom';
 import { ChatPageRail, ChatPageTopbar } from './ChatPageNavigationChrome';
 import type { ChatPageBodyProps } from './types';
@@ -12,6 +13,7 @@ export const ChatPageBody = (props: ChatPageBodyProps) => {
   const controller = useChatPageBodyController(props);
   const { viewProps, chatRoom } = controller;
   const { workspaceId, conversationKey, messages, loading, streamingTools } = viewProps.thread;
+  useH5PromptHandoff(conversationKey, chatRoom.sendMessage);
   const sharedRoom = useSharedChatRoom({
     workspaceId,
     conversationId: conversationKey ?? '',

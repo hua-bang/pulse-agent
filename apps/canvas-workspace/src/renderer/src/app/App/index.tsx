@@ -235,8 +235,8 @@ const AppContent = () => {
 
   const { isMobileWeb } = useMobileWebMountState();
   useEffect(() => {
-    ensureWorkspaceNodesLoaded(activeId);
-  }, [activeId, ensureWorkspaceNodesLoaded]);
+    if (activeIdReady) ensureWorkspaceNodesLoaded(activeId);
+  }, [activeId, activeIdReady, ensureWorkspaceNodesLoaded]);
 
   useEffect(() => (isMobileWebViewport() ? undefined : preloadRoutePages()), []);
 
@@ -358,6 +358,7 @@ const AppContent = () => {
               workspaces={workspaces}
               folders={folders}
               activeId={activeId}
+              activeIdReady={activeIdReady}
               canvasHostActive={activeView === 'canvas'}
               sidebarCollapsed={sidebarCollapsed}
               workbench={workbench}

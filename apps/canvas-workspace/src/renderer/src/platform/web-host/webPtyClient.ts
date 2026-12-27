@@ -1,4 +1,5 @@
 import { submitWorkerInput } from './mobile/worker/workerInput';
+import { reportRemoteConnectionState } from './mobile/remoteConnectionState';
 import type { WebWorkerPty } from '../../shared/workerTerminalEvents';
 import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
 import { bindWebPtyResumeProbe } from './clients/webPtyResumeProbe';
@@ -72,12 +73,16 @@ export function createWebPtyClient(
     return streamControllers.has(id);
   };
 
-  const resumeProbe = bindWebPtyResumeProbe(sockets, (id) => {
-    if (!exitedSessions.has(id) && registry.hasDataListeners(id)) {
-      registry.clearReconnect(id);
-      startStream(id, lastOffsets.get(id) === undefined);
-    }
-  });
+  const resumeProbe = bindWebPtyResumeProbe(
+    sockets,
+    (id) => {
+      if (!exitedSessions.has(id) && registry.hasDataListeners(id)) {
+        registry.clearReconnect(id);
+        startStream(id, lastOffsets.get(id) === undefined);
+      }
+    },
+    () => registry.flushReconnects(),
+  );
 
   const toWsUrl = (id: string, includeScrollback: boolean): string => {
     const base = session.endpoint.replace(/^http/i, (m) =>
@@ -162,6 +167,7 @@ export function createWebPtyClient(
       },
       onError: (status, message) => {
         if (status === 404) return;
+        if (status === 401) reportRemoteConnectionState('pty', 'auth-expired');
         if (status === 401 || status === 403) {
           fullReplayPending.delete(id);
           exitedSessions.add(id);

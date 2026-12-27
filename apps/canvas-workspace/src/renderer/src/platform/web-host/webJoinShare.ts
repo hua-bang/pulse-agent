@@ -40,8 +40,11 @@ export async function joinShareFromWeb(
   inviteCode: string,
   deps: WebJoinShareDeps = browserDeps,
 ): Promise<JoinShareResult> {
+  const en = typeof document === 'undefined' || !document.documentElement.lang || document.documentElement.lang.toLowerCase().startsWith('en');
   const invite = parseInviteInput(inviteCode);
-  if (!invite.token) return { ok: false, error: 'The invite code has no token.' };
+  if (!invite.token) {
+    return { ok: false, error: en ? 'The invite code has no token.' : '邀请码中缺少访问令牌。' };
+  }
   const endpoint = normalizeEndpoint(invite.endpoint || session.endpoint);
   const sameDaemon = endpoint === normalizeEndpoint(session.endpoint);
 
@@ -52,7 +55,7 @@ export async function joinShareFromWeb(
     return untilReload();
   }
   if (sameDaemon && invite.token === session.token) {
-    return { ok: false, error: 'You have already joined this canvas.' };
+    return { ok: false, error: en ? 'You have already joined this canvas.' : '你已加入该画布。' };
   }
 
   const nextCreds = {

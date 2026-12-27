@@ -157,21 +157,23 @@ export const RightDock = ({
   useLayoutEffect(() => {
     store.setAllowMountedCanvasTabs(canvasTabEditingAllowed);
     store.setActiveWorkspace(activeWorkspaceId);
-    setMobileWorkerTarget((prev) =>
-      prev?.workspaceId &&
-      prev.workspaceId !== activeWorkspaceId &&
-      prev.workspaceId !== '__global_chat__'
-        ? null
-        : prev,
-    );
-    setMobileWorkerSessions((prev) =>
-      prev.filter(
-        (item) =>
-          !item.workspaceId ||
-          item.workspaceId === activeWorkspaceId ||
-          item.workspaceId === '__global_chat__',
-      ),
-    );
+    if (hostView !== 'chat') {
+      setMobileWorkerTarget((prev) =>
+        prev?.workspaceId &&
+        prev.workspaceId !== activeWorkspaceId &&
+        prev.workspaceId !== '__global_chat__'
+          ? null
+          : prev,
+      );
+      setMobileWorkerSessions((prev) =>
+        prev.filter(
+          (item) =>
+            !item.workspaceId ||
+            item.workspaceId === activeWorkspaceId ||
+            item.workspaceId === '__global_chat__',
+        ),
+      );
+    }
     // Expansion and tabs are workspace-scoped. Sliding the dock in or out
     // while the canvas behind it swaps instantly reads as a jolt, so the first
     // frame of a workspace paints with the dock transitions off, reusing the

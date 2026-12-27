@@ -68,7 +68,7 @@ jobs:
           const core = rootInfra || any(/^(packages\/|apps\/remote-server\/)/);
           const vps = core || any(/^apps\/vps-daemon\//);
           const canvas = core || any(/^apps\/canvas-workspace\//);
-          const web_h5 = rootInfra || any(/^(apps\/vps-daemon\/|apps\/canvas-workspace\/src\/renderer\/src\/platform\/web-host\/|apps\/canvas-workspace\/harness\/tools\/verify-h5-real\.mjs|packages\/(storage|canvas-agent-tools)\/)/);
+          const web_h5 = rootInfra || any(/^(apps\/vps-daemon\/|apps\/canvas-workspace\/(vite\.web\.config\.ts|src\/renderer\/index\.html|src\/renderer\/src\/(platform\/web-host\/|app\/App\/useH5WorkspaceEvents\.ts|app\/shell\/Workbench\/|modules\/dock\/internal\/MobileWorkerTerminal\/|modules\/canvas\/components\/canvas\/CanvasNodeView\/CanvasNodeBody\/MobilePtyPreview\.tsx)|harness\/tools\/verify-h5-real\.mjs)|packages\/(storage|canvas-agent-tools)\/)/);
           const visual = rootInfra || any(/^(apps\/canvas-workspace\/src\/renderer\/|apps\/canvas-workspace\/harness\/tools\/ui-showcase\/)/);
 
           write({ core, canvas, vps, web_h5, visual });

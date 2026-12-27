@@ -47,9 +47,36 @@ export function installTabShortcuts(host: HTMLElement): () => void {
       if (!(id in copy)) continue;
       const label = button.querySelector<HTMLElement>('[data-h5-tab-label]');
       if (label) label.textContent = copy[id];
+      if (!button.hasAttribute('data-h5-today-tab') && button.hasAttribute('aria-label')) {
+        button.setAttribute('aria-label', copy[id]);
+      }
     }
+    for (const tablist of host.querySelectorAll<HTMLElement>('[role="tablist"]')) {
+      tablist.setAttribute('aria-label', copy.navigation);
+    }
+    const openDrawer = host.querySelector<HTMLElement>('[data-h5-action="open-drawer"]');
+    if (openDrawer) openDrawer.setAttribute('aria-description', copy.openDrawerDesc);
+    for (const btn of host.querySelectorAll<HTMLElement>('[data-h5-action="chat-new"]')) {
+      btn.setAttribute('aria-label', copy.newChat);
+    }
+    for (const btn of host.querySelectorAll<HTMLElement>('[data-h5-action="quick-create"]')) {
+      btn.setAttribute('aria-label', copy.createCard);
+    }
+    for (const btn of host.querySelectorAll<HTMLElement>('[data-h5-cards-topbar] [data-h5-action="more"]')) {
+      btn.setAttribute('aria-label', copy.connectionAndMore);
+    }
+    for (const btn of host.querySelectorAll<HTMLElement>('[data-h5-canvas-topbar] [data-h5-action="more"]')) {
+      btn.setAttribute('aria-label', copy.more);
+    }
+    const keyboardBack = host.querySelector<HTMLElement>('.pulse-h5-keyboard-back');
+    if (keyboardBack) keyboardBack.textContent = `‹ ${copy.back}`;
+    const todaySheet = host.querySelector<HTMLElement>('.pulse-h5-today-sheet');
+    if (todaySheet) todaySheet.setAttribute('aria-label', copy.todayAndWatches);
     const search = host.querySelector<HTMLInputElement>('#pulse-h5-search');
-    if (search) search.placeholder = copy.searchCardsPlaceholder;
+    if (search) {
+      search.placeholder = copy.searchCardsPlaceholder;
+      search.setAttribute('aria-label', copy.searchCardsPlaceholder);
+    }
     const readerBack = host.querySelector<HTMLButtonElement>('[data-h5-view="reader"] [data-h5-action="back"]');
     if (readerBack) {
       readerBack.setAttribute('aria-label', copy.back);

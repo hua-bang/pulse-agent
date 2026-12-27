@@ -40,7 +40,7 @@ function resolveAgentKindLabel(rawAgentType: string): string {
   );
 }
 
-const STATUS_LABELS: Record<MobilePtyStatusKey, string> = {
+const STATUS_LABELS_ZH: Record<MobilePtyStatusKey, string> = {
   working: '执行中',
   online: '会话在线',
   unknown: '状态未知',
@@ -51,12 +51,28 @@ const STATUS_LABELS: Record<MobilePtyStatusKey, string> = {
   setup: '待启动',
 };
 
+const STATUS_LABELS_EN: Record<MobilePtyStatusKey, string> = {
+  working: 'Working',
+  online: 'Session online',
+  unknown: 'Status unknown',
+  idle: 'Idle',
+  waiting: 'Waiting',
+  done: 'Finished',
+  error: 'Error',
+  setup: 'Not started',
+};
+
+function isEnglishDocLang(): boolean {
+  return typeof document !== 'undefined' && document.documentElement.lang.toLowerCase().startsWith('en');
+}
+
 const BASE_POLL_INTERVAL_MS = 4000;
 const MAX_BACKOFF_INTERVAL_MS = 30_000;
 const MAX_LINE_CHARS = 140;
 const SCROLLBACK_FETCH_CHARS = 2400;
 
-export const getMobilePtyStatusLabel = (key: MobilePtyStatusKey): string => STATUS_LABELS[key];
+export const getMobilePtyStatusLabel = (key: MobilePtyStatusKey, en = isEnglishDocLang()): string =>
+  (en ? STATUS_LABELS_EN : STATUS_LABELS_ZH)[key];
 
 /** Strip ANSI/VT escape sequences and apply terminal carriage-return overwrites. */
 export function stripTerminalAnsi(raw: string): string {
@@ -121,7 +137,7 @@ function mapTeamActivityStatus(raw: string | undefined): MobilePtyStatusKey | nu
   }
 }
 
-export function resolveMobilePtyMeta(node: CanvasNode): MobilePtyMeta {
+export function resolveMobilePtyMeta(node: CanvasNode, en = isEnglishDocLang()): MobilePtyMeta {
   const data = (node.data ?? {}) as Record<string, unknown>;
   const sessionId = typeof data.sessionId === 'string' ? data.sessionId.trim() : '';
   const savedScrollback = typeof data.scrollback === 'string' ? data.scrollback : '';
@@ -129,7 +145,7 @@ export function resolveMobilePtyMeta(node: CanvasNode): MobilePtyMeta {
 
   if (node.type === 'terminal') {
     return {
-      kindLabel: '终端',
+      kindLabel: en ? 'Terminal' : '终端',
       baseStatusKey: sessionId ? 'unknown' : 'idle',
       cwdLabel,
       promptLabel: '',
@@ -186,14 +202,15 @@ export function resolveMobilePtyMeta(node: CanvasNode): MobilePtyMeta {
  */
 export function resolveMobilePtyDisplayStatus(
   meta: MobilePtyMeta,
-  opts: { liveReachable?: boolean; teamAgentStatus?: string } = {},
+  opts: { liveReachable?: boolean; teamAgentStatus?: string; en?: boolean } = {},
 ): { key: MobilePtyStatusKey; label: string } {
+  const en = opts.en ?? isEnglishDocLang();
   const fromTeam = mapTeamActivityStatus(opts.teamAgentStatus);
-  if (fromTeam) return { key: fromTeam, label: STATUS_LABELS[fromTeam] };
+  if (fromTeam) return { key: fromTeam, label: getMobilePtyStatusLabel(fromTeam, en) };
   if (meta.baseStatusKey === 'unknown' && opts.liveReachable) {
-    return { key: 'online', label: STATUS_LABELS.online };
+    return { key: 'online', label: getMobilePtyStatusLabel('online', en) };
   }
-  return { key: meta.baseStatusKey, label: STATUS_LABELS[meta.baseStatusKey] };
+  return { key: meta.baseStatusKey, label: getMobilePtyStatusLabel(meta.baseStatusKey, en) };
 }
 
 interface MobilePtyPreviewProps {
@@ -336,6 +353,8 @@ export const MobilePtyPreview = ({
   const lines = extractRecentOutputLines(effectiveOutput, maxLines);
   const terminalTarget = !compact && !readOnly ? nodeTerminalTarget(node, workspaceId) : null;
 
+  const en = isEnglishDocLang();
+
   return (
     <div
       className={`canvas-node-mobile-pty${compact ? ' canvas-node-mobile-pty--compact' : ''}`}
@@ -356,9 +375,13 @@ export const MobilePtyPreview = ({
       ) : (
         <div className="canvas-node-mobile-pty__empty-wrap">
           {meta.promptLabel && (
-            <div className="canvas-node-mobile-pty__prompt">任务: {meta.promptLabel}</div>
+            <div className="canvas-node-mobile-pty__prompt">
+              {en ? 'Task' : '任务'}: {meta.promptLabel}
+            </div>
           )}
-          <div className="canvas-node-mobile-pty__empty">暂无可用输出</div>
+          <div className="canvas-node-mobile-pty__empty">
+            {en ? 'No output yet' : '暂无可用输出'}
+          </div>
         </div>
       )}
       {!compact && terminalTarget && (
@@ -371,7 +394,7 @@ export const MobilePtyPreview = ({
             requestOpenWorkerTerminal(terminalTarget);
           }}
         >
-          打开全屏终端
+          {en ? 'Open fullscreen terminal' : '打开全屏终端'}
         </button>
       )}
     </div>

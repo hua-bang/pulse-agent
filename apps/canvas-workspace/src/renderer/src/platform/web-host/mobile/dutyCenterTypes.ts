@@ -56,19 +56,29 @@ export interface MobileDutyCenterHandle {
   destroy: () => void;
 }
 
+import { isEnglishUi } from './h5Copy';
+
 export function formatScheduledCadence(task: ScheduledTask): string {
-  if (task.schedule.kind === 'daily') return `每天 ${task.schedule.timeOfDay}`;
-  if (task.schedule.kind === 'weekly') return `每周 ${task.schedule.timeOfDay}`;
-  return `每 ${task.schedule.intervalMinutes} 分钟`;
+  const en = isEnglishUi();
+  if (task.schedule.kind === 'daily') {
+    return en ? `Daily ${task.schedule.timeOfDay}` : `每天 ${task.schedule.timeOfDay}`;
+  }
+  if (task.schedule.kind === 'weekly') {
+    return en ? `Weekly ${task.schedule.timeOfDay}` : `每周 ${task.schedule.timeOfDay}`;
+  }
+  return en ? `Every ${task.schedule.intervalMinutes} min` : `每 ${task.schedule.intervalMinutes} 分钟`;
 }
 
 export function formatTriggerCadence(trigger: DutyTrigger): string {
-  if (!trigger.enabled) return '已暂停';
+  const en = isEnglishUi();
+  if (!trigger.enabled) return en ? 'Paused' : '已暂停';
   if (trigger.kind === 'followup') {
-    if (trigger.status === 'completed') return '一次性跟进 · 已完成';
-    return '一次性跟进 · 完成后自动结束';
+    if (trigger.status === 'completed') {
+      return en ? 'One-off follow-up · Done' : '一次性跟进 · 已完成';
+    }
+    return en ? 'One-off follow-up · Auto-stops when done' : '一次性跟进 · 完成后自动结束';
   }
-  return `每 ${trigger.intervalMinutes} 分钟看一眼`;
+  return en ? `Checks every ${trigger.intervalMinutes} min` : `每 ${trigger.intervalMinutes} 分钟看一眼`;
 }
 
 export function escapeDutyHtml(text: string): string {
