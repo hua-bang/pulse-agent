@@ -649,7 +649,7 @@ describe('mountMobileWebShell', () => {
       unmount = mountMobileWebShell(createMockApi(), session);
       click('[data-h5-tab="cards"]');
       await vi.waitFor(() => expect(document.querySelector('[data-h5-today-badge]')?.textContent).toBe('3'));
-      expect(document.querySelector('.pulse-h5-tabbar .has-request')).toBeNull();
+      expect(document.querySelector('[data-h5-today-tab].has-request')).toBeNull();
       click('[data-h5-today-tab]');
       click('.pulse-h5-attention button');
       await vi.waitFor(() => expect(opened).toEqual(['one']));

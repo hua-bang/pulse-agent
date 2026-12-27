@@ -12,7 +12,7 @@
   }
 
   html[data-pulse-web='true'] .canvas-minimap {
-    display: none !important;
+    display: none;
   }
 
   /*
@@ -42,7 +42,7 @@
   html[data-pulse-web='true'][data-pulse-h5-tab='inbox'] .canvas-container,
   html[data-pulse-web='true'][data-pulse-h5-tab='cards'] .canvas-container,
   html[data-pulse-web='true'][data-pulse-h5-tab='chat'] .canvas-container {
-    display: none !important;
+    display: none;
   }
 
   /* Lightweight mobile canvas shells (overview/offscreen nodes & deferred terminal/agent nodes). */
@@ -273,15 +273,9 @@
     color: var(--text-muted);
   }
 
-  html[data-pulse-web='true'] .canvas-node-mobile-pty__hint {
-    font-size: 11px;
-    color: var(--text-muted);
-    flex-shrink: 0;
-  }
-
   html[data-pulse-web='true'] .canvas-node-mobile-pty__open-btn {
     width: 100%;
-    min-height: 36px;
+    min-height: 44px;
     padding: 6px 12px;
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);

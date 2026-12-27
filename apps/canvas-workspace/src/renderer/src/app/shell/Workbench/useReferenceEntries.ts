@@ -37,30 +37,49 @@ export const useReferenceEntries = ({
   // "Pinned" section survives reload. Hydrate once per workspace; entries
   // pinned before hydration resolves win over their persisted duplicates.
   const hydratedWorkspacesRef = useRef(new Set<string>());
+  const inFlightHydrationRef = useRef(new Set<string>());
   const lastSavedRef = useRef(new Map<string, ReferenceEntry[]>());
 
   useEffect(() => {
     if (!activeIdReady || !activeWorkspaceId) return;
     if (!referenceDrawerOpen && isMobileWebViewport()) return;
-    if (hydratedWorkspacesRef.current.has(activeWorkspaceId)) return;
-    hydratedWorkspacesRef.current.add(activeWorkspaceId);
+    if (
+      hydratedWorkspacesRef.current.has(activeWorkspaceId) ||
+      inFlightHydrationRef.current.has(activeWorkspaceId)
+    ) {
+      return;
+    }
     const api = window.canvasWorkspace?.references;
     if (!api) return;
+    inFlightHydrationRef.current.add(activeWorkspaceId);
     let cancelled = false;
-    api.list(activeWorkspaceId).then((res) => {
-      if (cancelled || !res.ok || !res.references?.length) return;
-      const persisted = res.references;
-      lastSavedRef.current.set(activeWorkspaceId, persisted);
-      setReferencesByWorkspace((prev) => {
-        const current = prev[activeWorkspaceId] ?? [];
-        const currentIds = new Set(current.map(getReferenceId));
-        const merged = [...persisted.filter((entry) => !currentIds.has(getReferenceId(entry))), ...current];
-        return { ...prev, [activeWorkspaceId]: merged };
+    api
+      .list(activeWorkspaceId)
+      .then((res) => {
+        if (cancelled) return;
+        hydratedWorkspacesRef.current.add(activeWorkspaceId);
+        if (!res.ok || !res.references?.length) return;
+        const persisted = res.references;
+        lastSavedRef.current.set(activeWorkspaceId, persisted);
+        setReferencesByWorkspace((prev) => {
+          const current = prev[activeWorkspaceId] ?? [];
+          const currentIds = new Set(current.map(getReferenceId));
+          const merged = [
+            ...persisted.filter((entry) => !currentIds.has(getReferenceId(entry))),
+            ...current,
+          ];
+          return { ...prev, [activeWorkspaceId]: merged };
+        });
+      })
+      .catch(() => {
+        if (!cancelled) hydratedWorkspacesRef.current.add(activeWorkspaceId);
+      })
+      .finally(() => {
+        inFlightHydrationRef.current.delete(activeWorkspaceId);
       });
-    }).catch(() => {
-      // Hydration is best-effort; a failed read just starts the list empty.
-    });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [activeIdReady, activeWorkspaceId, referenceDrawerOpen]);
 
   useEffect(() => {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { WebHostAuthSession } from './types';
+import type { WebHostAuthSession } from '../types';
 import { createWebDaemonAdminApis } from './webDaemonAdminApi';
 
 const SESSION: WebHostAuthSession = {

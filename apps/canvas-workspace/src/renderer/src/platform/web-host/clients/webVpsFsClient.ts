@@ -9,9 +9,9 @@ import {
   type FileSaveRequest,
   type FileSaveResult,
   type FileTrashEntryRequest,
-} from '../../../../shared/files';
-import { readSavedWebWorkspaces } from './authGate';
-import type { WebHostAuthSession } from './types';
+} from '../../../../../shared/files';
+import { readSavedWebWorkspaces } from '../authGate';
+import type { WebHostAuthSession } from '../types';
 
 function resolveWebVpsTarget(session: WebHostAuthSession, workspaceId: string): { endpoint: string; token: string } {
   const saved = readSavedWebWorkspaces().find((entry) => entry.workspaceId === workspaceId);

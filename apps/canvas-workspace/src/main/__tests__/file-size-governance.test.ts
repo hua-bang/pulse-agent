@@ -49,14 +49,9 @@ const CURRENT_OVER_500_BASELINE: Record<string, number> = {
   'src/main/webview/registry.ts': 512,
   'src/main/agent/skills/config.ts': 508,
   // Existing master drift recorded by the governance suite.
-  'src/renderer/src/app/App/index.tsx': 502,
   'src/renderer/src/modules/canvas/components/canvas/Canvas/useCanvasController.ts': 505,
   'src/renderer/src/modules/chat/components/ChatWorkerOverview/WorkerDetailSheet.tsx': 503,
   'src/plugins/main/webview-page-control/js-primitives.ts': 506,
-  // 512→516 (2026-07-10, drift recorded): grew via master work that never
-  // ran this suite (no automatic trigger). Raised to measured;
-  // must-not-grow applies from 516.
-  'src/renderer/src/app/shell/Workbench/index.tsx': 485,
 };
 
 const DOCUMENTED_EXCEPTIONS: Record<string, string> = {

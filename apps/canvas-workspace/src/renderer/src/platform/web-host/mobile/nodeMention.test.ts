@@ -13,7 +13,6 @@ beforeEach(() => {
   document.body.innerHTML = `
     <div class="pulse-h5-shell">
       <div data-h5-chat-topbar><span data-h5-chat-title>发布计划</span></div>
-      <div class="pulse-h5-tabbar"></div>
       <div data-h5-reader-body></div>
       <div class="pulse-h5-card-scroll"></div>
       <div data-h5-node="n"><span class="pulse-h5-card-title">发布检查清单</span></div>

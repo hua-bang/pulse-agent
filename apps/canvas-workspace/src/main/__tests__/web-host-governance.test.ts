@@ -18,10 +18,10 @@ const DESKTOP_CHROME_QUERY_PATTERN =
   /(?:querySelector(?:All)?|closest|matches)\s*(?:<[^>]+>)?\s*\([^)]*(?:\.right-dock|\.folder-browser|\.floating-toolbar|\.chat-floating-button|\.chat-input|\.node-add-to-chat|\.node-ask-bar)/g;
 
 const RATCHET_BASELINE = {
-  mobileCssImportantDeclarations: 127,
-  mobileCssLineCount: 1897,
+  mobileCssImportantDeclarations: 4,
+  mobileCssLineCount: 1721,
   webHostInnerHtmlAssignments: 0,
-  webHostDesktopDomQueries: 12,
+  webHostDesktopDomQueries: 7,
 } as const;
 
 function countLines(text: string): number {
@@ -37,10 +37,12 @@ function collectProductionTsFiles(dir: string): string[] {
     if (entry.isDirectory()) {
       results.push(...collectProductionTsFiles(full));
     } else if (
-      entry.name.endsWith('.ts') &&
+      (entry.name.endsWith('.ts') || entry.name.endsWith('.tsx')) &&
       !entry.name.endsWith('.d.ts') &&
       !entry.name.endsWith('.test.ts') &&
-      !entry.name.endsWith('.spec.ts')
+      !entry.name.endsWith('.test.tsx') &&
+      !entry.name.endsWith('.spec.ts') &&
+      !entry.name.endsWith('.spec.tsx')
     ) {
       results.push(full);
     }

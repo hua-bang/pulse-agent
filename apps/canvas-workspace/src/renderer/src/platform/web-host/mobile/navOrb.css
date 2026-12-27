@@ -66,6 +66,7 @@
   }
 
   .pulse-h5-seg-btn {
+    position: relative;
     min-height: 36px;
     padding: 0 13px;
     border: 0;
@@ -77,6 +78,12 @@
     white-space: nowrap;
     cursor: pointer;
     transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+  }
+
+  .pulse-h5-seg-btn::after {
+    content: "";
+    position: absolute;
+    inset: -4px 0;
   }
 
   .pulse-h5-seg-btn.is-active {
@@ -145,11 +152,6 @@
 
   html[data-pulse-web='true'] .pulse-h5-fab {
     bottom: calc(20px + env(safe-area-inset-bottom));
-  }
-
-  /* Hide duplicate canvas launcher; canvas chat drawer stays reachable from node sheet */
-  html[data-pulse-web='true'][data-pulse-h5-tab='canvas']:not([data-pulse-h5-canvas-chat]) .pulse-h5-canvas-agent-trigger {
-    display: none;
   }
 
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'][data-pulse-h5-canvas-chat='half'] .right-dock {

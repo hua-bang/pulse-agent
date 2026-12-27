@@ -610,6 +610,52 @@
     color: var(--accent);
   }
 
+  .pulse-h5-device-card-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .pulse-h5-device-card-row .pulse-h5-device-card {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .pulse-h5-device-remove-btn {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--text-secondary);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .pulse-h5-device-remove-btn:active {
+    background: var(--surface-alt);
+  }
+
+  .pulse-h5-device-unbind-btn {
+    width: 100%;
+    min-height: 44px;
+    padding: 0 14px;
+    border: 1px solid var(--tint-danger-border);
+    border-radius: 18px;
+    background: var(--tint-danger);
+    color: var(--error);
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .pulse-h5-device-unbind-btn:active {
+    opacity: 0.85;
+  }
+
   /* New Session Full-Screen Modal */
   .pulse-h5-new-modal {
     position: fixed;
@@ -663,7 +709,7 @@
   }
 
   .pulse-h5-new-context-row {
-    padding: 0 16px 10px;
+    padding: 4px 16px 10px;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -678,6 +724,7 @@
   }
 
   .pulse-h5-context-chip {
+    position: relative;
     min-height: 36px;
     max-width: 190px;
     padding: 0 12px;
@@ -693,6 +740,12 @@
     font-weight: 500;
     cursor: pointer;
     flex-shrink: 0;
+  }
+
+  .pulse-h5-context-chip::after {
+    content: "";
+    position: absolute;
+    inset: -4px 0;
   }
 
   .pulse-h5-context-chip-label {

@@ -1,7 +1,7 @@
-import { isH5AgentTab, isMobileWebViewport } from '../../shared/canvasMotion';
-import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
-import type { AgentChatMessage, AgentRequestContext, AgentScope } from '../../../../shared/agent-chat';
-import { conversationKey } from '../../../../shared/conversation-runtime';
+import { isH5AgentTab, isMobileWebViewport } from '../../../shared/canvasMotion';
+import type { CanvasWorkspaceApi } from '../../../../../shared/api/workspace-api';
+import type { AgentChatMessage, AgentRequestContext, AgentScope } from '../../../../../shared/agent-chat';
+import { conversationKey } from '../../../../../shared/conversation-runtime';
 import {
   abortVpsRun,
   answerVpsClarification,
@@ -13,12 +13,12 @@ import {
   type FollowVpsRunOptions,
   type VpsRunHandlers,
   type VpsRunResult,
-} from '../../../../shared/vps-agent/run-stream';
-import { readSavedWebWorkspaces } from './authGate';
-import { openWebModelSettingsModal, readStoredWebLlmConfig } from './modelSettings';
-import { scopeIdFromRef } from './remotePaths';
-import type { WebHostAuthSession } from './types';
-import { randomUuid } from '../../utils/randomUuid';
+} from '../../../../../shared/vps-agent/run-stream';
+import { readSavedWebWorkspaces } from '../authGate';
+import { openWebModelSettingsModal, readStoredWebLlmConfig } from '../modelSettings';
+import { scopeIdFromRef } from '../remotePaths';
+import type { WebHostAuthSession } from '../types';
+import { randomUuid } from '../../../utils/randomUuid';
 
 type AgentApi = CanvasWorkspaceApi['agent'];
 type TextDeltaCb = Parameters<AgentApi['onTextDelta']>[1];

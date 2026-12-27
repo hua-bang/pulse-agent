@@ -14,7 +14,7 @@ const { mockOpenRemoteStorage, mockReadSavedWebWorkspaces } = vi.hoisted(() => (
 vi.mock('@pulse-coder/storage/remote', () => ({
   openRemoteStorage: mockOpenRemoteStorage,
 }));
-vi.mock('./authGate', () => ({
+vi.mock('../authGate', () => ({
   readSavedWebWorkspaces: mockReadSavedWebWorkspaces,
 }));
 

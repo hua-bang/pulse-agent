@@ -825,6 +825,22 @@
   }
 
   html[data-pulse-web="true"][data-pulse-h5-tab]
+    :is(
+      .chat-worker-card__mobile-actions button,
+      .chat-worker-card .chat-worker-card__tab,
+      .chat-worker-card .chat-worker-card__action-btn
+    ) {
+    box-sizing: border-box;
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  html[data-pulse-web="true"][data-pulse-h5-tab="canvas"] .floating-toolbar .toolbar-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  html[data-pulse-web="true"][data-pulse-h5-tab]
     .chat-input-footer-right:has(.chat-queue-btn)
     .chat-model-switcher-btn {
     display: none;
@@ -845,6 +861,21 @@
     min-height: 44px;
     border: 5px solid transparent;
     background-clip: padding-box;
+  }
+
+  html[data-pulse-web="true"]
+    :is(
+      .orca-term__status-action,
+      .orca-term__scroll-bottom,
+      .orca-term__copy-tab,
+      .orca-term__copy-btn
+    ) {
+    box-sizing: border-box;
+    min-height: 44px;
+    min-width: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 
   html[data-pulse-web="true"] .orca-term__popover {
