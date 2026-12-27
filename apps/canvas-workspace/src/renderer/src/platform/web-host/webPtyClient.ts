@@ -5,7 +5,7 @@ import { bindWebPtyResumeProbe } from './clients/webPtyResumeProbe';
 import { createWebPtySessionRegistry } from './clients/webPtySessionRegistry';
 import {
   createWebPtyQueryHelpers,
-  formatReplayScrollback,
+  replayPtyScrollback,
   runWebPtySseStream,
 } from './clients/webPtySseStream';
 import type { WebHostAuthSession } from './types';
@@ -24,7 +24,7 @@ export function createWebPtyClient(
   const pendingResizes = new Map<string, { cols: number; rows: number }>();
   const flushingWrites = new Set<string>();
   const exitedSessions = new Set<string>();
-  const initialReplayDelivered = new Set<string>();
+  const fullReplayPending = new Set<string>();
   const replayOnNextDataListener = new Set<string>();
   const lastOffsets = new Map<string, number>();
   let leaseSeq = 0;
@@ -37,7 +37,7 @@ export function createWebPtyClient(
 
   const closeTransport = (id: string) => {
     resumeProbe.clear(id);
-    initialReplayDelivered.delete(id);
+    fullReplayPending.delete(id);
     replayOnNextDataListener.delete(id);
     const ws = sockets.get(id);
     if (ws) {
@@ -70,23 +70,6 @@ export function createWebPtyClient(
       return true;
     }
     return streamControllers.has(id);
-  };
-
-  const replayScrollbackToSubscriber = (
-    id: string,
-    isActive: () => boolean,
-    deliver: (chunk: string) => void,
-  ) => {
-    void client.getScrollback(id).then((res) => {
-      const text = res.ok ? formatReplayScrollback(res.text) : '';
-      if (isActive() && text) {
-        try {
-          deliver(text);
-        } catch {
-          // Isolate subscriber errors.
-        }
-      }
-    });
   };
 
   const resumeProbe = bindWebPtyResumeProbe(sockets, (id) => {
@@ -144,10 +127,10 @@ export function createWebPtyClient(
     const controller = new AbortController();
     streamControllers.set(id, controller);
     exitedSessions.delete(id);
-    initialReplayDelivered.delete(id);
-    registry.clearReconnect(id);
-
     const since = includeScrollback ? undefined : lastOffsets.get(id);
+    if (since === undefined && includeScrollback) fullReplayPending.add(id);
+    else fullReplayPending.delete(id);
+    registry.clearReconnect(id);
     const qs = since !== undefined ? `?since=${since}` : includeScrollback ? '' : '?scrollback=0';
     const url = `${session.endpoint}/v1/pty/${encodeURIComponent(id)}/stream${qs}`;
     void runWebPtySseStream({
@@ -160,7 +143,7 @@ export function createWebPtyClient(
         registry.setState(id, { status: 'live', transport: 'sse' });
       },
       onData: (data, offset) => {
-        initialReplayDelivered.add(id);
+        fullReplayPending.delete(id);
         if (typeof offset === 'number') lastOffsets.set(id, offset);
         if (data) registry.emitData(id, data);
       },
@@ -168,6 +151,7 @@ export function createWebPtyClient(
         registry.setRemoteSize(id, cols, rows);
       },
       onExit: (exitCode) => {
+        fullReplayPending.delete(id);
         exitedSessions.add(id);
         registry.setState(id, {
           status: 'exited',
@@ -179,6 +163,7 @@ export function createWebPtyClient(
       onError: (status, message) => {
         if (status === 404) return;
         if (status === 401 || status === 403) {
+          fullReplayPending.delete(id);
           exitedSessions.add(id);
           registry.setState(id, { status: 'error', message, retryable: false });
         }
@@ -186,6 +171,7 @@ export function createWebPtyClient(
       onComplete: (sawExit, fatal) => {
         if (streamControllers.get(id) !== controller) return;
         streamControllers.delete(id);
+        fullReplayPending.delete(id);
         if (
           !controller.signal.aborted &&
           !sawExit &&
@@ -211,7 +197,8 @@ export function createWebPtyClient(
   function startStream(id: string, includeScrollback = true): void {
     registry.clearReconnect(id);
     registry.setState(id, { status: 'connecting' });
-    initialReplayDelivered.delete(id);
+    if (includeScrollback) fullReplayPending.add(id);
+    else fullReplayPending.delete(id);
     const existingCtrl = streamControllers.get(id);
     if (existingCtrl) {
       existingCtrl.abort();
@@ -280,7 +267,7 @@ export function createWebPtyClient(
           return;
         }
         if (parsed.type === 'data' && typeof parsed.data === 'string') {
-          initialReplayDelivered.add(id);
+          fullReplayPending.delete(id);
           if (typeof parsed.offset === 'number') lastOffsets.set(id, parsed.offset);
           if (parsed.data) registry.emitData(id, parsed.data);
         } else if (
@@ -292,6 +279,7 @@ export function createWebPtyClient(
           registry.setRemoteSize(id, parsed.cols, parsed.rows);
         } else if (parsed.type === 'exit') {
           sawExit = true;
+          fullReplayPending.delete(id);
           exitedSessions.add(id);
           const code = typeof parsed.exitCode === 'number' ? parsed.exitCode : 0;
           registry.setState(id, { status: 'exited', exitCode: code, reason: 'process' });
@@ -305,6 +293,7 @@ export function createWebPtyClient(
     ws.onclose = () => {
       if (sockets.get(id) !== ws) return;
       sockets.delete(id);
+      fullReplayPending.delete(id);
       resumeProbe.clear(id);
       if (sawExit || exitedSessions.has(id)) return;
       if (!opened) {
@@ -368,7 +357,7 @@ export function createWebPtyClient(
         const leaseId = `web-${id}-${++leaseSeq}`;
         activeLeases.set(id, leaseId);
         if (isStreamActive(id)) {
-          if (initialReplayDelivered.has(id)) {
+          if (!fullReplayPending.has(id)) {
             replayOnNextDataListener.add(id);
           }
         } else {
@@ -451,7 +440,7 @@ export function createWebPtyClient(
       let active = true;
       const unsub = registry.onData(id, callback);
       if (replayOnNextDataListener.delete(id)) {
-        replayScrollbackToSubscriber(id, () => active, callback);
+        replayPtyScrollback(client.getScrollback, id, () => active, callback);
       }
       return () => {
         active = false;
@@ -478,12 +467,12 @@ export function createWebPtyClient(
       if (session.role === 'viewer') return () => {};
       let active = true;
       const wasStreaming = isStreamActive(id);
-      const needsLocalReplay = wasStreaming && initialReplayDelivered.has(id);
+      const needsLocalReplay = wasStreaming && !fullReplayPending.has(id);
       replayOnNextDataListener.delete(id);
       const removeData = client.onData(id, onData);
       const removeExit = client.onExit(id, onExit);
       if (needsLocalReplay) {
-        replayScrollbackToSubscriber(id, () => active, onData);
+        replayPtyScrollback(client.getScrollback, id, () => active, onData);
       } else if (!wasStreaming) {
         startStream(id, true);
       }

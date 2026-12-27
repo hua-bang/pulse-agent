@@ -171,3 +171,22 @@ export function createWebPtyQueryHelpers(
     },
   };
 }
+
+export function replayPtyScrollback(
+  getScrollback: (id: string) => Promise<{ ok: boolean; text?: string }>,
+  id: string,
+  isActive: () => boolean,
+  deliver: (chunk: string) => void,
+): void {
+  void getScrollback(id).then((res) => {
+    const text = res.ok ? formatReplayScrollback(res.text) : '';
+    if (isActive() && text) {
+      try {
+        deliver(text);
+      } catch {
+        // Isolate subscriber errors.
+      }
+    }
+  });
+}
+

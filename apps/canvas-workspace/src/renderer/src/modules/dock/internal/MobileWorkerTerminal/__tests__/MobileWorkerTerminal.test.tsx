@@ -444,6 +444,23 @@ describe('MobileWorkerTerminal (Orca UX)', () => {
       });
       expect(resizeMock).toHaveBeenCalledTimes(1);
       expect(resizeMock).toHaveBeenLastCalledWith('worker:w-cc-resize', 92, 34);
+
+      // 6. Changing font size (A+) in fit-width mode refits local xterm and propagates new cols/rows
+      resizeMock.mockClear();
+      mockBufferType = 'normal';
+      proposedDims = { cols: 80, rows: 30 };
+      const moreBtn = document.querySelector<HTMLButtonElement>(
+        'button[aria-label="More actions"], button[aria-label="更多操作"]',
+      );
+      act(() => moreBtn?.click());
+      const fontPlusBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(
+        (b) => b.textContent?.includes('A+'),
+      );
+      expect(fontPlusBtn).toBeTruthy();
+      act(() => fontPlusBtn?.click());
+      expect(lastTermInstance?.cols).toBe(80);
+      expect(lastTermInstance?.rows).toBe(30);
+      expect(resizeMock).toHaveBeenLastCalledWith('worker:w-cc-resize', 80, 30);
     } finally {
       globalThis.ResizeObserver = prevRO;
       vi.useRealTimers();

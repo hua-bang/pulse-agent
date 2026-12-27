@@ -49,6 +49,7 @@ export function useMobileTerminalSession({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
+  const stageRef = useRef<ReturnType<typeof createMobileTerminalStageController> | null>(null);
   const touchScrollRef = useRef<MobileTouchScrollHandle | null>(null);
   const leaseIdRef = useRef<string | undefined>(undefined);
   const lastSentPtySizeRef = useRef<{ cols: number; rows: number } | null>(null);
@@ -154,6 +155,7 @@ export function useMobileTerminalSession({
         }
       },
     });
+    stageRef.current = stage;
     const {
       syncScrollIndicators,
       alignStageToCursor,
@@ -317,6 +319,7 @@ export function useMobileTerminalSession({
       viewport.scrollLeft = 0;
       termRef.current = null;
       fitRef.current = null;
+      stageRef.current = null;
       touchScrollRef.current = null;
       lastSentPtySizeRef.current = null;
       debouncedRefit.cancel();
@@ -357,13 +360,9 @@ export function useMobileTerminalSession({
   useEffect(() => {
     const term = termRef.current;
     if (!term || term.options.fontSize === fontSize) return;
+    fontSizeRef.current = fontSize;
     term.options.fontSize = fontSize;
-    if (widthModeRef.current === 'desktop' && remoteSizeRef.current && containerRef.current && viewportRef.current) {
-      const { cols, rows } = remoteSizeRef.current;
-      const metrics = getXtermCellMetrics(term, fontSize);
-      containerRef.current.style.height = `${Math.max(viewportRef.current.clientHeight, Math.ceil(rows * metrics.height + XTERM_VERTICAL_PADDING_PX))}px`;
-      containerRef.current.style.width = `${Math.max(viewportRef.current.clientWidth, Math.ceil(cols * metrics.width + XTERM_HORIZONTAL_PADDING_PX + 14))}px`;
-    }
+    stageRef.current?.applyFit(false);
   }, [fontSize, target.ptySessionId]);
 
   const scrollToBottom = useCallback(() => {

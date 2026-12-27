@@ -111,6 +111,8 @@ export const WorkspaceTerminalDock = ({
   const codingAgentActiveRef = useRef(false);
   const commandInputRef = useRef('');
   const terminalOutputTailRef = useRef('');
+  const openRef = useRef(open);
+  openRef.current = open;
   heightRef.current = height;
 
   const sessionId = useMemo(
@@ -127,12 +129,11 @@ export const WorkspaceTerminalDock = ({
   const fitTerminal = useCallback(() => {
     const term = termRef.current;
     const fitAddon = fitRef.current;
-    if (!term || !fitAddon || !open) return;
+    if (!term || !fitAddon || !openRef.current) return;
     fitTerminalIfSane(term, fitAddon);
-  }, [open]);
+  }, []);
 
-  const debouncedFit = useMemo(() => createDebouncedTerminalRefit(fitTerminal), [fitTerminal]);
-  useEffect(() => () => debouncedFit.cancel(), [debouncedFit]);
+  const debouncedFit = useRef(createDebouncedTerminalRefit(fitTerminal)).current;
 
   const scheduleFit = useCallback(() => {
     requestAnimationFrame(fitTerminal);
@@ -340,6 +341,7 @@ export const WorkspaceTerminalDock = ({
     return () => window.removeEventListener('resize', handleResize);
   }, [debouncedFit]);
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
     return () => {
       if (bootDismissTimerRef.current) clearTimeout(bootDismissTimerRef.current);
@@ -351,7 +353,7 @@ export const WorkspaceTerminalDock = ({
       spawnedRef.current = false;
       cleanupRef.current = null;
     };
-  }, [debouncedFit]);
+  }, []);
 
   // Drag the top edge to resize (shared useDragResize hook). Handle sits on
   // the TOP edge of the bottom-anchored dock, so dragging up grows it (invert).
