@@ -61,13 +61,15 @@ export const isHeavyZoomOut = (): boolean => state.mode === 'zoom-out' && state.
 
 declare const __PULSE_WEB_HOST__: boolean | undefined;
 
-/** True when running inside the browser Web/H5 host on a narrow mobile viewport. */
+/** True when running inside the browser Web/H5 host on a mobile/coarse-pointer phone viewport. */
 export const isMobileWebViewport = (): boolean =>
   (typeof __PULSE_WEB_HOST__ === 'undefined' || __PULSE_WEB_HOST__) &&
   typeof document !== 'undefined' &&
   typeof window !== 'undefined' &&
   document.documentElement.dataset.pulseWeb === 'true' &&
-  window.innerWidth <= 768;
+  (window.innerWidth <= 768 ||
+    (Math.min(window.innerWidth, window.innerHeight) <= 768 &&
+      Boolean(window.matchMedia?.('(pointer: coarse)').matches)));
 
 export const subscribeCanvasMotion = (
   listener: (s: CanvasMotionState) => void,

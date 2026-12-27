@@ -498,14 +498,14 @@ export class PtyHub {
           ? record.scrollback
           : ''
         : missedOutput(record, since);
+    res.write(
+      `event: resize\ndata: ${JSON.stringify({ cols: record.cols, rows: record.rows })}\n\n`,
+    );
     if (replay.length > 0 || since !== undefined) {
       res.write(
         `event: data\ndata: ${JSON.stringify({ data: replay, offset: record.outputChars })}\n\n`,
       );
     }
-    res.write(
-      `event: resize\ndata: ${JSON.stringify({ cols: record.cols, rows: record.rows })}\n\n`,
-    );
     if (record.exited) {
       res.write(`event: exit\ndata: ${JSON.stringify({ exitCode: record.exitCode ?? 0 })}\n\n`);
       res.end();
@@ -632,10 +632,10 @@ export class PtyHub {
           ? record.scrollback
           : ''
         : missedOutput(record, since);
+    ws.sendText(JSON.stringify({ type: 'resize', cols: record.cols, rows: record.rows }));
     if (replay.length > 0 || since !== undefined || includeScrollback) {
       ws.sendText(JSON.stringify({ type: 'data', data: replay, offset: record.outputChars }));
     }
-    ws.sendText(JSON.stringify({ type: 'resize', cols: record.cols, rows: record.rows }));
     if (record.exited) {
       ws.sendText(JSON.stringify({ type: 'exit', exitCode: record.exitCode ?? 0 }));
       ws.close(1000);

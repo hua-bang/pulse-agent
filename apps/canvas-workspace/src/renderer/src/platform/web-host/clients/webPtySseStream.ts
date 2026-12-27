@@ -1,3 +1,11 @@
+import { decodeStructuredWorkerSnapshot } from '@pulse-coder/canvas-agent-tools/worker-dispatch';
+
+export function formatReplayScrollback(raw: string | undefined): string {
+  if (!raw) return '';
+  const decoded = decodeStructuredWorkerSnapshot(raw);
+  return decoded ? decoded.logLines.join('\r\n') : raw;
+}
+
 export interface WebPtySseStreamOptions {
   url: string;
   token: string;

@@ -286,6 +286,78 @@ describe('installMobileTerminalTouchScroll', () => {
     altHandle.dispose();
   });
 
+  it('chains 2-stage container.scrollTop + term.scrollLines, emits SGR wheel on mouse-tracking TUIs, and suppresses post-scroll mousedown auto-focus', async () => {
+    const { installMobileTerminalTouchScroll } = await import('../mobileTerminalInput');
+    const container = document.createElement('div');
+    const screen = document.createElement('div');
+    container.appendChild(screen);
+    document.body.appendChild(container);
+    Object.defineProperty(container, 'clientHeight', { value: 300, configurable: true });
+    Object.defineProperty(container, 'scrollHeight', { value: 500, configurable: true });
+    container.scrollTop = 200; // Stage at bottom (maxStageTop = 200)
+
+    let viewportY = 10;
+    const scrollLines = vi.fn((n: number) => {
+      viewportY = Math.max(0, Math.min(10, viewportY + n));
+    });
+    const term = {
+      rows: 15, // cellHeight = 20px
+      options: { fontSize: 13, lineHeight: 1.32 },
+      buffer: {
+        active: {
+          type: 'normal',
+          baseY: 10,
+          get viewportY() {
+            return viewportY;
+          },
+        },
+      },
+      scrollLines,
+    } as unknown as Terminal;
+
+    const handle = installMobileTerminalTouchScroll(container, term);
+
+    // Swipe finger down by 240px -> Stage 1 consumes 200px (scrollTop 200 -> 0), Stage 2 consumes 40px (-2 xterm lines)
+    dispatchTouch(screen, 'touchstart', 100);
+    dispatchTouch(screen, 'touchmove', 340);
+    dispatchTouch(screen, 'touchend', 340);
+    expect(container.scrollTop).toBe(0);
+    expect(scrollLines).toHaveBeenCalledWith(-2);
+    expect(viewportY).toBe(8);
+
+    // Synthesized mousedown right after scroll drag MUST be prevented so reading doesn't pop open keyboard
+    const mouseEv = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    screen.dispatchEvent(mouseEv);
+    expect(mouseEv.defaultPrevented).toBe(true);
+
+    // Tap while scrolled away from bottom ALSO suppresses mousedown auto-focus
+    dispatchTouch(screen, 'touchstart', 150);
+    dispatchTouch(screen, 'touchend', 150);
+    const tapWhileScrolledMouse = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    screen.dispatchEvent(tapWhileScrolledMouse);
+    expect(tapWhileScrolledMouse.defaultPrevented).toBe(true);
+    handle.dispose();
+
+    // Alternate buffer with mouseTrackingMode !== 'none' sends SGR wheel 64/65
+    const sgrInput = vi.fn();
+    Object.defineProperty(container, 'scrollHeight', { value: 300, configurable: true });
+    container.scrollTop = 0;
+    const mouseTerm = {
+      rows: 15,
+      options: { fontSize: 13, lineHeight: 1.32 },
+      modes: { mouseTrackingMode: 'any' },
+      buffer: { active: { type: 'alternate' } },
+      scrollLines: vi.fn(),
+      input: sgrInput,
+    } as unknown as Terminal;
+    const sgrHandle = installMobileTerminalTouchScroll(container, mouseTerm);
+    dispatchTouch(screen, 'touchstart', 200);
+    dispatchTouch(screen, 'touchmove', 240); // swipe down -> scroll up (-2 steps -> button 64)
+    dispatchTouch(screen, 'touchend', 240);
+    expect(sgrInput).toHaveBeenCalledWith('\x1b[<64;10;10M\x1b[<64;10;10M', true);
+    sgrHandle.dispose();
+  });
+
   it('forwards Android Gboard Backspace and insertParagraph even after keydown keyCode 229 on empty textarea', () => {
     const { term, textarea } = createFakeXterm();
     const received: string[] = [];

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { bindDockPty, createDockGeometryTracker } from './bindDockPty';
+import { attachDockPtySession } from './bindDockPty';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
@@ -25,7 +25,11 @@ import {
   detectCodingAgentExit,
   hasLikelyReturnedToShellPrompt,
 } from '../../../../utils/codingAgentCommand';
-import { createTerminalKeyArbiter, fitTerminalIfSane } from '../../../coding-agent/terminal';
+import {
+  createDebouncedTerminalRefit,
+  createTerminalKeyArbiter,
+  fitTerminalIfSane,
+} from '../../../coding-agent/terminal';
 import { scheduleBootOverlayDismiss } from './boot-overlay';
 import { useFocusOnOpen } from './useFocusOnOpen';
 import { useTerminalCwd } from './useTerminalCwd';
@@ -127,11 +131,13 @@ export const WorkspaceTerminalDock = ({
     fitTerminalIfSane(term, fitAddon);
   }, [open]);
 
+  const debouncedFit = useMemo(() => createDebouncedTerminalRefit(fitTerminal), [fitTerminal]);
+  useEffect(() => () => debouncedFit.cancel(), [debouncedFit]);
+
   const scheduleFit = useCallback(() => {
     requestAnimationFrame(fitTerminal);
-    setTimeout(fitTerminal, 80);
-    setTimeout(fitTerminal, 240);
-  }, [fitTerminal]);
+    debouncedFit.schedule();
+  }, [debouncedFit, fitTerminal]);
 
   // Apply a new font size (Ctrl +/- zoom), then re-fit so cols/rows track the
   // new glyph metrics, and persist the preference for the next session.
@@ -270,67 +276,38 @@ export const WorkspaceTerminalDock = ({
       return;
     }
 
-    const showOutput = (data: string) => {
-      if (!bootDismissTimerRef.current) dismissBooting();
-      term.write(data);
-      captureTerminalOutput(data);
-      noteOutput();
-    };
-    const showExit = (code: number) => {
-      dismissBooting(true);
-      term.options.disableStdin = true;
-      term.writeln(code < 0 ? '\r\n\x1b[2m[Terminal session is no longer running]\x1b[0m' : `\r\n\x1b[2m[Process exited with code ${code}]\x1b[0m`);
-    };
-    let detach: () => void;
-    let initialStale = false;
-    const spawnedCols = term.cols;
-    const spawnedRows = term.rows;
-    if (subscribeWorker) {
-      // The backend owns this PTY. A view must never create or kill it.
-      detach = subscribeWorker(sessionId, showOutput, showExit);
-      api.resize(sessionId, term.cols, term.rows);
-      dismissBooting(true);
-    } else {
-      const result = await api.spawn(sessionId, spawnedCols, spawnedRows, resolveSpawnCwd(),
-        workspaceId === GLOBAL_CHAT_STORE_ID ? undefined : workspaceId);
-      if (termRef.current !== term) {
-        if (result.ok && result.leaseId) api.kill(sessionId, result.leaseId);
-        return;
-      }
-      if (!result.ok) {
+    const cleanup = await attachDockPtySession({
+      api,
+      sessionId,
+      workspaceId: workspaceId === GLOBAL_CHAT_STORE_ID ? undefined : workspaceId,
+      externalPtySessionId,
+      subscribeWorker,
+      term,
+      isCurrentTerm: () => termRef.current === term,
+      resolveSpawnCwd,
+      refitToContainer: () => fitTerminalIfSane(term, fitAddon),
+      onOutput: (data) => {
+        if (!bootDismissTimerRef.current) dismissBooting();
+        term.write(data);
+        captureTerminalOutput(data);
+        noteOutput();
+      },
+      onExit: (code) => {
         dismissBooting(true);
-        term.writeln(`\x1b[31mFailed to spawn shell: ${result.error}\x1b[0m`);
-        return;
-      }
-      if (externalPtySessionId && result.reused) dismissBooting(true);
-      detach = bindDockPty(api, sessionId, Boolean(externalPtySessionId), result, showOutput, showExit, (text) => {
-        if (termRef.current === term) term.write(text);
-      });
-      if (!result.reused && (term.cols !== spawnedCols || term.rows !== spawnedRows)) {
-        api.resize(sessionId, term.cols, term.rows);
-      } else if (result.reused && (result.cols !== term.cols || result.rows !== term.rows)) {
-        initialStale = true;
-      }
-    }
-
-    const geometry = createDockGeometryTracker(api, sessionId, term, initialStale);
-    const inputDisposable = term.onData((data) => {
-      geometry.reclaimIfStale();
-      api.write(sessionId, data);
-      captureTerminalInput(data);
-      if (data === '\r' || data === '\n') refreshCwd();
+        term.options.disableStdin = true;
+        term.writeln(
+          code < 0
+            ? '\r\n\x1b[2m[Terminal session is no longer running]\x1b[0m'
+            : `\r\n\x1b[2m[Process exited with code ${code}]\x1b[0m`,
+        );
+      },
+      onInput: (data) => {
+        captureTerminalInput(data);
+        if (data === '\r' || data === '\n') refreshCwd();
+      },
+      onDismissBootImmediate: () => dismissBooting(true),
     });
-    const resizeDisposable = term.onResize(({ cols, rows }) => {
-      geometry.clearStale();
-      api.resize(sessionId, cols, rows);
-    });
-
-    cleanupRef.current = () => {
-      detach();
-      geometry.dispose();
-      inputDisposable.dispose();
-      resizeDisposable.dispose();
-    };
+    if (cleanup) cleanupRef.current = cleanup;
   }, [applyFontSize, captureTerminalInput, captureTerminalOutput, dismissBooting, externalPtySessionId, focusOpenedTerminal, noteOutput, refreshCwd, resolveSpawnCwd, scheduleFit, sessionId, subscribeWorker, workspaceId]);
 
   useEffect(() => {
@@ -349,23 +326,24 @@ export const WorkspaceTerminalDock = ({
     if (!open) return;
     const container = containerRef.current;
     if (!container || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(scheduleFit);
+    const observer = new ResizeObserver(debouncedFit.schedule);
     observer.observe(container);
     return () => observer.disconnect();
-  }, [open, scheduleFit]);
+  }, [debouncedFit, open]);
 
   useEffect(() => {
     const handleResize = () => {
       setHeight((current) => clampHeight(current));
-      scheduleFit();
+      debouncedFit.schedule();
     };
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
-  }, [scheduleFit]);
+  }, [debouncedFit]);
 
   useEffect(() => {
     return () => {
       if (bootDismissTimerRef.current) clearTimeout(bootDismissTimerRef.current);
+      debouncedFit.cancel();
       cleanupRef.current?.();
       termRef.current?.dispose();
       termRef.current = null;
@@ -373,7 +351,7 @@ export const WorkspaceTerminalDock = ({
       spawnedRef.current = false;
       cleanupRef.current = null;
     };
-  }, []);
+  }, [debouncedFit]);
 
   // Drag the top edge to resize (shared useDragResize hook). Handle sits on
   // the TOP edge of the bottom-anchored dock, so dragging up grows it (invert).
