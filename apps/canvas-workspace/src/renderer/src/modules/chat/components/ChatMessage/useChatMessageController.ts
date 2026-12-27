@@ -17,6 +17,7 @@ import { formatAbsoluteTime, formatRelativeTime } from '../utils/time';
 import { parseGeneratedImage } from './GeneratedImageActions';
 import type { LightboxImage } from '../ChatImageLightbox';
 import { useI18n } from '../../../../i18n';
+import { useHighlighterVersion } from '../../../../utils/syntaxHighlighter';
 
 interface Options {
   message: AgentChatMessage;
@@ -56,6 +57,7 @@ export const useChatMessageController = ({
   const { t, language } = useI18n();
   const roleColors = useRoleColors();
   const roleNames = useRoleNameColors();
+  const highlighterVersion = useHighlighterVersion();
   // OrderedChatContent owns block rendering; the compatibility text projection
   // must not also be parsed into HTML that this message never displays.
   const usesLegacyAssistantHtml = message.role === 'assistant' && !message.contentBlocks;
@@ -63,19 +65,19 @@ export const useChatMessageController = ({
   // renderer; the whole-message HTML is built once the stream ends.
   const renderAssistantStreaming = useCallback(
     (markdown: string) => renderMdWithMentions(markdown, nodes, { streaming: true, rootFolder, roleColors, roleNames }),
-    [nodes, rootFolder, roleColors, roleNames],
+    [nodes, rootFolder, roleColors, roleNames, highlighterVersion],
   );
   const assistantHtml = useMemo(
     () => (usesLegacyAssistantHtml && !isStreaming
       ? renderMdWithMentions(message.content, nodes, { rootFolder, roleColors, roleNames })
       : ''),
-    [usesLegacyAssistantHtml, message.content, nodes, isStreaming, rootFolder, roleColors, roleNames],
+    [usesLegacyAssistantHtml, message.content, nodes, isStreaming, rootFolder, roleColors, roleNames, highlighterVersion],
   );
   const userHtml = useMemo(
     () => (message.role === 'user'
       ? renderMdWithMentions(message.content, nodes, { rootFolder, roleColors })
       : ''),
-    [message.role, message.content, nodes, rootFolder, roleColors],
+    [message.role, message.content, nodes, rootFolder, roleColors, highlighterVersion],
   );
   const showCopyToolbar = !isStreaming && !!message.content;
   const relativeTime = formatRelativeTime(message.timestamp, language);

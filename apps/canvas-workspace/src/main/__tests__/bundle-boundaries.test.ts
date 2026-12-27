@@ -219,6 +219,13 @@ describe('bundle boundaries (static import graph from renderer entry)', () => {
     expect([...files].some((file) => file.includes('/modules/agent-team/'))).toBe(false);
   });
 
+  it('keeps highlight.js and its language pack out of the FolderDockTab chunk', () => {
+    const folderDockTab = join(srcRoot, 'renderer/src/modules/dock/internal/RightDock/FolderDockTab/index.tsx');
+    const { packages, files } = collectStaticPackages(folderDockTab);
+    expect(packages.has('highlight.js')).toBe(false);
+    expect([...files].some((file) => file.endsWith('/utils/syntaxHighlightLanguages.ts'))).toBe(false);
+  });
+
 });
 
 describe('packaged dependency boundary', () => {

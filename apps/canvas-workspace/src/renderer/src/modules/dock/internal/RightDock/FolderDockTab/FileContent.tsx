@@ -1,10 +1,12 @@
-import { useMemo } from 'react';
-import hljs from 'highlight.js/lib/core';
-import { syntaxHighlightLanguages } from '../../../../../utils/syntaxHighlightLanguages';
+import { useEffect, useMemo } from 'react';
 import { MarkdownPreview } from '../../../../chat/markdown';
 import { toFileUrl } from '../../../../../utils/fileUrl';
+import {
+  loadedHighlighter,
+  loadHighlighter,
+  useHighlighterVersion,
+} from '../../../../../utils/syntaxHighlighter';
 
-for (const [name, language] of Object.entries(syntaxHighlightLanguages)) hljs.registerLanguage(name, language);
 const languages: Record<string, string> = {
   ts: 'typescript', tsx: 'typescript', js: 'javascript', jsx: 'javascript', mjs: 'javascript', cjs: 'javascript',
   py: 'python', rs: 'rust', sh: 'bash', zsh: 'bash', yml: 'yaml', toml: 'ini', html: 'xml', svg: 'xml',
@@ -23,13 +25,23 @@ interface Props {
 
 export const FileContent = ({ path, content, source, imagePath }: Props) => {
   const markdown = isMarkdown(path) && !source;
+  const codeView = !markdown && !imagePath;
+  const highlighterVersion = useHighlighterVersion();
+  useEffect(() => {
+    if (codeView && !loadedHighlighter()) {
+      void loadHighlighter();
+    }
+  }, [codeView]);
   const html = useMemo(() => {
-    if (markdown || imagePath) return '';
+    if (!codeView) return '';
+    const hljs = loadedHighlighter();
+    if (!hljs) return escape(content);
     const extension = path.split('.').pop()?.toLowerCase() ?? '';
     const language = languages[extension] ?? extension;
     return hljs.getLanguage(language)
-      ? hljs.highlight(content, { language, ignoreIllegals: true }).value : escape(content);
-  }, [path, content, markdown, imagePath]);
+      ? hljs.highlight(content, { language, ignoreIllegals: true }).value
+      : escape(content);
+  }, [path, content, codeView, highlighterVersion]);
   if (imagePath) {
     return (
       <div className="folder-browser__image">

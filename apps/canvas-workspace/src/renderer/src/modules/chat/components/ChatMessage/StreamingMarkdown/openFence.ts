@@ -1,4 +1,4 @@
-import { loadedHighlighter } from '../../../../../utils/syntaxHighlighter';
+import { loadedHighlighter, loadHighlighter } from '../../../../../utils/syntaxHighlighter';
 import { closesFence, FENCE_RE } from './settledEnd';
 
 // A long code block is one Markdown block, so it stays in the unfinished tail
@@ -59,7 +59,11 @@ const escapeHtml = (value: string): string => value
  */
 export const highlightLines = (code: string, lang: string): string => {
   const hljs = loadedHighlighter();
-  if (!hljs || !lang || !hljs.getLanguage(lang)) return escapeHtml(code);
+  if (!hljs) {
+    void loadHighlighter();
+    return escapeHtml(code);
+  }
+  if (!lang || !hljs.getLanguage(lang)) return escapeHtml(code);
   try {
     return hljs.highlight(code, { language: lang, ignoreIllegals: true }).value;
   } catch {

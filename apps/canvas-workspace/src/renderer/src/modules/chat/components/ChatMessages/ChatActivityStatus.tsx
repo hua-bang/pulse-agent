@@ -58,6 +58,9 @@ export const describeChatActivity = (
 /** Start time of the shown conversation's running compaction, or null. */
 export const ChatCompactionContext = createContext<number | null>(null);
 
+/** True while the conversation has an active turn, session load, or disabled interaction. */
+export const ChatTurnBusyContext = createContext(false);
+
 interface Props {
   tools: ToolCallStatus[];
   startedAt?: number;

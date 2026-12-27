@@ -56,4 +56,15 @@ describe('file Markdown preview public integration', () => {
     render(false);
     expect(host.querySelector('h1')?.textContent).toBe('Preview');
   });
+
+  it('highlights non-Markdown code files through the shared lazy highlighter', () => {
+    act(() => root.render(
+      <I18nProvider>
+        <FileContent path="demo.ts" content="export const answer = 42;" source={false} />
+      </I18nProvider>,
+    ));
+    const codeEl = host.querySelector('.folder-browser__code code.hljs');
+    expect(codeEl?.textContent).toBe('export const answer = 42;');
+    expect(codeEl?.querySelector('.hljs-keyword')?.textContent).toBe('export');
+  });
 });

@@ -1,9 +1,10 @@
 import { GitBranch, NotePencil } from '@phosphor-icons/react';
-import { useRef, useState } from 'react';
+import { useContext, useRef, useState } from 'react';
 import { MoreIcon, PencilIcon, RefreshIcon } from '../../../../components/icons';
 import { Button } from '../../../../components/ui';
 import { useClickOutside } from '../../../../hooks/useClickOutside';
 import { useI18n } from '../../../../i18n';
+import { ChatTurnBusyContext } from '../ChatMessages/ChatActivityStatus';
 import { CopyMessageButton } from './ChatMessageActions';
 
 interface Props {
@@ -33,11 +34,15 @@ export const ChatMessageToolbar = ({
   onAddToCanvas,
 }: Props) => {
   const { t } = useI18n();
+  const turnBusy = useContext(ChatTurnBusyContext);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [expanded, setExpanded] = useState(false);
   useClickOutside(toolbarRef, () => setExpanded(false), expanded);
-  const hasAction = showCopy || onEdit || onRegenerate || onFork || onAddToCanvas;
+  const editAction = turnBusy ? undefined : onEdit;
+  const regenerateAction = turnBusy ? undefined : onRegenerate;
+  const forkAction = turnBusy ? undefined : onFork;
+  const hasAction = showCopy || editAction || regenerateAction || forkAction || onAddToCanvas;
   if (!hasAction && (isStreaming || !relativeTime)) return null;
   return (
     <div
@@ -71,7 +76,7 @@ export const ChatMessageToolbar = ({
           {relativeTime}
         </time>
       )}
-      {onEdit && (
+      {editAction && (
         <button
           type="button"
           className="chat-message-toolbar-btn chat-message-toolbar-btn--icon"
@@ -79,13 +84,13 @@ export const ChatMessageToolbar = ({
           aria-label={t('chat.recovery.editAction')}
           onClick={() => {
             setExpanded(false);
-            onEdit();
+            editAction();
           }}
         >
           <PencilIcon size={12} />
         </button>
       )}
-      {onRegenerate && (
+      {regenerateAction && (
         <button
           type="button"
           className="chat-message-toolbar-btn chat-message-toolbar-btn--icon"
@@ -93,13 +98,13 @@ export const ChatMessageToolbar = ({
           aria-label={t('chat.recovery.regenerateAction')}
           onClick={() => {
             setExpanded(false);
-            onRegenerate();
+            regenerateAction();
           }}
         >
           <RefreshIcon size={12} />
         </button>
       )}
-      {onFork && (
+      {forkAction && (
         <Button
           variant="icon"
           size="sm"
@@ -108,7 +113,7 @@ export const ChatMessageToolbar = ({
           aria-label={t('chat.forkMessage')}
           onClick={() => {
             setExpanded(false);
-            void onFork();
+            void forkAction();
           }}
         >
           <GitBranch size={12} />
