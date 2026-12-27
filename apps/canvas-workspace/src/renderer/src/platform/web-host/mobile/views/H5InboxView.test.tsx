@@ -169,4 +169,50 @@ describe('H5 Inbox-First mobile views', () => {
       window.history.replaceState(null, '', '/');
     }
   });
+
+  it('mounts unified H5DeviceSheet from drawer action with remove-device and unbind-primary controls', async () => {
+    const { savePrimaryHost, upsertOwnedHost, readOwnedHosts, readPrimaryHost } = await import(
+      '../../primaryHost'
+    );
+    const { mountH5DeviceSheet } = await import('./H5DeviceSheet');
+    const reloadSpy = vi.fn();
+    const originalReload = window.location.reload;
+    Object.defineProperty(window.location, 'reload', { value: reloadSpy, configurable: true });
+    window.localStorage.clear();
+    try {
+      savePrimaryHost({ endpoint: session.endpoint, token: session.token, label: 'Mac Studio' });
+      upsertOwnedHost({ endpoint: 'https://vps-2.test', token: 'tok-2', label: 'Cloud VPS' });
+      const toasts: string[] = [];
+
+      mountH5DeviceSheet({
+        session,
+        onConnectDevice: vi.fn(),
+        onToast: (msg) => toasts.push(msg),
+      });
+
+      expect(document.querySelector('[data-h5-devices-sheet]')).toBeTruthy();
+      expect(document.documentElement.dataset.pulseH5Modal).toBe('true');
+
+      const removeSecondary = document.querySelector<HTMLButtonElement>(
+        '[data-h5-device-remove="https://vps-2.test"]',
+      )!;
+      expect(removeSecondary).toBeTruthy();
+      removeSecondary.click();
+      await vi.waitFor(() =>
+        expect(readOwnedHosts().map((h) => h.endpoint)).toEqual([session.endpoint]),
+      );
+      expect(reloadSpy).not.toHaveBeenCalled();
+
+      const unbindBtn = document.querySelector<HTMLButtonElement>('[data-drawer-unbind-primary]')!;
+      expect(unbindBtn).toBeTruthy();
+      unbindBtn.click();
+      await vi.waitFor(() => expect(readPrimaryHost()).toBeNull());
+      expect(reloadSpy).toHaveBeenCalledOnce();
+      expect(toasts.length).toBeGreaterThanOrEqual(2);
+      expect(document.documentElement.dataset.pulseH5Modal).toBeUndefined();
+    } finally {
+      Object.defineProperty(window.location, 'reload', { value: originalReload, configurable: true });
+      window.localStorage.clear();
+    }
+  });
 });

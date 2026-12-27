@@ -304,18 +304,10 @@ export function handlePrimaryHostDrawerAction(
   session?: Pick<WebHostAuthSession, 'endpoint' | 'token' | 'role' | 'workspaceId'>,
 ): void {
   if (action === 'switch' && session) {
-    void import('./mobile/deviceSwitcherSheet').then(({ openDeviceSwitcherSheet }) => {
-      openDeviceSwitcherSheet({
+    void import('./mobile/views/H5DeviceSheet').then(({ mountH5DeviceSheet }) => {
+      mountH5DeviceSheet({
         session,
-        readOwnedHosts,
-        readPrimaryHost,
-        savePrimaryHost,
-        clearPrimaryHost,
-        removeOwnedHost,
-        saveActiveCreds: saveWebHostCredentials,
-        formatLabel: formatPrimaryHostLabel,
-        isSameCred: isSameCredential,
-        onAddDevice: () =>
+        onConnectDevice: () =>
           openBindPrimaryHostSheet(
             verifyWebHostCredentials,
             parseInviteInput,

@@ -1,8 +1,8 @@
-import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
-import type { ScheduledTask } from '../../../../shared/scheduled';
-import type { PromptProfileStatus } from '../../../../shared/model-config';
-import type { CanvasSkillEntry, CanvasSkillSourceName } from '../../../../shared/settings-config';
-import type { WebHostAuthSession } from './types';
+import type { CanvasWorkspaceApi } from '../../../../../shared/api/workspace-api';
+import type { ScheduledTask } from '../../../../../shared/scheduled';
+import type { PromptProfileStatus } from '../../../../../shared/model-config';
+import type { CanvasSkillEntry, CanvasSkillSourceName } from '../../../../../shared/settings-config';
+import type { WebHostAuthSession } from '../types';
 
 function createNoopNamespace<T extends object>(overrides: Partial<T> = {}): T {
   return new Proxy(overrides as Record<string, unknown>, {

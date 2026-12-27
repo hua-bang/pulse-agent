@@ -4,13 +4,13 @@ import type {
   AgentChatMessage,
   AgentSessionInfo,
   CrossWorkspaceSessionGroup,
-} from '../../../../shared/agent-chat';
-import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
-import { readSavedWebWorkspaces } from './authGate';
-import { createSessionDisplayReader } from './clients/sessionDisplayRead';
-import { searchWebSessions } from './clients/webSessionSearch';
-import { extractConversationMessages, scopeIdFromRef } from './remotePaths';
-import type { WebHostAuthSession } from './types';
+} from '../../../../../shared/agent-chat';
+import type { CanvasWorkspaceApi } from '../../../../../shared/api/workspace-api';
+import { readSavedWebWorkspaces } from '../authGate';
+import { createSessionDisplayReader } from './sessionDisplayRead';
+import { searchWebSessions } from './webSessionSearch';
+import { extractConversationMessages, scopeIdFromRef } from '../remotePaths';
+import type { WebHostAuthSession } from '../types';
 
 type WebSessionMethods = Pick<
   CanvasWorkspaceApi['agent'],

@@ -140,30 +140,6 @@ describe('createCanvasChatDrawer', () => {
     drawer.destroy();
   });
 
-  it('mounts a floating Pulse Agent trigger on Canvas that opens half-screen drawer and cleans up on destroy', () => {
-    const dock = document.createElement('aside');
-    dock.className = 'right-dock';
-    dock.dataset.expanded = 'true';
-    const chatPane = document.createElement('div');
-    chatPane.className = 'right-dock__pane--chat right-dock__pane--active';
-    dock.appendChild(chatPane);
-    document.body.appendChild(dock);
-
-    const drawer = createCanvasChatDrawer(() => 'ws-1', () => true);
-    const trigger = document.querySelector<HTMLButtonElement>('[data-h5-action="open-canvas-agent"]');
-    expect(trigger).not.toBeNull();
-    expect(trigger?.textContent).toBe('');
-    expect(trigger?.getAttribute('aria-label')).toBe('唤起 Pulse Agent');
-    expect(trigger?.querySelector('img')?.getAttribute('src')).toBe('/icon.png');
-
-    trigger?.click();
-    expect(drawer.isOpen()).toBe(true);
-    expect(document.documentElement.dataset.pulseH5CanvasChat).toBe('half');
-
-    drawer.destroy();
-    expect(document.querySelector('[data-h5-action="open-canvas-agent"]')).toBeNull();
-  });
-
   function mountChatMenu(chatScope: 'workspace' | 'global') {
     const workspaces = [{ id: 'A', name: 'Alpha' }, { id: 'B', name: 'Beta' }];
     const api = {

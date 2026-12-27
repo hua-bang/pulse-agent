@@ -17,17 +17,17 @@ import {
 } from './remotePaths';
 import type { WebHostAuthSession } from './types';
 import { webModelStatus } from './modelSettings';
-import { createWebAgentRuntime } from './webAgentClient';
+import { createWebAgentRuntime } from './clients/webAgentClient';
 import { createNoopNamespace } from './clients/noopNamespace';
 import { createWebArtifactsClient } from './clients/webArtifactsClient';
 import { reportRemoteConnectionState } from './mobile/remoteConnectionState';
 import { createWebMcpAppsClient } from './clients/webMcpAppsClient';
 import { createWebReferencesClient } from './clients/webReferencesClient';
 import { createWebRolesAndSessionsClients } from './clients/webRolesAndCodexClient';
-import { createWebDaemonAdminApis } from './webDaemonAdminApi';
+import { createWebDaemonAdminApis } from './clients/webDaemonAdminApi';
 import { createWebPtyClient } from './webPtyClient';
-import { createWebSessionClient } from './webSessionClient';
-import { createWebVpsFsHandlers } from './webVpsFsClient';
+import { createWebSessionClient } from './clients/webSessionClient';
+import { createWebVpsFsHandlers } from './clients/webVpsFsClient';
 import {
   createWebWorkspaceList,
   listDaemonWorkspaces,
