@@ -1,7 +1,9 @@
 import './index.css';
 import { WarningCircle } from '@phosphor-icons/react';
+import { useContext } from 'react';
 import { useI18n } from '../../../../../i18n';
 import { Button } from '../../../../../components/ui';
+import { ChatTurnBusyContext } from '../../ChatMessages/ChatActivityStatus';
 
 interface ChatRecoveryConfirmProps {
   /** Messages after this turn that regenerating would remove. */
@@ -23,6 +25,8 @@ export const ChatRecoveryConfirm = ({
   onFork,
 }: ChatRecoveryConfirmProps) => {
   const { t } = useI18n();
+  const turnBusy = useContext(ChatTurnBusyContext);
+  if (turnBusy) return null;
   const message = t('chat.recovery.regenerateRemovesLater', { count });
   return (
     <div

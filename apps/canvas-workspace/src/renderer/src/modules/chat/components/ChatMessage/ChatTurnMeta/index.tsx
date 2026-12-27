@@ -1,8 +1,10 @@
 import './index.css';
 import { ArrowClockwise, StopCircle, WarningCircle } from '@phosphor-icons/react';
+import { useContext } from 'react';
 import type { AgentChatMessage, AgentTurnContextSnapshot } from '../../../../../types';
 import { useI18n } from '../../../../../i18n';
 import { Button } from '../../../../../components/ui';
+import { ChatTurnBusyContext } from '../../ChatMessages/ChatActivityStatus';
 
 interface ChatTurnOutcomeProps {
   status?: AgentChatMessage['turnStatus'];
@@ -20,8 +22,10 @@ export const ChatTurnOutcome = ({
   onRetry,
 }: ChatTurnOutcomeProps) => {
   const { t } = useI18n();
+  const turnBusy = useContext(ChatTurnBusyContext);
   if (!status) return null;
 
+  const retryAction = turnBusy ? undefined : onRetry;
   const stopped = status === 'stopped';
   const statusLabel = stopped
     ? t('chat.turn.stopped')
@@ -47,12 +51,12 @@ export const ChatTurnOutcome = ({
               <p className="chat-turn-outcome__description">{failureDescription}</p>
             )}
           </div>
-          {retryable && onRetry && (
+          {retryable && retryAction && (
             <Button
               variant="secondary"
               size="xs"
               className="chat-turn-outcome__action"
-              onClick={onRetry}
+              onClick={retryAction}
               title={stopped ? t('chat.turn.regenerateHint') : undefined}
             >
               <ArrowClockwise size={12} />

@@ -19,6 +19,7 @@ import { ChatMessageEditor } from './ChatMessageEditor';
 import { ChatRecoveryConfirm } from './ChatRecoveryConfirm';
 import { selectedTextWithin } from '../../runtime/useAddReplyToCanvas';
 import { peerToneForName, useSelfSenderName } from '../../../../shared/remotePresence';
+import { getNodeDisplayLabel } from '../../../../utils/nodeLabel';
 
 interface ChatMessageProps {
   message: AgentChatMessage;
@@ -369,13 +370,41 @@ const hasExpandedToolChange = (
   return false;
 };
 
-const messageHasMentionSyntax = (content: string): boolean => (
-  content.includes('[[') || content.includes('@') || content.includes('data-node-id')
+const messageHasNodeMentionMarker = (message: AgentChatMessage): boolean => (
+  message.content.includes('@[')
+  || Boolean(message.contentBlocks?.some(
+    (block) => block.type === 'text' && block.text.includes('@['),
+  ))
 );
+
+const haveNodeMentionTargetsChanged = (
+  prevNodes: CanvasNode[] | undefined,
+  nextNodes: CanvasNode[] | undefined,
+): boolean => {
+  if (prevNodes === nextNodes) return false;
+  if (!prevNodes || !nextNodes || prevNodes.length !== nextNodes.length) return true;
+  for (let index = 0; index < prevNodes.length; index += 1) {
+    const prevNode = prevNodes[index]!;
+    const nextNode = nextNodes[index]!;
+    if (
+      prevNode !== nextNode
+      && (
+        prevNode.id !== nextNode.id
+        || prevNode.type !== nextNode.type
+        || prevNode.title !== nextNode.title
+        || getNodeDisplayLabel(prevNode) !== getNodeDisplayLabel(nextNode)
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
 
 /**
  * Long threads mount every message; memoized rows keep composer keystrokes,
- * unrelated tool toggles, and canvas node drags from re-rendering the whole history.
+ * turn start/end busy transitions, unrelated tool toggles, and canvas node drags
+ * from re-rendering historical rows.
  */
 export const ChatMessage = memo(ChatMessageView, (prev, next) => {
   if (
@@ -406,7 +435,11 @@ export const ChatMessage = memo(ChatMessageView, (prev, next) => {
   if (hasExpandedToolChange(prev.tools, next.tools, prev.expandedTools, next.expandedTools)) {
     return false;
   }
-  if (prev.nodes !== next.nodes && (next.isStreaming || messageHasMentionSyntax(next.message.content))) {
+  if (
+    prev.nodes !== next.nodes
+    && messageHasNodeMentionMarker(next.message)
+    && haveNodeMentionTargetsChanged(prev.nodes, next.nodes)
+  ) {
     return false;
   }
   return true;
