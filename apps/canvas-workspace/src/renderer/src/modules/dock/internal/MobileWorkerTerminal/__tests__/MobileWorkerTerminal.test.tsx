@@ -64,6 +64,9 @@ vi.mock('@xterm/xterm', () => ({
       this.rows = rows;
       this.resizeCb?.({ cols, rows });
     }
+    resize(cols: number, rows: number) {
+      this.emitResize(cols, rows);
+    }
   },
 }));
 
@@ -143,6 +146,66 @@ describe('MobileWorkerTerminal (Orca UX)', () => {
     expect(detach).toHaveBeenCalledTimes(1);
     expect(killMock).not.toHaveBeenCalled();
     expect(document.documentElement.dataset.pulseMobileTerminal).toBeUndefined();
+  });
+
+  it('adopts 1:1 (120, 32) remote cols+rows on attach and falls back to 120x32 on pre-#1471 legacy daemons', async () => {
+    let remoteResizeCb: ((size: { cols: number; rows: number }) => void) | undefined;
+    let streamDataCb: ((chunk: string) => void) | undefined;
+    const subscribe = vi.fn(
+      (_id: string, onData: (chunk: string) => void) => {
+        streamDataCb = onData;
+        return () => {};
+      },
+    );
+    (window as unknown as Record<string, unknown>).canvasWorkspace = {
+      pty: {
+        spawn: spawnMock,
+        write: writeMock,
+        kill: killMock,
+        resize: resizeMock,
+        onData: () => () => {},
+        onExit: () => () => {},
+        onRemoteResize: (_id: string, cb: (size: { cols: number; rows: number }) => void) => {
+          remoteResizeCb = cb;
+          return () => {};
+        },
+        subscribe,
+      },
+    };
+
+    proposedDims = { cols: 42, rows: 18 };
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <MobileWorkerTerminal
+            target={{
+              dispatchId: 'w-legacy',
+              ptySessionId: 'worker:w-legacy',
+              agentType: 'claude-code',
+              title: 'Legacy Daemon Worker',
+              attachMode: 'attach',
+            }}
+            onClose={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    // Simulate legacy pre-#1471 daemon sending first data chunk WITHOUT a prior resize frame:
+    act(() => {
+      streamDataCb?.('\x1b[24Ahello from ink');
+    });
+    expect(lastTermInstance?.cols).toBe(120);
+    expect(lastTermInstance?.rows).toBe(32);
+    expect(resizeMock).not.toHaveBeenCalled();
+
+    // And when an upgraded daemon sends explicit remote resize (132x40), both cols and rows adopt 1:1:
+    act(() => {
+      remoteResizeCb?.({ cols: 132, rows: 40 });
+    });
+    expect(lastTermInstance?.cols).toBe(132);
+    expect(lastTermInstance?.rows).toBe(40);
+    expect(resizeMock).not.toHaveBeenCalled();
   });
 
   it('renders Orca topbar, floating pill accessory bar, Ctrl strip, D-pad, and session switcher', async () => {
@@ -286,7 +349,7 @@ describe('MobileWorkerTerminal (Orca UX)', () => {
     }
   });
 
-  it('suppresses remote PTY resize on normal-buffer keyboard/subbar height transitions but propagates cols and alternate-buffer changes', async () => {
+  it('enforces >=28-row TUI floor, suppresses remote PTY resize on keyboard/subbar height transitions, and propagates cols + non-keyboard alternate-buffer changes', async () => {
     vi.useFakeTimers();
     const callbacks: Array<() => void> = [];
     const prevRO = globalThis.ResizeObserver;
@@ -333,17 +396,17 @@ describe('MobileWorkerTerminal (Orca UX)', () => {
       resizeMock.mockClear();
       scrollToBottomMock.mockClear();
 
-      // 1. Keyboard opens: height shrinks (rows 37 -> 18), cols unchanged -> local xterm resizes, NO PTY SIGWINCH
+      // 1. Height shrinks (rows 37 -> 18), cols unchanged -> clamped at >=28 TUI safe floor, NO PTY SIGWINCH
       proposedDims = { cols: 45, rows: 18 };
       act(() => {
         for (const cb of callbacks) cb();
         vi.advanceTimersByTime(150);
       });
-      expect(lastTermInstance?.rows).toBe(18);
+      expect(lastTermInstance?.rows).toBe(28);
       expect(resizeMock).not.toHaveBeenCalled();
       expect(scrollToBottomMock).not.toHaveBeenCalled();
 
-      // 2. Keyboard closes: height restores (rows 18 -> 37), cols unchanged -> NO PTY SIGWINCH
+      // 2. Height restores (rows 28 -> 37), cols unchanged -> NO PTY SIGWINCH
       proposedDims = { cols: 45, rows: 37 };
       act(() => {
         for (const cb of callbacks) cb();
@@ -362,25 +425,42 @@ describe('MobileWorkerTerminal (Orca UX)', () => {
       expect(lastTermInstance?.rows).toBe(32);
       expect(resizeMock).not.toHaveBeenCalled();
 
-      // 4. Device rotation (cols 45 -> 92) -> MUST send PTY resize
+      // 4. Device rotation (cols 45 -> 92, rows 20 clamped to 28 floor) -> MUST send PTY resize
       proposedDims = { cols: 92, rows: 20 };
       act(() => {
         for (const cb of callbacks) cb();
         vi.advanceTimersByTime(150);
       });
       expect(resizeMock).toHaveBeenCalledTimes(1);
-      expect(resizeMock).toHaveBeenLastCalledWith('worker:w-cc-resize', 92, 20);
+      expect(resizeMock).toHaveBeenLastCalledWith('worker:w-cc-resize', 92, 28);
 
-      // 5. Alternate screen buffer (e.g. vim/htop) height change -> MUST send PTY resize
+      // 5. Alternate screen buffer height change when keyboard is closed -> MUST send PTY resize
       resizeMock.mockClear();
       mockBufferType = 'alternate';
-      proposedDims = { cols: 92, rows: 12 };
+      proposedDims = { cols: 92, rows: 34 };
       act(() => {
         for (const cb of callbacks) cb();
         vi.advanceTimersByTime(150);
       });
       expect(resizeMock).toHaveBeenCalledTimes(1);
-      expect(resizeMock).toHaveBeenLastCalledWith('worker:w-cc-resize', 92, 12);
+      expect(resizeMock).toHaveBeenLastCalledWith('worker:w-cc-resize', 92, 34);
+
+      // 6. Changing font size (A+) in fit-width mode refits local xterm and propagates new cols/rows
+      resizeMock.mockClear();
+      mockBufferType = 'normal';
+      proposedDims = { cols: 80, rows: 30 };
+      const moreBtn = document.querySelector<HTMLButtonElement>(
+        'button[aria-label="More actions"], button[aria-label="更多操作"]',
+      );
+      act(() => moreBtn?.click());
+      const fontPlusBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(
+        (b) => b.textContent?.includes('A+'),
+      );
+      expect(fontPlusBtn).toBeTruthy();
+      act(() => fontPlusBtn?.click());
+      expect(lastTermInstance?.cols).toBe(80);
+      expect(lastTermInstance?.rows).toBe(30);
+      expect(resizeMock).toHaveBeenLastCalledWith('worker:w-cc-resize', 80, 30);
     } finally {
       globalThis.ResizeObserver = prevRO;
       vi.useRealTimers();
@@ -400,6 +480,15 @@ describe('shouldSendMobilePtyResize', () => {
         keyboardOpen: false,
       }),
     ).toBe(true);
+    expect(
+      shouldSendMobilePtyResize({
+        cols: 45,
+        rows: 28,
+        lastSent: null,
+        isAlternateBuffer: false,
+        keyboardOpen: true,
+      }),
+    ).toBe(false);
     // Keyboard shrink / subbar shrink / Safari URL bar 2-row expand -> suppress
     expect(
       shouldSendMobilePtyResize({
@@ -439,7 +528,7 @@ describe('shouldSendMobilePtyResize', () => {
         keyboardOpen: true,
       }),
     ).toBe(true);
-    // Alternate screen buffer -> always send on row change
+    // Alternate screen buffer -> suppress while keyboard open, send when keyboard closed
     expect(
       shouldSendMobilePtyResize({
         cols: 45,
@@ -448,6 +537,16 @@ describe('shouldSendMobilePtyResize', () => {
         isAlternateBuffer: true,
         keyboardOpen: true,
       }),
+    ).toBe(false);
+    expect(
+      shouldSendMobilePtyResize({
+        cols: 45,
+        rows: 30,
+        lastSent: base,
+        isAlternateBuffer: true,
+        keyboardOpen: false,
+      }),
     ).toBe(true);
   });
 });
+

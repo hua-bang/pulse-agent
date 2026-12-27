@@ -90,6 +90,7 @@ export interface WorkerDispatchCardData {
   cliSessionId?: string;
   codexSessionMarker?: string;
   workspaceId?: string;
+  attachMode?: 'attach' | 'spawn';
   error?: string;
 }
 
@@ -186,6 +187,7 @@ export const DelegationCards = ({ items }: DelegationCardsProps) => {
       cliSessionId: card.cliSessionId,
       codexSessionMarker: card.codexSessionMarker,
       workspaceId: card.workspaceId,
+      attachMode: card.attachMode ?? 'attach',
     });
   };
 

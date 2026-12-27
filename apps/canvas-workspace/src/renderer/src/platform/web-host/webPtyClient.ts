@@ -3,7 +3,11 @@ import type { WebWorkerPty } from '../../shared/workerTerminalEvents';
 import type { CanvasWorkspaceApi } from '../../../../shared/api/workspace-api';
 import { bindWebPtyResumeProbe } from './clients/webPtyResumeProbe';
 import { createWebPtySessionRegistry } from './clients/webPtySessionRegistry';
-import { createWebPtyQueryHelpers, runWebPtySseStream } from './clients/webPtySseStream';
+import {
+  createWebPtyQueryHelpers,
+  replayPtyScrollback,
+  runWebPtySseStream,
+} from './clients/webPtySseStream';
 import type { WebHostAuthSession } from './types';
 
 type PtyApi = CanvasWorkspaceApi['pty'];
@@ -20,6 +24,7 @@ export function createWebPtyClient(
   const pendingResizes = new Map<string, { cols: number; rows: number }>();
   const flushingWrites = new Set<string>();
   const exitedSessions = new Set<string>();
+  const fullReplayPending = new Set<string>();
   const replayOnNextDataListener = new Set<string>();
   const lastOffsets = new Map<string, number>();
   let leaseSeq = 0;
@@ -32,6 +37,8 @@ export function createWebPtyClient(
 
   const closeTransport = (id: string) => {
     resumeProbe.clear(id);
+    fullReplayPending.delete(id);
+    replayOnNextDataListener.delete(id);
     const ws = sockets.get(id);
     if (ws) {
       sockets.delete(id);
@@ -120,9 +127,10 @@ export function createWebPtyClient(
     const controller = new AbortController();
     streamControllers.set(id, controller);
     exitedSessions.delete(id);
-    registry.clearReconnect(id);
-
     const since = includeScrollback ? undefined : lastOffsets.get(id);
+    if (since === undefined && includeScrollback) fullReplayPending.add(id);
+    else fullReplayPending.delete(id);
+    registry.clearReconnect(id);
     const qs = since !== undefined ? `?since=${since}` : includeScrollback ? '' : '?scrollback=0';
     const url = `${session.endpoint}/v1/pty/${encodeURIComponent(id)}/stream${qs}`;
     void runWebPtySseStream({
@@ -135,6 +143,7 @@ export function createWebPtyClient(
         registry.setState(id, { status: 'live', transport: 'sse' });
       },
       onData: (data, offset) => {
+        fullReplayPending.delete(id);
         if (typeof offset === 'number') lastOffsets.set(id, offset);
         if (data) registry.emitData(id, data);
       },
@@ -142,6 +151,7 @@ export function createWebPtyClient(
         registry.setRemoteSize(id, cols, rows);
       },
       onExit: (exitCode) => {
+        fullReplayPending.delete(id);
         exitedSessions.add(id);
         registry.setState(id, {
           status: 'exited',
@@ -153,6 +163,7 @@ export function createWebPtyClient(
       onError: (status, message) => {
         if (status === 404) return;
         if (status === 401 || status === 403) {
+          fullReplayPending.delete(id);
           exitedSessions.add(id);
           registry.setState(id, { status: 'error', message, retryable: false });
         }
@@ -160,6 +171,7 @@ export function createWebPtyClient(
       onComplete: (sawExit, fatal) => {
         if (streamControllers.get(id) !== controller) return;
         streamControllers.delete(id);
+        fullReplayPending.delete(id);
         if (
           !controller.signal.aborted &&
           !sawExit &&
@@ -185,6 +197,8 @@ export function createWebPtyClient(
   function startStream(id: string, includeScrollback = true): void {
     registry.clearReconnect(id);
     registry.setState(id, { status: 'connecting' });
+    if (includeScrollback) fullReplayPending.add(id);
+    else fullReplayPending.delete(id);
     const existingCtrl = streamControllers.get(id);
     if (existingCtrl) {
       existingCtrl.abort();
@@ -248,7 +262,12 @@ export function createWebPtyClient(
           cols?: number;
           rows?: number;
         };
+        if (parsed.type === 'pong') {
+          resumeProbe.markPongSupported(id);
+          return;
+        }
         if (parsed.type === 'data' && typeof parsed.data === 'string') {
+          fullReplayPending.delete(id);
           if (typeof parsed.offset === 'number') lastOffsets.set(id, parsed.offset);
           if (parsed.data) registry.emitData(id, parsed.data);
         } else if (
@@ -256,9 +275,11 @@ export function createWebPtyClient(
           typeof parsed.cols === 'number' &&
           typeof parsed.rows === 'number'
         ) {
+          resumeProbe.markPongSupported(id);
           registry.setRemoteSize(id, parsed.cols, parsed.rows);
         } else if (parsed.type === 'exit') {
           sawExit = true;
+          fullReplayPending.delete(id);
           exitedSessions.add(id);
           const code = typeof parsed.exitCode === 'number' ? parsed.exitCode : 0;
           registry.setState(id, { status: 'exited', exitCode: code, reason: 'process' });
@@ -272,6 +293,7 @@ export function createWebPtyClient(
     ws.onclose = () => {
       if (sockets.get(id) !== ws) return;
       sockets.delete(id);
+      fullReplayPending.delete(id);
       resumeProbe.clear(id);
       if (sawExit || exitedSessions.has(id)) return;
       if (!opened) {
@@ -335,7 +357,9 @@ export function createWebPtyClient(
         const leaseId = `web-${id}-${++leaseSeq}`;
         activeLeases.set(id, leaseId);
         if (isStreamActive(id)) {
-          replayOnNextDataListener.add(id);
+          if (!fullReplayPending.has(id)) {
+            replayOnNextDataListener.add(id);
+          }
         } else {
           startStream(id, true);
         }
@@ -359,9 +383,7 @@ export function createWebPtyClient(
         return;
       }
       pendingWrites.set(id, (pendingWrites.get(id) ?? '') + data);
-      if (ws && ws.readyState === WebSocket.CONNECTING) {
-        return;
-      }
+      if (ws && ws.readyState === WebSocket.CONNECTING) return;
       queueMicrotask(() => {
         void flushHttpWrites(id);
       });
@@ -387,7 +409,6 @@ export function createWebPtyClient(
       if (leaseId) {
         if (activeLeases.get(id) && activeLeases.get(id) !== leaseId) return;
         activeLeases.delete(id);
-        // Never tear down the shared stream while other listeners are still attached.
         if (registry.hasDataListeners(id)) return;
         lastOffsets.delete(id);
         registry.clearPendingData(id);
@@ -419,15 +440,7 @@ export function createWebPtyClient(
       let active = true;
       const unsub = registry.onData(id, callback);
       if (replayOnNextDataListener.delete(id)) {
-        void client.getScrollback(id).then((res) => {
-          if (active && res.ok && res.text) {
-            try {
-              callback(res.text);
-            } catch {
-              // Isolate subscriber errors.
-            }
-          }
-        });
+        replayPtyScrollback(client.getScrollback, id, () => active, callback);
       }
       return () => {
         active = false;
@@ -453,22 +466,14 @@ export function createWebPtyClient(
     subscribe(id, onData, onExit) {
       if (session.role === 'viewer') return () => {};
       let active = true;
-      const alreadyStreaming = isStreamActive(id);
+      const wasStreaming = isStreamActive(id);
+      const needsLocalReplay = wasStreaming && !fullReplayPending.has(id);
+      replayOnNextDataListener.delete(id);
       const removeData = client.onData(id, onData);
       const removeExit = client.onExit(id, onExit);
-      if (alreadyStreaming) {
-        // Replay existing scrollback only to this new subscriber without tearing
-        // down the shared WebSocket for already-mounted views.
-        void client.getScrollback(id).then((res) => {
-          if (active && res.ok && res.text) {
-            try {
-              onData(res.text);
-            } catch {
-              // Isolate subscriber errors.
-            }
-          }
-        });
-      } else {
+      if (needsLocalReplay) {
+        replayPtyScrollback(client.getScrollback, id, () => active, onData);
+      } else if (!wasStreaming) {
         startStream(id, true);
       }
       return () => {

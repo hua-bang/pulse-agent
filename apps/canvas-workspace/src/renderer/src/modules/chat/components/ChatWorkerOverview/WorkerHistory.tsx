@@ -102,6 +102,13 @@ function WorkerMonitor({ worker, conversationKey }: { worker: Worker; conversati
         cwd: entry.cwd,
         cliSessionId: worker.cliSessionId ?? entry.cliSessionId,
         codexSessionMarker: worker.codexSessionMarker,
+        attachMode:
+          entry.mode === 'terminal' &&
+          entry.finishedAt === undefined &&
+          entry.state !== 'exited' &&
+          entry.state !== 'stopped'
+            ? 'attach'
+            : 'spawn',
       }),
   });
   return null;

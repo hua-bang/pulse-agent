@@ -169,6 +169,21 @@ describe.skipIf(!existsSync(DAEMON_BUNDLE))('multi-client real vps-daemon PTY sy
     hostConn2.handle.write('echo AFTER_REFRESH_456\n');
     await waitFor(() => peerChunks2.join('').includes('AFTER_REFRESH_456'), 8_000, 'peer receives host output after refresh');
 
+    // 4b. A second subscriber joining during an incremental since=<offset> reconnect still receives full history.
+    const lateJoinerChunks: string[] = [];
+    peerPty2.reconnect?.(sessionId);
+    const unsubLate = peerPty2.subscribe(
+      sessionId,
+      (chunk) => lateJoinerChunks.push(chunk),
+      () => undefined,
+    );
+    await waitFor(
+      () => lateJoinerChunks.join('').includes('AFTER_REFRESH_456'),
+      8_000,
+      'subscriber joining incremental reconnect receives full history',
+    );
+    unsubLate();
+
     // 5. Explicit kill (without leaseId) terminates the daemon PTY.
     hostConn2.handle.detach();
     peerPty2.kill(sessionId);

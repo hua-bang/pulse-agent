@@ -10,10 +10,12 @@ import {
   createPtySpawnLifecycle,
   createTerminalSnapshotPersister,
   finalizeTerminalSnapshotBeforeDispose,
+  fitTerminalWithCanvasScale,
   readTerminalSnapshot,
   scheduleTerminalFit,
   writeTerminalOutput,
 } from '../components/AgentNodeBody/utils/terminal';
+import { bindCanvasPeerGeometrySync } from '../components/AgentNodeBody/utils/terminalFocus';
 import { resolvePiSessionBinding } from './piSession';
 import {
   makeAgyCaptureToken,
@@ -28,6 +30,7 @@ import {
   startCodexSessionCapture,
 } from './codexSessionCapture';
 import { formatCodingAgentLaunchError, planCodingAgentLaunchCommand } from './sessionLifecycle';
+export { mountReadonlyTerminal, readLiveAgentOutput } from './mirrorTerminal';
 
 export interface OwnerTerminalRequest {
   nodeId: string;
@@ -75,56 +78,6 @@ interface MountOwnerTerminalOptions {
   adapters: OwnerTerminalAdapters;
   events: OwnerTerminalEvents;
 }
-
-/** Main's in-memory output for a session, or undefined when main has none. */
-export const readLiveAgentOutput = async (sessionId: string): Promise<string | undefined> => {
-  const read = window.canvasWorkspace?.pty?.getScrollback;
-  if (!read) return undefined;
-  const result = await read(sessionId);
-  return result.ok ? result.text : undefined;
-};
-
-export const mountReadonlyTerminal = ({
-  container,
-  scrollback,
-  readLiveOutput,
-}: {
-  container: HTMLElement;
-  scrollback?: string;
-  /** Main's in-memory output; agent output is no longer saved on the node. */
-  readLiveOutput?: () => Promise<string | undefined>;
-}): OwnerTerminalMount => {
-  const term = new Terminal(TERMINAL_OPTIONS);
-  const fitAddon = new FitAddon();
-  term.loadAddon(fitAddon);
-  term.loadAddon(new TerminalThemeAddon());
-  container.replaceChildren();
-  term.open(container);
-  let disposed = false;
-  const show = (text?: string) => {
-    term.writeln(`\x1b[2m--- ${text ? 'agent output' : 'no saved agent output'} ---\x1b[0m`);
-    if (text) {
-      term.write(text.split('\n').join('\r\n'));
-      term.writeln('');
-    }
-    scheduleTerminalFit(fitAddon, term, container);
-  };
-  if (readLiveOutput) {
-    void readLiveOutput().catch(() => undefined).then((live) => {
-      if (!disposed) show(live || scrollback);
-    });
-  } else {
-    show(scrollback);
-  }
-  return {
-    term,
-    fitAddon,
-    dispose: () => {
-      disposed = true;
-      term.dispose();
-    },
-  };
-};
 
 export const mountOwnerTerminal = ({
   container,
@@ -186,6 +139,7 @@ export const mountOwnerTerminal = ({
   let removePromptData: (() => void) | null = null;
   let removeData: (() => void) | null = null;
   let removeExit: (() => void) | null = null;
+  let peerGeometry: { dispose: () => void } | null = null;
   const ECHO_WINDOW_MS = 300;
   const QUIESCENCE_MS = 500;
   const FAILSAFE_MS = 15_000;
@@ -384,6 +338,8 @@ export const mountOwnerTerminal = ({
       if (commandStartTimer) clearTimeout(commandStartTimer);
       removeData?.();
       removeExit?.();
+      peerGeometry?.dispose();
+      peerGeometry = null;
       codexCaptureCancel?.();
       codexCaptureCancel = null;
       agyCapture?.cancel();
@@ -444,15 +400,13 @@ export const mountOwnerTerminal = ({
     } else {
       promptFallbackTimer = setTimeout(startInitialCommand, 500);
     }
-    let hasUserInput = false;
-    term.onData((data) => {
-      hasUserInput = true;
-      api.write(request.sessionId, data);
-    });
-    term.onResize(({ cols, rows }) => {
-      if ((!request.attachOnly && !reusedSession) || hasUserInput) {
-        api.resize(request.sessionId, cols, rows);
-      }
+    peerGeometry = bindCanvasPeerGeometrySync({
+      api,
+      sessionId: request.sessionId,
+      term,
+      passiveInitially: Boolean(request.attachOnly || reusedSession),
+      initialRemote: reusedSession ? { cols: result.cols, rows: result.rows } : undefined,
+      refitToContainer: () => fitTerminalWithCanvasScale(term, fitAddon, container),
     });
     if (!request.attachOnly || !reusedSession) {
       state.update((current) => ({

@@ -1,3 +1,11 @@
+import { decodeStructuredWorkerSnapshot } from '@pulse-coder/canvas-agent-tools/worker-dispatch';
+
+export function formatReplayScrollback(raw: string | undefined): string {
+  if (!raw) return '';
+  const decoded = decodeStructuredWorkerSnapshot(raw);
+  return decoded ? decoded.logLines.join('\r\n') : raw;
+}
+
 export interface WebPtySseStreamOptions {
   url: string;
   token: string;
@@ -163,3 +171,22 @@ export function createWebPtyQueryHelpers(
     },
   };
 }
+
+export function replayPtyScrollback(
+  getScrollback: (id: string) => Promise<{ ok: boolean; text?: string }>,
+  id: string,
+  isActive: () => boolean,
+  deliver: (chunk: string) => void,
+): void {
+  void getScrollback(id).then((res) => {
+    const text = res.ok ? formatReplayScrollback(res.text) : '';
+    if (isActive() && text) {
+      try {
+        deliver(text);
+      } catch {
+        // Isolate subscriber errors.
+      }
+    }
+  });
+}
+

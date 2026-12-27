@@ -203,7 +203,7 @@
 .workspace-terminal-dock__xterm {
   position: absolute;
   inset: 0;
-  overflow: hidden;
+  overflow: auto;
   background: var(--bg);
 }
 
@@ -221,7 +221,7 @@
 }
 
 .workspace-terminal-dock__xterm .xterm-viewport {
-  overflow-y: auto;
+  overflow: hidden;
   background: transparent !important;
 }
 

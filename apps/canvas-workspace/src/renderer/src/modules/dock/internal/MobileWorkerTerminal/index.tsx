@@ -6,10 +6,8 @@ import type { WorkerTerminalTarget } from '../../../../shared/workerTerminalEven
 import { TerminalTopBar } from './TerminalTopBar';
 import { TerminalAccessoryBar } from './TerminalAccessoryBar';
 import { TerminalCopySheet } from './TerminalCopySheet';
-import {
-  focusTerminalWithoutScroll,
-  useMobileTerminalSession,
-} from './useMobileTerminalSession';
+import { focusTerminalWithoutScroll } from './mobileTerminalTheme';
+import { useMobileTerminalSession } from './useMobileTerminalSession';
 import './index.css';
 
 export {
@@ -200,10 +198,12 @@ export const MobileWorkerTerminal = ({
 
       <div className="orca-term__body">
         <div
-          ref={session.containerRef}
+          ref={session.viewportRef}
           className="orca-term__viewport"
           data-width-mode={session.widthMode}
-        />
+        >
+          <div ref={session.containerRef} className="orca-term__canvas-host" />
+        </div>
         {session.scrolledUp && (
           <button
             type="button"

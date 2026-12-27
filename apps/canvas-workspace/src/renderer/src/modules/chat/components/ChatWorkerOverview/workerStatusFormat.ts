@@ -20,6 +20,29 @@ export const WORKER_TERMINAL_STATES = new Set<WorkerOverviewState>([
   'error',
 ]);
 
+export function isLiveWorkerTerminal(entry: {
+  mode?: 'structured' | 'terminal';
+  finishedAt?: number;
+  state?: WorkerOverviewState;
+}): boolean {
+  return (
+    entry.mode === 'terminal' &&
+    entry.finishedAt === undefined &&
+    entry.state !== 'exited' &&
+    entry.state !== 'stopped'
+  );
+}
+
+export function formatShortSession(
+  agentType: string,
+  cliSessionId?: string,
+  codexSessionId?: string,
+): string | undefined {
+  const id = agentType === 'codex' ? codexSessionId : cliSessionId;
+  if (!id) return undefined;
+  return id.length > 8 ? `${id.slice(0, 8)}…` : id;
+}
+
 export function formatWorkerDuration(
   startedAt: number | undefined,
   finishedAt?: number,

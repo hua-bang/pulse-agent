@@ -81,3 +81,116 @@ export const createTerminalKeyArbiter = ({
     return decision === 'terminal';
   };
 };
+
+export interface CanvasPeerGeometrySyncOptions {
+  api: {
+    write: (id: string, data: string) => void;
+    resize: (id: string, cols: number, rows: number) => void;
+    onRemoteResize?: (
+      id: string,
+      listener: (size: { cols: number; rows: number }) => void,
+    ) => () => void;
+  };
+  sessionId: string;
+  term: {
+    cols: number;
+    rows: number;
+    resize?: (cols: number, rows: number) => void;
+    onData: (listener: (data: string) => void) => { dispose: () => void };
+    onResize: (listener: (size: { cols: number; rows: number }) => void) => { dispose: () => void };
+  };
+  passiveInitially: boolean;
+  initialRemote?: { cols?: number; rows?: number };
+  refitToContainer?: () => void;
+  onUserInput?: (data: string) => void;
+}
+
+/**
+ * Keep a Canvas terminal node's local xterm `(cols, rows)` 1:1 with a shared/reused
+ * remote PTY while passive (preventing narrow-node soft-wrap slot-machine scrolling),
+ * and reclaim local container geometry only when the user actually types into the node.
+ */
+export const bindCanvasPeerGeometrySync = ({
+  api,
+  sessionId,
+  term,
+  passiveInitially,
+  initialRemote,
+  refitToContainer,
+  onUserInput,
+}: CanvasPeerGeometrySyncOptions) => {
+  let hasUserInput = !passiveInitially;
+  let stale = passiveInitially;
+  let suppressLocalResize = false;
+  let remoteSize: { cols: number; rows: number } | null = null;
+
+  const resizeLocalSilently = (cols: number, rows: number) => {
+    if (typeof term.resize !== 'function') return;
+    if (term.cols === cols && term.rows === rows) return;
+    suppressLocalResize = true;
+    try {
+      term.resize(cols, rows);
+    } finally {
+      suppressLocalResize = false;
+    }
+  };
+
+  const adoptRemoteGeometry = (cols?: number, rows?: number) => {
+    if (typeof cols !== 'number' || !Number.isFinite(cols) || cols < 2) return;
+    const safeRows =
+      typeof rows === 'number' && Number.isFinite(rows) && rows >= 2
+        ? rows
+        : remoteSize?.rows ?? term.rows;
+    remoteSize = { cols, rows: safeRows };
+    if (cols !== term.cols || safeRows !== term.rows) {
+      stale = true;
+      resizeLocalSilently(cols, safeRows);
+    }
+  };
+
+  if (passiveInitially && initialRemote?.cols) {
+    adoptRemoteGeometry(initialRemote.cols, initialRemote.rows);
+  }
+
+  const removeRemoteResize = api.onRemoteResize?.(sessionId, ({ cols, rows }) => {
+    if (cols !== term.cols || rows !== term.rows) {
+      hasUserInput = false;
+      adoptRemoteGeometry(cols, rows);
+    } else {
+      remoteSize = { cols, rows };
+    }
+  });
+
+  const dataDisp = term.onData((input: string) => {
+    hasUserInput = true;
+    if (stale) {
+      stale = false;
+      refitToContainer?.();
+      api.resize(sessionId, term.cols, term.rows);
+    }
+    api.write(sessionId, input);
+    onUserInput?.(input);
+  });
+
+  const resizeDisp = term.onResize(({ cols, rows }) => {
+    if (suppressLocalResize) return;
+    if (!hasUserInput && remoteSize) {
+      stale = true;
+      resizeLocalSilently(remoteSize.cols, remoteSize.rows);
+      return;
+    }
+    if (!passiveInitially || hasUserInput) {
+      stale = false;
+      api.resize(sessionId, cols, rows);
+    }
+  });
+
+  return {
+    dispose: () => {
+      removeRemoteResize?.();
+      dataDisp.dispose();
+      resizeDisp.dispose();
+    },
+  };
+};
+

@@ -3,65 +3,24 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import type { PtyConnectionState } from '../../../../../../shared/api/workspace-api';
 import { TERMINAL_OPTIONS } from '../../../../config/terminalTheme';
-import {
-  createDebouncedTerminalRefit,
-  fitTerminalIfSane,
-} from '../../../coding-agent/terminal';
+import { createDebouncedTerminalRefit } from '../../../coding-agent/terminal';
 import type { WorkerTerminalTarget } from '../../../../shared/workerTerminalEvents';
 import {
   extractTerminalText,
   installMobileTerminalInputBridge,
   installMobileTerminalTouchScroll,
-  shouldSendMobilePtyResize,
   type MobileTouchScrollHandle,
 } from './mobileTerminalInput';
-
-const DESKTOP_WIDTH_THRESHOLD_COLS = 10;
-
-const ORCA_DARK_THEME = {
-  background: '#191c22',
-  foreground: '#e6e9ef',
-  cursor: '#ffffff',
-  cursorAccent: '#191c22',
-  selectionBackground: 'rgba(91, 147, 255, 0.34)',
-  black: '#1f232b',
-  red: '#f7768e',
-  green: '#9ece6a',
-  yellow: '#e0af68',
-  blue: '#7aa2f7',
-  magenta: '#bb9af7',
-  cyan: '#7dcfff',
-  white: '#c0caf5',
-  brightBlack: '#666e80',
-  brightRed: '#ff8ea3',
-  brightGreen: '#b3e084',
-  brightYellow: '#f0c47e',
-  brightBlue: '#93b6ff',
-  brightMagenta: '#ccaef9',
-  brightCyan: '#99dcff',
-  brightWhite: '#f4f6fa',
-};
-
-function toControlChar(data: string): string | null {
-  if (data.length !== 1) return null;
-  const code = data.toUpperCase().charCodeAt(0);
-  if (code >= 64 && code <= 95) return String.fromCharCode(code - 64);
-  return null;
-}
-
-export function focusTerminalWithoutScroll(term: Terminal | null): void {
-  if (!term) return;
-  const textarea = term.textarea;
-  if (textarea && typeof textarea.focus === 'function') {
-    try {
-      textarea.focus({ preventScroll: true });
-      return;
-    } catch {
-      // Fall back to standard xterm focus.
-    }
-  }
-  term.focus();
-}
+import {
+  DESKTOP_WIDTH_THRESHOLD_COLS,
+  LEGACY_WORKER_COLS,
+  LEGACY_WORKER_ROWS,
+  MIN_TUI_SAFE_ROWS,
+  XTERM_HORIZONTAL_PADDING_PX,
+  XTERM_VERTICAL_PADDING_PX,
+  createMobileTerminalStageController,
+} from './mobileTerminalGeometry';
+import { ORCA_DARK_THEME, getXtermCellMetrics, toControlChar } from './mobileTerminalTheme';
 
 interface UseMobileTerminalSessionOptions {
   target: WorkerTerminalTarget;
@@ -86,15 +45,21 @@ export function useMobileTerminalSession({
   keyboardOpenRef,
   onSessionExit,
 }: UseMobileTerminalSessionOptions) {
+  const viewportRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
+  const stageRef = useRef<ReturnType<typeof createMobileTerminalStageController> | null>(null);
   const touchScrollRef = useRef<MobileTouchScrollHandle | null>(null);
   const leaseIdRef = useRef<string | undefined>(undefined);
   const lastSentPtySizeRef = useRef<{ cols: number; rows: number } | null>(null);
   const widthModeRef = useRef<'fit' | 'desktop'>('fit');
   const userWidthOverrideRef = useRef<'fit' | 'desktop' | null>(null);
-  const remoteColsRef = useRef<number | undefined>(undefined);
+  const remoteSizeRef = useRef<{ cols: number; rows: number } | null>(null);
+  const fullFitRowsRef = useRef<number>(MIN_TUI_SAFE_ROWS);
+  const userPannedUpRef = useRef(false);
+  const fontSizeRef = useRef(fontSize);
+  fontSizeRef.current = fontSize;
   const initializedRef = useRef(false);
   const onSessionExitRef = useRef(onSessionExit);
   onSessionExitRef.current = onSessionExit;
@@ -114,19 +79,29 @@ export function useMobileTerminalSession({
     setRemoteCols(undefined);
     widthModeRef.current = 'fit';
     userWidthOverrideRef.current = null;
-    remoteColsRef.current = undefined;
+    remoteSizeRef.current = null;
+    fullFitRowsRef.current = MIN_TUI_SAFE_ROWS;
+    userPannedUpRef.current = false;
     initializedRef.current = false;
     leaseIdRef.current = undefined;
     lastSentPtySizeRef.current = null;
+    const viewport = viewportRef.current;
     const container = containerRef.current;
     const api = window.canvasWorkspace?.pty;
-    if (!container || !api) return;
-    delete container.dataset.hasScrollback;
+    if (!viewport || !container || !api) return;
+    delete viewport.dataset.hasScrollback;
+    container.style.width = '100%';
+    container.style.height = '100%';
+    viewport.scrollTop = 0;
+    viewport.scrollLeft = 0;
 
     let disposed = false;
+    const minSafeRows =
+      useAttachMode || target.agentType !== 'terminal' ? MIN_TUI_SAFE_ROWS : 12;
+
     const term = new Terminal({
       ...TERMINAL_OPTIONS,
-      fontSize,
+      fontSize: fontSizeRef.current,
       lineHeight: 1.32,
       scrollback: 2000,
       allowTransparency: false,
@@ -138,101 +113,89 @@ export function useMobileTerminalSession({
     term.open(container);
     termRef.current = term;
     fitRef.current = fitAddon;
+
+    const stage = createMobileTerminalStageController({
+      viewport,
+      container,
+      term,
+      fitAddon,
+      minSafeRows,
+      useAttachMode,
+      getFontSize: () => fontSizeRef.current,
+      isDisposed: () => disposed,
+      isKeyboardOpen: () => keyboardOpenRef.current,
+      isUserPannedUp: () => userPannedUpRef.current,
+      getWidthMode: () => widthModeRef.current,
+      setWidthMode: (mode) => {
+        widthModeRef.current = mode;
+        setWidthMode(mode);
+      },
+      getUserWidthOverride: () => userWidthOverrideRef.current,
+      getRemoteSize: () => remoteSizeRef.current,
+      setRemoteSize: (size) => {
+        remoteSizeRef.current = size;
+        setRemoteCols(size.cols);
+      },
+      getFullFitRows: () => fullFitRowsRef.current,
+      setFullFitRows: (rows) => {
+        fullFitRowsRef.current = rows;
+      },
+      getLastSentPtySize: () => lastSentPtySizeRef.current,
+      setLastSentPtySize: (size) => {
+        lastSentPtySizeRef.current = size;
+      },
+      onScrolledUpChange: (next) => {
+        setScrolledUp((prev) => (prev === next ? prev : next));
+      },
+      onResizePty: (cols, rows) => {
+        try {
+          api.resize(target.ptySessionId, cols, rows);
+        } catch {
+          // Resize is best-effort while viewport transitions.
+        }
+      },
+    });
+    stageRef.current = stage;
+    const {
+      syncScrollIndicators,
+      alignStageToCursor,
+      syncPtySize,
+      applyFit,
+      handleRemoteGeometry,
+    } = stage;
+
     const disposeInputBridge = installMobileTerminalInputBridge(term);
-    const touchScroll = installMobileTerminalTouchScroll(container, term);
+    const touchScroll = installMobileTerminalTouchScroll(viewport, term, () => {
+      const stageMax = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+      userPannedUpRef.current = stageMax - viewport.scrollTop > 4;
+      syncScrollIndicators();
+    });
     touchScrollRef.current = touchScroll;
-
-    const syncScrollIndicators = () => {
-      if (disposed) return;
-      const buf = term.buffer?.active;
-      const hasScrollback = Boolean(buf && buf.type !== 'alternate' && buf.baseY > 0);
-      if (hasScrollback) {
-        if (container.dataset.hasScrollback !== 'true') container.dataset.hasScrollback = 'true';
-      } else if ('hasScrollback' in container.dataset) {
-        delete container.dataset.hasScrollback;
-      }
-      const nextScrolledUp = Boolean(buf && buf.type !== 'alternate' && buf.viewportY < buf.baseY);
-      setScrolledUp((prev) => (prev === nextScrolledUp ? prev : nextScrolledUp));
-    };
-
-    const syncPtySize = (cols: number, rows: number, force = false) => {
-      if (disposed || widthModeRef.current === 'desktop') return;
-      const isAlternateBuffer = term.buffer?.active?.type === 'alternate';
-      if (
-        !shouldSendMobilePtyResize({
-          cols,
-          rows,
-          lastSent: lastSentPtySizeRef.current,
-          isAlternateBuffer,
-          keyboardOpen: keyboardOpenRef.current,
-          force,
-        })
-      ) {
-        return;
-      }
-      lastSentPtySizeRef.current = { cols, rows };
-      try {
-        api.resize(target.ptySessionId, cols, rows);
-      } catch {
-        // Resize is best-effort while viewport transitions.
-      }
-    };
-
-    const applyDesktopWidth = (cols: number) => {
-      if (disposed) return;
-      const proposed = fitAddon.proposeDimensions();
-      const rows = proposed?.rows && proposed.rows >= 4 ? proposed.rows : term.rows;
-      if (term.cols !== cols || term.rows !== rows) {
-        term.resize(cols, rows);
-      }
-      syncScrollIndicators();
-    };
-
-    const applyFit = (forceResize = false) => {
-      if (disposed) return;
-      if (widthModeRef.current === 'desktop' && remoteColsRef.current) {
-        applyDesktopWidth(remoteColsRef.current);
-        return;
-      }
-      const prevCols = term.cols;
-      const prevRows = term.rows;
-      if (!fitTerminalIfSane(term, fitAddon)) return;
-      syncScrollIndicators();
-      if (forceResize && term.cols === prevCols && term.rows === prevRows) {
-        syncPtySize(term.cols, term.rows, true);
-      }
-    };
-
-    const handleRemoteGeometry = (cols: number) => {
-      if (disposed || !Number.isFinite(cols) || cols < 2) return;
-      remoteColsRef.current = cols;
-      setRemoteCols(cols);
-      const localCols = fitAddon.proposeDimensions()?.cols ?? term.cols;
-      if (
-        cols > localCols + DESKTOP_WIDTH_THRESHOLD_COLS &&
-        userWidthOverrideRef.current !== 'fit'
-      ) {
-        widthModeRef.current = 'desktop';
-        setWidthMode('desktop');
-        applyDesktopWidth(cols);
-      }
-    };
 
     applyFit(false);
     const deferredFitFrame = window.requestAnimationFrame(() => applyFit(false));
     const deferredFitTimers = [80, 240].map((ms) => window.setTimeout(() => applyFit(false), ms));
     const debouncedRefit = createDebouncedTerminalRefit(() => applyFit(false));
-    const observer = new ResizeObserver(() => debouncedRefit.schedule());
-    observer.observe(container);
+    const observer = new ResizeObserver(() => {
+      alignStageToCursor(true);
+      debouncedRefit.schedule();
+    });
+    observer.observe(viewport);
 
     const scrollDisp =
       typeof term.onScroll === 'function' ? term.onScroll(syncScrollIndicators) : undefined;
     const writeDisp =
-      typeof term.onWriteParsed === 'function' ? term.onWriteParsed(syncScrollIndicators) : undefined;
+      typeof term.onWriteParsed === 'function'
+        ? term.onWriteParsed(() => {
+            syncScrollIndicators();
+            alignStageToCursor(false);
+          })
+        : undefined;
     const bufferDisp =
       typeof term.buffer?.onBufferChange === 'function'
         ? term.buffer.onBufferChange(() => {
             syncScrollIndicators();
+            alignStageToCursor(true);
             if (term.buffer?.active?.type === 'alternate') {
               syncPtySize(term.cols, term.rows, false);
             }
@@ -244,15 +207,25 @@ export function useMobileTerminalSession({
     const removeState = api.onState?.(target.ptySessionId, (nextState) => {
       if (!disposed) setConnState(nextState);
     });
-    const removeRemoteResize = api.onRemoteResize?.(target.ptySessionId, ({ cols }) => {
-      handleRemoteGeometry(cols);
+    const removeRemoteResize = api.onRemoteResize?.(target.ptySessionId, ({ cols, rows }) => {
+      handleRemoteGeometry(cols, rows);
     });
     let inputDisp: { dispose(): void } | undefined;
     let resizeDisp: { dispose(): void } | undefined;
 
     void (async () => {
+      let sawFirstChunk = false;
       const onData = (data: string) => {
-        if (!disposed) term.write(data);
+        if (disposed) return;
+        if (!sawFirstChunk) {
+          sawFirstChunk = true;
+          // Backward compatibility with un-restarted pre-#1471 `vps-daemon` that does
+          // not send an initial `resize` frame: adopt 120x32 before parsing TUI output.
+          if (useAttachMode && !remoteSizeRef.current && target.agentType !== 'terminal') {
+            handleRemoteGeometry(LEGACY_WORKER_COLS, LEGACY_WORKER_ROWS);
+          }
+        }
+        term.write(data);
       };
       const onExit = (code: number) => {
         if (disposed) return;
@@ -273,6 +246,7 @@ export function useMobileTerminalSession({
         if (subscribeFn) {
           removeData = subscribeFn(target.ptySessionId, onData, onExit);
           if (!api.onState) setConnState({ status: 'live', transport: 'ws' });
+          lastSentPtySizeRef.current = { cols: term.cols, rows: term.rows };
         } else {
           setConnState({
             status: 'error',
@@ -304,7 +278,7 @@ export function useMobileTerminalSession({
         }
         leaseIdRef.current = res.leaseId;
         if (res.reused && typeof res.cols === 'number') {
-          handleRemoteGeometry(res.cols);
+          handleRemoteGeometry(res.cols, res.rows);
         }
         if (!api.onState) setConnState({ status: 'live', transport: 'ws' });
         removeData = api.onData(target.ptySessionId, onData);
@@ -312,6 +286,8 @@ export function useMobileTerminalSession({
       }
       initializedRef.current = true;
       inputDisp = term.onData((data) => {
+        userPannedUpRef.current = false;
+        alignStageToCursor(true);
         if (ctrlArmedRef.current) {
           ctrlArmedRef.current = false;
           setCtrlArmed(false);
@@ -336,9 +312,14 @@ export function useMobileTerminalSession({
       disposed = true;
       window.cancelAnimationFrame(deferredFitFrame);
       for (const timer of deferredFitTimers) window.clearTimeout(timer);
-      delete container.dataset.hasScrollback;
+      delete viewport.dataset.hasScrollback;
+      container.style.width = '100%';
+      container.style.height = '100%';
+      viewport.scrollTop = 0;
+      viewport.scrollLeft = 0;
       termRef.current = null;
       fitRef.current = null;
+      stageRef.current = null;
       touchScrollRef.current = null;
       lastSentPtySizeRef.current = null;
       debouncedRefit.cancel();
@@ -359,7 +340,7 @@ export function useMobileTerminalSession({
       if (!useAttachMode) api.kill(target.ptySessionId, leaseId ?? 'h5-detach');
       term.dispose();
     };
-  }, [target.cwd, target.ptySessionId, target.workspaceId, target.subscribe, useAttachMode, sessionNonce]);
+  }, [target.agentType, target.cwd, target.ptySessionId, target.workspaceId, target.subscribe, useAttachMode, sessionNonce]);
 
   useEffect(() => {
     if (!visible) {
@@ -378,40 +359,56 @@ export function useMobileTerminalSession({
 
   useEffect(() => {
     const term = termRef.current;
-    const fit = fitRef.current;
     if (!term || term.options.fontSize === fontSize) return;
+    fontSizeRef.current = fontSize;
     term.options.fontSize = fontSize;
-    if (widthModeRef.current === 'fit' && fit) fitTerminalIfSane(term, fit);
+    stageRef.current?.applyFit(false);
   }, [fontSize, target.ptySessionId]);
 
   const scrollToBottom = useCallback(() => {
     touchScrollRef.current?.stopInertia();
+    userPannedUpRef.current = false;
     termRef.current?.scrollToBottom();
+    const vp = viewportRef.current;
+    if (vp) vp.scrollTop = Math.max(0, vp.scrollHeight - vp.clientHeight);
     setScrolledUp(false);
   }, []);
 
   const toggleWidthMode = useCallback(() => {
     const term = termRef.current;
     const fit = fitRef.current;
+    const vp = viewportRef.current;
+    const host = containerRef.current;
     const api = window.canvasWorkspace?.pty;
-    if (!term || !fit) return;
+    if (!term || !fit || !vp || !host) return;
     if (widthModeRef.current === 'desktop') {
       userWidthOverrideRef.current = 'fit';
       widthModeRef.current = 'fit';
       setWidthMode('fit');
-      if (containerRef.current) containerRef.current.scrollLeft = 0;
-      if (fitTerminalIfSane(term, fit)) {
-        lastSentPtySizeRef.current = { cols: term.cols, rows: term.rows };
-        api?.resize(target.ptySessionId, term.cols, term.rows);
+      vp.scrollLeft = 0;
+      host.style.width = '100%';
+      host.style.height = '100%';
+      const proposed = fit.proposeDimensions();
+      if (proposed && proposed.cols >= 20) {
+        const safeRows = Math.max(MIN_TUI_SAFE_ROWS, fullFitRowsRef.current, proposed.rows);
+        const metrics = getXtermCellMetrics(term, fontSize);
+        const targetH = Math.ceil(safeRows * metrics.height + XTERM_VERTICAL_PADDING_PX);
+        host.style.height = targetH > vp.clientHeight + 2 ? `${targetH}px` : '100%';
+        term.resize(proposed.cols, safeRows);
+        lastSentPtySizeRef.current = { cols: proposed.cols, rows: safeRows };
+        api?.resize(target.ptySessionId, proposed.cols, safeRows);
       }
-    } else if (remoteColsRef.current) {
+    } else if (remoteSizeRef.current) {
       userWidthOverrideRef.current = 'desktop';
       widthModeRef.current = 'desktop';
       setWidthMode('desktop');
-      const rows = fit.proposeDimensions()?.rows ?? term.rows;
-      term.resize(remoteColsRef.current, Math.max(4, rows));
+      const { cols, rows } = remoteSizeRef.current;
+      const metrics = getXtermCellMetrics(term, fontSize);
+      host.style.height = `${Math.max(vp.clientHeight, Math.ceil(rows * metrics.height + XTERM_VERTICAL_PADDING_PX))}px`;
+      host.style.width = `${Math.max(vp.clientWidth, Math.ceil(cols * metrics.width + XTERM_HORIZONTAL_PADDING_PX + 14))}px`;
+      term.resize(cols, rows);
     }
-  }, [target.ptySessionId]);
+  }, [fontSize, target.ptySessionId]);
 
   const captureCopySnapshot = useCallback(() => {
     const term = termRef.current;
@@ -447,6 +444,7 @@ export function useMobileTerminalSession({
   );
 
   return {
+    viewportRef,
     containerRef,
     termRef,
     touchScrollRef,

@@ -17,6 +17,7 @@ import {
 import { flushWorkspace, registerBeforeQuit } from '../../../../document/beforeQuit';
 import {
   SCROLLBACK_SAVE_INTERVAL,
+  bindCanvasPeerGeometrySync,
   claimTerminalSessionOwner,
   createDebouncedTerminalRefit,
   createPtySpawnLifecycle,
@@ -303,27 +304,14 @@ export function useTerminalNodeRuntime({
       });
     }
 
-    let hasUserInput = false;
-    let geometryStale = Boolean(
-      reusedSession && (result.cols !== term.cols || result.rows !== term.rows),
-    );
-    const removeRemoteResize = api.onRemoteResize?.(sessionId, ({ cols, rows }) => {
-      if (cols !== term.cols || rows !== term.rows) geometryStale = true;
-    });
-    term.onData((input: string) => {
-      hasUserInput = true;
-      if (geometryStale) {
-        geometryStale = false;
-        api.resize(sessionId, term.cols, term.rows);
-      }
-      api.write(sessionId, input);
-      captureTerminalInput(input);
-    });
-    term.onResize(({ cols, rows }) => {
-      if (!reusedSession || hasUserInput) {
-        geometryStale = false;
-        api.resize(sessionId, cols, rows);
-      }
+    const peerGeometry = bindCanvasPeerGeometrySync({
+      api,
+      sessionId,
+      term,
+      passiveInitially: reusedSession,
+      initialRemote: reusedSession ? { cols: result.cols, rows: result.rows } : undefined,
+      refitToContainer: () => fitTerminalWithCanvasScale(term, fitAddon, containerRef.current),
+      onUserInput: captureTerminalInput,
     });
     let lastCanvasSave = Date.now();
     saveTimerRef.current = setInterval(() => {
@@ -343,7 +331,7 @@ export function useTerminalNodeRuntime({
         removePrompt?.();
         removeData?.();
         removeExit();
-        removeRemoteResize?.();
+        peerGeometry.dispose();
       });
     };
     killSessionRef.current = () => {

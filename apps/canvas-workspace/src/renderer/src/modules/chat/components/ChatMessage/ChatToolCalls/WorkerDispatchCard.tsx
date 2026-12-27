@@ -11,8 +11,10 @@ import {
 } from '../../ChatWorkerOverview/context';
 import { useWorkerMonitor } from '../../ChatWorkerOverview/useWorkerMonitor';
 import {
+  formatShortSession,
   formatWorkerDuration,
   getWorkerStatusLabel,
+  isLiveWorkerTerminal,
   workerInlineSummary,
   getWorkerStopNotice,
   WORKER_ACTIVE_STATES,
@@ -40,16 +42,6 @@ const CHEVRON_SVG = (
     />
   </svg>
 );
-
-function formatShortSession(
-  agentType: string,
-  cliSessionId?: string,
-  codexSessionId?: string,
-): string | undefined {
-  const id = agentType === 'codex' ? codexSessionId : cliSessionId;
-  if (!id) return undefined;
-  return id.length > 8 ? `${id.slice(0, 8)}…` : id;
-}
 
 export const WorkerDispatchCard = ({
   card,
@@ -127,11 +119,11 @@ export const WorkerDispatchCard = ({
 
   const logText = useMemo(() => logLines.join('\n'), [logLines]);
   const isActivelyRunning = canInteract && WORKER_ACTIVE_STATES.has(liveState);
-  const isLiveTerminal =
-    structuredSnap?.mode === 'terminal' &&
-    structuredSnap.finishedAt === undefined &&
-    liveState !== 'exited' &&
-    liveState !== 'stopped';
+  const isLiveTerminal = isLiveWorkerTerminal({
+    mode: structuredSnap?.mode,
+    finishedAt: structuredSnap?.finishedAt,
+    state: liveState,
+  });
   const isResumable = Boolean(entry.resumable || entry.cliSessionId || entry.codexSessionId);
   const needsSessionBinding =
     structuredSnap?.mode === 'structured' &&
@@ -164,6 +156,7 @@ export const WorkerDispatchCard = ({
       ...card,
       cliSessionId: entry.cliSessionId ?? card.cliSessionId,
       cwd: entry.cwd ?? card.cwd,
+      attachMode: isLiveTerminal ? 'attach' : 'spawn',
     });
   };
 
@@ -224,6 +217,7 @@ export const WorkerDispatchCard = ({
           ...card,
           cliSessionId: local.entry.cliSessionId ?? card.cliSessionId,
           cwd: local.entry.cwd ?? card.cwd,
+          attachMode: isLiveWorkerTerminal(local.entry) ? 'attach' : 'spawn',
         }),
       onSendInput: local.sendInput,
       onStop: local.stop,
