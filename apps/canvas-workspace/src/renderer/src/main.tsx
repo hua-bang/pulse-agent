@@ -53,13 +53,19 @@ const aroundNav: AroundNavHandler = (navigate, to, options) => {
 };
 
 // A non-English catalog is a separate chunk. Load it before the first render
-// so the first frame is already in the user's language.
+// so the first frame is already in the user's language, and seed <html lang>
+// synchronously so the Web/H5 shell renders localized labels on initial paint.
+const initialLanguage = getInitialLanguage();
+if (typeof document !== "undefined") {
+  document.documentElement.lang = initialLanguage === "zh" ? "zh-CN" : "en";
+}
+
 const ensureHostBridge =
   __PULSE_WEB_HOST__ && typeof window !== "undefined" && !window.canvasWorkspace
     ? import("./platform/web-host").then((mod) => mod.bootstrapWebHost(root))
     : Promise.resolve();
 
-const ensureInitialMessages = loadMessages(getInitialLanguage()).catch((err) =>
+const ensureInitialMessages = loadMessages(initialLanguage).catch((err) =>
   console.error('[i18n] failed to load the initial language', err),
 );
 

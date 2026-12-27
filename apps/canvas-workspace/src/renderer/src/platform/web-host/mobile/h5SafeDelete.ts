@@ -91,13 +91,18 @@ export async function deleteMobileNodeWithUndo(
   if (!ok) return false;
   await onChanged();
 
+  const en = typeof document !== 'undefined' && document.documentElement.lang.toLowerCase().startsWith('en');
   showH5ActionToast(label, {
-    label: '撤销',
+    label: en ? 'Undo' : '撤销',
     onAction: () => {
       void (async () => {
         const current = await api.store.load(workspaceId);
         const doc = current.data;
-        if (!current.ok || !doc) return showH5ActionToast('工作区或连接已变化，无法撤销');
+        if (!current.ok || !doc) {
+          return showH5ActionToast(
+            en ? 'Workspace or connection changed; cannot undo' : '工作区或连接已变化，无法撤销',
+          );
+        }
         const nodes = (doc.nodes ?? []).some((n) => n.id === deletedNode.id)
           ? (doc.nodes ?? [])
           : [...(doc.nodes ?? []), deletedNode];
@@ -107,7 +112,7 @@ export async function deleteMobileNodeWithUndo(
         const saved = await api.store.save(workspaceId, { ...doc, nodes, edges });
         if (saved.ok) {
           await onChanged();
-          showH5ActionToast('已恢复');
+          showH5ActionToast(en ? 'Restored' : '已恢复');
         }
       })();
     },
@@ -116,7 +121,12 @@ export async function deleteMobileNodeWithUndo(
 }
 
 /** Requires a second tap within 3 seconds before running a destructive H5 action. */
-export function armTwoTapConfirm(btn: HTMLButtonElement, confirmLabel = '确认'): boolean {
+export function armTwoTapConfirm(
+  btn: HTMLButtonElement,
+  confirmLabel = typeof document !== 'undefined' && document.documentElement.lang.toLowerCase().startsWith('en')
+    ? 'Confirm'
+    : '确认',
+): boolean {
   if (btn.dataset.confirmRemove === '1') return true;
   btn.dataset.confirmRemove = '1';
   const prevNodes = Array.from(btn.childNodes);

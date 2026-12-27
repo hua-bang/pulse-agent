@@ -342,10 +342,10 @@ function renderTabTopbar(tab: Exclude<MobileTab, 'inbox'>, opts: ShellOptions): 
         <span data-h5-tab-label>${copy.chat}</span>
       </button>
       <div class="pulse-h5-seg-group" role="tablist" aria-label="${copy.navigation}">
-        <button type="button" role="tab" class="pulse-h5-seg-btn${tab === 'cards' ? ' is-active' : ''}" data-h5-tab="cards">
+        <button type="button" role="tab" aria-selected="${tab === 'cards' ? 'true' : 'false'}" class="pulse-h5-seg-btn${tab === 'cards' ? ' is-active' : ''}" data-h5-tab="cards">
           <span data-h5-tab-label>${copy.cards}</span>
         </button>
-        <button type="button" role="tab" class="pulse-h5-seg-btn${tab === 'canvas' ? ' is-active' : ''}" data-h5-tab="canvas">
+        <button type="button" role="tab" aria-selected="${tab === 'canvas' ? 'true' : 'false'}" class="pulse-h5-seg-btn${tab === 'canvas' ? ' is-active' : ''}" data-h5-tab="canvas">
           <span data-h5-tab-label>${copy.canvas}</span>
         </button>
       </div>
@@ -368,7 +368,7 @@ export function renderMobileShellHtml(opts: ShellOptions): string {
     <div class="pulse-h5-overlay" data-h5-view="cards">
       ${renderTabTopbar('cards', opts)}
       <div class="pulse-h5-search-bar">
-        <input id="pulse-h5-search" type="search" placeholder="${copy.searchCardsPlaceholder}" autocomplete="off" />
+        <input id="pulse-h5-search" type="search" aria-label="${copy.searchCardsPlaceholder}" placeholder="${copy.searchCardsPlaceholder}" autocomplete="off" />
       </div>
       <div class="pulse-h5-filter-bar" data-h5-filters></div>
       <div class="pulse-h5-card-scroll">

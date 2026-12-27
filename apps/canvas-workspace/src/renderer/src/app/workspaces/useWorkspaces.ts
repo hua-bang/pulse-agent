@@ -50,7 +50,8 @@ export const useWorkspaces = () => {
         const manifest = result.data as unknown as WorkspaceManifest & { activeId?: string };
         if (!Array.isArray(manifest.workspaces)) return;
         const next = manifest.workspaces;
-        const preferred = (initial ? manifest.activeId : activeIdRef.current) ?? '';
+        const preferred =
+          (initial && activeIntentRef.current === 0 ? manifest.activeId : activeIdRef.current) ?? '';
         const visibleIds = new Set(next.map(workspace => workspace.id));
         const previous = workspacesRef.current.filter(workspace => workspace.id === preferred || visibleIds.has(workspace.id));
         const adjacent = selectActiveAfterDeletion(previous, preferred, preferred).newActiveId;

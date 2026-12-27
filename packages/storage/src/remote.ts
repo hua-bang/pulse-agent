@@ -491,7 +491,10 @@ export function subscribeRemoteChanges(
         signal: controller.signal,
       });
       if (!response.ok || !response.body) {
-        throw new Error(`SSE /v1/events failed with status ${response.status}`);
+        throw Object.assign(
+          new Error(`SSE /v1/events failed with status ${response.status}`),
+          { status: response.status },
+        );
       }
       consecutiveFailures = 0;
       options.onConnect?.();
@@ -545,10 +548,40 @@ export function subscribeRemoteChanges(
     }
   };
 
+  const wakeReconnect = () => {
+    if (stopped) return;
+    const doc = (globalThis as { document?: { hidden?: boolean } }).document;
+    if (doc?.hidden) return;
+    if (reconnectTimer !== null) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+      consecutiveFailures = 0;
+      void connect();
+    }
+  };
+  const docTarget = (globalThis as {
+    document?: {
+      addEventListener?: (t: string, cb: () => void) => void;
+      removeEventListener?: (t: string, cb: () => void) => void;
+    };
+  }).document;
+  const winTarget = (globalThis as {
+    window?: {
+      addEventListener?: (t: string, cb: () => void) => void;
+      removeEventListener?: (t: string, cb: () => void) => void;
+    };
+  }).window;
+  docTarget?.addEventListener?.('visibilitychange', wakeReconnect);
+  winTarget?.addEventListener?.('online', wakeReconnect);
+  winTarget?.addEventListener?.('pageshow', wakeReconnect);
+
   void connect();
 
   return () => {
     stopped = true;
+    docTarget?.removeEventListener?.('visibilitychange', wakeReconnect);
+    winTarget?.removeEventListener?.('online', wakeReconnect);
+    winTarget?.removeEventListener?.('pageshow', wakeReconnect);
     if (reconnectTimer) clearTimeout(reconnectTimer);
     activeController?.abort();
   };

@@ -13,6 +13,7 @@ import {
   syncPrimaryHostMounts,
 } from './primaryHost';
 import { exchangePairingCode, readPairingCodeFromUrl } from './pairing';
+import { isEnglishUi } from './mobile/h5Copy';
 import {
   readSavedWebWorkspaces,
   removeSavedWebWorkspace,
@@ -216,11 +217,15 @@ export function clearWebHostCredentials(): void {
 
 export async function verifyWebHostCredentials(
   creds: WebHostStoredCredentials,
-): Promise<{ ok: true; session: WebHostAuthSession } | { ok: false; error: string }> {
+): Promise<{ ok: true; session: WebHostAuthSession } | { ok: false; error: string; status?: number }> {
+  const en = isEnglishUi();
   const endpoint = normalizeEndpoint(creds.endpoint);
   const token = creds.token.trim();
   if (!token) {
-    return { ok: false, error: 'Please enter a VPS token or share link.' };
+    return {
+      ok: false,
+      error: en ? 'Please enter a VPS token or share link.' : '请输入访问令牌或分享链接。',
+    };
   }
   try {
     const res = await fetch(`${endpoint}/v1/meta`, {
@@ -228,14 +233,25 @@ export async function verifyWebHostCredentials(
       signal: AbortSignal.timeout(5_000),
     });
     if (res.status === 401 || res.status === 403) {
-      return { ok: false, error: 'Invalid or expired token (401).' };
+      return {
+        ok: false,
+        status: res.status,
+        error: en ? 'Invalid or expired token (401).' : '访问令牌无效或已过期 (401)。',
+      };
     }
     if (!res.ok) {
-      return { ok: false, error: `VPS daemon returned HTTP ${res.status}.` };
+      return {
+        ok: false,
+        status: res.status,
+        error: en ? `VPS daemon returned HTTP ${res.status}.` : `主机返回 HTTP ${res.status}。`,
+      };
     }
     const meta = (await res.json()) as VpsMetaResponse;
     if (!meta.ok) {
-      return { ok: false, error: 'Unexpected response from VPS daemon.' };
+      return {
+        ok: false,
+        error: en ? 'Unexpected response from VPS daemon.' : '主机返回了异常响应。',
+      };
     }
     const role = parseRole(meta.role);
     const senderName =
@@ -259,7 +275,12 @@ export async function verifyWebHostCredentials(
   } catch (err) {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Unable to reach VPS daemon.',
+      error:
+        err instanceof Error
+          ? err.message
+          : en
+            ? 'Unable to reach VPS daemon.'
+            : '无法连接到远程主机。',
     };
   }
 }
@@ -293,14 +314,19 @@ function rememberSessionWorkspace(session: WebHostAuthSession): void {
   pushMountToPrimaryHost(entry);
 }
 
-async function finalizeAuthenticatedSession(
+function finalizeAuthenticatedSession(
   candidate: WebHostStoredCredentials,
   session: WebHostAuthSession,
-): Promise<WebHostAuthSession> {
+): WebHostAuthSession {
   saveWebHostCredentials(candidate);
   if (session.role === 'admin' && !session.workspaceId) {
     savePrimaryHost(candidate);
-    await syncPrimaryHostMounts(candidate);
+    const beforeIds = new Set(readSavedWebWorkspaces().map((w) => w.workspaceId));
+    void syncPrimaryHostMounts(candidate).then((after) => {
+      if (after.some((w) => !beforeIds.has(w.workspaceId))) {
+        window.dispatchEvent(new CustomEvent('pulse:reload-workspaces'));
+      }
+    });
   } else {
     rememberSessionWorkspace(session);
   }
@@ -355,6 +381,7 @@ export async function resolveWebHostSession(root: HTMLElement): Promise<WebHostA
   }
 
   let firstError: string | undefined;
+  let firstStatus: number | undefined;
   let firstCandidate: WebHostStoredCredentials | undefined;
   for (const candidate of candidates) {
     if (!firstCandidate) firstCandidate = candidate;
@@ -362,9 +389,12 @@ export async function resolveWebHostSession(root: HTMLElement): Promise<WebHostA
     if (verified.ok) {
       return finalizeAuthenticatedSession(candidate, verified.session);
     }
-    if (!firstError) firstError = verified.error;
+    if (!firstError) {
+      firstError = verified.error;
+      firstStatus = verified.status;
+    }
     // Prune stale saved workspace entries that return 401/403 so they stop failing on reload.
-    if (verified.error.includes('401')) {
+    if (verified.status === 401 || verified.status === 403) {
       const failedEndpoint = normalizeEndpoint(candidate.endpoint);
       const stale = readSavedWebWorkspaces().filter(
         (w) => w.endpoint === failedEndpoint && w.token === candidate.token.trim(),
@@ -373,7 +403,8 @@ export async function resolveWebHostSession(root: HTMLElement): Promise<WebHostA
     }
   }
 
-  const initialGate = firstError?.includes('401') && firstCandidate ? { ...firstCandidate, token: '' } : (firstCandidate ?? {});
+  const isAuthError = firstStatus === 401 || firstStatus === 403;
+  const initialGate = isAuthError && firstCandidate ? { ...firstCandidate, token: '' } : (firstCandidate ?? {});
   const session = await mountAuthGate(root, initialGate, firstError);
   return finalizeAuthenticatedSession(
     { endpoint: session.endpoint, token: session.token, senderName: session.senderName, ...(session.workspaceName ? { workspaceName: session.workspaceName } : {}) },

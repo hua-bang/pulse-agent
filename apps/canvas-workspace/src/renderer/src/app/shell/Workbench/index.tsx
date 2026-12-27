@@ -29,6 +29,7 @@ const ReferenceDrawer = lazy(() => import('../../../modules/dock/reference').the
 const KnowledgeChatPortal = lazy(() => import('./KnowledgeChatPortal').then((m) => ({ default: m.KnowledgeChatPortal })));
 interface WorkbenchProps {
   activeWorkspaceId: string;
+  activeIdReady?: boolean;
   /** PulseRouter keeps Workbench mounted off-route; only the visible canvas
    * route may own global canvas keyboard and paste handlers. */
   canvasHostActive?: boolean;
@@ -48,6 +49,7 @@ interface WorkbenchProps {
 }
 export const Workbench: React.FC<WorkbenchProps> = ({
   activeWorkspaceId,
+  activeIdReady = true,
   canvasHostActive = true,
   workspaces,
   controller,
@@ -141,7 +143,7 @@ export const Workbench: React.FC<WorkbenchProps> = ({
     setActiveReference,
     setReferenceDrawerOpen,
     updateUrlReferenceTitle,
-  } = useReferenceEntries({ activeWorkspaceId, allNodes, workspaces });
+  } = useReferenceEntries({ activeWorkspaceId, activeIdReady, allNodes, workspaces });
   useEffect(() => {
     for (const node of activeNodes) {
       const ref = node.ref;

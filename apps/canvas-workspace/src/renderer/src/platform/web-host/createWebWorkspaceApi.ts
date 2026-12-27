@@ -59,10 +59,19 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): MobileApi {
   };
   const getCanvasStore = async () => createCanvasCompatibilityStore((await getStorage()).canvas);
   let recentPreview: { id: string; data: CanvasSaveData | null; expiresAt: number } | null = null;
-  const previewWorkspace = async (id: string) => {
-    const data = normalizeCanvasData((await (await getCanvasStore()).readCanvas(id)) as CanvasSaveData | null);
-    recentPreview = { id, data, expiresAt: Date.now() + 2_000 };
-    return data;
+  const inflightPreviews = new Map<string, Promise<CanvasSaveData | null>>();
+  const previewWorkspace = (id: string) => {
+    const existing = inflightPreviews.get(id);
+    if (existing) return existing;
+    const req = (async () => {
+      const data = normalizeCanvasData((await (await getCanvasStore()).readCanvas(id)) as CanvasSaveData | null);
+      recentPreview = { id, data, expiresAt: Date.now() + 2_000 };
+      return data;
+    })().finally(() => {
+      if (inflightPreviews.get(id) === req) inflightPreviews.delete(id);
+    });
+    inflightPreviews.set(id, req);
+    return req;
   };
   const consumeRecentPreview = (id: string): { hit: boolean; data: CanvasSaveData | null } => {
     if (recentPreview && recentPreview.id === id && recentPreview.expiresAt > Date.now()) {
@@ -125,7 +134,10 @@ export function createWebWorkspaceApi(session: WebHostAuthSession): MobileApi {
           source: 'remote-vps',
         });
       },
-      () => reportRemoteConnectionState('canvas-sse', 'reconnecting'),
+      (err) => {
+        const status = (err as { status?: number } | undefined)?.status;
+        reportRemoteConnectionState('canvas-sse', status === 401 ? 'auth-expired' : 'reconnecting');
+      },
     );
     activeStream = { workspaceId, stop };
   }

@@ -1447,14 +1447,15 @@ async function verifyMobileFlow(browser, browserName, appUrl, outDir, timeoutMs)
       if (!sheetStyleCheck.ok) {
         throw new Error(`[${browserName}] Bind Primary Host sheet styling regression: ${JSON.stringify(sheetStyleCheck)}`);
       }
-      await page.evaluate(() => {
-        document.getElementById('pulse-h5-bind-primary-sheet')?.remove();
-      });
+      await page.locator('[data-bind-close]').click();
+      await page.waitForSelector('#pulse-h5-bind-primary-sheet', { state: 'detached', timeout: 3_000 });
     }
-    // Close drawer cleanly
-    await page.evaluate(() => {
-      document.querySelectorAll('.pulse-h5-drawer-backdrop').forEach((el) => el.remove());
-    });
+    // Close drawer cleanly via its close button so modalLock is released
+    const closeDrawerBtn = page.locator('[data-drawer-close]');
+    if (await closeDrawerBtn.count()) {
+      await closeDrawerBtn.first().click();
+      await page.waitForSelector('.pulse-h5-drawer-backdrop', { state: 'detached', timeout: 3_000 });
+    }
     await page.waitForTimeout(200);
 
     // --- 3. Cards tab checks ---

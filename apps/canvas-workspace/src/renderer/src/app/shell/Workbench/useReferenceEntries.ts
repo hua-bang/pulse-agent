@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { isMobileWebViewport } from '../../../shared/canvasMotion';
 import type { CanvasNode } from '../../../types';
 import type { WorkspaceEntry } from '../../../shared/workspaces';
 import { getNodeDisplayLabel } from '../../../utils/nodeLabel';
@@ -10,6 +11,7 @@ const EMPTY_REFERENCES: ReferenceEntry[] = [];
 
 interface UseReferenceEntriesParams {
   activeWorkspaceId: string;
+  activeIdReady?: boolean;
   allNodes: Record<string, CanvasNode[]>;
   workspaces: WorkspaceEntry[];
 }
@@ -20,6 +22,7 @@ interface UseReferenceEntriesParams {
 // layer.
 export const useReferenceEntries = ({
   activeWorkspaceId,
+  activeIdReady = true,
   allNodes,
   workspaces,
 }: UseReferenceEntriesParams) => {
@@ -37,7 +40,9 @@ export const useReferenceEntries = ({
   const lastSavedRef = useRef(new Map<string, ReferenceEntry[]>());
 
   useEffect(() => {
-    if (!activeWorkspaceId || hydratedWorkspacesRef.current.has(activeWorkspaceId)) return;
+    if (!activeIdReady || !activeWorkspaceId) return;
+    if (!referenceDrawerOpen && isMobileWebViewport()) return;
+    if (hydratedWorkspacesRef.current.has(activeWorkspaceId)) return;
     hydratedWorkspacesRef.current.add(activeWorkspaceId);
     const api = window.canvasWorkspace?.references;
     if (!api) return;
@@ -56,7 +61,7 @@ export const useReferenceEntries = ({
       // Hydration is best-effort; a failed read just starts the list empty.
     });
     return () => { cancelled = true; };
-  }, [activeWorkspaceId]);
+  }, [activeIdReady, activeWorkspaceId, referenceDrawerOpen]);
 
   useEffect(() => {
     if (!activeWorkspaceId || !hydratedWorkspacesRef.current.has(activeWorkspaceId)) return;

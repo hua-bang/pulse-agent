@@ -12,6 +12,7 @@ const PROBE_TIMEOUT_MS = 2500;
 export function bindWebPtyResumeProbe(
   sockets: Map<string, WebSocket>,
   onReconnect: (id: string) => void,
+  onWake?: () => void,
 ): {
   markAlive: (id: string) => void;
   markPongSupported: (id: string) => void;
@@ -35,6 +36,7 @@ export function bindWebPtyResumeProbe(
 
   const probeAll = () => {
     if (typeof document !== 'undefined' && document.hidden) return;
+    onWake?.();
     for (const [id, ws] of [...sockets.entries()]) {
       if (ws.readyState === WebSocket.CLOSING || ws.readyState === WebSocket.CLOSED) {
         onReconnect(id);
@@ -68,6 +70,7 @@ export function bindWebPtyResumeProbe(
   }
   if (typeof window !== 'undefined') {
     window.addEventListener('online', probeAll);
+    window.addEventListener('pageshow', probeAll);
   }
 
   return {

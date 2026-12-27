@@ -32,7 +32,7 @@ import {
 import { bindSessionDrawer } from './mobile/sessionDrawer';
 import { bindH5Inbox } from './mobile/views/inboxBridge';
 import { consumePendingWebNav } from './webWorkspaceList';
-import { h5Copy } from './mobile/h5Copy';
+import { h5Copy, isEnglishUi } from './mobile/h5Copy';
 import {
   H5_FULLSCREEN_NODE_EVENT,
   H5_OPEN_GLOBAL_CHAT_EVENT,
@@ -209,7 +209,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
 
   function askNode(nodeId: string | null) {
     if (navigation.busy() || !nodeId || !activeWorkspaceId || !isMobileH5Viewport()) return;
-    if (!canUseRuntime) return showH5Toast('当前权限无法使用工作区 Agent');
+    if (!canUseRuntime) return showH5Toast(isEnglishUi() ? 'Current role cannot use workspace Agent' : '当前权限无法使用工作区 Agent');
     cancelMention?.();
     if (activeTab === 'canvas') canvasChatDrawer.open('half');
     else {
@@ -217,7 +217,8 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
       chatScope = 'workspace';
       switchTab('chat');
     }
-    cancelMention = requestNodeMention(activeWorkspaceId, nodeId, () => showH5Toast('未能引用卡片，请返回重试'));
+    cancelMention = requestNodeMention(activeWorkspaceId, nodeId, () =>
+      showH5Toast(isEnglishUi() ? 'Could not attach card; please go back and retry' : '未能引用卡片，请返回重试'));
   }
 
   const openNodeTerminal = (node: CanvasSaveData['nodes'][number]): boolean => {
@@ -287,7 +288,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
       frames,
       onCreated: () => {
         void refreshCanvas();
-        showH5Toast('已创建新卡片');
+        showH5Toast(isEnglishUi() ? 'New card created' : '已创建新卡片');
       },
     });
   };
@@ -380,7 +381,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
         void navigation.select(visit.workspaceId, true);
         return;
       }
-      showH5Toast('项目已不可用');
+      showH5Toast(isEnglishUi() ? 'Project is no longer available' : '项目已不可用');
       syncModeDataset();
       return;
     }
@@ -390,7 +391,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
     if (visit.tab === 'cards') {
       grid.restore(visit);
       const node = canvasData?.nodes.find(item => item.id === visit.reader);
-      if (visit.reader && !node) showH5Toast('卡片已不可用');
+      if (visit.reader && !node) showH5Toast(isEnglishUi() ? 'Card is no longer available' : '卡片已不可用');
       reader.select(node ?? null);
     }
     if (visit.page && visit.threadTop !== undefined) journey.restorePagePosition(visit.page, visit.threadTop);
@@ -419,7 +420,8 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
     },
     onAskAgent: canUseRuntime ? askNode : undefined,
     onDelete: (node) => {
-      void deleteMobileNodeWithUndo(navigation.forWrite(), activeWorkspaceId, node.id, '已删除节点', refreshCanvas);
+      const msg = isEnglishUi() ? 'Node deleted' : '已删除节点';
+      void deleteMobileNodeWithUndo(navigation.forWrite(), activeWorkspaceId, node.id, msg, refreshCanvas);
     },
   });
 
@@ -440,7 +442,9 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
       }
     });
   };
+  const onReloadWorkspaces = () => void refreshWorkspaces();
   window.addEventListener(H5_WORKSPACE_CREATED_EVENT, onWorkspaceCreated);
+  window.addEventListener('pulse:reload-workspaces', onReloadWorkspaces);
 
   let externalRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   const unsubscribe = api.store.onExternalUpdate((event) => {
@@ -481,6 +485,7 @@ export function mountMobileWebShell(api: MobileApi, session: WebHostAuthSession)
     unbindTabShortcuts();
     unbindChatUx();
     window.removeEventListener(H5_WORKSPACE_CREATED_EVENT, onWorkspaceCreated);
+    window.removeEventListener('pulse:reload-workspaces', onReloadWorkspaces);
     unsubscribe();
     delete document.documentElement.dataset.pulseH5Runtime;
     cleanupMobileShellDom(host);

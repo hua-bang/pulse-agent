@@ -122,16 +122,26 @@ export async function saveMobileNodeEdit(
   titleVal: string,
   bodyVal: string | undefined,
 ): Promise<{ ok: boolean; error?: string }> {
+  const en = typeof document !== 'undefined' && document.documentElement.lang.toLowerCase().startsWith('en');
   const loaded = await api.store.load(workspaceId);
   const existing = loaded.data;
-  if (!loaded.ok || !existing) return { ok: false, error: '无法加载工作区' };
+  if (!loaded.ok || !existing) {
+    return { ok: false, error: en ? 'Could not load workspace' : '无法加载工作区' };
+  }
   const targetNode = (existing.nodes ?? []).find((n) => n.id === nodeId);
-  if (!targetNode) return { ok: false, error: '卡片已不存在，请刷新' };
+  if (!targetNode) {
+    return { ok: false, error: en ? 'Card no longer exists; please refresh' : '卡片已不存在，请刷新' };
+  }
   const filePath =
     targetNode?.type === 'file' ? ((targetNode.data as { filePath?: string } | undefined)?.filePath ?? '') : '';
   if (filePath && bodyVal !== undefined) {
     const written = await api.file.write(filePath, bodyVal);
-    if (!written.ok) return { ok: false, error: written.error || '写入笔记文件失败' };
+    if (!written.ok) {
+      return {
+        ok: false,
+        error: written.error || (en ? 'Failed to write note file' : '写入笔记文件失败'),
+      };
+    }
   }
   const nodes = (existing.nodes ?? []).map((n) => {
     if (n.id !== nodeId) return n;
@@ -145,7 +155,9 @@ export async function saveMobileNodeEdit(
     return { ...n, title: titleVal || n.title, data: nextData } as CanvasNode;
   });
   const saved = await api.store.save(workspaceId, { ...existing, nodes });
-  return saved.ok ? { ok: true } : { ok: false, error: saved.error || '保存失败' };
+  return saved.ok
+    ? { ok: true }
+    : { ok: false, error: saved.error || (en ? 'Save failed' : '保存失败') };
 }
 
 /** Handles inline reader edit form submission with button loading state and inline error feedback. */
@@ -156,23 +168,26 @@ export async function submitMobileEditForm(
   nodeId: string,
   onSaved: () => Promise<void>,
 ): Promise<void> {
+  const en = typeof document !== 'undefined' && document.documentElement.lang.toLowerCase().startsWith('en');
   const titleVal = form.querySelector<HTMLInputElement>('#pulse-h5-edit-title')?.value.trim() ?? '';
   const bodyVal = form.querySelector<HTMLInputElement | HTMLTextAreaElement>('#pulse-h5-edit-body')?.value;
   const errorEl = form.querySelector<HTMLElement>('#pulse-h5-edit-error');
   const submitBtn = form.querySelector<HTMLButtonElement>('button[type="submit"]');
   if (submitBtn) {
     submitBtn.disabled = true;
-    submitBtn.textContent = '保存中...';
+    submitBtn.textContent = en ? 'Saving…' : '保存中...';
   }
-  const res = await saveMobileNodeEdit(api, workspaceId, nodeId, titleVal, bodyVal)
-    .catch(() => ({ ok: false, error: '保存失败，请检查连接后重试' }));
+  const res = await saveMobileNodeEdit(api, workspaceId, nodeId, titleVal, bodyVal).catch(() => ({
+    ok: false,
+    error: en ? 'Save failed; check connection and try again' : '保存失败，请检查连接后重试',
+  }));
   if (res.ok) await onSaved();
   if (submitBtn) {
     submitBtn.disabled = false;
-    submitBtn.textContent = '保存修改';
+    submitBtn.textContent = en ? 'Save changes' : '保存修改';
   }
   if (errorEl && !res.ok) {
-    errorEl.textContent = res.error || '保存失败';
+    errorEl.textContent = res.error || (en ? 'Save failed' : '保存失败');
     errorEl.hidden = false;
   }
 }

@@ -339,5 +339,10 @@ export function handlePrimaryHostDrawerAction(
     return;
   }
   clearPrimaryHost();
-  onToast('已解绑主机器，已挂载的共享工作区仍保留在本机');
+  const en = typeof document !== 'undefined' && document.documentElement.lang.toLowerCase().startsWith('en');
+  onToast(
+    en
+      ? 'Primary device unbound; mounted shared workspaces remain saved locally'
+      : '已解绑主机器，已挂载的共享工作区仍保留在本机',
+  );
 }

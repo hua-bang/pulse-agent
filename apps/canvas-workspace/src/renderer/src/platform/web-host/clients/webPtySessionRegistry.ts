@@ -20,7 +20,7 @@ export function createWebPtySessionRegistry(onLastDataListenerRemoved: (id: stri
   const connectionStates = new Map<string, PtyConnectionState>();
   const remoteSizes = new Map<string, PtyRemoteSize>();
   const reconnectAttempts = new Map<string, number>();
-  const reconnectTimers = new Map<string, number>();
+  const reconnectTimers = new Map<string, { timer: number; run: () => void }>();
 
   const emitTo = <T>(map: Map<string, Set<(v: T) => void>>, id: string, value: T) => {
     const set = map.get(id);
@@ -52,9 +52,9 @@ export function createWebPtySessionRegistry(onLastDataListenerRemoved: (id: stri
   };
 
   const clearReconnect = (id: string) => {
-    const timer = reconnectTimers.get(id);
-    if (timer !== undefined) {
-      window.clearTimeout(timer);
+    const pending = reconnectTimers.get(id);
+    if (pending !== undefined) {
+      window.clearTimeout(pending.timer);
       reconnectTimers.delete(id);
     }
   };
@@ -64,6 +64,15 @@ export function createWebPtySessionRegistry(onLastDataListenerRemoved: (id: stri
     clearPendingData: (id: string) => pendingData.delete(id),
     clearReconnect,
     resetAttempts: (id: string) => reconnectAttempts.delete(id),
+
+    flushReconnects() {
+      for (const [id, pending] of [...reconnectTimers.entries()]) {
+        window.clearTimeout(pending.timer);
+        reconnectTimers.delete(id);
+        reconnectAttempts.delete(id);
+        pending.run();
+      }
+    },
 
     emitData(id: string, chunk: string) {
       const set = dataListeners.get(id);
@@ -104,7 +113,7 @@ export function createWebPtySessionRegistry(onLastDataListenerRemoved: (id: stri
         reconnectTimers.delete(id);
         run();
       }, delay);
-      reconnectTimers.set(id, timer);
+      reconnectTimers.set(id, { timer, run });
     },
 
     onData(id: string, callback: (data: string) => void): () => void {

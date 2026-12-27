@@ -14,7 +14,7 @@ import {
 } from './authGate';
 import { WEB_HOST_ACTIVE_WS_KEY, type WebHostAuthSession } from './types';
 import { joinShareFromWeb } from './webJoinShare';
-import { reportRemoteConnectionState } from './mobile/remoteConnectionState';
+import { runChatRoomSseStream } from './clients/webChatRoomSse';
 import { setRemotePeers } from '../../shared/remotePresence';
 
 function isSelfClientId(candidate: string | undefined, selfId: string): boolean {
@@ -116,68 +116,19 @@ export function createWebRemoteVpsApi(
     return { status: res.status, body };
   }
 
-  async function runChatRoomSse(workspaceId: string, abort: AbortController): Promise<void> {
-    let failures = 0;
-    const waitRetry = () => {
-      const delay = Math.min(30_000, 3_000 * 2 ** Math.min(failures, 4));
-      failures += 1;
-      return new Promise((r) => setTimeout(r, delay));
-    };
-    try {
-      while (!abort.signal.aborted) {
-        try {
-          const res = await fetch(
-            `${endpoint}/v1/chat-room/events?workspaceId=${encodeURIComponent(workspaceId)}`,
-            {
-              headers: { ...authHeader, Accept: 'text/event-stream' },
-              signal: abort.signal,
-            },
-          );
-          if (!res.ok || !res.body) {
-            if (res.status === 401) {
-              reportRemoteConnectionState('chat-room-sse', 'auth-expired');
-              return;
-            }
-            if (res.status === 403 || res.status === 404) return;
-            reportRemoteConnectionState('chat-room-sse', 'reconnecting');
-            await waitRetry();
-            continue;
-          }
-          failures = 0;
-          reportRemoteConnectionState('chat-room-sse', 'connected');
-          const reader = res.body.getReader();
-          const decoder = new TextDecoder();
-          let buffer = '';
-          while (!abort.signal.aborted) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            let idx = buffer.indexOf('\n\n');
-            while (idx !== -1) {
-              const chunk = buffer.slice(0, idx);
-              buffer = buffer.slice(idx + 2);
-              for (const line of chunk.split('\n')) {
-                if (!line.startsWith('data:')) continue;
-                try {
-                  dispatchSsePayload(JSON.parse(line.slice(5).trim()) as Record<string, unknown>, workspaceId);
-                } catch {
-                  // Ignore malformed SSE frames.
-                }
-              }
-              idx = buffer.indexOf('\n\n');
-            }
-          }
-        } catch {
-          if (abort.signal.aborted) return;
-          reportRemoteConnectionState('chat-room-sse', 'reconnecting');
-          await waitRetry();
+  function runChatRoomSse(workspaceId: string, abort: AbortController): Promise<void> {
+    return runChatRoomSseStream({
+      endpoint,
+      authHeader,
+      workspaceId,
+      abort,
+      onPayload: dispatchSsePayload,
+      onCleanup: () => {
+        if (activeStreams.get(workspaceId)?.abort === abort) {
+          activeStreams.delete(workspaceId);
         }
-      }
-    } finally {
-      if (activeStreams.get(workspaceId)?.abort === abort) {
-        activeStreams.delete(workspaceId);
-      }
-    }
+      },
+    });
   }
 
   const cwdCache = new Map<string, string>();

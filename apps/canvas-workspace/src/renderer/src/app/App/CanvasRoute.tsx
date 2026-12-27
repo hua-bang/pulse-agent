@@ -17,6 +17,7 @@ export interface CanvasRouteProps {
   workspaces: TabsProps['workspaces'];
   folders: TabsProps['folders'];
   activeId: string;
+  activeIdReady?: boolean;
   canvasHostActive: boolean;
   sidebarCollapsed: boolean;
   workbench: WorkbenchProps['controller'];
@@ -44,6 +45,7 @@ export function CanvasRoute({
   workspaces,
   folders,
   activeId,
+  activeIdReady,
   canvasHostActive,
   sidebarCollapsed,
   workbench,
@@ -97,6 +99,7 @@ export function CanvasRoute({
         <Suspense fallback={null}>
           <Workbench
             activeWorkspaceId={activeId}
+            activeIdReady={activeIdReady}
             canvasHostActive={canvasHostActive}
             workspaces={workspaces}
             controller={workbench}
