@@ -12,18 +12,36 @@ import { isMobileWebViewport } from '../../../../../../shared/canvasMotion';
 import { MobilePtyPreview } from './MobilePtyPreview';
 import './index.css';
 
-const AgentNodeBody = lazy(() => import('../../../../../coding-agent/surface')
-  .then((module) => ({ default: module.AgentNodeBody })));
-const FileNodeBody = lazy(() => import('../../../node-bodies/FileNodeBodyLazy')
-  .then((module) => ({ default: module.FileNodeBodyLazy })));
-const FrameNodeBody = lazy(() => import('../../../node-bodies/FrameNodeBody')
-  .then((module) => ({ default: module.FrameNodeBody })));
-const IframeNodeBody = lazy(() => import('../../../node-bodies/IframeNodeBody')
-  .then((module) => ({ default: module.IframeNodeBody })));
-const TerminalNodeBody = lazy(() => import('../../../node-bodies/TerminalNodeBody')
-  .then((module) => ({ default: module.TerminalNodeBody })));
-const TextNodeBody = lazy(() => import('../../../node-bodies/TextNodeBodyLazy')
-  .then((module) => ({ default: module.TextNodeBodyLazy })));
+const AgentNodeBody = lazy(() =>
+  import('../../../../../coding-agent/surface').then((module) => ({
+    default: module.AgentNodeBody,
+  })),
+);
+const FileNodeBody = lazy(() =>
+  import('../../../node-bodies/FileNodeBodyLazy').then((module) => ({
+    default: module.FileNodeBodyLazy,
+  })),
+);
+const FrameNodeBody = lazy(() =>
+  import('../../../node-bodies/FrameNodeBody').then((module) => ({
+    default: module.FrameNodeBody,
+  })),
+);
+const IframeNodeBody = lazy(() =>
+  import('../../../node-bodies/IframeNodeBody').then((module) => ({
+    default: module.IframeNodeBody,
+  })),
+);
+const TerminalNodeBody = lazy(() =>
+  import('../../../node-bodies/TerminalNodeBody').then((module) => ({
+    default: module.TerminalNodeBody,
+  })),
+);
+const TextNodeBody = lazy(() =>
+  import('../../../node-bodies/TextNodeBodyLazy').then((module) => ({
+    default: module.TextNodeBodyLazy,
+  })),
+);
 
 interface Props {
   node: CanvasNode;
@@ -31,16 +49,18 @@ interface Props {
   rootFolder?: string;
   workspaceId?: string;
   workspaceName?: string;
-  onUpdate: (id: string, patch: Partial<CanvasNode>, options?: { history?: boolean }) => void | Promise<void>;
+  onUpdate: (
+    id: string,
+    patch: Partial<CanvasNode>,
+    options?: { history?: boolean },
+  ) => void | Promise<void>;
   onRemoveNodes?: (ids: string[]) => void;
   onSelect: (id: string, mods?: { shift?: boolean; meta?: boolean }) => void;
   onDragStart: (event: React.MouseEvent, node: CanvasNode) => void;
   onAddDomSelectionToChat?: (
     selection: AgentContextDomSelectionRef,
   ) => Promise<ChatDeliveryReceipt>;
-  onSubmitDomReviewComments?: (
-    comments: AgentContextDomReviewComment[],
-  ) => Promise<boolean>;
+  onSubmitDomReviewComments?: (comments: AgentContextDomReviewComment[]) => Promise<boolean>;
   isSelected: boolean;
   renameToken?: number;
   isResizing: boolean;
@@ -81,7 +101,8 @@ export const CanvasNodeBody = ({
   renderFullFileBody,
   readOnly,
 }: Props) => {
-  const mobileWeb = (typeof __PULSE_WEB_HOST__ === 'undefined' || __PULSE_WEB_HOST__) && isMobileWebViewport();
+  const mobileWeb =
+    (typeof __PULSE_WEB_HOST__ === 'undefined' || __PULSE_WEB_HOST__) && isMobileWebViewport();
   const useMobilePty = shouldRenderMobilePtyPreview(node, mobileWeb, isSelected);
   return (
     // The header stays usable when the body throws or its chunk fails to load,
@@ -102,7 +123,7 @@ export const CanvasNodeBody = ({
           />
         ) : node.type === 'terminal' ? (
           useMobilePty ? (
-            <MobilePtyPreview node={node} workspaceId={workspaceId} maxLines={12} readOnly={readOnly} />
+            <MobilePtyPreview node={node} workspaceId={workspaceId} readOnly={readOnly} />
           ) : (
             <TerminalNodeBody
               node={node}
@@ -164,7 +185,7 @@ export const CanvasNodeBody = ({
             readOnly={readOnly}
           />
         ) : useMobilePty ? (
-          <MobilePtyPreview node={node} workspaceId={workspaceId} maxLines={12} readOnly={readOnly} />
+          <MobilePtyPreview node={node} workspaceId={workspaceId} readOnly={readOnly} />
         ) : (
           <AgentNodeBody
             node={node}

@@ -13,14 +13,15 @@ import {
 } from './mobileTerminalInput';
 import {
   DESKTOP_WIDTH_THRESHOLD_COLS,
-  LEGACY_WORKER_COLS,
-  LEGACY_WORKER_ROWS,
   MIN_TUI_SAFE_ROWS,
-  XTERM_HORIZONTAL_PADDING_PX,
-  XTERM_VERTICAL_PADDING_PX,
   createMobileTerminalStageController,
 } from './mobileTerminalGeometry';
-import { ORCA_DARK_THEME, getXtermCellMetrics, toControlChar } from './mobileTerminalTheme';
+import { ORCA_DARK_THEME, toControlChar } from './mobileTerminalTheme';
+import {
+  canAutoResumeMobileTarget,
+  connectMobilePtySession,
+  type MobileRecoveryMode,
+} from './mobileTerminalRecovery';
 
 interface UseMobileTerminalSessionOptions {
   target: WorkerTerminalTarget;
@@ -61,6 +62,15 @@ export function useMobileTerminalSession({
   const fontSizeRef = useRef(fontSize);
   fontSizeRef.current = fontSize;
   const initializedRef = useRef(false);
+  const targetRef = useRef(target);
+  targetRef.current = target;
+  const recoveryModeRef = useRef<{ sessionId: string; mode: MobileRecoveryMode }>({
+    sessionId: target.ptySessionId,
+    mode: 'none',
+  });
+  if (recoveryModeRef.current.sessionId !== target.ptySessionId) {
+    recoveryModeRef.current = { sessionId: target.ptySessionId, mode: 'none' };
+  }
   const onSessionExitRef = useRef(onSessionExit);
   onSessionExitRef.current = onSessionExit;
 
@@ -96,8 +106,13 @@ export function useMobileTerminalSession({
     viewport.scrollLeft = 0;
 
     let disposed = false;
+    const recoveryMode =
+      recoveryModeRef.current.sessionId === target.ptySessionId
+        ? recoveryModeRef.current.mode
+        : 'none';
+    const effectiveAttachMode = useAttachMode && recoveryMode === 'none';
     const minSafeRows =
-      useAttachMode || target.agentType !== 'terminal' ? MIN_TUI_SAFE_ROWS : 12;
+      effectiveAttachMode || target.agentType !== 'terminal' ? MIN_TUI_SAFE_ROWS : 12;
 
     const term = new Terminal({
       ...TERMINAL_OPTIONS,
@@ -120,7 +135,7 @@ export function useMobileTerminalSession({
       term,
       fitAddon,
       minSafeRows,
-      useAttachMode,
+      useAttachMode: effectiveAttachMode,
       getFontSize: () => fontSizeRef.current,
       isDisposed: () => disposed,
       isKeyboardOpen: () => keyboardOpenRef.current,
@@ -131,6 +146,9 @@ export function useMobileTerminalSession({
         setWidthMode(mode);
       },
       getUserWidthOverride: () => userWidthOverrideRef.current,
+      setUserWidthOverride: (mode) => {
+        userWidthOverrideRef.current = mode;
+      },
       getRemoteSize: () => remoteSizeRef.current,
       setRemoteSize: (size) => {
         remoteSizeRef.current = size;
@@ -202,10 +220,17 @@ export function useMobileTerminalSession({
           })
         : undefined;
 
-    let removeData: (() => void) | undefined;
-    let removeExit: (() => void) | undefined;
     const removeState = api.onState?.(target.ptySessionId, (nextState) => {
-      if (!disposed) setConnState(nextState);
+      if (disposed) return;
+      if (
+        effectiveAttachMode &&
+        nextState.status === 'exited' &&
+        nextState.reason === 'not_found' &&
+        canAutoResumeMobileTarget(targetRef.current)
+      ) {
+        return;
+      }
+      setConnState(nextState);
     });
     const removeRemoteResize = api.onRemoteResize?.(target.ptySessionId, ({ cols, rows }) => {
       handleRemoteGeometry(cols, rows);
@@ -213,103 +238,58 @@ export function useMobileTerminalSession({
     let inputDisp: { dispose(): void } | undefined;
     let resizeDisp: { dispose(): void } | undefined;
 
-    void (async () => {
-      let sawFirstChunk = false;
-      const onData = (data: string) => {
-        if (disposed) return;
-        if (!sawFirstChunk) {
-          sawFirstChunk = true;
-          // Backward compatibility with un-restarted pre-#1471 `vps-daemon` that does
-          // not send an initial `resize` frame: adopt 120x32 before parsing TUI output.
-          if (useAttachMode && !remoteSizeRef.current && target.agentType !== 'terminal') {
-            handleRemoteGeometry(LEGACY_WORKER_COLS, LEGACY_WORKER_ROWS);
+    const disconnectPty = connectMobilePtySession({
+      api,
+      term,
+      target,
+      getLatestTarget: () => targetRef.current,
+      effectiveAttachMode,
+      recoveryMode,
+      zh,
+      isDisposed: () => disposed,
+      hasRemoteSize: () => remoteSizeRef.current !== null,
+      handleRemoteGeometry,
+      setConnState,
+      setLastSentPtySize: (size) => {
+        lastSentPtySizeRef.current = size;
+      },
+      setLeaseId: (leaseId) => {
+        leaseIdRef.current = leaseId;
+      },
+      onSessionExit: (id, code) => onSessionExitRef.current?.(id, code),
+      onAutoResumeRequested: () => {
+        recoveryModeRef.current = { sessionId: target.ptySessionId, mode: 'resume' };
+        setSessionNonce((n) => n + 1);
+      },
+      onConnected: () => {
+        initializedRef.current = true;
+        inputDisp = term.onData((data) => {
+          userPannedUpRef.current = false;
+          alignStageToCursor(true);
+          if (ctrlArmedRef.current) {
+            ctrlArmedRef.current = false;
+            setCtrlArmed(false);
+            const ctrlChar = toControlChar(data);
+            if (ctrlChar) {
+              api.write(target.ptySessionId, ctrlChar);
+              return;
+            }
           }
-        }
-        term.write(data);
-      };
-      const onExit = (code: number) => {
-        if (disposed) return;
-        setConnState({
-          status: 'exited',
-          exitCode: code,
-          reason: code < 0 ? 'not_found' : 'process',
+          api.write(target.ptySessionId, data);
         });
-        onSessionExitRef.current?.(target.ptySessionId, code);
-        term.writeln(
-          code < 0
-            ? `\r\n\x1b[2m[${zh ? '终端会话已结束或不可连接' : 'Terminal session is no longer running'}]\x1b[0m`
-            : `\r\n\x1b[2m[Process exited with code ${code}]\x1b[0m`,
-        );
-      };
-      if (useAttachMode) {
-        const subscribeFn = target.subscribe ?? api.subscribe;
-        if (subscribeFn) {
-          removeData = subscribeFn(target.ptySessionId, onData, onExit);
-          if (!api.onState) setConnState({ status: 'live', transport: 'ws' });
-          lastSentPtySizeRef.current = { cols: term.cols, rows: term.rows };
-        } else {
-          setConnState({
-            status: 'error',
-            message: zh ? '终端连接不可用' : 'Terminal subscription unavailable',
-            retryable: false,
-          });
-          return;
+        resizeDisp = term.onResize(({ cols, rows }) => {
+          syncScrollIndicators();
+          syncPtySize(cols, rows, false);
+        });
+        if (widthModeRef.current !== 'desktop') {
+          applyFit(!effectiveAttachMode);
         }
-      } else {
-        const res = await api.spawn(
-          target.ptySessionId,
-          term.cols,
-          term.rows,
-          target.cwd,
-          target.workspaceId,
-        );
-        if (disposed) {
-          if (res.ok && res.leaseId) api.kill(target.ptySessionId, res.leaseId);
-          return;
-        }
-        if (!res.ok) {
-          term.writeln(`\x1b[31mFailed to attach terminal: ${res.error ?? 'unknown error'}\x1b[0m`);
-          setConnState({
-            status: 'error',
-            message: res.error ?? (zh ? '无法连接终端' : 'Failed to attach terminal'),
-            retryable: true,
-          });
-          return;
-        }
-        leaseIdRef.current = res.leaseId;
-        if (res.reused && typeof res.cols === 'number') {
-          handleRemoteGeometry(res.cols, res.rows);
-        }
-        if (!api.onState) setConnState({ status: 'live', transport: 'ws' });
-        removeData = api.onData(target.ptySessionId, onData);
-        removeExit = api.onExit(target.ptySessionId, onExit);
-      }
-      initializedRef.current = true;
-      inputDisp = term.onData((data) => {
-        userPannedUpRef.current = false;
-        alignStageToCursor(true);
-        if (ctrlArmedRef.current) {
-          ctrlArmedRef.current = false;
-          setCtrlArmed(false);
-          const ctrlChar = toControlChar(data);
-          if (ctrlChar) {
-            api.write(target.ptySessionId, ctrlChar);
-            return;
-          }
-        }
-        api.write(target.ptySessionId, data);
-      });
-      resizeDisp = term.onResize(({ cols, rows }) => {
-        syncScrollIndicators();
-        syncPtySize(cols, rows, false);
-      });
-      if (widthModeRef.current !== 'desktop') {
-        applyFit(!useAttachMode);
-      }
-    })();
+      },
+    });
 
     return () => {
       disposed = true;
+      disconnectPty();
       window.cancelAnimationFrame(deferredFitFrame);
       for (const timer of deferredFitTimers) window.clearTimeout(timer);
       delete viewport.dataset.hasScrollback;
@@ -329,18 +309,24 @@ export function useMobileTerminalSession({
       bufferDisp?.dispose();
       disposeInputBridge();
       touchScroll.dispose();
-      removeData?.();
-      removeExit?.();
       removeState?.();
       removeRemoteResize?.();
       inputDisp?.dispose();
       resizeDisp?.dispose();
       const leaseId = leaseIdRef.current;
       leaseIdRef.current = undefined;
-      if (!useAttachMode) api.kill(target.ptySessionId, leaseId ?? 'h5-detach');
+      if (!effectiveAttachMode) api.kill(target.ptySessionId, leaseId ?? 'h5-detach');
       term.dispose();
     };
-  }, [target.agentType, target.cwd, target.ptySessionId, target.workspaceId, target.subscribe, useAttachMode, sessionNonce]);
+  }, [
+    target.agentType,
+    target.cwd,
+    target.ptySessionId,
+    target.workspaceId,
+    target.subscribe,
+    useAttachMode,
+    sessionNonce,
+  ]);
 
   useEffect(() => {
     if (!visible) {
@@ -375,40 +361,8 @@ export function useMobileTerminalSession({
   }, []);
 
   const toggleWidthMode = useCallback(() => {
-    const term = termRef.current;
-    const fit = fitRef.current;
-    const vp = viewportRef.current;
-    const host = containerRef.current;
-    const api = window.canvasWorkspace?.pty;
-    if (!term || !fit || !vp || !host) return;
-    if (widthModeRef.current === 'desktop') {
-      userWidthOverrideRef.current = 'fit';
-      widthModeRef.current = 'fit';
-      setWidthMode('fit');
-      vp.scrollLeft = 0;
-      host.style.width = '100%';
-      host.style.height = '100%';
-      const proposed = fit.proposeDimensions();
-      if (proposed && proposed.cols >= 20) {
-        const safeRows = Math.max(MIN_TUI_SAFE_ROWS, fullFitRowsRef.current, proposed.rows);
-        const metrics = getXtermCellMetrics(term, fontSize);
-        const targetH = Math.ceil(safeRows * metrics.height + XTERM_VERTICAL_PADDING_PX);
-        host.style.height = targetH > vp.clientHeight + 2 ? `${targetH}px` : '100%';
-        term.resize(proposed.cols, safeRows);
-        lastSentPtySizeRef.current = { cols: proposed.cols, rows: safeRows };
-        api?.resize(target.ptySessionId, proposed.cols, safeRows);
-      }
-    } else if (remoteSizeRef.current) {
-      userWidthOverrideRef.current = 'desktop';
-      widthModeRef.current = 'desktop';
-      setWidthMode('desktop');
-      const { cols, rows } = remoteSizeRef.current;
-      const metrics = getXtermCellMetrics(term, fontSize);
-      host.style.height = `${Math.max(vp.clientHeight, Math.ceil(rows * metrics.height + XTERM_VERTICAL_PADDING_PX))}px`;
-      host.style.width = `${Math.max(vp.clientWidth, Math.ceil(cols * metrics.width + XTERM_HORIZONTAL_PADDING_PX + 14))}px`;
-      term.resize(cols, rows);
-    }
-  }, [fontSize, target.ptySessionId]);
+    stageRef.current?.toggleWidthMode();
+  }, []);
 
   const captureCopySnapshot = useCallback(() => {
     const term = termRef.current;
@@ -434,8 +388,14 @@ export function useMobileTerminalSession({
   }, [target.ptySessionId]);
 
   const restart = useCallback(() => {
+    if (useAttachMode) {
+      recoveryModeRef.current = {
+        sessionId: target.ptySessionId,
+        mode: canAutoResumeMobileTarget(targetRef.current) ? 'resume' : 'restart',
+      };
+    }
     setSessionNonce((n) => n + 1);
-  }, []);
+  }, [target.ptySessionId, useAttachMode]);
 
   const canToggleWidthMode = Boolean(
     remoteCols &&

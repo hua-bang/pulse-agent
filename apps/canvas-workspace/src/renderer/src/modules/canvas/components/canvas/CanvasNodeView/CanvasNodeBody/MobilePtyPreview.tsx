@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { AGENT_REGISTRY } from '../../../../../../config/agentRegistry';
-import { nodeTerminalTarget, requestOpenWorkerTerminal } from '../../../../../../shared/workerTerminalEvents';
+import {
+  nodeTerminalTarget,
+  requestOpenWorkerTerminal,
+} from '../../../../../../shared/workerTerminalEvents';
 import type { CanvasNode } from '../../../../../../types';
 
 export type MobilePtyStatusKey =
@@ -34,9 +37,9 @@ const FALLBACK_AGENT_LABELS: Record<string, string> = {
 function resolveAgentKindLabel(rawAgentType: string): string {
   if (!rawAgentType) return 'Agent';
   return (
-    AGENT_REGISTRY.find((agent) => agent.id === rawAgentType)?.label
-    ?? FALLBACK_AGENT_LABELS[rawAgentType]
-    ?? rawAgentType
+    AGENT_REGISTRY.find((agent) => agent.id === rawAgentType)?.label ??
+    FALLBACK_AGENT_LABELS[rawAgentType] ??
+    rawAgentType
   );
 }
 
@@ -69,10 +72,20 @@ function isEnglishDocLang(): boolean {
 const BASE_POLL_INTERVAL_MS = 4000;
 const MAX_BACKOFF_INTERVAL_MS = 30_000;
 const MAX_LINE_CHARS = 140;
-const SCROLLBACK_FETCH_CHARS = 2400;
+const SCROLLBACK_FETCH_CHARS = 4800;
+const LONE_BRAILLE_SPINNER_RE = /^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]$/u;
 
 export const getMobilePtyStatusLabel = (key: MobilePtyStatusKey, en = isEnglishDocLang()): string =>
   (en ? STATUS_LABELS_EN : STATUS_LABELS_ZH)[key];
+
+export function resolvePreviewLineCount(
+  nodeHeight: number | undefined,
+  explicitMaxLines?: number,
+): number {
+  if (typeof explicitMaxLines === 'number') return explicitMaxLines;
+  const h = typeof nodeHeight === 'number' && Number.isFinite(nodeHeight) ? nodeHeight : 440;
+  return Math.max(8, Math.min(36, Math.floor((h - 84) / 18)));
+}
 
 /** Strip ANSI/VT escape sequences and apply terminal carriage-return overwrites. */
 export function stripTerminalAnsi(raw: string): string {
@@ -101,10 +114,13 @@ export function extractRecentOutputLines(raw: string | undefined, maxLines: numb
   const nonEmpty = cleaned
     .split('\n')
     .map((line) => line.trimEnd())
-    .filter((line) => line.trim().length > 0);
-  return nonEmpty.slice(-maxLines).map((line) => (
-    line.length > MAX_LINE_CHARS ? `${line.slice(0, MAX_LINE_CHARS - 1)}…` : line
-  ));
+    .filter((line) => {
+      const trimmed = line.trim();
+      return trimmed.length > 0 && !LONE_BRAILLE_SPINNER_RE.test(trimmed);
+    });
+  return nonEmpty
+    .slice(-maxLines)
+    .map((line) => (line.length > MAX_LINE_CHARS ? `${line.slice(0, MAX_LINE_CHARS - 1)}…` : line));
 }
 
 function formatCwdBasename(cwd: unknown): string {
@@ -162,7 +178,8 @@ export function resolveMobilePtyMeta(node: CanvasNode, en = isEnglishDocLang()):
   const rawStatus = typeof data.status === 'string' ? data.status : '';
   const viewMode = typeof data.viewMode === 'string' ? data.viewMode : '';
   const agentTeamId = typeof data.agentTeamId === 'string' ? data.agentTeamId.trim() : '';
-  const agentTeamAgentId = typeof data.agentTeamAgentId === 'string' ? data.agentTeamAgentId.trim() : '';
+  const agentTeamAgentId =
+    typeof data.agentTeamAgentId === 'string' ? data.agentTeamAgentId.trim() : '';
 
   // Never treat `data.status === 'running'` (PTY lifecycle) or a bare `sessionId` as
   // confirmed task execution; without a real activity signal it stays `unknown` until
@@ -170,14 +187,16 @@ export function resolveMobilePtyMeta(node: CanvasNode, en = isEnglishDocLang()):
   let baseStatusKey: MobilePtyStatusKey = 'unknown';
   if (rawStatus === 'done') baseStatusKey = 'done';
   else if (rawStatus === 'error') baseStatusKey = 'error';
-  else if (viewMode === 'setup' && !savedScrollback && rawStatus !== 'running') baseStatusKey = 'setup';
+  else if (viewMode === 'setup' && !savedScrollback && rawStatus !== 'running')
+    baseStatusKey = 'setup';
   else if (rawStatus === 'idle') baseStatusKey = 'idle';
 
-  const rawPrompt = typeof data.lastInitPrompt === 'string' && data.lastInitPrompt.trim()
-    ? data.lastInitPrompt
-    : typeof data.inlinePrompt === 'string' && data.inlinePrompt.trim()
-      ? data.inlinePrompt
-      : '';
+  const rawPrompt =
+    typeof data.lastInitPrompt === 'string' && data.lastInitPrompt.trim()
+      ? data.lastInitPrompt
+      : typeof data.inlinePrompt === 'string' && data.inlinePrompt.trim()
+        ? data.inlinePrompt
+        : '';
   const promptLabel = rawPrompt.replace(/\s+/g, ' ').trim().slice(0, 96);
 
   return {
@@ -230,12 +249,16 @@ interface MobilePtyPreviewProps {
 export const MobilePtyPreview = ({
   node,
   workspaceId,
-  maxLines = 5,
+  maxLines,
   compact = false,
   showTitle = false,
   readOnly = false,
 }: MobilePtyPreviewProps) => {
   const meta = resolveMobilePtyMeta(node);
+  const resolvedMaxLines = resolvePreviewLineCount(
+    node.height,
+    maxLines ?? (compact ? 4 : undefined),
+  );
   const [liveText, setLiveText] = useState<string | undefined>(undefined);
   const [liveReachable, setLiveReachable] = useState(false);
   const [teamAgentStatus, setTeamAgentStatus] = useState<string | undefined>(undefined);
@@ -247,12 +270,14 @@ export const MobilePtyPreview = ({
     setLiveReachable(false);
     setTeamAgentStatus(undefined);
 
-    const readScrollback = meta.shouldFetchLive && meta.sessionId
-      ? window.canvasWorkspace?.pty?.getScrollback
-      : undefined;
-    const readTeamSnapshot = workspaceId && meta.agentTeamId && meta.agentTeamAgentId
-      ? window.canvasWorkspace?.agentTeams?.snapshot
-      : undefined;
+    const readScrollback =
+      meta.shouldFetchLive && meta.sessionId
+        ? window.canvasWorkspace?.pty?.getScrollback
+        : undefined;
+    const readTeamSnapshot =
+      workspaceId && meta.agentTeamId && meta.agentTeamAgentId
+        ? window.canvasWorkspace?.agentTeams?.snapshot
+        : undefined;
 
     if (!readScrollback && !readTeamSnapshot) return;
 
@@ -272,7 +297,8 @@ export const MobilePtyPreview = ({
       if (cancelled) return;
       if (
         typeof document !== 'undefined' &&
-        (document.visibilityState === 'hidden' || document.documentElement.dataset.pulsePinching === 'true')
+        (document.visibilityState === 'hidden' ||
+          document.documentElement.dataset.pulsePinching === 'true')
       ) {
         scheduleNext(BASE_POLL_INTERVAL_MS);
         return;
@@ -347,10 +373,9 @@ export const MobilePtyPreview = ({
   }, [meta.agentTeamAgentId, meta.agentTeamId, meta.sessionId, meta.shouldFetchLive, workspaceId]);
 
   const displayStatus = resolveMobilePtyDisplayStatus(meta, { liveReachable, teamAgentStatus });
-  const effectiveOutput = liveText !== undefined && liveText.trim().length > 0
-    ? liveText
-    : meta.savedScrollback;
-  const lines = extractRecentOutputLines(effectiveOutput, maxLines);
+  const effectiveOutput =
+    liveText !== undefined && liveText.trim().length > 0 ? liveText : meta.savedScrollback;
+  const lines = extractRecentOutputLines(effectiveOutput, resolvedMaxLines);
   const terminalTarget = !compact && !readOnly ? nodeTerminalTarget(node, workspaceId) : null;
 
   const en = isEnglishDocLang();
@@ -362,10 +387,34 @@ export const MobilePtyPreview = ({
     >
       <div className="canvas-node-mobile-pty__meta">
         <span className="canvas-node-mobile-pty__kind">{meta.kindLabel}</span>
-        <span className={`canvas-node-mobile-pty__status canvas-node-mobile-pty__status--${displayStatus.key}`}>
+        <span
+          className={`canvas-node-mobile-pty__status canvas-node-mobile-pty__status--${displayStatus.key}`}
+        >
           {displayStatus.label}
         </span>
         {meta.cwdLabel && <span className="canvas-node-mobile-pty__cwd">{meta.cwdLabel}</span>}
+        {!compact && terminalTarget && (
+          <button
+            type="button"
+            className="canvas-node-mobile-pty__open-btn"
+            aria-label={en ? 'Open fullscreen terminal' : '打开全屏终端'}
+            onMouseDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              requestOpenWorkerTerminal(terminalTarget);
+            }}
+          >
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path
+                d="M6 3.5h6.5V10M12 4L4 12"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+        )}
       </div>
       {showTitle && (
         <div className="canvas-node-mobile-lite__title">{node.title || meta.kindLabel}</div>
@@ -383,19 +432,6 @@ export const MobilePtyPreview = ({
             {en ? 'No output yet' : '暂无可用输出'}
           </div>
         </div>
-      )}
-      {!compact && terminalTarget && (
-        <button
-          type="button"
-          className="canvas-node-mobile-pty__open-btn"
-          onMouseDown={(event) => event.stopPropagation()}
-          onClick={(event) => {
-            event.stopPropagation();
-            requestOpenWorkerTerminal(terminalTarget);
-          }}
-        >
-          {en ? 'Open fullscreen terminal' : '打开全屏终端'}
-        </button>
       )}
     </div>
   );

@@ -101,6 +101,7 @@ function WorkerMonitor({ worker, conversationKey }: { worker: Worker; conversati
         workspaceId: entry.workspaceId,
         cwd: entry.cwd,
         cliSessionId: worker.cliSessionId ?? entry.cliSessionId,
+        codexSessionId: entry.codexSessionId,
         codexSessionMarker: worker.codexSessionMarker,
         attachMode:
           entry.mode === 'terminal' &&

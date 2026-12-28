@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { LocalHostStatusResult } from '../../../shared/api/remote-vps';
 import { resolveCanvasModel } from '../../models/config';
 import {
@@ -16,8 +16,8 @@ import {
   startRemoteCapabilityRelay,
 } from '../relay/capability-relay';
 import {
-  LOCAL_HOST_CONFIG_PATH,
   acquirePreventSleep,
+  buildDaemonNodePath,
   detectLanIpv4,
   findDefaultRemoteVpsConfig,
   isPreventSleepActive,
@@ -25,6 +25,8 @@ import {
   normalizePublicUrl,
   readExistingLocalHostConfig,
   releasePreventSleepSync,
+  resolveLocalHostConfigPath,
+  resolveLocalWebDir,
   updateLocalHostConfig,
 } from './power-and-config';
 
@@ -42,6 +44,9 @@ interface ManagedLocalHost {
 }
 
 let managed: ManagedLocalHost | null = null;
+let pendingChild: ChildProcess | null = null;
+let inFlightStart: Promise<LocalHostStatusResult> | null = null;
+let autoRestoreAttemptedForPath: string | null = null;
 let localHostRelay: { port: number; token: string; stop: () => void } | null = null;
 let quitHookRegistered = false;
 
@@ -74,43 +79,6 @@ function ensureLocalHostCapabilityRelay(port: number, token: string): void {
   localHostRelay = { port, token, stop };
 }
 
-function resolveLocalWebDir(): string | undefined {
-  const candidates: string[] = [];
-  if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
-    candidates.push(join(process.resourcesPath, 'web'));
-  }
-  candidates.push(
-    resolve(__dirname, '..', '..', '..', '..', 'dist', 'web'),
-    resolve(process.cwd(), 'apps', 'canvas-workspace', 'dist', 'web'),
-    resolve(process.cwd(), 'dist', 'web'),
-  );
-  return candidates.find((dir) => existsSync(join(dir, 'index.html')));
-}
-
-function buildDaemonNodePath(): string {
-  const dirs = new Set<string>();
-  const addIfExists = (dir: string) => {
-    if (dir && existsSync(dir)) dirs.add(dir);
-  };
-  if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
-    // Must list app.asar before app.asar.unpacked: node-pty's unixTerminal.js
-    // blindly runs `helperPath.replace('app.asar', 'app.asar.unpacked')`, which
-    // corrupts an already-unpacked path into `app.asar.unpacked.unpacked`.
-    addIfExists(join(process.resourcesPath, 'app.asar', 'node_modules'));
-    addIfExists(join(process.resourcesPath, 'app.asar.unpacked', 'node_modules'));
-    addIfExists(join(process.resourcesPath, 'app', 'node_modules'));
-  }
-  addIfExists(resolve(__dirname, '..', '..', '..', '..', 'node_modules'));
-  addIfExists(resolve(process.cwd(), 'apps', 'canvas-workspace', 'node_modules'));
-  addIfExists(resolve(process.cwd(), 'node_modules'));
-  if (process.env.NODE_PATH) {
-    for (const part of process.env.NODE_PATH.split(delimiter)) {
-      if (part) dirs.add(part);
-    }
-  }
-  return [...dirs].join(delimiter);
-}
-
 async function probeLocalHealth(port: number, token: string): Promise<boolean> {
   try {
     const res = await fetch(`http://127.0.0.1:${port}/v1/meta`, {
@@ -141,6 +109,15 @@ async function registerQuitCleanup(): Promise<void> {
 function stopLocalHostDaemonSync(): void {
   stopLocalHostCapabilityRelay();
   releasePreventSleepSync();
+  const booting = pendingChild;
+  pendingChild = null;
+  if (booting) {
+    try {
+      booting.kill('SIGTERM');
+    } catch {
+      // Process may already have exited.
+    }
+  }
   const current = managed;
   managed = null;
   if (!current) return;
@@ -183,7 +160,8 @@ export async function setLocalHostPublicUrl(rawPublicUrl: string): Promise<Local
     return {
       ...current,
       ok: false,
-      error: '请输入有效的非本机回环 http:// 或 https:// 访问地址（如 Tailscale IP 或 HTTPS 域名）。',
+      error:
+        '请输入有效的非本机回环 http:// 或 https:// 访问地址（如 Tailscale IP 或 HTTPS 域名）。',
     };
   }
   updateLocalHostConfig({ publicUrl: trimmed || null });
@@ -192,7 +170,9 @@ export async function setLocalHostPublicUrl(rawPublicUrl: string): Promise<Local
 
 function readLocalWorkspaceRootFolder(workspaceId: string): string | undefined {
   try {
-    const raw = JSON.parse(readFileSync(join(LOCAL_HOST_DATA_DIR, '__workspaces__.json'), 'utf8')) as {
+    const raw = JSON.parse(
+      readFileSync(join(LOCAL_HOST_DATA_DIR, '__workspaces__.json'), 'utf8'),
+    ) as {
       workspaces?: Array<{ id?: string; rootFolder?: string }>;
     };
     const found = raw.workspaces?.find((ws) => ws?.id === workspaceId);
@@ -222,14 +202,30 @@ export function isLocalHostDaemonRunning(): boolean {
 }
 
 /** Loopback endpoint + admin token of the running whole-machine local-host daemon, if active. */
-export async function getRunningLocalHostTarget(): Promise<{ endpoint: string; token: string } | null> {
+export async function getRunningLocalHostTarget(): Promise<{
+  endpoint: string;
+  token: string;
+} | null> {
+  if (inFlightStart) {
+    await inFlightStart.catch(() => undefined);
+  }
   if (managed && managed.child.exitCode === null) {
     return { endpoint: `http://127.0.0.1:${managed.port}`, token: managed.token };
   }
-  const cfg = readExistingLocalHostConfig();
+  const cfgPath = resolveLocalHostConfigPath();
+  const cfg = readExistingLocalHostConfig(cfgPath);
   if (!cfg?.port || !cfg.token) return null;
-  if (!(await probeLocalHealth(cfg.port, cfg.token))) return null;
-  return { endpoint: `http://127.0.0.1:${cfg.port}`, token: cfg.token };
+  if (await probeLocalHealth(cfg.port, cfg.token)) {
+    return { endpoint: `http://127.0.0.1:${cfg.port}`, token: cfg.token };
+  }
+  if (cfg.autoStart && autoRestoreAttemptedForPath !== cfgPath) {
+    autoRestoreAttemptedForPath = cfgPath;
+    const started = await startLocalHostDaemon({ port: cfg.port }).catch(() => null);
+    if (started?.ok && started.running) {
+      return { endpoint: `http://127.0.0.1:${started.port}`, token: cfg.token };
+    }
+  }
+  return null;
 }
 
 /** Loopback URL for this desktop's own Local LAN Share daemon (immune to Wi-Fi IP changes). */
@@ -267,7 +263,20 @@ async function finalizeRunningLocalHost(params: {
 export async function startLocalHostDaemon(options?: {
   port?: number;
 }): Promise<LocalHostStatusResult> {
-  const cfg = loadOrCreateLocalHostConfig(LOCAL_HOST_CONFIG_PATH, options?.port);
+  if (inFlightStart && !options?.port) return inFlightStart;
+  const task = startLocalHostDaemonInternal(options);
+  inFlightStart = task;
+  try {
+    return await task;
+  } finally {
+    if (inFlightStart === task) inFlightStart = null;
+  }
+}
+
+async function startLocalHostDaemonInternal(options?: {
+  port?: number;
+}): Promise<LocalHostStatusResult> {
+  const cfg = loadOrCreateLocalHostConfig(undefined, options?.port);
   const lanIp = detectLanIpv4();
   const endpoint = `http://${lanIp}:${cfg.port}`;
   const localUrl = `http://127.0.0.1:${cfg.port}`;
@@ -279,7 +288,9 @@ export async function startLocalHostDaemon(options?: {
     if (
       wsCfg &&
       !wsCfg.shareRole &&
-      (isOwnLocalHostWorkspaceConfig(wsCfg) || wsCfg.endpoint === endpoint || wsCfg.endpoint === localUrl)
+      (isOwnLocalHostWorkspaceConfig(wsCfg) ||
+        wsCfg.endpoint === endpoint ||
+        wsCfg.endpoint === localUrl)
     ) {
       const nextCwd = wsCfg.cwd?.trim() || readLocalWorkspaceRootFolder(id);
       const needsUpdate =
@@ -339,7 +350,13 @@ export async function startLocalHostDaemon(options?: {
   const nativeBinding = (() => {
     if (!process.versions.electron || typeof process.resourcesPath !== 'string') return undefined;
     const filename = `${process.platform}-${process.arch}-${process.versions.modules}.node`;
-    const candidate = join(process.resourcesPath, 'agent-tooling', 'canvas-cli', 'native', filename);
+    const candidate = join(
+      process.resourcesPath,
+      'agent-tooling',
+      'canvas-cli',
+      'native',
+      filename,
+    );
     return existsSync(candidate) ? candidate : undefined;
   })();
   mkdirSync(LOCAL_HOST_DATA_DIR, { recursive: true });
@@ -350,7 +367,8 @@ export async function startLocalHostDaemon(options?: {
   if (activeModel?.connection?.apiKey) {
     llmEnv.PULSE_AGENT_PROVIDER = activeModel.modelType === 'claude' ? 'anthropic' : 'openai';
     llmEnv.PULSE_AGENT_API_KEY = activeModel.connection.apiKey;
-    if (activeModel.connection.baseURL) llmEnv.PULSE_AGENT_BASE_URL = activeModel.connection.baseURL;
+    if (activeModel.connection.baseURL)
+      llmEnv.PULSE_AGENT_BASE_URL = activeModel.connection.baseURL;
     if (activeModel.model) llmEnv.PULSE_AGENT_MODEL = activeModel.model;
   }
 
@@ -382,6 +400,7 @@ export async function startLocalHostDaemon(options?: {
 
   let exitedError: string | null = null;
   child.once('exit', (code, signal) => {
+    if (pendingChild === child) pendingChild = null;
     if (managed?.child === child) {
       managed = null;
       stopLocalHostCapabilityRelay();
@@ -389,10 +408,12 @@ export async function startLocalHostDaemon(options?: {
     }
     if (code !== 0) {
       exitedError =
-        stderrLines.join('\n') || `Local host exited (code=${code ?? 'null'}, signal=${signal ?? 'none'})`;
+        stderrLines.join('\n') ||
+        `Local host exited (code=${code ?? 'null'}, signal=${signal ?? 'none'})`;
     }
   });
   child.once('error', (err) => {
+    if (pendingChild === child) pendingChild = null;
     if (managed?.child === child) {
       managed = null;
       stopLocalHostCapabilityRelay();
@@ -401,7 +422,7 @@ export async function startLocalHostDaemon(options?: {
     exitedError = err.message;
   });
 
-  managed = { child, port: cfg.port, token: cfg.token, webServed: Boolean(webDir) };
+  pendingChild = child;
 
   const deadline = Date.now() + 8_000;
   while (Date.now() < deadline) {
@@ -417,6 +438,8 @@ export async function startLocalHostDaemon(options?: {
       };
     }
     if (await probeLocalHealth(cfg.port, cfg.token)) {
+      if (pendingChild === child) pendingChild = null;
+      managed = { child, port: cfg.port, token: cfg.token, webServed: Boolean(webDir) };
       return finalizeRunningLocalHost({
         port: cfg.port,
         token: cfg.token,
@@ -442,6 +465,7 @@ export async function startLocalHostDaemon(options?: {
 }
 
 export async function stopLocalHostDaemon(): Promise<{ ok: boolean; error?: string }> {
+  autoRestoreAttemptedForPath = null;
   updateLocalHostConfig({ autoStart: false });
   stopLocalHostDaemonSync();
   return { ok: true };

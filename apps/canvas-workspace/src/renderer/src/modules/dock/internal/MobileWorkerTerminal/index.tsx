@@ -7,6 +7,7 @@ import { TerminalTopBar } from './TerminalTopBar';
 import { TerminalAccessoryBar } from './TerminalAccessoryBar';
 import { TerminalCopySheet } from './TerminalCopySheet';
 import { focusTerminalWithoutScroll } from './mobileTerminalTheme';
+import { canRestartMobileTarget } from './mobileTerminalRecovery';
 import { useMobileTerminalSession } from './useMobileTerminalSession';
 import './index.css';
 
@@ -68,7 +69,7 @@ export const MobileWorkerTerminal = ({
   ctrlArmedRef.current = ctrlArmed;
 
   const useAttachMode = target.attachMode === 'attach' || Boolean(target.subscribe);
-  const canRestart = !useAttachMode || target.agentType === 'terminal';
+  const canRestart = canRestartMobileTarget(target, useAttachMode);
 
   // Hide underlying H5 chrome while full-screen mobile terminal is active.
   // Use layoutEffect so cleanup runs synchronously before browser Back observers.

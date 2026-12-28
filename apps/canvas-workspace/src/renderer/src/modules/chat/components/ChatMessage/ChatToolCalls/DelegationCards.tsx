@@ -55,7 +55,8 @@ export function parseDelegationCard(
   const args = asRecord(tool.args);
   const parsedResult = tool.result ? parseDelegationResult(tool.result) : null;
 
-  const workspaceId = readString(parsedResult, 'workspaceId') ?? readString(args, 'workspaceId') ?? '';
+  const workspaceId =
+    readString(parsedResult, 'workspaceId') ?? readString(args, 'workspaceId') ?? '';
   const nodeId = readString(parsedResult, 'nodeId') ?? readString(args, 'nodeId') ?? 'local';
   const sessionId = readString(parsedResult, 'sessionId') ?? readString(args, 'sessionId');
   const task = readString(args, 'task');
@@ -88,6 +89,7 @@ export interface WorkerDispatchCardData {
   prompt?: string;
   cwd?: string;
   cliSessionId?: string;
+  codexSessionId?: string;
   codexSessionMarker?: string;
   workspaceId?: string;
   attachMode?: 'attach' | 'spawn';
@@ -99,7 +101,17 @@ export const parseWorkerResult = (raw: string): Record<string, unknown> | null =
     return asRecord(JSON.parse(raw));
   } catch {
     const out: Record<string, unknown> = {};
-    for (const k of ['dispatchId', 'ptySessionId', 'agentType', 'title', 'cwd', 'cliSessionId', 'codexSessionMarker', 'workspaceId', 'error']) {
+    for (const k of [
+      'dispatchId',
+      'ptySessionId',
+      'agentType',
+      'title',
+      'cwd',
+      'cliSessionId',
+      'codexSessionMarker',
+      'workspaceId',
+      'error',
+    ]) {
       const v = new RegExp(`"${k}"\\s*:\\s*"([^"]*)"`).exec(raw)?.[1]?.trim();
       if (v) out[k] = v;
     }
@@ -118,9 +130,11 @@ export function parseWorkerDispatchCard(
 
   const dispatchId = readString(parsedResult, 'dispatchId') ?? '';
   const ptySessionId = readString(parsedResult, 'ptySessionId') ?? '';
-  const agentType = readString(parsedResult, 'agentType') ?? readString(args, 'agentType') ?? 'claude-code';
+  const agentType =
+    readString(parsedResult, 'agentType') ?? readString(args, 'agentType') ?? 'claude-code';
   const prompt = readString(args, 'prompt');
-  const title = readString(parsedResult, 'title') ?? readString(args, 'title') ?? prompt ?? agentType;
+  const title =
+    readString(parsedResult, 'title') ?? readString(args, 'title') ?? prompt ?? agentType;
   const cwd = readString(parsedResult, 'cwd') ?? readString(args, 'cwd');
   const cliSessionId = readString(parsedResult, 'cliSessionId');
   const codexSessionMarker = readString(parsedResult, 'codexSessionMarker');
@@ -154,7 +168,9 @@ export const DelegationCards = ({ items }: DelegationCardsProps) => {
   const zh = language === 'zh';
   const [workerStates, setWorkerStates] = useState<Record<string, WorkerOverviewState>>({});
   const handleWorkerStateChange = useCallback((dispatchId: string, state: WorkerOverviewState) => {
-    setWorkerStates((prev) => (prev[dispatchId] === state ? prev : { ...prev, [dispatchId]: state }));
+    setWorkerStates((prev) =>
+      prev[dispatchId] === state ? prev : { ...prev, [dispatchId]: state },
+    );
   }, []);
 
   const cards = items
@@ -185,6 +201,7 @@ export const DelegationCards = ({ items }: DelegationCardsProps) => {
       title: card.title,
       cwd: card.cwd,
       cliSessionId: card.cliSessionId,
+      codexSessionId: card.codexSessionId,
       codexSessionMarker: card.codexSessionMarker,
       workspaceId: card.workspaceId,
       attachMode: card.attachMode ?? 'attach',
@@ -199,7 +216,7 @@ export const DelegationCards = ({ items }: DelegationCardsProps) => {
         const canJump = Boolean(card.sessionId && card.workspaceId && !isRemote);
         const detailText = card.error
           ? card.error
-          : card.task ?? (isLive ? t('chat.delegation.running') : undefined);
+          : (card.task ?? (isLive ? t('chat.delegation.running') : undefined));
 
         return (
           <div
@@ -240,9 +257,7 @@ export const DelegationCards = ({ items }: DelegationCardsProps) => {
                 </span>
               )}
               {card.reused && (
-                <span className="chat-delegation-card__badge">
-                  {t('chat.delegation.reused')}
-                </span>
+                <span className="chat-delegation-card__badge">{t('chat.delegation.reused')}</span>
               )}
               {canJump && (
                 <Button
@@ -285,7 +300,8 @@ export const DelegationCards = ({ items }: DelegationCardsProps) => {
           <span className="chat-worker-group-bar__stats">
             {runningWorkers > 0 && (zh ? `${runningWorkers} 运行中` : `${runningWorkers} running`)}
             {runningWorkers > 0 && (completedWorkers > 0 || failedWorkers > 0) ? ' · ' : ''}
-            {completedWorkers > 0 && (zh ? `${completedWorkers} 已就绪` : `${completedWorkers} done`)}
+            {completedWorkers > 0 &&
+              (zh ? `${completedWorkers} 已就绪` : `${completedWorkers} done`)}
             {completedWorkers > 0 && failedWorkers > 0 ? ' · ' : ''}
             {failedWorkers > 0 && (zh ? `${failedWorkers} 异常` : `${failedWorkers} error`)}
           </span>

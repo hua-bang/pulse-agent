@@ -1,4 +1,5 @@
 import type { CanvasNode } from '../../../../../shared/canvas';
+import { isMobileH5Viewport } from '../../../shared/workerTerminalEvents';
 import { openCanvasNodeSheet } from '../mobileDrawer';
 
 export interface CanvasNodeClickOptions {
@@ -41,14 +42,14 @@ function nodeAt(target: EventTarget | null) {
 }
 
 export function bindCanvasNodeClick(options: CanvasNodeClickOptions): () => void {
-  const active = () => options.isCanvasTab() && window.innerWidth <= 768;
+  const active = () => options.isCanvasTab() && isMobileH5Viewport();
   const openNode = (nodeId: string) => {
     const workspaceId = options.getActiveWorkspaceId();
     if (!workspaceId) return false;
     const node = options.findNode(nodeId);
     if (!node) return false;
-    const current = () => active() && workspaceId === options.getActiveWorkspaceId()
-      && options.findNode(nodeId);
+    const current = () =>
+      active() && workspaceId === options.getActiveWorkspaceId() && options.findNode(nodeId);
 
     // Direct 1-tap launch for terminal / Coding Agent nodes (no intermediate sheet).
     if (node.type === 'agent' || node.type === 'terminal') {
@@ -70,9 +71,11 @@ export function bindCanvasNodeClick(options: CanvasNodeClickOptions): () => void
         const latest = current();
         if (latest) options.onOpenReader(latest);
       },
-      onAskAgent: options.onAskAgent && (() => {
-        if (current()) options.onAskAgent?.(node.id);
-      }),
+      onAskAgent:
+        options.onAskAgent &&
+        (() => {
+          if (current()) options.onAskAgent?.(node.id);
+        }),
       onDelete: () => {
         if (current()) options.onDelete(node);
       },
@@ -91,8 +94,11 @@ export function bindCanvasNodeClick(options: CanvasNodeClickOptions): () => void
     if (!event.target.closest('.canvas-container, .canvas-root, .canvas-node')) return;
     start = event.touches[0];
   };
-  const moved = (point: Touch | undefined) => !start || !point || point.identifier !== start.identifier
-    || Math.hypot(point.clientX - start.clientX, point.clientY - start.clientY) >= TAP_SLOP_PX;
+  const moved = (point: Touch | undefined) =>
+    !start ||
+    !point ||
+    point.identifier !== start.identifier ||
+    Math.hypot(point.clientX - start.clientX, point.clientY - start.clientY) >= TAP_SLOP_PX;
   const cancel = () => {
     if (!start) return;
     start = undefined;
@@ -104,8 +110,11 @@ export function bindCanvasNodeClick(options: CanvasNodeClickOptions): () => void
   const onEnd = (event: TouchEvent) => {
     if (!start) return;
     const target = event.target;
-    if (event.touches.length || moved(event.changedTouches[0])
-      || (target instanceof Element && target.closest('.pulse-h5-node-dragging'))) {
+    if (
+      event.touches.length ||
+      moved(event.changedTouches[0]) ||
+      (target instanceof Element && target.closest('.pulse-h5-node-dragging'))
+    ) {
       cancel();
       return;
     }
@@ -139,8 +148,10 @@ export function bindCanvasNodeClick(options: CanvasNodeClickOptions): () => void
     if (!workspaceId || (detail.workspaceId && detail.workspaceId !== workspaceId)) return;
     const node = options.findNode(detail.nodeId);
     if (!node) return;
-    const current = () => active() && workspaceId === options.getActiveWorkspaceId()
-      && options.findNode(detail.nodeId!);
+    const current = () =>
+      active() &&
+      workspaceId === options.getActiveWorkspaceId() &&
+      options.findNode(detail.nodeId!);
     const exitFullscreen = () => {
       window.dispatchEvent(
         new CustomEvent('pulse-h5-fullscreen-node', {
@@ -156,10 +167,12 @@ export function bindCanvasNodeClick(options: CanvasNodeClickOptions): () => void
         const latest = current();
         if (latest) options.onOpenReader(latest);
       },
-      onAskAgent: options.onAskAgent && (() => {
-        exitFullscreen();
-        if (current()) options.onAskAgent?.(node.id);
-      }),
+      onAskAgent:
+        options.onAskAgent &&
+        (() => {
+          exitFullscreen();
+          if (current()) options.onAskAgent?.(node.id);
+        }),
       onDelete: () => {
         exitFullscreen();
         if (current()) options.onDelete(node);
@@ -176,6 +189,8 @@ export function bindCanvasNodeClick(options: CanvasNodeClickOptions): () => void
   window.addEventListener('touchcancel', cancel, capture);
   window.addEventListener('touchend', onEnd, { ...capture, passive: false });
   window.addEventListener('click', onClick, capture);
-  window.addEventListener('pulse-h5-open-node-sheet', onOpenNodeSheet, { signal: controller.signal });
+  window.addEventListener('pulse-h5-open-node-sheet', onOpenNodeSheet, {
+    signal: controller.signal,
+  });
   return () => controller.abort();
 }

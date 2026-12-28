@@ -151,12 +151,10 @@ describe('MobileWorkerTerminal (Orca UX)', () => {
   it('adopts 1:1 (120, 32) remote cols+rows on attach and falls back to 120x32 on pre-#1471 legacy daemons', async () => {
     let remoteResizeCb: ((size: { cols: number; rows: number }) => void) | undefined;
     let streamDataCb: ((chunk: string) => void) | undefined;
-    const subscribe = vi.fn(
-      (_id: string, onData: (chunk: string) => void) => {
-        streamDataCb = onData;
-        return () => {};
-      },
-    );
+    const subscribe = vi.fn((_id: string, onData: (chunk: string) => void) => {
+      streamDataCb = onData;
+      return () => {};
+    });
     (window as unknown as Record<string, unknown>).canvasWorkspace = {
       pty: {
         spawn: spawnMock,
@@ -466,6 +464,151 @@ describe('MobileWorkerTerminal (Orca UX)', () => {
       vi.useRealTimers();
     }
   });
+
+  it('auto-resumes a Canvas Coding Agent (AGY) with cliSessionId on 404 instead of showing Terminal session is no longer running', async () => {
+    vi.useFakeTimers();
+    let dataListener: ((chunk: string) => void) | undefined;
+    const subscribe = vi.fn(
+      (_id: string, _onData: (d: string) => void, onExit: (code: number) => void) => {
+        onExit(-1);
+        return () => {};
+      },
+    );
+    spawnMock.mockResolvedValueOnce({ ok: true, leaseId: 'lease-agy-resume' });
+    (window as unknown as Record<string, unknown>).canvasWorkspace = {
+      pty: {
+        spawn: spawnMock,
+        write: writeMock,
+        kill: killMock,
+        resize: resizeMock,
+        subscribe,
+        onData: (_id: string, cb: (chunk: string) => void) => {
+          dataListener = cb;
+          return () => {};
+        },
+        onExit: () => () => {},
+      },
+    };
+
+    try {
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <MobileWorkerTerminal
+              target={{
+                dispatchId: 'node-agy-1',
+                ptySessionId: 'pty-agy-dead',
+                agentType: 'agy',
+                title: 'Coding Agent',
+                cwd: '/work/ai-network',
+                cliSessionId: 'agy-conv-99',
+                isCanvasAgentNode: true,
+                workspaceId: 'ws-1',
+                attachMode: 'attach',
+              }}
+              onClose={vi.fn()}
+            />
+          </I18nProvider>,
+        );
+      });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(subscribe).toHaveBeenCalledTimes(1);
+      expect(spawnMock).toHaveBeenCalledTimes(1);
+      expect(spawnMock).toHaveBeenCalledWith(
+        'pty-agy-dead',
+        expect.any(Number),
+        expect.any(Number),
+        '/work/ai-network',
+        'ws-1',
+        { PULSE_CANVAS_NODE_ID: 'node-agy-1' },
+      );
+
+      act(() => {
+        dataListener?.('$ ');
+      });
+      expect(writeMock).toHaveBeenCalledWith(
+        'pty-agy-dead',
+        expect.stringContaining("agy --conversation 'agy-conv-99'"),
+      );
+      expect(document.body.textContent).not.toContain('Terminal session is no longer running');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('replays savedScrollback and provides a one-tap Restart banner when an AGY Coding Agent has no cliSessionId yet', async () => {
+    vi.useFakeTimers();
+    const subscribe = vi.fn(
+      (_id: string, _onData: (d: string) => void, onExit: (code: number) => void) => {
+        onExit(-1);
+        return () => {};
+      },
+    );
+    spawnMock.mockResolvedValueOnce({ ok: true, leaseId: 'lease-agy-restart' });
+    (window as unknown as Record<string, unknown>).canvasWorkspace = {
+      pty: {
+        spawn: spawnMock,
+        write: writeMock,
+        kill: killMock,
+        resize: resizeMock,
+        subscribe,
+        getScrollback: vi.fn().mockResolvedValue({ ok: false }),
+        onData: () => () => {},
+        onExit: () => () => {},
+      },
+    };
+
+    try {
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <MobileWorkerTerminal
+              target={{
+                dispatchId: 'node-agy-2',
+                ptySessionId: 'pty-agy-untracked',
+                agentType: 'agy',
+                title: 'Coding Agent',
+                cwd: '/work/ai-network',
+                initialPrompt: 'Audit radar logs',
+                savedScrollback: 'Saved radar log line 1\nSaved radar log line 2',
+                isCanvasAgentNode: true,
+                workspaceId: 'ws-1',
+                attachMode: 'attach',
+              }}
+              onClose={vi.fn()}
+            />
+          </I18nProvider>,
+        );
+      });
+      await act(async () => {
+        for (let i = 0; i < 5; i += 1) {
+          await Promise.resolve();
+        }
+      });
+
+      const restartBtn = document.querySelector<HTMLButtonElement>('.orca-term__status-action');
+      expect(restartBtn).toBeTruthy();
+
+      await act(async () => {
+        restartBtn!.click();
+        await Promise.resolve();
+      });
+      expect(spawnMock).toHaveBeenCalledTimes(1);
+      act(() => {
+        vi.advanceTimersByTime(400);
+      });
+      expect(writeMock).toHaveBeenCalledWith(
+        'pty-agy-untracked',
+        expect.stringContaining("agy --dangerously-skip-permissions 'Audit radar logs'"),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('shouldSendMobilePtyResize', () => {
@@ -549,4 +692,3 @@ describe('shouldSendMobilePtyResize', () => {
     ).toBe(true);
   });
 });
-
