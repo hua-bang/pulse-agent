@@ -15,6 +15,7 @@ export interface WorkerTerminalTarget {
   initialPrompt?: string;
   savedScrollback?: string;
   dangerousMode?: boolean;
+  agentArgs?: string;
   isCanvasAgentNode?: boolean;
   workspaceId?: string;
   attachMode?: 'attach' | 'spawn';
@@ -56,6 +57,7 @@ export function nodeTerminalTarget(
     ...(rawPrompt ? { initialPrompt: rawPrompt } : {}),
     ...(data?.scrollback ? { savedScrollback: data.scrollback } : {}),
     ...(typeof data?.dangerousMode === 'boolean' ? { dangerousMode: data.dangerousMode } : {}),
+    ...(data?.agentArgs ? { agentArgs: data.agentArgs } : {}),
     ...(node.type === 'agent' ? { isCanvasAgentNode: true } : {}),
     workspaceId,
     attachMode: node.type === 'terminal' ? 'spawn' : 'attach',

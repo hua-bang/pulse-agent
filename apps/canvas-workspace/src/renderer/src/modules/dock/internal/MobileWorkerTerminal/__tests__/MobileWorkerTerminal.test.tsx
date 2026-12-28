@@ -524,7 +524,7 @@ describe('MobileWorkerTerminal (Orca UX)', () => {
         expect.any(Number),
         '/work/ai-network',
         'ws-1',
-        { PULSE_CANVAS_NODE_ID: 'node-agy-1' },
+        { PULSE_CANVAS_WORKSPACE_ID: 'ws-1', PULSE_CANVAS_NODE_ID: 'node-agy-1' },
       );
 
       act(() => {
@@ -604,6 +604,112 @@ describe('MobileWorkerTerminal (Orca UX)', () => {
       expect(writeMock).toHaveBeenCalledWith(
         'pty-agy-untracked',
         expect.stringContaining("agy --dangerously-skip-permissions 'Audit radar logs'"),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('sets PULSE_CANVAS_WORKSPACE_ID, preserves agentArgs, and persists generated piSessionKey on mobile restart', async () => {
+    vi.useFakeTimers();
+    const saveMock = vi.fn(async (_id: string, _data: unknown) => ({ ok: true }));
+    const loadMock = vi.fn(async () => ({
+      ok: true,
+      data: {
+        nodes: [
+          {
+            id: 'node-pi-1',
+            type: 'agent',
+            data: { agentType: 'pi', sessionId: 'pty-pi-untracked' },
+          },
+        ],
+        edges: [],
+      },
+    }));
+    const subscribe = vi.fn(
+      (_id: string, _onData: (d: string) => void, onExit: (code: number) => void) => {
+        onExit(-1);
+        return () => {};
+      },
+    );
+    spawnMock.mockResolvedValueOnce({ ok: true, leaseId: 'lease-pi-restart' });
+    (window as unknown as Record<string, unknown>).canvasWorkspace = {
+      pty: {
+        spawn: spawnMock,
+        write: writeMock,
+        kill: killMock,
+        resize: resizeMock,
+        subscribe,
+        getScrollback: vi.fn().mockResolvedValue({ ok: false }),
+        onData: () => () => {},
+        onExit: () => () => {},
+      },
+      store: {
+        load: loadMock,
+        save: saveMock,
+      },
+    };
+    try {
+      await act(async () => {
+        root.render(
+          <I18nProvider>
+            <MobileWorkerTerminal
+              target={{
+                dispatchId: 'node-pi-1',
+                ptySessionId: 'pty-pi-untracked',
+                agentType: 'pi',
+                title: 'Pi Agent',
+                cwd: '/tmp/ws-a',
+                workspaceId: 'ws-a',
+                agentArgs: '--model claude-sonnet-4',
+                isCanvasAgentNode: true,
+                attachMode: 'attach',
+              }}
+              onClose={vi.fn()}
+            />
+          </I18nProvider>,
+        );
+      });
+      await act(async () => {
+        for (let i = 0; i < 5; i += 1) await Promise.resolve();
+      });
+
+      const restartBtn = document.querySelector<HTMLButtonElement>('.orca-term__status-action');
+      expect(restartBtn).toBeTruthy();
+
+      await act(async () => {
+        restartBtn!.click();
+        for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      });
+
+      expect(spawnMock).toHaveBeenCalledWith(
+        'pty-pi-untracked',
+        expect.any(Number),
+        expect.any(Number),
+        '/tmp/ws-a',
+        'ws-a',
+        {
+          PULSE_CANVAS_WORKSPACE_ID: 'ws-a',
+          PULSE_CANVAS_NODE_ID: 'node-pi-1',
+        },
+      );
+      expect(saveMock).toHaveBeenCalledTimes(1);
+      const savedPayload = saveMock.mock.calls[0]?.[1] as {
+        nodes: Array<{ id: string; data: { piSessionKey?: string } }>;
+      };
+      const persistedKey = savedPayload.nodes[0]?.data?.piSessionKey;
+      expect(persistedKey).toMatch(/^[a-z0-9-]+$/i);
+
+      act(() => {
+        vi.advanceTimersByTime(400);
+      });
+      expect(writeMock).toHaveBeenCalledWith(
+        'pty-pi-untracked',
+        expect.stringContaining('--model claude-sonnet-4'),
+      );
+      expect(writeMock).toHaveBeenCalledWith(
+        'pty-pi-untracked',
+        expect.stringContaining(persistedKey!),
       );
     } finally {
       vi.useRealTimers();
