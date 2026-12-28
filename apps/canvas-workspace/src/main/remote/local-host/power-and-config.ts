@@ -68,10 +68,11 @@ export function readExistingLocalHostConfig(configPath?: string): StoredLocalHos
 }
 
 export function loadOrCreateLocalHostConfig(
-  configPath = LOCAL_HOST_CONFIG_PATH,
+  configPath?: string,
   requestedPort?: number,
 ): StoredLocalHostConfig {
-  const existing = readExistingLocalHostConfig(configPath);
+  const resolvedPath = resolveLocalHostConfigPath(configPath);
+  const existing = readExistingLocalHostConfig(resolvedPath);
   const token = existing?.token ?? randomBytes(24).toString('hex');
   const port =
     requestedPort && Number.isFinite(requestedPort) && requestedPort > 0 && requestedPort < 65536
@@ -86,7 +87,7 @@ export function loadOrCreateLocalHostConfig(
   };
 
   if (!existing || existing.token !== token || existing.port !== port) {
-    writeConfigAtomic(configPath, next);
+    writeConfigAtomic(resolvedPath, next);
   }
   return next;
 }
@@ -95,9 +96,10 @@ export function updateLocalHostConfig(
   patch: Partial<Pick<StoredLocalHostConfig, 'autoStart' | 'port'>> & {
     publicUrl?: string | null;
   },
-  configPath = LOCAL_HOST_CONFIG_PATH,
+  configPath?: string,
 ): StoredLocalHostConfig {
-  const current = loadOrCreateLocalHostConfig(configPath, patch.port);
+  const resolvedPath = resolveLocalHostConfigPath(configPath);
+  const current = loadOrCreateLocalHostConfig(resolvedPath, patch.port);
   const next: StoredLocalHostConfig = {
     ...current,
     ...(patch.autoStart !== undefined ? { autoStart: patch.autoStart } : {}),
@@ -107,7 +109,7 @@ export function updateLocalHostConfig(
     if (normalized) next.publicUrl = normalized;
     else delete next.publicUrl;
   }
-  writeConfigAtomic(configPath, next);
+  writeConfigAtomic(resolvedPath, next);
   return next;
 }
 

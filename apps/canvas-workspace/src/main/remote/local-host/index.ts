@@ -220,9 +220,11 @@ export async function getRunningLocalHostTarget(): Promise<{
   }
   if (cfg.autoStart && autoRestoreAttemptedForPath !== cfgPath) {
     autoRestoreAttemptedForPath = cfgPath;
-    const started = await startLocalHostDaemon({ port: cfg.port }).catch(() => null);
-    if (started?.ok && started.running) {
-      return { endpoint: `http://127.0.0.1:${started.port}`, token: cfg.token };
+    const started = await startLocalHostDaemon({ port: cfg.port, configPath: cfgPath }).catch(
+      () => null,
+    );
+    if (started?.ok && started.running && started.token) {
+      return { endpoint: `http://127.0.0.1:${started.port}`, token: started.token };
     }
   }
   return null;
@@ -241,8 +243,9 @@ async function finalizeRunningLocalHost(params: {
   endpoint: string;
   localUrl: string;
   webServed: boolean;
+  configPath?: string;
 }): Promise<LocalHostStatusResult> {
-  const updated = updateLocalHostConfig({ autoStart: true, port: params.port });
+  const updated = updateLocalHostConfig({ autoStart: true, port: params.port }, params.configPath);
   const preventSleepActive = await acquirePreventSleep();
   ensureLocalHostCapabilityRelay(params.port, params.token);
   return {
@@ -262,8 +265,9 @@ async function finalizeRunningLocalHost(params: {
 
 export async function startLocalHostDaemon(options?: {
   port?: number;
+  configPath?: string;
 }): Promise<LocalHostStatusResult> {
-  if (inFlightStart && !options?.port) return inFlightStart;
+  if (inFlightStart && !options?.port && !options?.configPath) return inFlightStart;
   const task = startLocalHostDaemonInternal(options);
   inFlightStart = task;
   try {
@@ -275,8 +279,10 @@ export async function startLocalHostDaemon(options?: {
 
 async function startLocalHostDaemonInternal(options?: {
   port?: number;
+  configPath?: string;
 }): Promise<LocalHostStatusResult> {
-  const cfg = loadOrCreateLocalHostConfig(undefined, options?.port);
+  const cfgPath = options?.configPath ?? resolveLocalHostConfigPath();
+  const cfg = loadOrCreateLocalHostConfig(cfgPath, options?.port);
   const lanIp = detectLanIpv4();
   const endpoint = `http://${lanIp}:${cfg.port}`;
   const localUrl = `http://127.0.0.1:${cfg.port}`;
@@ -315,6 +321,7 @@ async function startLocalHostDaemonInternal(options?: {
         endpoint,
         localUrl,
         webServed: managed.webServed,
+        configPath: cfgPath,
       });
     }
     stopLocalHostDaemonSync();
@@ -328,6 +335,7 @@ async function startLocalHostDaemonInternal(options?: {
       endpoint,
       localUrl,
       webServed: Boolean(resolveLocalWebDir()),
+      configPath: cfgPath,
     });
   }
 
@@ -447,6 +455,7 @@ async function startLocalHostDaemonInternal(options?: {
         endpoint,
         localUrl,
         webServed: Boolean(webDir),
+        configPath: cfgPath,
       });
     }
     await new Promise((r) => setTimeout(r, 200));
@@ -466,7 +475,7 @@ async function startLocalHostDaemonInternal(options?: {
 
 export async function stopLocalHostDaemon(): Promise<{ ok: boolean; error?: string }> {
   autoRestoreAttemptedForPath = null;
-  updateLocalHostConfig({ autoStart: false });
+  updateLocalHostConfig({ autoStart: false }, resolveLocalHostConfigPath());
   stopLocalHostDaemonSync();
   return { ok: true };
 }
@@ -476,7 +485,8 @@ export async function stopLocalHostDaemon(): Promise<{ ok: boolean; error?: stri
  * "允许手机 / 远端访问" turned on. Non-fatal on error.
  */
 export async function restoreLocalHostIfEnabled(): Promise<void> {
-  const cfg = readExistingLocalHostConfig();
+  const cfgPath = resolveLocalHostConfigPath();
+  const cfg = readExistingLocalHostConfig(cfgPath);
   if (!cfg?.autoStart) return;
-  await startLocalHostDaemon({ port: cfg.port }).catch(() => undefined);
+  await startLocalHostDaemon({ port: cfg.port, configPath: cfgPath }).catch(() => undefined);
 }
