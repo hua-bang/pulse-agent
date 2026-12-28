@@ -38,14 +38,22 @@ export function canRestartMobileTarget(
 export function buildMobileAgentRecoveryEnv(
   target: WorkerTerminalTarget,
 ): Record<string, string> | undefined {
-  if (!target.isCanvasAgentNode || !target.dispatchId) return undefined;
-  return { PULSE_CANVAS_NODE_ID: target.dispatchId };
+  if (!target.isCanvasAgentNode) return undefined;
+  const env: Record<string, string> = {};
+  if (target.workspaceId) env.PULSE_CANVAS_WORKSPACE_ID = target.workspaceId;
+  if (target.dispatchId) env.PULSE_CANVAS_NODE_ID = target.dispatchId;
+  return Object.keys(env).length > 0 ? env : undefined;
 }
 
-export function buildMobileAgentRecoveryCommand(
+export interface MobileAgentRecoveryPlan {
+  commandLine: string;
+  generatedPiSessionKey?: string;
+}
+
+export function planMobileAgentRecovery(
   target: WorkerTerminalTarget,
   mode: Exclude<MobileRecoveryMode, 'none'>,
-): string | null {
+): MobileAgentRecoveryPlan | null {
   if (target.agentType === 'terminal' || target.ptySessionId.startsWith('worker:')) {
     return null;
   }
@@ -62,8 +70,52 @@ export function buildMobileAgentRecoveryCommand(
     piFlags: piSession.flags(shouldResume),
     prompt: shouldResume ? undefined : target.initialPrompt,
     dangerousMode: target.dangerousMode ?? true,
+    agentArgs: target.agentArgs,
   });
-  return 'commandLine' in plan ? plan.commandLine : null;
+  if (!('commandLine' in plan)) return null;
+  const generatedPiSessionKey =
+    piSession.key && piSession.key !== target.piSessionKey ? piSession.key : undefined;
+  return {
+    commandLine: plan.commandLine,
+    ...(generatedPiSessionKey ? { generatedPiSessionKey } : {}),
+  };
+}
+
+export function buildMobileAgentRecoveryCommand(
+  target: WorkerTerminalTarget,
+  mode: Exclude<MobileRecoveryMode, 'none'>,
+): string | null {
+  return planMobileAgentRecovery(target, mode)?.commandLine ?? null;
+}
+
+async function persistMobilePiSessionKey(
+  workspaceId: string | undefined,
+  nodeId: string,
+  piSessionKey: string,
+): Promise<void> {
+  if (!workspaceId || !nodeId || !piSessionKey) return;
+  const storeApi = typeof window !== 'undefined' ? window.canvasWorkspace?.store : undefined;
+  if (!storeApi?.load || !storeApi?.save) return;
+  try {
+    const loaded = await storeApi.load(workspaceId);
+    if (!loaded?.ok || !loaded.data || !Array.isArray(loaded.data.nodes)) return;
+    let matched = false;
+    const nodes = loaded.data.nodes.map((node) => {
+      if (node.id !== nodeId || node.type !== 'agent') return node;
+      matched = true;
+      return {
+        ...node,
+        data: {
+          ...(node.data as Record<string, unknown>),
+          piSessionKey,
+        },
+      };
+    });
+    if (!matched) return;
+    await storeApi.save(workspaceId, { ...loaded.data, nodes });
+  } catch {
+    // Non-fatal: continue launching even if canvas persistence fails transiently.
+  }
 }
 
 export function scheduleMobileAgentCommandWrite(
@@ -248,12 +300,22 @@ export function connectMobilePtySession(opts: ConnectMobilePtySessionOptions): (
       removeData = opts.api.onData(opts.target.ptySessionId, onData);
       removeExit = opts.api.onExit(opts.target.ptySessionId, onExit);
       if (opts.recoveryMode !== 'none' && !res.reused) {
-        const cmd = buildMobileAgentRecoveryCommand(opts.getLatestTarget(), opts.recoveryMode);
-        if (cmd) {
+        const latestTarget = opts.getLatestTarget();
+        const plan = planMobileAgentRecovery(latestTarget, opts.recoveryMode);
+        if (plan) {
+          if (plan.generatedPiSessionKey) {
+            latestTarget.piSessionKey = plan.generatedPiSessionKey;
+            await persistMobilePiSessionKey(
+              latestTarget.workspaceId,
+              latestTarget.dispatchId,
+              plan.generatedPiSessionKey,
+            );
+            if (opts.isDisposed()) return;
+          }
           cancelPendingCommand = scheduleMobileAgentCommandWrite(
             opts.api,
             opts.target.ptySessionId,
-            cmd,
+            plan.commandLine,
             opts.isDisposed,
           );
         }
