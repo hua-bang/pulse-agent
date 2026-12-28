@@ -14,9 +14,10 @@ import {
   formatShortSession,
   formatWorkerDuration,
   getWorkerStatusLabel,
-  isLiveWorkerTerminal,
-  workerInlineSummary,
   getWorkerStopNotice,
+  isLiveWorkerTerminal,
+  resolveWorkerTerminalOpenOverrides,
+  workerInlineSummary,
   WORKER_ACTIVE_STATES,
 } from '../../ChatWorkerOverview/workerStatusFormat';
 import type { WorkerDispatchCardData } from './DelegationCards';
@@ -43,11 +44,7 @@ const CHEVRON_SVG = (
   </svg>
 );
 
-export const WorkerDispatchCard = ({
-  card,
-  onOpenTerminal,
-  onStateChange,
-}: Props) => {
+export const WorkerDispatchCard = ({ card, onOpenTerminal, onStateChange }: Props) => {
   const { language } = useI18n();
   const zh = language === 'zh';
   const overview = useChatWorkerOverview();
@@ -56,7 +53,8 @@ export const WorkerDispatchCard = ({
   const canInteract = Boolean(card.ptySessionId && !isFailed);
   const managed = overview?.historyManaged;
   const local = useWorkerMonitor(card, { enabled: !managed });
-  const shared = managed && overview.entries.find((item) => item.ptySessionId === card.ptySessionId);
+  const shared =
+    managed && overview.entries.find((item) => item.ptySessionId === card.ptySessionId);
   const entry = shared || local.entry;
   const {
     agentLabel,
@@ -152,12 +150,14 @@ export const WorkerDispatchCard = ({
 
   const openTerminalNow = () => {
     setConfirmTakeover(false);
-    onOpenTerminal({
-      ...card,
-      cliSessionId: entry.cliSessionId ?? card.cliSessionId,
-      cwd: entry.cwd ?? card.cwd,
-      attachMode: isLiveTerminal ? 'attach' : 'spawn',
-    });
+    onOpenTerminal(
+      resolveWorkerTerminalOpenOverrides(card, {
+        ...entry,
+        mode: structuredSnap?.mode,
+        finishedAt: structuredSnap?.finishedAt,
+        state: liveState,
+      }),
+    );
   };
 
   const handleTerminalClick = () => {
@@ -212,13 +212,7 @@ export const WorkerDispatchCard = ({
   useReportWorkerCard(
     local.entry,
     {
-      onOpenTerminal: () =>
-        onOpenTerminal({
-          ...card,
-          cliSessionId: local.entry.cliSessionId ?? card.cliSessionId,
-          cwd: local.entry.cwd ?? card.cwd,
-          attachMode: isLiveWorkerTerminal(local.entry) ? 'attach' : 'spawn',
-        }),
+      onOpenTerminal: () => onOpenTerminal(resolveWorkerTerminalOpenOverrides(card, local.entry)),
       onSendInput: local.sendInput,
       onStop: local.stop,
       onRefresh: local.refresh,
@@ -227,9 +221,12 @@ export const WorkerDispatchCard = ({
   );
 
   const Header = canInteract ? Button : 'div';
-  const statusText = layout === 'agent' && entry.interactive && liveState === 'running'
-    ? (zh ? '终端进程在线' : 'Terminal process live')
-    : getWorkerStatusLabel(liveState, zh, 0);
+  const statusText =
+    layout === 'agent' && entry.interactive && liveState === 'running'
+      ? zh
+        ? '终端进程在线'
+        : 'Terminal process live'
+      : getWorkerStatusLabel(liveState, zh, 0);
   const hasCompletedResult =
     (liveState === 'completed' || liveState === 'exited') && Boolean(structuredSnap?.finalResult);
   const showInlineBody = !useDetailSheet || liveState === 'error';
@@ -278,7 +275,9 @@ export const WorkerDispatchCard = ({
           {useDetailSheet ? (
             <span className="chat-worker-card__main">
               {layout === 'agent' && (
-                <span className="chat-worker-card__identity">{agentLabel} · {entry.dispatchId} · {statusText}</span>
+                <span className="chat-worker-card__identity">
+                  {agentLabel} · {entry.dispatchId} · {statusText}
+                </span>
               )}
               <span className="chat-worker-card__line-top">
                 <span
@@ -328,7 +327,9 @@ export const WorkerDispatchCard = ({
               </span>
               <span className="chat-worker-card__row-meta">
                 {liveState !== 'completed' && (
-                  <span className={`chat-worker-card__status chat-worker-card__status--${liveState}`}>
+                  <span
+                    className={`chat-worker-card__status chat-worker-card__status--${liveState}`}
+                  >
                     <span>{statusText}</span>
                   </span>
                 )}
@@ -366,20 +367,24 @@ export const WorkerDispatchCard = ({
           </Button>
         )}
 
-        {useDetailSheet && !hasWorkerViews() && isActivelyRunning && liveState !== 'needs_attention' && canInteract && (
-          <Button
-            variant="secondary"
-            size="xs"
-            className="chat-worker-card__hover-stop chat-worker-card__stop-btn"
-            disabled={entry.stopStatus === 'pending'}
-            onClick={(event) => {
-              event.stopPropagation();
-              handleStop();
-            }}
-          >
-            {zh ? '停止' : 'Stop'}
-          </Button>
-        )}
+        {useDetailSheet &&
+          !hasWorkerViews() &&
+          isActivelyRunning &&
+          liveState !== 'needs_attention' &&
+          canInteract && (
+            <Button
+              variant="secondary"
+              size="xs"
+              className="chat-worker-card__hover-stop chat-worker-card__stop-btn"
+              disabled={entry.stopStatus === 'pending'}
+              onClick={(event) => {
+                event.stopPropagation();
+                handleStop();
+              }}
+            >
+              {zh ? '停止' : 'Stop'}
+            </Button>
+          )}
       </div>
 
       {entry.stopStatus && (
@@ -418,8 +423,10 @@ export const WorkerDispatchCard = ({
         />
       )}
 
-      {previewOpen && canInteract && !useDetailSheet && (
-        hasCompletedResult ? (
+      {previewOpen &&
+        canInteract &&
+        !useDetailSheet &&
+        (hasCompletedResult ? (
           <div className="chat-worker-card__activity-section">
             <button
               type="button"
@@ -459,8 +466,7 @@ export const WorkerDispatchCard = ({
             promptPreview={entry.promptPreview ?? card.prompt}
             cwd={entry.cwd ?? card.cwd}
           />
-        )
-      )}
+        ))}
 
       {canInteract && !useDetailSheet && (
         <WorkerCardFooter

@@ -133,3 +133,22 @@ export function workerInlineSummary({
   if (liveState === 'stopped') return zh ? '已手动停止' : 'Stopped';
   return undefined;
 }
+
+export function resolveWorkerTerminalOpenOverrides<
+  T extends { cliSessionId?: string; codexSessionId?: string; cwd?: string },
+>(
+  card: T,
+  source: Parameters<typeof isLiveWorkerTerminal>[0] & {
+    cliSessionId?: string;
+    codexSessionId?: string;
+    cwd?: string;
+  },
+): T & { attachMode: 'attach' | 'spawn' } {
+  return {
+    ...card,
+    cliSessionId: source.cliSessionId ?? card.cliSessionId,
+    codexSessionId: source.codexSessionId ?? card.codexSessionId,
+    cwd: source.cwd ?? card.cwd,
+    attachMode: isLiveWorkerTerminal(source) ? 'attach' : 'spawn',
+  };
+}

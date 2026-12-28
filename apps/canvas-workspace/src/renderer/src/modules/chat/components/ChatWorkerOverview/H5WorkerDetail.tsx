@@ -174,6 +174,7 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
         agentType: entry.agentType,
         cwd: entry.cwd,
         cliSessionId: entry.cliSessionId,
+        codexSessionId: entry.codexSessionId,
         attachMode: live ? 'attach' : 'spawn',
       });
       if (!live)

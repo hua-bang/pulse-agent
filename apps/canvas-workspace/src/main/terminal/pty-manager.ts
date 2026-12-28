@@ -1,12 +1,12 @@
-import { ipcMain } from "electron";
-import * as pty from "node-pty";
-import { createRequire } from "module";
-import { platform, homedir } from "os";
-import { execFile } from "child_process";
-import { chmodSync, existsSync } from "fs";
-import { readlink } from "fs/promises";
-import { dirname, join, resolve } from "path";
-import { PtySessionLeaseRegistry } from "./session-lease";
+import { ipcMain } from 'electron';
+import * as pty from 'node-pty';
+import { createRequire } from 'module';
+import { platform, homedir } from 'os';
+import { execFile } from 'child_process';
+import { chmodSync, existsSync } from 'fs';
+import { readlink } from 'fs/promises';
+import { dirname, join, resolve } from 'path';
+import { PtySessionLeaseRegistry } from './session-lease';
 import {
   addSessionSubscriber,
   clearSessionSubscribers,
@@ -15,26 +15,25 @@ import {
   removeSessionSubscriber,
   sendSessionData,
   sendSessionExit,
-} from "./session-subscribers";
-import { buildPtyEnv, checkCommand, defaultShell } from "./pty-environment";
-import { sharedStructuredWorkerManager } from "@pulse-coder/canvas-agent-tools";
-import type { RemotePtyAdapter } from "../remote/pty-bridge";
+} from './session-subscribers';
+import { buildPtyEnv, checkCommand, defaultShell } from './pty-environment';
+import { sharedStructuredWorkerManager } from '@pulse-coder/canvas-agent-tools';
+import type { RemotePtyAdapter } from '../remote/pty-bridge';
 
 /** Session output held in memory; readers of terminal nodes prefer it to saved text. */
-export { readSessionOutput } from "./session-output";
-import { waitForSessionShellReady } from "./session-output";
+export { readSessionOutput } from './session-output';
+import { waitForSessionShellReady } from './session-output';
 
 const sessions = new Map<string, pty.IPty | RemotePtyAdapter>();
 const isRemotePty = (proc: pty.IPty | RemotePtyAdapter): proc is RemotePtyAdapter =>
-  "isRemote" in proc && proc.isRemote === true;
+  'isRemote' in proc && proc.isRemote === true;
 const sessionLeases = new PtySessionLeaseRegistry();
 const nodeRequire = createRequire(import.meta.url);
 
 const shellQuote = (value: string): string => `'${value.replace(/'/g, "'\\''")}'`;
 
-const formatRemoteLaunchCommand = (launch: { command: string; args: string[] }): string => (
-  `exec ${[launch.command, ...launch.args].map(shellQuote).join(' ')}\n`
-);
+const formatRemoteLaunchCommand = (launch: { command: string; args: string[] }): string =>
+  `exec ${[launch.command, ...launch.args].map(shellQuote).join(' ')}\n`;
 
 /**
  * Main-process observers of PTY session lifecycle. Data and exit events are
@@ -64,9 +63,7 @@ export const registerPtyObserver = (observer: PtyObserver): (() => void) => {
   return () => observers.delete(observer);
 };
 
-const notifyObservers = (
-  notify: (observer: PtyObserver) => void,
-): void => {
+const notifyObservers = (notify: (observer: PtyObserver) => void): void => {
   for (const observer of observers) {
     try {
       notify(observer);
@@ -79,16 +76,16 @@ const notifyObservers = (
 let nodePtyHelperChecked = false;
 
 const ensureNodePtySpawnHelperExecutable = (): void => {
-  if (nodePtyHelperChecked || platform() === "win32") return;
+  if (nodePtyHelperChecked || platform() === 'win32') return;
   nodePtyHelperChecked = true;
 
   try {
-    const unixTerminalPath = nodeRequire.resolve("node-pty/lib/unixTerminal");
-    const packageRoot = resolve(dirname(unixTerminalPath), "..");
+    const unixTerminalPath = nodeRequire.resolve('node-pty/lib/unixTerminal');
+    const packageRoot = resolve(dirname(unixTerminalPath), '..');
     const helperCandidates = [
-      join(packageRoot, "prebuilds", `${process.platform}-${process.arch}`, "spawn-helper"),
-      join(packageRoot, "build", "Release", "spawn-helper"),
-      join(packageRoot, "build", "Debug", "spawn-helper"),
+      join(packageRoot, 'prebuilds', `${process.platform}-${process.arch}`, 'spawn-helper'),
+      join(packageRoot, 'build', 'Release', 'spawn-helper'),
+      join(packageRoot, 'build', 'Debug', 'spawn-helper'),
     ];
 
     for (const helperPath of helperCandidates) {
@@ -109,19 +106,19 @@ const ensureNodePtySpawnHelperExecutable = (): void => {
 // process here stalls the whole app (see docs/performance-analysis-*.md, E1).
 const getCwd = async (pid: number): Promise<string | null> => {
   try {
-    if (platform() === "darwin") {
+    if (platform() === 'darwin') {
       const out = await new Promise<string>((resolvePromise, rejectPromise) => {
         execFile(
-          "lsof",
-          ["-a", "-d", "cwd", "-p", String(pid), "-Fn"],
-          { encoding: "utf-8", timeout: 2000 },
+          'lsof',
+          ['-a', '-d', 'cwd', '-p', String(pid), '-Fn'],
+          { encoding: 'utf-8', timeout: 2000 },
           (err, stdout) => (err ? rejectPromise(err) : resolvePromise(stdout)),
         );
       });
       const match = out.match(/\nn(.+)/);
       return match ? match[1] : null;
     }
-    if (platform() === "linux") {
+    if (platform() === 'linux') {
       const out = await readlink(`/proc/${pid}/cwd`);
       return out.trim() || null;
     }
@@ -145,7 +142,9 @@ async function spawnPtyInternal(
   sender?: Electron.WebContents,
   backendOwned = false,
   launch?: { command: string; args: string[] },
-): Promise<{ ok: true; pid?: number; reused: boolean; leaseId?: string } | { ok: false; error: string }> {
+): Promise<
+  { ok: true; pid?: number; reused: boolean; leaseId?: string } | { ok: false; error: string }
+> {
   const { id, cols = 80, rows = 24, cwd, workspaceId } = payload;
   const leaseId = sender ? sessionLeases.claim(id) : undefined;
   if (sender) addSessionSubscriber(id, sender);
@@ -158,7 +157,7 @@ async function spawnPtyInternal(
     const canvasEnv: Record<string, string> = {};
     for (const [key, value] of Object.entries(payload.env ?? {})) {
       if (!/^PULSE_CANVAS_[A-Z0-9_]+$/.test(key)) continue;
-      if (typeof value === "string" && value.length > 0) {
+      if (typeof value === 'string' && value.length > 0) {
         spawnEnv[key] = value;
         canvasEnv[key] = value;
       }
@@ -167,11 +166,25 @@ async function spawnPtyInternal(
       spawnEnv.PULSE_CANVAS_WORKSPACE_ID = workspaceId;
       canvasEnv.PULSE_CANVAS_WORKSPACE_ID = workspaceId;
     }
-    const hasRemoteCfg = existsSync(process.env.PULSE_CANVAS_REMOTE_CONFIG?.trim() || join(homedir(), ".pulse-coder", "canvas", "remote-workspaces.json"));
-    const hasLocalHost = !hasRemoteCfg && existsSync(join(homedir(), ".pulse-coder", "local-host.json"));
-    const remoteSpawn = workspaceId && (hasRemoteCfg || hasLocalHost)
-      ? await (await import("../remote/pty-bridge")).trySpawnRemotePty({ id, cols, rows, cwd, workspaceId, env: canvasEnv })
-      : null;
+    const localHostCfgPath =
+      process.env.PULSE_LOCAL_HOST_CONFIG?.trim() ||
+      join(homedir(), '.pulse-coder', 'local-host.json');
+    const hasRemoteCfg = existsSync(
+      process.env.PULSE_CANVAS_REMOTE_CONFIG?.trim() ||
+        join(homedir(), '.pulse-coder', 'canvas', 'remote-workspaces.json'),
+    );
+    const hasLocalHost = !hasRemoteCfg && existsSync(localHostCfgPath);
+    const remoteSpawn =
+      workspaceId && (hasRemoteCfg || hasLocalHost)
+        ? await (await import('../remote/pty-bridge')).trySpawnRemotePty({
+            id,
+            cols,
+            rows,
+            cwd,
+            workspaceId,
+            env: canvasEnv,
+          })
+        : null;
     let proc: pty.IPty | RemotePtyAdapter;
     let reusedRemote = false;
     if (remoteSpawn) {
@@ -184,7 +197,7 @@ async function spawnPtyInternal(
     } else {
       ensureNodePtySpawnHelperExecutable();
       proc = pty.spawn(launch?.command ?? defaultShell(), launch?.args ?? [], {
-        name: "xterm-256color",
+        name: 'xterm-256color',
         cols,
         rows,
         cwd: cwd && existsSync(cwd) ? cwd : homedir(),
@@ -217,7 +230,7 @@ async function spawnPtyInternal(
       await waitForSessionShellReady(id);
       if (!writeToSession(id, formatRemoteLaunchCommand(launch))) {
         proc.kill();
-        return { ok: false, error: "Remote PTY spawned but failed to write launch command" };
+        return { ok: false, error: 'Remote PTY spawned but failed to write launch command' };
       }
     }
 
@@ -228,44 +241,51 @@ async function spawnPtyInternal(
   }
 }
 
-export const spawnBackendSession = (payload: SpawnPtyOptions, launch?: { command: string; args: string[] }) =>
-  spawnPtyInternal(payload, undefined, true, launch);
+export const spawnBackendSession = (
+  payload: SpawnPtyOptions,
+  launch?: { command: string; args: string[] },
+) => spawnPtyInternal(payload, undefined, true, launch);
 
 export const setupPtyIpc = () => {
-  ipcMain.handle("pty:spawn", async (_event, payload: SpawnPtyOptions) => {
+  ipcMain.handle('pty:spawn', async (_event, payload: SpawnPtyOptions) => {
     const worker = sharedStructuredWorkerManager.getSnapshot(payload.id);
     if (worker?.interactive && !sessions.has(payload.id)) {
       return { ok: false, error: 'The interactive Worker has exited' };
     }
     const isWorker = Boolean(worker);
-    const takeoverCmd = !sessions.has(payload.id) ? sharedStructuredWorkerManager.prepareTakeover(payload.id) : null;
+    const takeoverCmd = !sessions.has(payload.id)
+      ? sharedStructuredWorkerManager.prepareTakeover(payload.id)
+      : null;
     const res = await spawnPtyInternal(payload, _event.sender, Boolean(takeoverCmd || isWorker));
     if (res.ok && takeoverCmd) {
       sharedStructuredWorkerManager.markTakeoverConsumed(payload.id);
-      if (!res.reused) void waitForSessionShellReady(payload.id).then(() => writeToSession(payload.id, takeoverCmd));
+      if (!res.reused)
+        void waitForSessionShellReady(payload.id).then(() =>
+          writeToSession(payload.id, takeoverCmd),
+        );
     }
     return res;
   });
 
-  ipcMain.handle("pty:getCwd", async (_event, payload: { id: string; workspaceId?: string }) => {
+  ipcMain.handle('pty:getCwd', async (_event, payload: { id: string; workspaceId?: string }) => {
     const proc = sessions.get(payload.id);
     if (proc) {
       const cwd = isRemotePty(proc) ? await proc.getCwd() : await getCwd(proc.pid);
       return { ok: true, cwd };
     }
     if (payload.workspaceId) {
-      const { tryGetRemotePtyCwd } = await import("../remote/pty-bridge");
+      const { tryGetRemotePtyCwd } = await import('../remote/pty-bridge');
       const cwd = await tryGetRemotePtyCwd(payload.workspaceId, payload.id);
       if (cwd) return { ok: true, cwd };
     }
-    return { ok: false, error: "session not found" };
+    return { ok: false, error: 'session not found' };
   });
 
-  ipcMain.handle("pty:checkCommand", (_event, payload: { command: string }) =>
+  ipcMain.handle('pty:checkCommand', (_event, payload: { command: string }) =>
     checkCommand(payload.command),
   );
 
-  ipcMain.on("pty:write", (_event, payload: { id: string; data: string }) => {
+  ipcMain.on('pty:write', (_event, payload: { id: string; data: string }) => {
     const proc = sessions.get(payload.id);
     if (proc) {
       proc.write(payload.data);
@@ -278,14 +298,20 @@ export const setupPtyIpc = () => {
     }
   });
 
-  ipcMain.on("pty:resize", (_event, payload: { id: string; cols: number; rows: number }) => {
+  ipcMain.on('pty:resize', (_event, payload: { id: string; cols: number; rows: number }) => {
     try {
       sessions.get(payload.id)?.resize(payload.cols, payload.rows);
-    } catch { /* ignore resize errors on dead pty */ }
+    } catch {
+      /* ignore resize errors on dead pty */
+    }
   });
 
-  ipcMain.on("pty:kill", (_event, payload: { id: string; leaseId?: string }) => {
-    if (!sessions.has(payload.id) && !payload.leaseId && sharedStructuredWorkerManager.has(payload.id)) {
+  ipcMain.on('pty:kill', (_event, payload: { id: string; leaseId?: string }) => {
+    if (
+      !sessions.has(payload.id) &&
+      !payload.leaseId &&
+      sharedStructuredWorkerManager.has(payload.id)
+    ) {
       sharedStructuredWorkerManager.stop(payload.id);
       return;
     }
@@ -301,7 +327,9 @@ export const setupPtyIpc = () => {
         proc?.kill();
         if (!payload.leaseId) sharedStructuredWorkerManager.stop(payload.id);
       }
-    } catch { /* process already exited */ }
+    } catch {
+      /* process already exited */
+    }
     sessions.delete(payload.id);
     sessionInfos.delete(payload.id);
     clearSessionSubscribers(payload.id);
@@ -339,7 +367,7 @@ export const killAllPty = () => {
 export function execInSession(
   sessionId: string,
   command: string,
-  opts?: { timeout?: number }
+  opts?: { timeout?: number },
 ): Promise<{ ok: boolean; output?: string; error?: string }> {
   const proc = sessions.get(sessionId);
   if (!proc) {

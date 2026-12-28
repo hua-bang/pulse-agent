@@ -9,25 +9,54 @@ export interface WorkerTerminalTarget {
   title: string;
   cwd?: string;
   cliSessionId?: string;
+  codexSessionId?: string;
   codexSessionMarker?: string;
+  piSessionKey?: string;
+  initialPrompt?: string;
+  savedScrollback?: string;
+  dangerousMode?: boolean;
+  isCanvasAgentNode?: boolean;
   workspaceId?: string;
   attachMode?: 'attach' | 'spawn';
-  subscribe?: (id: string, onData: (data: string) => void, onExit: (code: number) => void) => () => void;
+  subscribe?: (
+    id: string,
+    onData: (data: string) => void,
+    onExit: (code: number) => void,
+  ) => () => void;
 }
 
-export function nodeTerminalTarget(node: CanvasNode, workspaceId?: string): WorkerTerminalTarget | null {
+export function nodeTerminalTarget(
+  node: CanvasNode,
+  workspaceId?: string,
+): WorkerTerminalTarget | null {
   if (node.type !== 'agent' && node.type !== 'terminal') return null;
   const data = node.data as Partial<AgentNodeData> | undefined;
+  if (
+    node.type === 'agent' &&
+    data?.viewMode === 'setup' &&
+    !data?.scrollback &&
+    data?.status !== 'running'
+  ) {
+    return null;
+  }
   const rawSessionId = typeof data?.sessionId === 'string' ? data.sessionId.trim() : '';
   const ptySessionId = rawSessionId || (node.type === 'terminal' ? node.id : '');
   if (!ptySessionId) return null;
   const agentType = node.type === 'agent' ? data?.agentType || 'claude-code' : 'terminal';
+  const rawPrompt = (data?.lastInitPrompt || data?.inlinePrompt || '').trim();
   return {
     dispatchId: node.id,
     ptySessionId,
     agentType,
     title: node.title || (node.type === 'agent' ? agentType : 'Terminal'),
     cwd: data?.cwd,
+    ...(data?.cliSessionId ? { cliSessionId: data.cliSessionId } : {}),
+    ...(data?.codexSessionId ? { codexSessionId: data.codexSessionId } : {}),
+    ...(data?.piSessionKey ? { piSessionKey: data.piSessionKey } : {}),
+    ...(rawPrompt ? { initialPrompt: rawPrompt } : {}),
+    ...(data?.scrollback ? { savedScrollback: data.scrollback } : {}),
+    ...(typeof data?.dangerousMode === 'boolean' ? { dangerousMode: data.dangerousMode } : {}),
+    ...(node.type === 'agent' ? { isCanvasAgentNode: true } : {}),
     workspaceId,
     attachMode: node.type === 'terminal' ? 'spawn' : 'attach',
   };
@@ -71,11 +100,20 @@ export function onOpenWorkerTerminal(handler: (target: WorkerTerminalTarget) => 
 export interface WebWorkerPty {
   workerRuntime?: boolean;
   subscribe: NonNullable<WorkerTerminalTarget['subscribe']>;
-  submitWorkerInput: (id: string, data: string, worker: WorkerInputIdentity) => Promise<'accepted' | 'rejected' | 'unknown'>;
+  submitWorkerInput: (
+    id: string,
+    data: string,
+    worker: WorkerInputIdentity,
+  ) => Promise<'accepted' | 'rejected' | 'unknown'>;
 }
 
 export function isWebWorkerPty(pty: unknown): pty is WebWorkerPty {
-  return typeof pty === 'object' && pty !== null &&
-    'subscribe' in pty && typeof pty.subscribe === 'function' &&
-    'submitWorkerInput' in pty && typeof pty.submitWorkerInput === 'function';
+  return (
+    typeof pty === 'object' &&
+    pty !== null &&
+    'subscribe' in pty &&
+    typeof pty.subscribe === 'function' &&
+    'submitWorkerInput' in pty &&
+    typeof pty.submitWorkerInput === 'function'
+  );
 }

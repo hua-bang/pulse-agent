@@ -1,11 +1,7 @@
 import type { FitAddon } from '@xterm/addon-fit';
 import type { Terminal } from '@xterm/xterm';
 import { shouldSendMobilePtyResize } from './mobileTerminalInput';
-import {
-  getXtermCellMetrics,
-  healXterm6ScrollState,
-  isBlankBelowRow,
-} from './mobileTerminalTheme';
+import { getXtermCellMetrics, healXterm6ScrollState, isBlankBelowRow } from './mobileTerminalTheme';
 
 export const DESKTOP_WIDTH_THRESHOLD_COLS = 10;
 export const MIN_TUI_SAFE_ROWS = 28;
@@ -28,6 +24,7 @@ export interface MobileStageControllerOptions {
   getWidthMode: () => 'fit' | 'desktop';
   setWidthMode: (mode: 'fit' | 'desktop') => void;
   getUserWidthOverride: () => 'fit' | 'desktop' | null;
+  setUserWidthOverride: (mode: 'fit' | 'desktop' | null) => void;
   getRemoteSize: () => { cols: number; rows: number } | null;
   setRemoteSize: (size: { cols: number; rows: number }) => void;
   getFullFitRows: () => number;
@@ -129,7 +126,10 @@ export function createMobileTerminalStageController(opts: MobileStageControllerO
   const applyRemoteExactGeometry = (cols: number, rows: number) => {
     if (opts.isDisposed()) return;
     syncCanvasHostPixels(cols, rows, true);
-    if (typeof opts.term.resize === 'function' && (opts.term.cols !== cols || opts.term.rows !== rows)) {
+    if (
+      typeof opts.term.resize === 'function' &&
+      (opts.term.cols !== cols || opts.term.rows !== rows)
+    ) {
       opts.term.resize(cols, rows);
     }
     syncCanvasHostPixels(cols, rows, true);
@@ -185,7 +185,10 @@ export function createMobileTerminalStageController(opts: MobileStageControllerO
     const prevCols = opts.term.cols;
     const prevRows = opts.term.rows;
     syncCanvasHostPixels(targetCols, targetRows, false);
-    if (typeof opts.term.resize === 'function' && (opts.term.cols !== targetCols || opts.term.rows !== targetRows)) {
+    if (
+      typeof opts.term.resize === 'function' &&
+      (opts.term.cols !== targetCols || opts.term.rows !== targetRows)
+    ) {
       opts.term.resize(targetCols, targetRows);
     }
     syncCanvasHostPixels(targetCols, targetRows, false);
@@ -201,7 +204,7 @@ export function createMobileTerminalStageController(opts: MobileStageControllerO
     const safeRows =
       typeof rows === 'number' && Number.isFinite(rows) && rows >= 2
         ? rows
-        : opts.getRemoteSize()?.rows ?? LEGACY_WORKER_ROWS;
+        : (opts.getRemoteSize()?.rows ?? LEGACY_WORKER_ROWS);
     opts.setRemoteSize({ cols, rows: safeRows });
     const localProposal = measureViewportProposal();
     const localCols = localProposal?.cols ?? opts.term.cols;
@@ -215,6 +218,34 @@ export function createMobileTerminalStageController(opts: MobileStageControllerO
     }
   };
 
+  const toggleWidthMode = () => {
+    if (opts.getWidthMode() === 'desktop') {
+      opts.setUserWidthOverride('fit');
+      opts.setWidthMode('fit');
+      opts.viewport.scrollLeft = 0;
+      opts.container.style.width = '100%';
+      opts.container.style.height = '100%';
+      const proposed = opts.fitAddon.proposeDimensions();
+      if (proposed && proposed.cols >= 20) {
+        const safeRows = Math.max(MIN_TUI_SAFE_ROWS, opts.getFullFitRows(), proposed.rows);
+        const metrics = getXtermCellMetrics(opts.term, opts.getFontSize());
+        const targetH = Math.ceil(safeRows * metrics.height + XTERM_VERTICAL_PADDING_PX);
+        opts.container.style.height =
+          targetH > opts.viewport.clientHeight + 2 ? `${targetH}px` : '100%';
+        opts.term.resize(proposed.cols, safeRows);
+        opts.setLastSentPtySize({ cols: proposed.cols, rows: safeRows });
+        opts.onResizePty(proposed.cols, safeRows);
+      }
+      return;
+    }
+    const remoteSize = opts.getRemoteSize();
+    if (remoteSize) {
+      opts.setUserWidthOverride('desktop');
+      opts.setWidthMode('desktop');
+      applyRemoteExactGeometry(remoteSize.cols, remoteSize.rows);
+    }
+  };
+
   return {
     syncScrollIndicators,
     alignStageToCursor,
@@ -222,5 +253,6 @@ export function createMobileTerminalStageController(opts: MobileStageControllerO
     applyRemoteExactGeometry,
     applyFit,
     handleRemoteGeometry,
+    toggleWidthMode,
   };
 }

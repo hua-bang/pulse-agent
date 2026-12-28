@@ -25,3 +25,4 @@ export {
 } from './session/useAgentSessionActivation';
 export { useCodexSessionRecovery } from './session/useCodexSessionRecovery';
 export { useAgySessionRecovery } from './session/useAgySessionRecovery';
+export { resolvePiSessionBinding, type PiSessionBinding } from './session/piSession';

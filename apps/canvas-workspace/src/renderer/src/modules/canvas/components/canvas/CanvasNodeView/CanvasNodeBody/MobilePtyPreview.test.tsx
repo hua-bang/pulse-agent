@@ -14,11 +14,7 @@ import {
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-function makeAgentNode(
-  id: string,
-  title: string,
-  data: Record<string, unknown>,
-): CanvasNode {
+function makeAgentNode(id: string, title: string, data: Record<string, unknown>): CanvasNode {
   return {
     id,
     type: 'agent',
@@ -49,18 +45,21 @@ describe('MobilePtyPreview', () => {
   });
 
   it('strips ANSI sequences and resolves carriage-return overwrites cleanly', () => {
-    const raw = '\x1b[32m✓\x1b[0m build ok\r\nloading...\rRunning 12/12 tests\n\x1b]0;title\x07done\n';
+    const raw =
+      '\x1b[32m✓\x1b[0m build ok\r\nloading...\rRunning 12/12 tests\n\x1b]0;title\x07done\n';
     expect(stripTerminalAnsi(raw)).toBe('✓ build ok\nRunning 12/12 tests\ndone\n');
     expect(extractRecentOutputLines(raw, 2)).toEqual(['Running 12/12 tests', 'done']);
   });
 
   it('distinguishes session online/unknown from task execution and prefers real team worker status', () => {
-    const agyMeta = resolveMobilePtyMeta(makeAgentNode('a-agy', 'Coding Agent', {
-      agentType: 'agy',
-      status: 'running',
-      viewMode: 'running',
-      sessionId: 'pty-agy',
-    }));
+    const agyMeta = resolveMobilePtyMeta(
+      makeAgentNode('a-agy', 'Coding Agent', {
+        agentType: 'agy',
+        status: 'running',
+        viewMode: 'running',
+        sessionId: 'pty-agy',
+      }),
+    );
     expect(agyMeta.kindLabel).toBe('Antigravity');
 
     const runningNode = makeAgentNode('a-run', 'Claude Code', {
@@ -79,12 +78,16 @@ describe('MobilePtyPreview', () => {
       label: '会话在线',
     });
     // Real team worker idle overrides data.status === 'running'!
-    expect(resolveMobilePtyDisplayStatus(meta, { liveReachable: true, teamAgentStatus: 'idle' })).toEqual({
+    expect(
+      resolveMobilePtyDisplayStatus(meta, { liveReachable: true, teamAgentStatus: 'idle' }),
+    ).toEqual({
       key: 'idle',
       label: '空闲',
     });
     // Real team worker working -> confirmed task execution
-    expect(resolveMobilePtyDisplayStatus(meta, { liveReachable: true, teamAgentStatus: 'working' })).toEqual({
+    expect(
+      resolveMobilePtyDisplayStatus(meta, { liveReachable: true, teamAgentStatus: 'working' }),
+    ).toEqual({
       key: 'working',
       label: '执行中',
     });
@@ -215,7 +218,9 @@ describe('MobilePtyPreview', () => {
     });
 
     // After first transient failure: honest unknown status + empty output (never fabricated)
-    expect(host.querySelector('.canvas-node-mobile-pty')?.getAttribute('data-mobile-pty-status')).toBe('unknown');
+    expect(
+      host.querySelector('.canvas-node-mobile-pty')?.getAttribute('data-mobile-pty-status'),
+    ).toBe('unknown');
     expect(host.textContent).toContain('状态未知');
     expect(host.textContent).toContain('任务: Check mobile zoom layout');
     expect(host.textContent).toContain('暂无可用输出');
@@ -228,29 +233,45 @@ describe('MobilePtyPreview', () => {
       await Promise.resolve();
     });
     expect(getScrollback).toHaveBeenCalledTimes(2);
-    expect(host.querySelector('.canvas-node-mobile-pty')?.getAttribute('data-mobile-pty-status')).toBe('online');
+    expect(
+      host.querySelector('.canvas-node-mobile-pty')?.getAttribute('data-mobile-pty-status'),
+    ).toBe('online');
     expect(host.textContent).toContain('会话在线');
     expect(host.textContent).toContain('Recovered live tail');
   });
 
-  it('opens full-screen mobile terminal directly when tapping the preview button', async () => {
-    const node = makeAgentNode('a-direct', 'Coding Agent', {
-      agentType: 'agy',
-      status: 'running',
-      viewMode: 'running',
-      sessionId: 'pty-agy-direct',
-      cwd: '/work/wayzao',
-    });
+  it('opens full-screen mobile terminal directly when tapping the compact header pill and scales lines to card height', async () => {
+    const savedScrollback = Array.from({ length: 24 }, (_, idx) =>
+      idx % 3 === 0 ? '⠇' : `line-${idx}`,
+    ).join('\n');
+    const node = {
+      ...makeAgentNode('a-direct', 'Coding Agent', {
+        agentType: 'agy',
+        status: 'running',
+        viewMode: 'running',
+        sessionId: 'pty-agy-direct',
+        cliSessionId: 'agy-conv-77',
+        cwd: '/work/wayzao',
+        scrollback: savedScrollback,
+      }),
+      height: 620,
+    };
     const open = vi.fn();
     const dispose = onOpenWorkerTerminal(open);
     try {
       await act(async () => {
-        root.render(<MobilePtyPreview node={node} workspaceId="ws-1" maxLines={12} />);
+        root.render(<MobilePtyPreview node={node} workspaceId="ws-1" />);
         await Promise.resolve();
       });
-      const btn = host.querySelector<HTMLButtonElement>('.canvas-node-mobile-pty__open-btn');
+      const outputText = host.querySelector('.canvas-node-mobile-pty__output')?.textContent ?? '';
+      expect(outputText).toContain('line-1');
+      expect(outputText).toContain('line-23');
+      expect(outputText).not.toMatch(/(?:^|\n)⠇(?:\n|$)/u);
+
+      const metaRow = host.querySelector('.canvas-node-mobile-pty__meta');
+      const btn = metaRow?.querySelector<HTMLButtonElement>('.canvas-node-mobile-pty__open-btn');
       expect(btn).toBeTruthy();
-      expect(btn?.textContent).toContain('打开全屏终端');
+      expect(btn?.getAttribute('aria-label')).toBe('打开全屏终端');
       btn!.click();
       expect(open).toHaveBeenCalledTimes(1);
       expect(open).toHaveBeenCalledWith({
@@ -259,6 +280,9 @@ describe('MobilePtyPreview', () => {
         agentType: 'agy',
         title: 'Coding Agent',
         cwd: '/work/wayzao',
+        cliSessionId: 'agy-conv-77',
+        isCanvasAgentNode: true,
+        savedScrollback,
         workspaceId: 'ws-1',
         attachMode: 'attach',
       });

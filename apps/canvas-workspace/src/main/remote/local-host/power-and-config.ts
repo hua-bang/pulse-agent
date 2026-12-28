@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir, networkInterfaces, type NetworkInterfaceInfo } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import type { RemoteVpsWorkspaceConfigDto } from '../../../shared/api/remote-vps';
 import { getRemoteWorkspaceConfig, listConfiguredRemoteWorkspaceIds } from '../config';
 
@@ -76,7 +76,7 @@ export function loadOrCreateLocalHostConfig(
   const port =
     requestedPort && Number.isFinite(requestedPort) && requestedPort > 0 && requestedPort < 65536
       ? Math.round(requestedPort)
-      : existing?.port ?? DEFAULT_LOCAL_HOST_PORT;
+      : (existing?.port ?? DEFAULT_LOCAL_HOST_PORT);
 
   const next: StoredLocalHostConfig = {
     token,
@@ -206,4 +206,41 @@ export function findDefaultRemoteVpsConfig(
     };
   }
   return undefined;
+}
+
+export function resolveLocalWebDir(): string | undefined {
+  const candidates: string[] = [];
+  if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
+    candidates.push(join(process.resourcesPath, 'web'));
+  }
+  candidates.push(
+    resolve(__dirname, '..', '..', '..', '..', 'dist', 'web'),
+    resolve(process.cwd(), 'apps', 'canvas-workspace', 'dist', 'web'),
+    resolve(process.cwd(), 'dist', 'web'),
+  );
+  return candidates.find((dir) => existsSync(join(dir, 'index.html')));
+}
+
+export function buildDaemonNodePath(): string {
+  const dirs = new Set<string>();
+  const addIfExists = (dir: string) => {
+    if (dir && existsSync(dir)) dirs.add(dir);
+  };
+  if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
+    // Must list app.asar before app.asar.unpacked: node-pty's unixTerminal.js
+    // blindly runs `helperPath.replace('app.asar', 'app.asar.unpacked')`, which
+    // corrupts an already-unpacked path into `app.asar.unpacked.unpacked`.
+    addIfExists(join(process.resourcesPath, 'app.asar', 'node_modules'));
+    addIfExists(join(process.resourcesPath, 'app.asar.unpacked', 'node_modules'));
+    addIfExists(join(process.resourcesPath, 'app', 'node_modules'));
+  }
+  addIfExists(resolve(__dirname, '..', '..', '..', '..', 'node_modules'));
+  addIfExists(resolve(process.cwd(), 'apps', 'canvas-workspace', 'node_modules'));
+  addIfExists(resolve(process.cwd(), 'node_modules'));
+  if (process.env.NODE_PATH) {
+    for (const part of process.env.NODE_PATH.split(delimiter)) {
+      if (part) dirs.add(part);
+    }
+  }
+  return [...dirs].join(delimiter);
 }

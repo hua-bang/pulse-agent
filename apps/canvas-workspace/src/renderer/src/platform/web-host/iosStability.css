@@ -274,26 +274,32 @@
   }
 
   html[data-pulse-web='true'] .canvas-node-mobile-pty__open-btn {
-    width: 100%;
-    min-height: 44px;
-    padding: 6px 12px;
-    border-radius: var(--radius-sm);
+    position: relative;
+    margin-left: auto;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border-radius: var(--radius-pill);
     border: 1px solid var(--border);
     background: var(--surface);
-    color: var(--text);
-    font-size: 12px;
-    font-weight: 500;
+    color: var(--text-secondary);
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 6px;
     flex-shrink: 0;
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
   }
 
+  html[data-pulse-web='true'] .canvas-node-mobile-pty__open-btn::after {
+    content: '';
+    position: absolute;
+    inset: -11px;
+  }
+
   html[data-pulse-web='true'] .canvas-node-mobile-pty__open-btn:active {
     background: var(--surface-alt);
+    color: var(--text);
   }
 
   html[data-pulse-web='true'] .pulse-h5-reader-iframe {
