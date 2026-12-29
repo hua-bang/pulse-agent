@@ -357,6 +357,8 @@ describe('vps-daemon lightweight agent loop', () => {
     expect(String(turn2Users[0].content)).toContain('Edited first question');
     expect(String(turn2Users[0].content)).not.toContain('Summarize this');
     expect(llmBodies[1].messages[0].content).toBe(llmBodies[0].messages[0].content);
+    expect(llmBodies[0].messages[0].content).toContain('default to 1–3 sentences');
+    expect(llmBodies[0].messages[0].content).not.toContain('1-2 high-value next steps');
 
     const convAfter2 = await daemon.storage.conversations.read('ws-ctx', 'sess-ctx');
     expect(convAfter2?.messages).toHaveLength(2);
