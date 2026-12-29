@@ -3,7 +3,7 @@ import type { AgentChatMessage } from '../../../../../types';
 import type { AgentScope, WorkspaceOption } from '../../../../../types';
 import type { UnifiedSession } from '../../ChatSessionsRail';
 import type { SessionBackEntry } from '../../SessionBackBar';
-import { buildAnchorElementId, buildChatAnchors } from '../../utils/anchors';
+import { buildAnchorElementId, useChatAnchors } from '../../utils/anchors';
 import { sessionTitleText } from '../../utils/sessionTitle';
 import { scopeSessionStoreId } from '../../../../../../../shared/agent-chat';
 
@@ -93,7 +93,7 @@ export const useChatPageJumpNavigation = ({
     onSelectSession,
     scopeId,
   ]);
-  const anchors = useMemo(() => buildChatAnchors(messages), [messages]);
+  const anchors = useChatAnchors(messages);
   const onJumpAnchor = useCallback(
     (messageIndex: number) => flashAnchor(scopeId, messageIndex),
     [scopeId],

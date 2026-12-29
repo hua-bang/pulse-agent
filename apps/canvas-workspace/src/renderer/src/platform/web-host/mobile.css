@@ -436,10 +436,10 @@ html[data-pulse-web='true'] .canvas-container {
   /* Reuse only the rightmost NodeCreationGroup from Desktop FloatingToolbar as a single-row pill on H5 Canvas tab */
   html[data-pulse-web='true'][data-pulse-h5-tab='canvas'] .floating-toolbar {
     position: fixed;
-    left: 14px;
+    left: 50%;
     right: auto;
     bottom: calc(20px + env(safe-area-inset-bottom));
-    transform: none;
+    transform: translateX(-50%);
     width: fit-content;
     max-width: calc(100vw - 28px);
     overflow-x: auto;

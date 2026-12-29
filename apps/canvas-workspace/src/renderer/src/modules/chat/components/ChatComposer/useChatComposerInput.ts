@@ -98,6 +98,7 @@ export function useChatComposerInput({
     runInputSubmitting,
     submitCurrentInput,
     submitCurrentInputDuringRun,
+    queueCurrentInput,
   } = useChatComposerSubmission({
     attachments,
     attachmentSendBlocked: chatAttachments.sendBlocked,
@@ -181,5 +182,6 @@ export function useChatComposerInput({
     setMentionIndex,
     submitCurrentInput,
     submitCurrentInputDuringRun,
+    queueCurrentInput,
   };
 }

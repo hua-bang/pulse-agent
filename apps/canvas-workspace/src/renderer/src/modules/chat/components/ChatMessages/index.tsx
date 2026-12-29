@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import './index.css';
 import type { AgentChatMessage, CanvasNode } from '../../../../types';
 import { BotAvatarIcon } from '../../../../components/icons';
@@ -92,7 +92,7 @@ const handleMessageKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
   chip.click();
 };
 
-export const ChatMessages = ({
+export const ChatMessages = memo(({
   messages,
   loading,
   peerStreaming = false,
@@ -354,4 +354,4 @@ export const ChatMessages = ({
       </ChatCompactionContext.Provider>
     </ChatTurnBusyContext.Provider>
   );
-};
+});

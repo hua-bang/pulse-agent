@@ -28,6 +28,8 @@ interface Options {
   searchSessionMentionItems: (query: string) => Promise<MentionItem[]>;
 }
 
+const EMPTY_MENTION_ITEMS: MentionItem[] = [];
+
 /**
  * The `@` and `/` popup of a contentEditable composer: it finds the trigger
  * before the caret, builds the matching items, moves the highlight with the
@@ -42,7 +44,7 @@ export const useMentionPopup = ({
   searchSessionMentionItems,
 }: Options) => {
   const [mentionOpen, setMentionOpen] = useState(false);
-  const [mentionItems, setMentionItems] = useState<MentionItem[]>([]);
+  const [mentionItems, setMentionItems] = useState<MentionItem[]>(EMPTY_MENTION_ITEMS);
   const [mentionLoading, setMentionLoading] = useState(false);
   const [mentionIndex, setMentionIndex] = useState(0);
   /** Latest open state, read inside detectMention without re-creating it. */
@@ -61,7 +63,7 @@ export const useMentionPopup = ({
 
   const resetMention = useCallback(() => {
     closeMention();
-    setMentionItems([]);
+    setMentionItems(prev => (prev.length === 0 ? prev : EMPTY_MENTION_ITEMS));
     setMentionIndex(0);
   }, [closeMention]);
 
@@ -77,9 +79,9 @@ export const useMentionPopup = ({
       || !selection.anchorNode
       || selection.anchorNode.nodeType !== Node.TEXT_NODE
     ) {
+      if (mentionOpenRef.current) setMentionOpen(false);
       setMentionLoading(false);
-      setMentionOpen(false);
-      setMentionItems([]);
+      setMentionItems(prev => (prev.length === 0 ? prev : EMPTY_MENTION_ITEMS));
       return;
     }
 
@@ -94,9 +96,9 @@ export const useMentionPopup = ({
       : atMatch ?? slashMatch;
 
     if (!match) {
+      if (mentionOpenRef.current) setMentionOpen(false);
       setMentionLoading(false);
-      setMentionOpen(false);
-      setMentionItems([]);
+      setMentionItems(prev => (prev.length === 0 ? prev : EMPTY_MENTION_ITEMS));
       return;
     }
 

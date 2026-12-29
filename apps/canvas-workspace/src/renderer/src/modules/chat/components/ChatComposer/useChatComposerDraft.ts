@@ -18,6 +18,7 @@ export const useChatComposerDraft = (agentScope: AgentScope, sessionId?: string)
   const scopeId = scopeSessionStoreId(agentScope);
   const draftKey = chatComposerDraftKey(scopeId, sessionId);
   const editableRef = useRef<HTMLDivElement>(null);
+  const lastWrittenRef = useRef<{ key: string; html: string } | null>(null);
   const subscribeDraft = useCallback(
     (listener: () => void) => subscribeChatComposerDraft(draftKey, listener),
     [draftKey],
@@ -25,10 +26,14 @@ export const useChatComposerDraft = (agentScope: AgentScope, sessionId?: string)
   const readDraft = useCallback(() => getChatComposerDraft(draftKey), [draftKey]);
   const draft = useSyncExternalStore(subscribeDraft, readDraft, readDraft);
   const setInput = useCallback((value: string) => {
+    const html = editableRef.current?.innerHTML;
+    if (html !== undefined) {
+      lastWrittenRef.current = { key: draftKey, html };
+    }
     updateChatComposerDraft(draftKey, previous => ({
       ...previous,
       input: value,
-      html: editableRef.current?.innerHTML ?? previous.html,
+      html: html ?? previous.html,
     }));
   }, [draftKey]);
   const setAttachments = useCallback((
@@ -47,7 +52,12 @@ export const useChatComposerDraft = (agentScope: AgentScope, sessionId?: string)
 
   useLayoutEffect(() => {
     const element = editableRef.current;
-    if (element && element.innerHTML !== draft.html) element.innerHTML = draft.html;
+    if (!element) return;
+    if (lastWrittenRef.current?.key === draftKey && lastWrittenRef.current.html === draft.html) {
+      return;
+    }
+    if (element.innerHTML !== draft.html) element.innerHTML = draft.html;
+    lastWrittenRef.current = { key: draftKey, html: draft.html };
   }, [draft.html, draftKey]);
 
   return {

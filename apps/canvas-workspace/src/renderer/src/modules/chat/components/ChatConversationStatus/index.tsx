@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { ArrowClockwise, SpinnerGap, WarningCircle } from '@phosphor-icons/react';
 import { useI18n } from '../../../../i18n';
 import { Button } from '../../../../components/ui';
@@ -23,7 +24,7 @@ interface ChatConversationStatusProps {
   disabled?: boolean;
 }
 
-export const ChatConversationStatus = ({
+export const ChatConversationStatus = memo(({
   sessionLoading = false,
   sessionLoadingFeedback = 'inline',
   hasMessages,
@@ -86,4 +87,4 @@ export const ChatConversationStatus = ({
       )}
     </div>
   );
-};
+});

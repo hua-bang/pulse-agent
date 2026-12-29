@@ -100,20 +100,27 @@ export const useChatMessagesController = ({
     const element = containerRef.current;
     if (!element || sessionLoading || element.clientHeight === 0) return;
     const scrollTop = element.scrollTop;
-    const scrolledUp = scrollTop < prevScrollTopRef.current - 1;
+    const prevScrollTop = prevScrollTopRef.current;
+    const scrolledUp = scrollTop < prevScrollTop - 1;
     prevScrollTopRef.current = scrollTop;
-    if (conversationKey) rememberConversationScroll(conversationKey, scrollTop);
+    if (conversationKey && scrollTop !== prevScrollTop) {
+      rememberConversationScroll(conversationKey, scrollTop);
+    }
     const distance = element.scrollHeight - scrollTop - element.clientHeight;
     if (scrolledUp && distance > 2) {
       autoScrollUntilRef.current = 0;
-      pinnedRef.current = false;
-      setAtBottom(false);
+      if (pinnedRef.current) {
+        pinnedRef.current = false;
+        setAtBottom(false);
+      }
       return;
     }
     const pinned = distance < PIN_THRESHOLD_PX;
     if (!pinned && performance.now() < autoScrollUntilRef.current) return;
-    pinnedRef.current = pinned;
-    setAtBottom(pinned);
+    if (pinnedRef.current !== pinned) {
+      pinnedRef.current = pinned;
+      setAtBottom(pinned);
+    }
   }, [conversationKey, sessionLoading]);
 
   const scrollToLatest = useCallback((behavior: ScrollBehavior) => {

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import type { ChatImageAttachment } from '../../../../../types';
 import { useI18n } from '../../../../../i18n';
 import { toFileUrl } from '../../../../../utils/fileUrl';
@@ -14,7 +14,7 @@ interface Props {
   onRetryAttachment?: (id: string) => void;
 }
 
-export const ChatInputAttachments = ({
+export const ChatInputAttachments = memo(({
   attachments,
   readyAttachments,
   interactionDisabled,
@@ -107,4 +107,4 @@ export const ChatInputAttachments = ({
       )}
     </>
   );
-};
+});

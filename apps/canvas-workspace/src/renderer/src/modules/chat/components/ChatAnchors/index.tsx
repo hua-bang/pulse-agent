@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { memo, useCallback, useEffect, useId, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import './index.css';
 import { ListLinesIcon } from '../../../../components/icons';
 import { useI18n } from '../../../../i18n';
@@ -21,7 +21,7 @@ const HOVER_CLOSE_DELAY = 220;
  * command the LATEST toggle against the LATEST open value, gated so hover
  * only ever opens-when-closed or closes-when-open (never double-toggles).
  */
-export const ChatAnchors = ({ anchors, onJump }: ChatAnchorsProps) => {
+export const ChatAnchors = memo(({ anchors, onJump }: ChatAnchorsProps) => {
   const { t } = useI18n();
   const menuId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -134,4 +134,4 @@ export const ChatAnchors = ({ anchors, onJump }: ChatAnchorsProps) => {
       </DropdownShell>
     </div>
   );
-};
+});

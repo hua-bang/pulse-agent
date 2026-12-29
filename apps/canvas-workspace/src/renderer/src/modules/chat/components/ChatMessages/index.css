@@ -134,6 +134,9 @@ html[data-pulse-h5-worker-sheet='true'] .chat-jump-latest {
      body, so it sits in this message's own footprint instead of bleeding
      over the next bubble. */
   padding-bottom: 24px;
+  /* Isolate layout and style recalculation per message so streaming updates
+     at the tail do not reflow historical messages above. */
+  contain: layout style;
 }
 
 .chat-message-user {

@@ -166,7 +166,7 @@ export const useChatPanelController = ({
     setMentionIndex,
     streamingTools,
     submitCurrentInput,
-    submitCurrentInputDuringRun,
+    queueCurrentInput,
     toggleSection,
     toggleToolExpand,
   } = useChatComposerController({
@@ -490,7 +490,7 @@ export const useChatPanelController = ({
         onRetryAttachment: retryAttachment,
         sendDisabled: attachmentSendBlocked || busyElsewhere || Boolean(sessionError),
         interactionDisabled: busyElsewhere, runInputDisabled: runInputSubmitting || runQueue?.queueBlocked,
-        onSubmit: handleSubmit, onQueue: () => submitCurrentInputDuringRun('follow-up'),
+        onSubmit: handleSubmit, onQueue: queueCurrentInput,
         ...queueControls(runQueue, abort), modelStatus: canvasModels.status, modelSelection: canvasModels.selection,
         modelLabel: canvasModels.selectedLabel, onSelectModel: canvasModels.selectModel,
         onOpenModelSettings: openModelSettingsFromSwitcher, contextComposer: true,

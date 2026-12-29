@@ -1,4 +1,4 @@
-import { useCallback, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { memo, useCallback, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { CopyIcon, ExternalLinkIcon, ListLinesIcon, PencilIcon, PlusIcon, SpinnerIcon } from '../../../../components/icons';
 import type { OtherWorkspaceSession } from '../../../../types';
 import { useI18n } from '../../../../i18n';
@@ -64,7 +64,7 @@ interface ChatHeaderProps {
   anchors?: ReactNode;
 }
 
-export const ChatHeader = ({
+export const ChatHeader = memo(({
   mobileTitle,
   title,
   sessionMenuOpen,
@@ -393,4 +393,4 @@ export const ChatHeader = ({
       </div>
     </div>
   );
-};
+});

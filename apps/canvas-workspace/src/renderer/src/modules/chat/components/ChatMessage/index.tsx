@@ -12,7 +12,7 @@ import { ChatImageLightbox } from '../ChatImageLightbox';
 import { PluginChatCardForMessage } from '../../../../../../plugins/renderer';
 import { ChatTurnOutcome } from './ChatTurnMeta';
 import { ChatMessageToolbar } from './ChatMessageToolbar';
-import { useChatMessageController } from './useChatMessageController';
+import { useChatMessageController, type GeneratedChatImage } from './useChatMessageController';
 import { ChatMessageToolResults } from './ChatMessageToolResults';
 import { MarkdownContent } from './MarkdownContent';
 import { ChatMessageEditor } from './ChatMessageEditor';
@@ -20,6 +20,9 @@ import { ChatRecoveryConfirm } from './ChatRecoveryConfirm';
 import { selectedTextWithin } from '../../runtime/useAddReplyToCanvas';
 import { peerToneForName, useSelfSenderName } from '../../../../shared/remotePresence';
 import { getNodeDisplayLabel } from '../../../../utils/nodeLabel';
+
+const EMPTY_GENERATED_IMAGES: GeneratedChatImage[] = [];
+const EMPTY_IMAGE_INDICES: number[] = [];
 
 interface ChatMessageProps {
   message: AgentChatMessage;
@@ -142,34 +145,59 @@ const ChatMessageView = ({
   const compacting = useContext(ChatCompactionContext) !== null;
   const showActivityStatus = showActivity || (message.role === 'assistant' && isStreaming && compacting);
   const toggleSection = useCallback(() => onToggleSection(index), [index, onToggleSection]);
-  const renderTools = (
+  const hasContentBlocks = Boolean(message.contentBlocks);
+  const renderTools = useCallback((
     groupTools: ToolCallStatus[],
     groupCollapsed: boolean,
     toggleGroup: () => void,
     steps?: import('../../../../../../shared/chat-content-blocks').ChatProcessStep[],
-  ) => (
-    <ChatMessageToolResults
-      tools={groupTools}
-      steps={steps}
-      collapsed={showActivity ? false : groupCollapsed}
-      expandedTools={expandedTools}
-      loading={showActivity || (!message.contentBlocks && loading)}
-      isStreaming={isStreaming}
-      liveToolDetailsOpen={showActivity || !message.contentBlocks ? liveToolDetailsOpen : !groupCollapsed}
-      onToggleSection={toggleGroup}
-      onToggleToolExpand={onToggleToolExpand}
-      onSessionJump={onSessionJump}
-      workspaceId={workspaceId}
-      messageTimestamp={message.timestamp}
-      messageIndex={index}
-      generatedImages={generatedImages.filter(image => groupTools.some(tool => image.key === `generated-${tool.id}`))}
-      generatedImageIndices={generatedImages.flatMap((image, imageIndex) =>
-        groupTools.some(tool => image.key === `generated-${tool.id}`) ? [imageIndex] : [])}
-      attachmentCount={attachmentCount}
-      setLightboxIndex={setLightboxIndex}
-      onAddImageToCanvas={onAddImageToCanvas}
-    />
-  );
+  ) => {
+    const groupImages = generatedImages.length > 0
+      ? generatedImages.filter(image => groupTools.some(tool => image.key === `generated-${tool.id}`))
+      : EMPTY_GENERATED_IMAGES;
+    const groupImageIndices = generatedImages.length > 0
+      ? generatedImages.flatMap((image, imageIndex) =>
+        groupTools.some(tool => image.key === `generated-${tool.id}`) ? [imageIndex] : [])
+      : EMPTY_IMAGE_INDICES;
+    return (
+      <ChatMessageToolResults
+        tools={groupTools}
+        steps={steps}
+        collapsed={showActivity ? false : groupCollapsed}
+        expandedTools={expandedTools}
+        loading={showActivity || (!hasContentBlocks && loading)}
+        isStreaming={isStreaming}
+        liveToolDetailsOpen={showActivity || !hasContentBlocks ? liveToolDetailsOpen : !groupCollapsed}
+        onToggleSection={toggleGroup}
+        onToggleToolExpand={onToggleToolExpand}
+        onSessionJump={onSessionJump}
+        workspaceId={workspaceId}
+        messageTimestamp={message.timestamp}
+        messageIndex={index}
+        generatedImages={groupImages}
+        generatedImageIndices={groupImageIndices}
+        attachmentCount={attachmentCount}
+        setLightboxIndex={setLightboxIndex}
+        onAddImageToCanvas={onAddImageToCanvas}
+      />
+    );
+  }, [
+    attachmentCount,
+    expandedTools,
+    generatedImages,
+    hasContentBlocks,
+    index,
+    isStreaming,
+    liveToolDetailsOpen,
+    loading,
+    message.timestamp,
+    onAddImageToCanvas,
+    onSessionJump,
+    onToggleToolExpand,
+    setLightboxIndex,
+    showActivity,
+    workspaceId,
+  ]);
   const selfSenderName = useSelfSenderName(workspaceId);
   const isPeerUser = message.role === 'user'
     && Boolean(

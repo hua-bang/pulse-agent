@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { useI18n } from '../../../../i18n';
 import { TrashIcon } from '../../../../components/icons';
 import { Button, TextField } from '../../../../components/ui';
@@ -132,7 +132,7 @@ function QueueRow({
   );
 }
 
-export const ChatRunQueue = (props: Props) => {
+export const ChatRunQueue = memo((props: Props) => {
   const { t } = useI18n();
   const { inputs } = props;
   if (!inputs.length) return null;
@@ -147,4 +147,4 @@ export const ChatRunQueue = (props: Props) => {
       {inputs.map((input, index) => <QueueRow key={input.id} input={input} index={index} {...props} />)}
     </div>
   );
-};
+});
