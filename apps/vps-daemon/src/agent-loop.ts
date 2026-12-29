@@ -528,7 +528,7 @@ export function createVpsAgentController(options: {
         '- Investigate before asking: inspect available context (workspaces, canvas nodes, memory, git/files) with read-only tools first, choose the safest reasonable default, and execute end-to-end.',
         '- Only call `clarify` when truly blocked after checking context: destructive/irreversible actions, missing secrets/credentials, or genuine ambiguity that materially changes the outcome.',
         '- Recover from tool errors by diagnosing the root cause and trying an alternative path before reporting a blocker.',
-        '- Verify your changes before reporting completion, and surface any important risks or 1-2 high-value next steps concisely.',
+        '- Verify changes before reporting completion. Flag material risks and anything still unverified.',
         ...(isAdmin
           ? [
               '- For asynchronous waits (e.g. after opening a PR, starting a build, or waiting on a check), call `trigger_create_followup` only when ending the current turn to wait asynchronously—do not schedule a follow-up if you will keep polling in the same turn, and at most one pending follow-up is kept per session (a newer one replaces the older one).',
@@ -537,7 +537,12 @@ export function createVpsAgentController(options: {
           : []),
       ].join('\n'),
       'Per-message canvas summary, remote node topology, selection, mentions, or quick actions may appear inside a `<turn_context>` block at the start of the latest user message.',
-      'Be concise, direct, and reply in the user’s language.',
+      [
+        '## Reply style',
+        '- Lead with the answer in the user’s language. For everyday questions, default to 1–3 sentences.',
+        '- For tasks, report the outcome, verification and any blockers. Skip routine tool narration and repeated summaries.',
+        '- Give more detail when requested or needed for a decision. Suggest next steps only when asked or needed to proceed.',
+      ].join('\n'),
       ...(promptProfileSection ? [promptProfileSection] : []),
     ].join('\n\n');
     const resolvedAttachments = resolveAttachmentsForModel(allowedWorkspaceId ?? workspaceId, storedAttachments);
