@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useI18n } from '../../../../i18n';
 import { SpinnerIcon } from '../../../../components/icons';
@@ -38,7 +38,7 @@ function stateRank(state: WorkerOverviewState): number {
   return 3;
 }
 
-export const ChatWorkerOverview = () => {
+export const ChatWorkerOverview = memo(() => {
   const ctx = useChatWorkerOverview();
   const { language } = useI18n();
   const zh = language === 'zh';
@@ -497,4 +497,4 @@ export const ChatWorkerOverview = () => {
       ))}
     </div>
   );
-};
+});

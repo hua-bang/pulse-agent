@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import './index.css';
 import { ChatEmptyState } from './ChatEmptyState';
 import { ChatInput } from '../ChatInput';
@@ -105,7 +105,10 @@ export const ChatView = ({ chrome, thread, context, composer }: ChatViewProps) =
     onSelectModel,
     onOpenModelSettings,
   } = composer;
-  const mcpAppScope = agentScope ?? { kind: 'workspace' as const, workspaceId };
+  const mcpAppScope = useMemo(
+    () => agentScope ?? { kind: 'workspace' as const, workspaceId },
+    [agentScope, workspaceId],
+  );
   const hasMessages =
     messages.length > 0 || loading || peerStreaming || sessionLoading || Boolean(pendingLabel);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -168,6 +171,16 @@ export const ChatView = ({ chrome, thread, context, composer }: ChatViewProps) =
     (index: number) => runRecoveryAction(() => onFork?.(index)),
     [onFork, runRecoveryAction],
   );
+
+  const handleMentionNavigate = useCallback((chip: HTMLElement) => {
+    const filePath = chip.dataset.filePath;
+    if (filePath) {
+      void window.canvasWorkspace.file.openInVSCode(filePath);
+      return;
+    }
+    const nodeId = chip.dataset.nodeId;
+    if (nodeId) onNodeFocus?.(nodeId);
+  }, [onNodeFocus]);
 
   return (
     <div
@@ -267,15 +280,7 @@ export const ChatView = ({ chrome, thread, context, composer }: ChatViewProps) =
         modelLabel={modelLabel}
         onSelectModel={onSelectModel}
         onOpenModelSettings={onOpenModelSettings}
-        onMentionNavigate={(chip) => {
-          const filePath = chip.dataset.filePath;
-          if (filePath) {
-            void window.canvasWorkspace.file.openInVSCode(filePath);
-            return;
-          }
-          const nodeId = chip.dataset.nodeId;
-          if (nodeId) onNodeFocus?.(nodeId);
-        }}
+        onMentionNavigate={handleMentionNavigate}
         editableRef={editableRef}
         mentionOpen={mentionOpen}
         mentionIndex={mentionLoading || mentionItems.length === 0 ? -1 : mentionIndex}

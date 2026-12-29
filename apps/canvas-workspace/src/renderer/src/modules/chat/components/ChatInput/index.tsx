@@ -1,5 +1,5 @@
 import { isH5AgentTab, isMobileWebViewport } from '../../../../shared/canvasMotion';
-import { useRef, useEffect, useState, useMemo, type ClipboardEventHandler, type KeyboardEventHandler, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
+import { memo, useRef, useEffect, useState, useMemo, type ClipboardEventHandler, type KeyboardEventHandler, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
 import './index.css';
 import type { CanvasModelStatus, ChatImageAttachment } from '../../../../types';
 import { NodeTypeIcon, PlusIcon } from '../../../../components/icons';
@@ -80,7 +80,7 @@ const chipIconType = (chip: SelectedContextChip): string => {
   return chip.nodeType ?? 'file';
 };
 
-export const ChatInput = ({
+export const ChatInput = memo(({
   loading,
   input,
   selectedContext,
@@ -172,11 +172,14 @@ export const ChatInput = ({
     scopeId,
     onStageError,
   });
-  const mentionedNodeIds = input ? inlineMentionedNodeIds(editableRef.current) : [];
-  const contextChips = (selectedContext ?? []).filter(chip => (
-    chip.kind !== 'node' || !mentionedNodeIds.some(id => chip.key.endsWith(`:${id}`))
-  ));
-  const showContextChips = contextComposer && contextChips.length > 0 && !loading;
+  const hasSelectedContext = contextComposer && !loading && (selectedContext?.length ?? 0) > 0;
+  const mentionedNodeIds = hasSelectedContext && input ? inlineMentionedNodeIds(editableRef.current) : [];
+  const contextChips = hasSelectedContext
+    ? (selectedContext ?? []).filter(chip => (
+      chip.kind !== 'node' || !mentionedNodeIds.some(id => chip.key.endsWith(`:${id}`))
+    ))
+    : [];
+  const showContextChips = contextChips.length > 0;
   const readyAttachments = useMemo(
     () => attachments.filter(attachment => (attachment.status ?? 'ready') === 'ready' && attachment.path),
     [attachments],
@@ -462,4 +465,4 @@ export const ChatInput = ({
       </div>
     </div>
   );
-};
+});

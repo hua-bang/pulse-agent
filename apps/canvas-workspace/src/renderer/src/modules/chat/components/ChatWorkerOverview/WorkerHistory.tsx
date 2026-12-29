@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useMemo, useRef } from 'react';
 import { requestOpenWorkerTerminal } from '../../../../shared/workerTerminalEvents';
 import type { ToolCallStatus } from '../../../../types';
 import {
@@ -115,18 +115,53 @@ function WorkerMonitor({ worker, conversationKey }: { worker: Worker; conversati
   return null;
 }
 
-export function WorkerHistory({
+function toolCallsUnchanged(
+  prevMessages: History['messages'],
+  nextMessages: History['messages'],
+): boolean {
+  if (prevMessages === nextMessages) return true;
+  if (prevMessages.length !== nextMessages.length) return false;
+  for (let i = 0; i < prevMessages.length; i += 1) {
+    const prev = prevMessages[i];
+    const next = nextMessages[i];
+    if (prev !== next && (prev.role !== next.role || prev.toolCalls !== next.toolCalls)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export const WorkerHistory = memo(function WorkerHistory({
   messages,
   messageTools,
   streamingTools,
   workspaceId,
   conversationKey,
 }: History) {
-  const workers = useMemo(
-    () => collectWorkers({ messages, messageTools, streamingTools, workspaceId }),
-    [messages, messageTools, streamingTools, workspaceId],
-  );
+  const cacheRef = useRef<{
+    messages: History['messages'];
+    messageTools: History['messageTools'];
+    streamingTools: History['streamingTools'];
+    workspaceId: string;
+    workers: Worker[];
+  } | null>(null);
+  const workers = useMemo(() => {
+    const prev = cacheRef.current;
+    if (
+      prev
+      && prev.workspaceId === workspaceId
+      && prev.messageTools === messageTools
+      && prev.streamingTools === streamingTools
+      && toolCallsUnchanged(prev.messages, messages)
+    ) {
+      prev.messages = messages;
+      return prev.workers;
+    }
+    const nextWorkers = collectWorkers({ messages, messageTools, streamingTools, workspaceId });
+    cacheRef.current = { messages, messageTools, streamingTools, workspaceId, workers: nextWorkers };
+    return nextWorkers;
+  }, [messages, messageTools, streamingTools, workspaceId]);
   return workers.map((worker) => (
     <WorkerMonitor key={worker.ptySessionId} worker={worker} conversationKey={conversationKey} />
   ));
-}
+});

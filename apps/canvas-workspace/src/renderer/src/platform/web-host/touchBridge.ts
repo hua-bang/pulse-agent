@@ -1,3 +1,5 @@
+import { bindTabScopedTouchListeners } from './touchBridgeLifecycle';
+
 let lastCanvasGestureAt = 0;
 
 /** Returns true if a canvas pan, pinch, or node drag ended within `windowMs`. */
@@ -463,27 +465,22 @@ export function installMobileTouchBridge(): () => void {
     }
   };
 
-  window.addEventListener('touchstart', onTouchStart, { passive: false });
-  window.addEventListener('touchmove', onTouchMove, { passive: false });
-  window.addEventListener('touchend', onTouchEnd, { passive: true });
-  window.addEventListener('touchcancel', onTouchEnd, { passive: true });
-  window.addEventListener('gesturestart', preventSafariGesture, { passive: false });
-  window.addEventListener('gesturechange', preventSafariGesture, { passive: false });
-  window.addEventListener('gestureend', preventSafariGesture, { passive: false });
-
-  return () => {
-    stopMomentum();
-    resetSingleTouch();
-    clearPendingPan();
-    clearPendingPinch();
-    if (pinchClearTimer !== null) window.clearTimeout(pinchClearTimer);
-    delete document.documentElement.dataset.pulsePinching;
-    window.removeEventListener('touchstart', onTouchStart);
-    window.removeEventListener('touchmove', onTouchMove);
-    window.removeEventListener('touchend', onTouchEnd);
-    window.removeEventListener('touchcancel', onTouchEnd);
-    window.removeEventListener('gesturestart', preventSafariGesture);
-    window.removeEventListener('gesturechange', preventSafariGesture);
-    window.removeEventListener('gestureend', preventSafariGesture);
-  };
+  return bindTabScopedTouchListeners({
+    isInactive: isCanvasTabInactive,
+    onTouchStart,
+    onTouchMove,
+    onTouchEnd,
+    onGesture: preventSafariGesture,
+    onDetach: () => {
+      stopMomentum();
+      resetSingleTouch();
+      clearPendingPan();
+      clearPendingPinch();
+      if (pinchClearTimer !== null) {
+        window.clearTimeout(pinchClearTimer);
+        pinchClearTimer = null;
+      }
+      delete document.documentElement.dataset.pulsePinching;
+    },
+  });
 }

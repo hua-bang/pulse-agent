@@ -41,14 +41,14 @@ export const ChatPanel = (props: ChatPanelProps) => {
       }}
       chrome={{
         ...viewProps.chrome,
-        composerAccessory: (
+        composerAccessory: sharedRoom.chatRoomActive ? (
           <SharedChatRoomBar
             active={sharedRoom.chatRoomActive}
             typingPeers={sharedRoom.typingPeers}
             queue={sharedRoom.queue}
             onCancelQueued={sharedRoom.cancelQueued}
           />
-        ),
+        ) : undefined,
       }}
     />
   );

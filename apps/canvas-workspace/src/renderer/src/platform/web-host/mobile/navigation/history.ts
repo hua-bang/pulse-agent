@@ -302,10 +302,19 @@ export function bindH5History(options: Options) {
   if (today) observer.observe(today, { attributeFilter: ['hidden'] });
   const inboxView = host.querySelector<HTMLElement>('.pulse-h5-inbox-root');
   if (inboxView) observer.observe(inboxView, { childList: true, subtree: true });
+  let scrollFrame = 0;
+  function rememberOnScroll() {
+    if (scrollFrame) return;
+    scrollFrame = window.requestAnimationFrame(() => {
+      scrollFrame = 0;
+      remember();
+    });
+  }
+
   window.addEventListener('popstate', pop);
   window.addEventListener('pulse-h5-session-resolved', resolved);
-  document.addEventListener('scroll', remember, true);
-  document.addEventListener('pointerdown', remember, true);
+  document.addEventListener('scroll', rememberOnScroll, { capture: true, passive: true });
+  document.addEventListener('pointerdown', remember, { capture: true, passive: true });
   record();
   return {
     record,
@@ -323,10 +332,11 @@ export function bindH5History(options: Options) {
     destroy() {
       observer.disconnect();
       window.cancelAnimationFrame(frame);
+      if (scrollFrame) window.cancelAnimationFrame(scrollFrame);
       if (closingTimer !== null) window.clearTimeout(closingTimer);
       window.removeEventListener('popstate', pop);
       window.removeEventListener('pulse-h5-session-resolved', resolved);
-      document.removeEventListener('scroll', remember, true);
+      document.removeEventListener('scroll', rememberOnScroll, true);
       document.removeEventListener('pointerdown', remember, true);
     },
   };

@@ -56,12 +56,18 @@
     left: -14px;
     right: -14px;
     bottom: -2px;
-    background: var(--chrome-glass);
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
+    background: var(--surface);
     border-bottom: 1px solid var(--border-light);
     z-index: -1;
     pointer-events: none;
+  }
+
+  html[data-pulse-web="true"][data-pulse-h5-tab="chat"]
+    .pulse-h5-shell:not(.is-task)
+    [data-h5-chat-topbar]
+    :is(.pulse-h5-context-pill, .pulse-h5-pill-group) {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
 
   html[data-pulse-web="true"][data-pulse-h5-tab="chat"]

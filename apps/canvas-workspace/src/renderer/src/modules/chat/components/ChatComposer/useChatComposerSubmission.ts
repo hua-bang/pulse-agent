@@ -114,5 +114,10 @@ export const useChatComposerSubmission = ({
     }
   }, [attachmentSendBlocked, attachments.length, clearInput, collectRequestContext, editableRef, input, isSubmitBlocked, onSubmitDuringRun, ownsInput]);
 
-  return { runInputSubmitting, submitCurrentInput, submitCurrentInputDuringRun };
+  const queueCurrentInput = useCallback(
+    () => submitCurrentInputDuringRun('follow-up'),
+    [submitCurrentInputDuringRun],
+  );
+
+  return { runInputSubmitting, submitCurrentInput, submitCurrentInputDuringRun, queueCurrentInput };
 };

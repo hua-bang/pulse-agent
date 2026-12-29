@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChatProcessStep } from '../../../../../../../shared/chat-content-blocks';
 import { useI18n } from '../../../../../i18n';
 import { SpinnerIcon } from '../../../../../components/icons';
@@ -65,7 +65,7 @@ function summarizeThinking(text: string): string {
   return firstLine.length > 68 ? `${firstLine.slice(0, 65)}...` : firstLine;
 }
 
-function ThinkingStepRow({
+const ThinkingStepRow = memo(function ThinkingStepRow({
   step,
   isLive,
 }: {
@@ -79,9 +79,13 @@ function ThinkingStepRow({
   const summary = summarizeThinking(step.text);
 
   useEffect(() => {
-    if (isLive && bodyRef.current) {
-      bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
-    }
+    if (!isLive) return;
+    const rafId = window.requestAnimationFrame(() => {
+      if (bodyRef.current) {
+        bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
   }, [isLive, step.text]);
 
   return (
@@ -118,7 +122,7 @@ function ThinkingStepRow({
       </div>
     </div>
   );
-}
+});
 
 export const ChatToolCalls = ({
   tools,

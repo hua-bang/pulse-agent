@@ -86,24 +86,27 @@ export function useSharedChatRoom({
   const heldTurnRef = useRef(false);
   const claimedConvIdRef = useRef<string | null>(null);
 
-  const lastAssistantMsg = messages.length > 0 && messages[messages.length - 1].role === 'assistant'
+  const shouldProjectLiveTurn = isRemote && supported && loading;
+  const lastAssistantMsg = shouldProjectLiveTurn && messages.length > 0 && messages[messages.length - 1].role === 'assistant'
     ? messages[messages.length - 1]
     : null;
-  const lastUserMsg = (() => {
-    for (let i = messages.length - 1; i >= 0; i -= 1) {
-      if (messages[i].role === 'user') return messages[i];
-    }
-    return null;
-  })();
+  const lastUserMsg = shouldProjectLiveTurn
+    ? (() => {
+      for (let i = messages.length - 1; i >= 0; i -= 1) {
+        if (messages[i].role === 'user') return messages[i];
+      }
+      return null;
+    })()
+    : null;
   const lastAssistant = lastAssistantMsg?.content ?? '';
   const latestTextRef = useRef(lastAssistant);
   latestTextRef.current = lastAssistant;
   const latestToolRef = useRef<string | undefined>(undefined);
-  latestToolRef.current = findRunningToolName(streamingTools);
+  latestToolRef.current = shouldProjectLiveTurn ? findRunningToolName(streamingTools) : undefined;
   const latestToolsRef = useRef<RemoteVpsChatRoomToolPreview[] | undefined>(undefined);
-  latestToolsRef.current = toToolPreviews(streamingTools);
+  latestToolsRef.current = shouldProjectLiveTurn ? toToolPreviews(streamingTools) : undefined;
   const latestBlocksRef = useRef<AgentChatContentBlock[] | undefined>(undefined);
-  latestBlocksRef.current = toContentBlockPreviews(lastAssistantMsg?.contentBlocks);
+  latestBlocksRef.current = shouldProjectLiveTurn ? toContentBlockPreviews(lastAssistantMsg?.contentBlocks) : undefined;
   const latestAttachmentsRef = useRef(lastUserMsg?.attachments);
   latestAttachmentsRef.current = lastUserMsg?.attachments && lastUserMsg.attachments.length > 0
     ? lastUserMsg.attachments

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useState } from 'react';
 import type { AgentChatMessage } from '../../../../../types';
 import { useI18n } from '../../../../../i18n';
 import type {
@@ -7,7 +7,7 @@ import type {
   WorkspaceOption,
 } from '../../../../../types';
 import type { SessionBackEntry } from '../../SessionBackBar';
-import { buildAnchorElementId, buildChatAnchors } from '../../utils/anchors';
+import { buildAnchorElementId, useChatAnchors } from '../../utils/anchors';
 import { restoreComposerFocusAfterRender } from '../../utils/focusRecovery';
 import { scopeFromSessionStoreId } from '../../../target/sessionScope';
 
@@ -137,7 +137,7 @@ export const useChatPanelSessionNavigation = ({
     setBackStack([]);
     await handleLoadSession(session.sessionId, session.sourceWorkspaceId);
   }, [busy, handleLoadSession]);
-  const anchors = useMemo(() => buildChatAnchors(messages), [messages]);
+  const anchors = useChatAnchors(messages);
   const onJumpAnchor = useCallback(
     (messageIndex: number) => flashAnchor(scopeId, messageIndex),
     [scopeId],
