@@ -345,4 +345,21 @@ describe('worker-dispatch helpers', () => {
       rmSync(hookDir, { recursive: true, force: true });
     }
   });
+
+  it('folds CR spinner overwrite frames and avoids false needs_attention or idle states', () => {
+    const folded = stripAnsiControlChars('⣻\r⣽\r⡿ Eviden\r⢿ Evidence across source files...\nDone');
+    expect(folded).toBe('⢿ Evidence across source files...\nDone');
+
+    const autoApproved = summarizeWorkerTerminalOutput(
+      'Running tool...\nStatus: auto-approved\nChecking files...',
+      true,
+    );
+    expect(autoApproved.state).toBe('running');
+
+    const persistentFooter = summarizeWorkerTerminalOutput(
+      'Analyzing repository files...\n? for shortcuts · shift+tab to cycle · tab to queue',
+      true,
+    );
+    expect(persistentFooter.state).toBe('running');
+  });
 });

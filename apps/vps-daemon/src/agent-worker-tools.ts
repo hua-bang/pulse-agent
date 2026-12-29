@@ -28,6 +28,7 @@ export interface VpsWorkerToolsContext {
   interactiveWorkers?: boolean;
   workspaceId: string;
   sessionId?: string;
+  batchId?: string;
   workDir: string;
   principal?: AuthPrincipal;
 }
@@ -44,7 +45,7 @@ async function waitForVpsShellReady(ptyHub: PtyHub, ptySessionId: string, timeou
 }
 
 export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string, Tool> {
-  const { ptyHub, workspaceId, sessionId, workDir, principal } = ctx;
+  const { ptyHub, workspaceId, sessionId, batchId, workDir, principal } = ctx;
   const effectiveWorkspaceId =
     workspaceId && workspaceId !== GLOBAL_CHAT_SCOPE_ID ? workspaceId : undefined;
 
@@ -113,6 +114,7 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
             cwd,
             workspaceId: effectiveWorkspaceId ?? GLOBAL_CHAT_SCOPE_ID,
             sessionId,
+            batchId,
             notifyOnComplete,
             cliSessionId: ids.cliSessionId,
             // Headless structured mode has no interactive TTY for approval prompts.
@@ -168,6 +170,7 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
             cwd,
             workspaceId: effectiveWorkspaceId ?? GLOBAL_CHAT_SCOPE_ID,
             sessionId,
+            batchId,
             notifyOnComplete,
             cliSessionId: ids.cliSessionId,
             interactive: true,
@@ -290,11 +293,12 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
           if (!ptyHub.write(ptySessionId, parts.submit)) {
             return JSON.stringify({ ok: false, error: 'Worker is not attached to this conversation' });
           }
-          sharedStructuredWorkerManager.markTerminalInput(ptySessionId, '\r');
-          sharedStructuredWorkerManager.recordTerminalFollowUp(ptySessionId, text);
+          sharedStructuredWorkerManager.markTerminalInput(ptySessionId, '\r', 'router');
+          sharedStructuredWorkerManager.recordTerminalFollowUp(ptySessionId, text, 'router');
           return JSON.stringify({ ok: true, ptySessionId, sent: true, executionConfirmed: false });
         }
         if (sharedStructuredWorkerManager.has(ptySessionId) && ptyHub.getScrollback(ptySessionId, 16) === null) {
+          sharedStructuredWorkerManager.setControlOwner(ptySessionId, 'router');
           const res = sharedStructuredWorkerManager.sendFollowUp(ptySessionId, text);
           return JSON.stringify({ ...res, ptySessionId, sent: res.ok });
         }
@@ -307,6 +311,7 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
         }
         await delay(40);
         ptyHub.write(ptySessionId, '\r');
+        sharedStructuredWorkerManager.markTerminalInput(ptySessionId, '\r', 'router');
         return JSON.stringify({ ok: true, ptySessionId, sent: true });
       },
     },
@@ -333,23 +338,35 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
             structured.ownerScopeId !== resolveStorageScopeId(principal ?? { kind: 'admin' }, workspaceId))) {
           return JSON.stringify({ ok: false, error: 'Worker belongs to another conversation' });
         }
-        if (structured && ptyHub.getScrollback(ptySessionId, 16) === null) {
-          const text = structured.finalResult || structured.logLines.join('\n');
+        const raw = ptyHub.getScrollback(ptySessionId, maxChars * 2);
+        const terminalTail = raw !== null ? stripAnsiControlChars(raw).slice(-maxChars).trim() : undefined;
+        const terminalSummary = raw !== null ? summarizeWorkerTerminalOutput(raw, true) : null;
+        if (structured) {
+          const text = structured.finalResult || structured.logLines.join('\n') || terminalTail || '';
+          const recentSteps = (structured.steps ?? []).slice(-12).map((step) => ({
+            kind: step.kind,
+            ...(step.speaker ? { speaker: step.speaker } : {}),
+            ...(step.toolName ? { toolName: step.toolName } : {}),
+            ...(step.detail ? { detail: step.detail.slice(0, 240) } : {}),
+            status: step.status,
+          }));
           return JSON.stringify({
             ok: true,
             mode: structured.mode,
-            alive: sharedStructuredWorkerManager.isRunning(ptySessionId),
+            alive: raw !== null || sharedStructuredWorkerManager.isRunning(ptySessionId),
             state: structured.state,
+            controlOwner: structured.controlOwner ?? 'router',
             stepCount: structured.stepCount,
             currentTool: structured.currentTool,
-            summaryLine: structured.summaryLine,
+            summaryLine: structured.summaryLine || terminalSummary?.summaryLine || '',
             finalResult: structured.finalResult,
             error: structured.error,
+            ...(recentSteps.length > 0 ? { recentSteps } : {}),
+            ...(terminalTail ? { terminalTail } : {}),
             ptySessionId,
             output: text.slice(-maxChars),
           });
         }
-        const raw = ptyHub.getScrollback(ptySessionId, maxChars * 2);
         if (raw === null) {
           return JSON.stringify({
             ok: false,
@@ -359,7 +376,7 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
             error: `Worker PTY session is not active: ${ptySessionId}`,
           });
         }
-        const cleaned = stripAnsiControlChars(raw).slice(-maxChars).trim();
+        const cleaned = terminalTail ?? '';
         const summary = summarizeWorkerTerminalOutput(raw, true);
         return JSON.stringify({
           ok: true,

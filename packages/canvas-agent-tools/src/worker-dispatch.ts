@@ -187,14 +187,25 @@ export function formatWorkerSubmission(
 }
 
 /**
- * Strip ANSI CSI/OSC escape sequences and carriage-return overwrite frames so
+ * Strip ANSI CSI/OSC escape sequences and fold carriage-return overwrite frames so
  * Router agents receive clean readable terminal output from `worker_read_output`.
  */
 export function stripAnsiControlChars(raw: string): string {
   const withoutOsc = raw.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '');
   const withoutCsi = withoutOsc.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '');
   const withoutSingleEsc = withoutCsi.replace(/\x1b[@-Z\\-_]/g, '');
-  return withoutSingleEsc.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  return withoutSingleEsc
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => {
+      if (!line.includes('\r')) return line;
+      const frames = line.split('\r');
+      for (let i = frames.length - 1; i >= 0; i--) {
+        if (frames[i].trim()) return frames[i];
+      }
+      return '';
+    })
+    .join('\n');
 }
 
 export type WorkerLiveState =
@@ -220,10 +231,16 @@ export interface StructuredWorkerStep {
   turn?: number;
 }
 
+export type WorkerControlOwner = 'router' | 'user';
+
 export interface StructuredWorkerSnapshot {
   /** Direct CLI tied to a single PTY lifetime. Never restart via a write. */
   interactive?: boolean;
   ownerScopeId?: string;
+  /** Shared batch/turn identifier for workers dispatched together by the Router. */
+  batchId?: string;
+  /** Who currently drives this worker; user takeover silences automatic Router relays. */
+  controlOwner?: WorkerControlOwner;
   dispatchId: string;
   ptySessionId: string;
   agentType: WorkerAgentType;
@@ -264,43 +281,98 @@ export interface StructuredWorkerSnapshot {
 }
 
 const MAX_COMPLETION_RESULT_CHARS = 3600;
+const MAX_BATCH_ITEM_CHARS = 2200;
 
-/**
- * Build a concise system-injected follow-up prompt that wakes up the Router
- * agent when an asynchronous worker finishes or fails.
- */
-export function formatWorkerCompletionPrompt(snapshot: StructuredWorkerSnapshot): string {
-  const agentLabel =
-    snapshot.agentType === 'claude-code'
-      ? 'Claude Code'
-      : snapshot.agentType === 'agy'
-        ? 'Antigravity (agy)'
-        : 'Codex';
-  const durationSec = snapshot.finishedAt
-    ? Math.max(1, Math.round((snapshot.finishedAt - snapshot.startedAt) / 1000))
-    : undefined;
-  const metaParts = [
-    `status: ${snapshot.state}`,
-    snapshot.stepCount > 0 ? `${snapshot.stepCount} steps` : null,
-    durationSec !== undefined ? `${durationSec}s` : null,
-  ].filter(Boolean);
+function formatWorkerAgentLabel(agentType: WorkerAgentType): string {
+  return agentType === 'claude-code'
+    ? 'Claude Code'
+    : agentType === 'agy'
+      ? 'Antigravity (agy)'
+      : 'Codex';
+}
 
+function formatSnapshotBody(snapshot: StructuredWorkerSnapshot, maxChars: number): string {
   const rawBody =
     snapshot.state === 'error'
       ? snapshot.error || snapshot.summaryLine || 'Worker exited with an error.'
       : snapshot.finalResult || snapshot.logLines.slice(-12).join('\n') || snapshot.summaryLine || 'Completed.';
-  const body =
-    rawBody.length > MAX_COMPLETION_RESULT_CHARS
-      ? `${rawBody.slice(0, MAX_COMPLETION_RESULT_CHARS)}\n…[truncated]`
-      : rawBody;
+  return rawBody.length > maxChars ? `${rawBody.slice(0, maxChars)}\n…[truncated]` : rawBody;
+}
+
+/**
+ * Build a concise system-injected follow-up prompt that wakes up the Router
+ * agent when an asynchronous worker finishes, ends a turn, or fails.
+ */
+export function formatWorkerCompletionPrompt(snapshot: StructuredWorkerSnapshot): string {
+  const agentLabel = formatWorkerAgentLabel(snapshot.agentType);
+  const durationSec = snapshot.finishedAt
+    ? Math.max(1, Math.round((snapshot.finishedAt - snapshot.startedAt) / 1000))
+    : undefined;
+  const isTurnEnd = Boolean(snapshot.interactive && snapshot.state === 'idle');
+  const statusTag = isTurnEnd ? 'turn_ended (idle)' : snapshot.state;
+  const metaParts = [
+    `status: ${statusTag}`,
+    snapshot.stepCount > 0 ? `${snapshot.stepCount} steps` : null,
+    durationSec !== undefined ? `${durationSec}s` : null,
+  ].filter(Boolean);
+
+  const verb = isTurnEnd ? 'ended a turn' : 'finished';
+  const body = formatSnapshotBody(snapshot, MAX_COMPLETION_RESULT_CHARS);
 
   return [
-    `[Worker Event] ${agentLabel} ("${snapshot.title}", dispatchId: ${snapshot.dispatchId}, ptySessionId: ${snapshot.ptySessionId}) finished (${metaParts.join(' · ')}).`,
+    `[Worker Event] ${agentLabel} ("${snapshot.title}", dispatchId: ${snapshot.dispatchId}, ptySessionId: ${snapshot.ptySessionId}) ${verb} (${metaParts.join(' · ')}).`,
     '',
     body,
     '',
-    'Actively verify and decide the next step: if other dispatched workers are still running, briefly note this update and wait; if this worker failed or left incomplete steps, diagnose the cause and retry via worker_send / worker_dispatch before escalating; if all work is verified complete, synthesize a crisp final response with key outcomes and 1-2 high-value next steps.',
+    isTurnEnd
+      ? 'Verify whether this worker actually finished the full requested task and verification. If it only proposed a plan, asked for confirmation, or skipped verification, push it to finish via worker_send without reporting early completion to the user; if it failed, diagnose and retry; only synthesize a final reply to the user once the work is genuinely complete.'
+      : 'Actively verify and decide the next step: if this worker failed or left incomplete steps, diagnose the cause and retry via worker_send / worker_dispatch before escalating; if all work is verified complete, synthesize a crisp final response with key outcomes.',
   ].join('\n');
+}
+
+/**
+ * Build a consolidated wake-up prompt for a batch of workers dispatched in the
+ * same Router turn (either when all workers settle or on the 3-minute partial timeout).
+ */
+export function formatWorkerBatchCompletionPrompt(
+  completed: readonly StructuredWorkerSnapshot[],
+  stillRunning: readonly StructuredWorkerSnapshot[] = [],
+  options: { partialTimeout?: boolean } = {},
+): string {
+  if (completed.length === 1 && stillRunning.length === 0 && !options.partialTimeout) {
+    return formatWorkerCompletionPrompt(completed[0]);
+  }
+  const perItemBudget = Math.max(800, Math.min(MAX_BATCH_ITEM_CHARS, Math.floor(6400 / Math.max(1, completed.length))));
+  const header = options.partialTimeout
+    ? `[Worker Batch Update] ${completed.length} worker(s) settled before the 3-minute partial report threshold; ${stillRunning.length} worker(s) still running.`
+    : `[Worker Batch Complete] All ${completed.length} newly settled worker(s) in this batch have finished.`;
+
+  const blocks = completed.map((snap) => {
+    const label = formatWorkerAgentLabel(snap.agentType);
+    const statusTag = snap.interactive && snap.state === 'idle' ? 'turn_ended (idle)' : snap.state;
+    const body = formatSnapshotBody(snap, perItemBudget);
+    return [
+      `### ${label} — "${snap.title}" (${snap.ptySessionId}, status: ${statusTag})`,
+      body,
+    ].join('\n');
+  });
+
+  const runningBlock =
+    stillRunning.length > 0
+      ? [
+          '### Still Running',
+          ...stillRunning.map(
+            (snap) =>
+              `- ${formatWorkerAgentLabel(snap.agentType)} ("${snap.title}", ${snap.ptySessionId}, status: ${snap.state}): ${snap.currentTool || snap.summaryLine || 'running'}`,
+          ),
+        ].join('\n')
+      : '';
+
+  const instruction = options.partialTimeout
+    ? 'Report the completed results concisely to the user and note which worker(s) are still running (they will report automatically when done; do not repeat already-reported findings later). If any settled worker stopped early without completing its task or verification, push it via worker_send.'
+    : 'Verify that every worker actually completed its full task and verification (if any interactive worker ended a turn early with only a plan or question, push it via worker_send instead of reporting early completion). Once verified, synthesize ONE crisp final response covering all outcomes without repeating earlier updates.';
+
+  return [header, '', ...blocks, ...(runningBlock ? ['', runningBlock] : []), '', instruction].join('\n');
 }
 
 export const STRUCTURED_WORKER_SNAPSHOT_PREFIX = '__PULSE_WORKER_SNAPSHOT__:';
@@ -676,12 +748,12 @@ export interface WorkerOutputSummary {
 const DECORATIVE_LINE_RE =
   /^[\s─━│┃┌┐└┘├┤┬┴┼╭╮╰╯═║╔╗╚╝╠╣╦╩╬⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⠁⠂⠄⡀⢀⠠⠐⠈·•*+=-]+$/;
 const NEEDS_ATTENTION_RE =
-  /do you trust|yes,\s*proceed|allow once|allow always|approve|proceed\?|\[y\/n\]|\(y\/n\)|press enter to|waiting for permission|confirm to continue/i;
+  /do you trust|yes,\s*proceed|allow once|allow always|waiting for approval|approval required|\bapprove\b(?!d\b)|proceed\?|\[y\/n\]|\(y\/n\)|press enter to|waiting for permission|confirm to continue/i;
+const AUTO_APPROVED_STATUS_RE = /\bauto[- ]approved\b/i;
 const FATAL_ERROR_RE =
   /command not found|enoent|authentication failed|invalid api key|unauthorized|permission denied|fatal error|syntax error/i;
 const IDLE_PROMPT_RE = /^(?:[❯›>$]|(?:claude|codex|agy)>)\s*$/i;
-const IDLE_FOOTER_RE =
-  /(?:worked for \d+[smh]|^\?\s+for shortcuts|shift\+tab to cycle|f2 to view|tab to queue|press enter to send|waiting for input)/im;
+const IDLE_FOOTER_RE = /(?:worked for \d+[smh]|waiting for input)/im;
 
 /**
  * Extract clean readable lines and infer real-time worker lifecycle state from
@@ -703,7 +775,11 @@ export function summarizeWorkerTerminalOutput(
   }
 
   const tailLines = lines.slice(-Math.max(1, maxTailLines));
-  const recentWindow = tailLines.slice(-6).join('\n');
+  const recentLines = tailLines.slice(-6);
+  const recentWindow = recentLines.join('\n');
+  const attentionWindow = recentLines
+    .filter((line) => !AUTO_APPROVED_STATUS_RE.test(line))
+    .join('\n');
   const lastLine = tailLines[tailLines.length - 1] ?? '';
   const trailingLines = tailLines.slice(-5);
   const meaningfulLine =
@@ -720,7 +796,7 @@ export function summarizeWorkerTerminalOutput(
   if (tailLines.length === 0) {
     return { state: 'starting', summaryLine: '', tailLines: [] };
   }
-  if (NEEDS_ATTENTION_RE.test(recentWindow)) {
+  if (NEEDS_ATTENTION_RE.test(attentionWindow)) {
     return { state: 'needs_attention', summaryLine, tailLines };
   }
   if (FATAL_ERROR_RE.test(tailLines.slice(-3).join('\n'))) {
@@ -833,7 +909,7 @@ export function buildWorkerRoutingPromptGuidance(
   userText: string,
   existingWorkers: readonly Pick<
     StructuredWorkerSnapshot,
-    'ptySessionId' | 'agentType' | 'title' | 'state' | 'startedAt'
+    'ptySessionId' | 'agentType' | 'title' | 'state' | 'startedAt' | 'updatedAt' | 'controlOwner' | 'summaryLine'
   >[] = [],
 ): string {
   const sections: string[] = [
@@ -842,16 +918,19 @@ export function buildWorkerRoutingPromptGuidance(
       '- Handle small tasks directly (quick reads, single-file edits, minor CSS/UI tweaks, simple commands, questions) with built-in tools; do NOT call `worker_dispatch`.',
       '- Call `worker_dispatch` only when the user explicitly requests/mentions Claude Code, Codex, or Antigravity (agy), or for genuinely heavy multi-file / long-running / parallel coding tasks.',
       '- Before calling `worker_dispatch`, check existing workers in this session: for related follow-up work, reuse an existing completed/idle worker via `worker_send` (automatic `--resume`) instead of spawning a new one.',
+      '- In every `worker_dispatch` prompt, state concrete Done Criteria and instruct the worker to complete investigation, implementation, and verification end-to-end without stopping early to ask for confirmation unless genuinely blocked.',
     ].join('\n'),
   ];
 
   if (existingWorkers.length > 0) {
     const recent = [...existingWorkers]
-      .sort((a, b) => b.startedAt - a.startedAt)
-      .slice(0, 8);
-    const rows = recent.map(
-      (w) => `- \`${w.ptySessionId}\` (${w.agentType}, ${w.state}): "${w.title}"`,
-    );
+      .sort((a, b) => (b.updatedAt ?? b.startedAt) - (a.updatedAt ?? a.startedAt))
+      .slice(0, 16);
+    const rows = recent.map((w) => {
+      const ownerTag = w.controlOwner === 'user' ? ', user-takeover' : '';
+      const hint = w.summaryLine ? ` — ${w.summaryLine.slice(0, 80)}` : '';
+      return `- \`${w.ptySessionId}\` (${w.agentType}, ${w.state}${ownerTag}): "${w.title}"${hint}`;
+    });
     sections.push(
       ['## Existing Workers in This Session (prefer `worker_send` to reuse)', ...rows].join('\n'),
     );

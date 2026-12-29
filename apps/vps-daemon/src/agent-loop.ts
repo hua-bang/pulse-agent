@@ -4,7 +4,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import {
   buildWorkerRoutingPromptGuidance,
-  formatWorkerCompletionPrompt,
+  formatWorkerBatchCompletionPrompt,
+  parseWorkerMentions,
   sharedStructuredWorkerManager,
   type AgentCapabilityPort,
 } from '@pulse-coder/canvas-agent-tools';
@@ -776,6 +777,7 @@ export function createVpsAgentController(options: {
         dataDir,
         workspaceId: logicalWorkspaceId,
         sessionId,
+        batchId: ctx.info.runId,
         workDir: runDir,
         ptyHub,
         principal: turnInput.principal,
@@ -988,6 +990,11 @@ export function createVpsAgentController(options: {
     const runDir = await workspaceDirs.resolve(wantsGlobal && tokenWs ? tokenWs : workspaceId, body.cwd, principal);
     const sessionKey = `${storageScopeId}:${sessionId}`;
     sharedStructuredWorkerManager.resetAutoRelayCount(sessionKey);
+    for (const mention of parseWorkerMentions(userText)) {
+      if (mention.kind === 'session') {
+        sharedStructuredWorkerManager.setControlOwner(mention.ptySessionId, 'router');
+      }
+    }
     if (principal.kind === 'admin') {
       await triggers.cancelSessionFollowups(storageScopeId, sessionId).catch(() => undefined);
     }
@@ -1049,22 +1056,24 @@ export function createVpsAgentController(options: {
     }
   >();
 
-  const unsubscribeWorkerFinish = sharedStructuredWorkerManager.onDidFinish((snapshot) => {
-    if (!snapshot.sessionId) return;
-    const directKey = `${snapshot.workspaceId || GLOBAL_CHAT_SCOPE_ID}:${snapshot.sessionId}`;
-    const matchedEntry = snapshot.ownerScopeId
-      ? lastWorkerSessionContext.get(`${snapshot.ownerScopeId}:${snapshot.sessionId}`)
+  const unsubscribeWorkerFinish = sharedStructuredWorkerManager.onDidRelayBatch((event) => {
+    if (!event.sessionId || event.completed.length === 0) return;
+    const directKey = `${event.workspaceId || GLOBAL_CHAT_SCOPE_ID}:${event.sessionId}`;
+    const matchedEntry = event.ownerScopeId
+      ? lastWorkerSessionContext.get(`${event.ownerScopeId}:${event.sessionId}`)
       : lastWorkerSessionContext.get(directKey) ??
-      [...lastWorkerSessionContext.entries()].find(([k]) => k.endsWith(`:${snapshot.sessionId}`))?.[1];
+      [...lastWorkerSessionContext.entries()].find(([k]) => k.endsWith(`:${event.sessionId}`))?.[1];
     if (!matchedEntry) return;
-    const sessionKey = `${matchedEntry.storageScopeId}:${snapshot.sessionId}`;
+    const sessionKey = `${matchedEntry.storageScopeId}:${event.sessionId}`;
     if (!sharedStructuredWorkerManager.consumeAutoRelayBudget(sessionKey, 5)) return;
-    const wakeupPrompt = formatWorkerCompletionPrompt(snapshot);
+    const wakeupPrompt = formatWorkerBatchCompletionPrompt(event.completed, event.stillRunning, {
+      partialTimeout: event.partialTimeout,
+    });
     runs.submit(
       {
         runId: randomUUID(),
         workspaceId: matchedEntry.storageScopeId,
-        sessionId: snapshot.sessionId,
+        sessionId: event.sessionId,
         clientId: 'worker-auto-relay',
         senderName: 'Worker Auto-Relay',
         prompt: wakeupPrompt,
