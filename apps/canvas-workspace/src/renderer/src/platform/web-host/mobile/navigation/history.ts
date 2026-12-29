@@ -160,10 +160,35 @@ export function bindH5History(options: Options) {
     return undefined;
   }
 
+  let workerLayer: 'detail' | 'terminal' | null = null;
+
+  function onWorkerLayer(event: Event) {
+    const nextLayer = (event as CustomEvent<{ layer?: 'detail' | 'terminal' | 'closed' }>).detail
+      ?.layer;
+    workerLayer = nextLayer === 'detail' || nextLayer === 'terminal' ? nextLayer : null;
+    syncLayers();
+  }
+
   function syncLayers() {
     if (!enabled() || closing || restoring || pending) return;
     const current = entries[index];
     if (!current) return;
+    if (workerLayer === 'terminal') {
+      if (current.layer === 'worker-terminal') return;
+      remember();
+      write(
+        { visit: current.visit, layer: 'worker-terminal' },
+        Boolean(current.layer && current.layer !== 'worker-detail'),
+      );
+      return;
+    }
+    if (workerLayer === 'detail') {
+      if (current.layer === 'worker-detail') return;
+      if (current.layer === 'worker-terminal') return consume();
+      remember();
+      write({ visit: current.visit, layer: 'worker-detail' }, Boolean(current.layer));
+      return;
+    }
     if (root.dataset.pulseMobileTerminal === 'true') {
       if (current.layer === 'mobile-terminal') return;
       remember();
@@ -190,6 +215,11 @@ export function bindH5History(options: Options) {
   }
 
   function dismiss() {
+    if (workerLayer === 'terminal' || workerLayer === 'detail') {
+      workerLayer = workerLayer === 'terminal' ? 'detail' : null;
+      window.dispatchEvent(new CustomEvent('pulse-h5-worker-back'));
+      return;
+    }
     if (root.dataset.pulseMobileTerminal === 'true') {
       document
         .querySelector<HTMLButtonElement>(
@@ -218,6 +248,7 @@ export function bindH5History(options: Options) {
   }
 
   function reopen(layer: string) {
+    if (layer === 'worker-detail' && workerLayer === 'detail') return;
     if (layer === 'today') options.openToday();
     else if (layer === 'half' || layer === 'full') options.openCanvasChat(layer);
     else if (layer === 'pulse-h5-drawer-backdrop') {
@@ -313,6 +344,7 @@ export function bindH5History(options: Options) {
 
   window.addEventListener('popstate', pop);
   window.addEventListener('pulse-h5-session-resolved', resolved);
+  window.addEventListener('pulse-h5-worker-layer', onWorkerLayer);
   document.addEventListener('scroll', rememberOnScroll, { capture: true, passive: true });
   document.addEventListener('pointerdown', remember, { capture: true, passive: true });
   record();
@@ -336,6 +368,7 @@ export function bindH5History(options: Options) {
       if (closingTimer !== null) window.clearTimeout(closingTimer);
       window.removeEventListener('popstate', pop);
       window.removeEventListener('pulse-h5-session-resolved', resolved);
+      window.removeEventListener('pulse-h5-worker-layer', onWorkerLayer);
       document.removeEventListener('scroll', rememberOnScroll, true);
       document.removeEventListener('pointerdown', remember, true);
     },

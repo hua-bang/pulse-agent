@@ -12,6 +12,7 @@ import {
 import { hasWorkerViews } from './useWorkerLayout';
 import type {
   StructuredWorkerStep,
+  WorkerControlOwner,
   WorkerLiveState,
 } from '@pulse-coder/canvas-agent-tools/worker-dispatch';
 
@@ -26,6 +27,8 @@ export interface WorkerOverviewEntry {
   title: string;
   mode?: 'structured' | 'terminal';
   state: WorkerOverviewState;
+  syncState?: 'synced' | 'reconnecting';
+  controlOwner?: WorkerControlOwner;
   stopStatus?: 'pending' | 'failed' | 'unconfirmed';
   startedAt?: number;
   finishedAt?: number;

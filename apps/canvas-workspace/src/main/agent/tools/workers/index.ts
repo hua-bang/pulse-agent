@@ -1,4 +1,4 @@
-import { workerSession } from './turn';
+import { workerBatchId, workerSession } from './turn';
 import { GLOBAL_CHAT_STORE_ID } from '../../../../shared/agent-chat';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -13,6 +13,7 @@ import {
   planWorkerLaunchCommand,
   prepareWorkerPtyHooks,
   sharedStructuredWorkerManager,
+  stripAnsiControlChars,
   summarizeWorkerTerminalOutput,
   type WorkerAgentType,
   type WorkerDispatchResult,
@@ -65,6 +66,7 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
         const title = String(input.title ?? '').trim() || `${agentType} task`;
         const prompt = String(input.prompt ?? '').trim();
         const sessionId = workerSession(workspaceId);
+        const batchId = workerBatchId(workspaceId);
         if (input.mode !== undefined && input.mode !== 'structured' && input.mode !== 'terminal') {
           return JSON.stringify({ ok: false, error: 'Invalid Worker mode' });
         }
@@ -94,6 +96,7 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
             cwd,
             workspaceId: workspaceId || undefined,
             sessionId,
+            batchId,
             notifyOnComplete,
             cliSessionId: ids.cliSessionId,
             // Headless structured mode has no interactive TTY for approval prompts.
@@ -141,7 +144,7 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
             return JSON.stringify({ ok: false, error: res.ok ? 'Duplicate Worker' : res.error });
           }
           sharedStructuredWorkerManager.registerTerminalWorker({
-            ...ids, agentType, title, cwd, workspaceId: owner, sessionId, notifyOnComplete, interactive: true, prompt,
+            ...ids, agentType, title, cwd, workspaceId: owner, sessionId, batchId, notifyOnComplete, interactive: true, prompt,
           });
           return JSON.stringify({ ok: true, mode: 'terminal', ...ids, agentType, title, cwd, workspaceId: owner });
         }
@@ -249,11 +252,12 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
           if (!writeToSession(ptySessionId, parts.submit)) {
             return JSON.stringify({ ok: false, error: 'Worker is not attached to this conversation' });
           }
-          sharedStructuredWorkerManager.markTerminalInput(ptySessionId, '\r');
-          sharedStructuredWorkerManager.recordTerminalFollowUp(ptySessionId, text);
+          sharedStructuredWorkerManager.markTerminalInput(ptySessionId, '\r', 'router');
+          sharedStructuredWorkerManager.recordTerminalFollowUp(ptySessionId, text, 'router');
           return JSON.stringify({ ok: true, ptySessionId, sent: true, executionConfirmed: false });
         }
         if (sharedStructuredWorkerManager.has(ptySessionId) && !hasSession(ptySessionId)) {
+          sharedStructuredWorkerManager.setControlOwner(ptySessionId, 'router');
           const res = sharedStructuredWorkerManager.sendFollowUp(ptySessionId, text);
           return JSON.stringify({ ...res, ptySessionId, sent: res.ok });
         }
@@ -265,6 +269,7 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
         }
         await delay(40);
         writeToSession(ptySessionId, '\r');
+        sharedStructuredWorkerManager.markTerminalInput(ptySessionId, '\r', 'router');
         return JSON.stringify({ ok: true, ptySessionId, sent: true });
       },
     },
@@ -287,41 +292,56 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
         const ptySessionId = String(input.ptySessionId ?? '').trim();
         const maxChars = typeof input.maxChars === 'number' ? input.maxChars : 6000;
         const structured = sharedStructuredWorkerManager.getSnapshot(ptySessionId);
-        if (structured && !hasSession(ptySessionId)) {
-          const text = structured.finalResult || structured.logLines.join('\n');
+        const alive = hasSession(ptySessionId);
+        const snap = alive ? getSessionScrollback(ptySessionId, maxChars * 2) : null;
+        const terminalTail =
+          snap?.ok && snap.text ? stripAnsiControlChars(snap.text).slice(-maxChars).trim() : undefined;
+        const terminalSummary =
+          snap?.ok && snap.text ? summarizeWorkerTerminalOutput(snap.text, alive) : null;
+        if (structured) {
+          const text = structured.finalResult || structured.logLines.join('\n') || terminalTail || '';
+          const recentSteps = (structured.steps ?? []).slice(-12).map((step) => ({
+            kind: step.kind,
+            ...(step.speaker ? { speaker: step.speaker } : {}),
+            ...(step.toolName ? { toolName: step.toolName } : {}),
+            ...(step.detail ? { detail: step.detail.slice(0, 240) } : {}),
+            status: step.status,
+          }));
           return JSON.stringify({
             ok: true,
-            mode: 'structured',
-            alive: sharedStructuredWorkerManager.isRunning(ptySessionId),
+            mode: structured.mode,
+            alive: alive || sharedStructuredWorkerManager.isRunning(ptySessionId),
             state: structured.state,
+            controlOwner: structured.controlOwner ?? 'router',
             stepCount: structured.stepCount,
             currentTool: structured.currentTool,
-            summaryLine: structured.summaryLine,
+            summaryLine: structured.summaryLine || terminalSummary?.summaryLine || '',
             finalResult: structured.finalResult,
             error: structured.error,
+            ...(recentSteps.length > 0 ? { recentSteps } : {}),
+            ...(terminalTail ? { terminalTail } : {}),
             ptySessionId,
             output: text.slice(-maxChars),
           });
         }
-        const alive = hasSession(ptySessionId);
-        const snap = getSessionScrollback(ptySessionId, maxChars);
-        if (!snap.ok) {
+        const fallbackSnap = snap ?? getSessionScrollback(ptySessionId, maxChars);
+        if (!fallbackSnap.ok) {
           return JSON.stringify({
             ok: false,
             alive,
             state: alive ? 'starting' : 'exited',
             ptySessionId,
-            error: snap.error ?? `Worker PTY session not found: ${ptySessionId}`,
+            error: fallbackSnap.error ?? `Worker PTY session not found: ${ptySessionId}`,
           });
         }
-        const summary = summarizeWorkerTerminalOutput(snap.text ?? '', alive);
+        const summary = summarizeWorkerTerminalOutput(fallbackSnap.text ?? '', alive);
         return JSON.stringify({
           ok: true,
           alive,
           state: summary.state,
           summaryLine: summary.summaryLine,
           ptySessionId,
-          output: snap.text ?? '',
+          output: terminalTail ?? stripAnsiControlChars(fallbackSnap.text ?? '').slice(-maxChars).trim(),
         });
       },
     },

@@ -31,6 +31,7 @@ export interface VpsEngineToolsContext {
   dataDir?: string;
   workspaceId: string;
   sessionId?: string;
+  batchId?: string;
   workDir: string;
   ptyHub?: PtyHub;
   interactiveWorkers?: boolean;
@@ -700,6 +701,7 @@ export function createVpsEngineTools(ctx: VpsEngineToolsContext): Record<string,
           interactiveWorkers: ctx.interactiveWorkers,
           workspaceId,
           sessionId: ctx.sessionId,
+          batchId: ctx.batchId,
           workDir,
           principal: ctx.principal,
         })

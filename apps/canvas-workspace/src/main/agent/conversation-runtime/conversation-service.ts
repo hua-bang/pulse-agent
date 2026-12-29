@@ -23,7 +23,8 @@ import {
   type VpsRunnerDeps,
 } from './vps-conversation-runner';
 import {
-  formatWorkerCompletionPrompt,
+  formatWorkerBatchCompletionPrompt,
+  parseWorkerMentions,
   sharedStructuredWorkerManager,
 } from '@pulse-coder/canvas-agent-tools';
 import type { VpsRunHandlers } from '../../../shared/vps-agent/run-stream';
@@ -81,13 +82,16 @@ export class ConversationRuntimeService {
     /** Resolves VPS runner deps when a workspace's chat runs on its daemon. */
     private readonly resolveVpsChat: (scope: AgentScope) => Promise<VpsRunnerDeps | null> = async () => null,
   ) {
-    sharedStructuredWorkerManager.onDidFinish((snapshot) => {
-      const sid = snapshot.sessionId;
-      if (!sid) return;
+    sharedStructuredWorkerManager.onDidRelayBatch((event) => {
+      const sid = event.sessionId;
+      if (!sid || event.completed.length === 0) return;
       const scope = this.scopeBySessionId.get(sid);
       if (!scope || this.vpsChat.has(scopeKey(scope))) return;
       if (!sharedStructuredWorkerManager.consumeAutoRelayBudget(sid, 5)) return;
-      void this.chat(scope, sid, formatWorkerCompletionPrompt(snapshot)).then(async (res) => {
+      const prompt = formatWorkerBatchCompletionPrompt(event.completed, event.stillRunning, {
+        partialTimeout: event.partialTimeout,
+      });
+      void this.chat(scope, sid, prompt).then(async (res) => {
         if (!res.ok || this.backgroundUpdateListeners.size === 0) return;
         const store = this.stores.get(scopeKey(scope));
         const messages = store ? await store.loadMessages(sid).catch(() => null) : null;
@@ -232,8 +236,13 @@ export class ConversationRuntimeService {
     input?: Omit<ConversationSendInput, 'message'>,
   ): Promise<ChatResponse> {
     this.scopeBySessionId.set(sessionId, scope);
-    if (!message.startsWith('[Worker Event]')) {
+    if (!message.startsWith('[Worker ')) {
       sharedStructuredWorkerManager.resetAutoRelayCount(sessionId);
+      for (const mention of parseWorkerMentions(message)) {
+        if (mention.kind === 'session') {
+          sharedStructuredWorkerManager.setControlOwner(mention.ptySessionId, 'router');
+        }
+      }
     }
     const timing = beginCanvasHostRun(scope.kind, input?.trace?.runId, sessionId);
     timing.deferCompletion = true;

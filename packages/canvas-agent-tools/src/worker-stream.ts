@@ -12,6 +12,7 @@ import {
   type StructuredWorkerSnapshot,
   type StructuredWorkerStep,
   type WorkerAgentType,
+  type WorkerControlOwner,
 } from './worker-dispatch.js';
 import {
   cleanupWorkerHookFiles,
@@ -25,6 +26,7 @@ const MAX_LOG_LINES = 80;
 const MAX_STEPS = 80;
 const MAX_RETAINED_RUNS = 40;
 const DEFAULT_RUN_TIMEOUT_MS = 60 * 60_000;
+const DEFAULT_BATCH_PARTIAL_TIMEOUT_MS = 3 * 60_000;
 const DEFAULT_PERSIST_PATH = join(homedir(), '.pulse-coder', 'worker-snapshots.json');
 const ACTIVE_STATES = new Set(['starting', 'running', 'needs_attention']);
 
@@ -37,6 +39,7 @@ export interface StartStructuredWorkerInput {
   cwd: string;
   workspaceId?: string;
   sessionId?: string;
+  batchId?: string;
   notifyOnComplete?: boolean;
   cliSessionId?: string;
   codexSessionId?: string;
@@ -261,11 +264,31 @@ function applyDelta(run: ManagedStructuredRun, delta: StructuredWorkerDelta): vo
 export type WorkerFinishListener = (snapshot: StructuredWorkerSnapshot) => void;
 export type WorkerChangeListener = (snapshot: StructuredWorkerSnapshot) => void;
 
+export interface WorkerBatchRelayEvent {
+  batchId?: string;
+  sessionId?: string;
+  workspaceId?: string;
+  ownerScopeId?: string;
+  partialTimeout: boolean;
+  completed: StructuredWorkerSnapshot[];
+  stillRunning: StructuredWorkerSnapshot[];
+}
+
+export type WorkerBatchRelayListener = (event: WorkerBatchRelayEvent) => void;
+
+interface BatchRelayState {
+  pending: Map<string, StructuredWorkerSnapshot>;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
 export class StructuredWorkerManager {
   private readonly runs = new Map<string, ManagedStructuredRun>();
   private readonly finishListeners = new Set<WorkerFinishListener>();
+  private readonly batchRelayListeners = new Set<WorkerBatchRelayListener>();
   private readonly changeListeners = new Set<WorkerChangeListener>();
   private readonly autoRelayCounts = new Map<string, number>();
+  private readonly batchStates = new Map<string, BatchRelayState>();
+  private batchPartialTimeoutMs = DEFAULT_BATCH_PARTIAL_TIMEOUT_MS;
   private persistPath: string | null = null;
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
   private hookWatcher: WorkerHookWatcher | null = null;
@@ -354,6 +377,17 @@ export class StructuredWorkerManager {
     };
   }
 
+  onDidRelayBatch(listener: WorkerBatchRelayListener): () => void {
+    this.batchRelayListeners.add(listener);
+    return () => {
+      this.batchRelayListeners.delete(listener);
+    };
+  }
+
+  setBatchPartialTimeoutMs(ms: number): void {
+    if (Number.isFinite(ms) && ms > 0) this.batchPartialTimeoutMs = ms;
+  }
+
   onDidChange(listener: WorkerChangeListener): () => void {
     this.changeListeners.add(listener);
     return () => {
@@ -389,9 +423,94 @@ export class StructuredWorkerManager {
     }
   }
 
+  private dispatchBatchEvent(event: WorkerBatchRelayEvent): void {
+    for (const listener of this.batchRelayListeners) {
+      try {
+        listener(event);
+      } catch {
+        // Never let a subscriber error break worker lifecycle cleanup.
+      }
+    }
+  }
+
+  private activeBatchSiblings(batchId: string): StructuredWorkerSnapshot[] {
+    const active: StructuredWorkerSnapshot[] = [];
+    for (const run of this.runs.values()) {
+      const s = run.snapshot;
+      if (s.batchId !== batchId) continue;
+      if (s.notifyOnComplete === false || s.controlOwner === 'user') continue;
+      if (ACTIVE_STATES.has(s.state)) {
+        active.push(cloneSnapshot(s));
+      }
+    }
+    return active;
+  }
+
+  private flushBatch(batchId: string, partialTimeout: boolean): void {
+    const batch = this.batchStates.get(batchId);
+    if (!batch) return;
+    if (batch.timer) {
+      clearTimeout(batch.timer);
+      batch.timer = undefined;
+    }
+    const completed = Array.from(batch.pending.values());
+    batch.pending.clear();
+    const stillRunning = this.activeBatchSiblings(batchId);
+    if (stillRunning.length === 0) {
+      this.batchStates.delete(batchId);
+    }
+    if (completed.length === 0) return;
+    const anchor = completed[0];
+    this.dispatchBatchEvent({
+      batchId,
+      sessionId: anchor.sessionId,
+      workspaceId: anchor.workspaceId,
+      ownerScopeId: anchor.ownerScopeId,
+      partialTimeout: partialTimeout && stillRunning.length > 0,
+      completed,
+      stillRunning,
+    });
+  }
+
+  private enqueueBatchRelay(snapshot: StructuredWorkerSnapshot): void {
+    if (this.batchRelayListeners.size === 0) return;
+    if (snapshot.controlOwner === 'user') return;
+    const batchId = snapshot.batchId;
+    if (!batchId) {
+      this.dispatchBatchEvent({
+        sessionId: snapshot.sessionId,
+        workspaceId: snapshot.workspaceId,
+        ownerScopeId: snapshot.ownerScopeId,
+        partialTimeout: false,
+        completed: [snapshot],
+        stillRunning: [],
+      });
+      return;
+    }
+    let batch = this.batchStates.get(batchId);
+    if (!batch) {
+      batch = { pending: new Map() };
+      this.batchStates.set(batchId, batch);
+    }
+    batch.pending.set(snapshot.ptySessionId, snapshot);
+    const stillRunning = this.activeBatchSiblings(batchId);
+    if (stillRunning.length === 0) {
+      this.flushBatch(batchId, false);
+      return;
+    }
+    if (!batch.timer) {
+      batch.timer = setTimeout(() => {
+        this.flushBatch(batchId, true);
+      }, this.batchPartialTimeoutMs);
+      batch.timer.unref?.();
+    }
+  }
+
   private emitFinished(snapshot: StructuredWorkerSnapshot): void {
     this.emitChanged(snapshot);
-    if (snapshot.notifyOnComplete === false || snapshot.state === 'stopped') return;
+    if (snapshot.notifyOnComplete === false || snapshot.state === 'stopped') {
+      return;
+    }
     const copy = cloneSnapshot(snapshot);
     for (const listener of this.finishListeners) {
       try {
@@ -400,6 +519,7 @@ export class StructuredWorkerManager {
         // Never let a subscriber error break worker lifecycle cleanup.
       }
     }
+    this.enqueueBatchRelay(copy);
   }
 
   private pruneOldRuns(): void {
@@ -620,6 +740,8 @@ export class StructuredWorkerManager {
       cwd: input.cwd,
       workspaceId: input.workspaceId,
       sessionId: input.sessionId,
+      ...(input.batchId ? { batchId: input.batchId } : {}),
+      controlOwner: 'router',
       notifyOnComplete: input.notifyOnComplete ?? true,
       mode: 'structured',
       state: 'starting',
@@ -668,6 +790,8 @@ export class StructuredWorkerManager {
       cwd: input.cwd,
       workspaceId: input.workspaceId,
       sessionId: input.sessionId,
+      ...(input.batchId ? { batchId: input.batchId } : {}),
+      controlOwner: 'router',
       notifyOnComplete: input.notifyOnComplete ?? false,
       ...(input.interactive ? {
         interactive: true,
@@ -951,31 +1075,67 @@ export class StructuredWorkerManager {
     if (event.state === 'running') {
       s.finishedAt = undefined;
     }
-    if (reply && s.notifyOnComplete) this.emitFinished(s);
+    if ((reply || event.state === 'error') && s.notifyOnComplete) this.emitFinished(s);
     else this.emitChanged(s);
   }
 
+  /** Explicitly set who currently drives a worker (`router` or `user`). */
+  setControlOwner(ptySessionId: string, owner: WorkerControlOwner): void {
+    const run = this.runs.get(ptySessionId);
+    if (!run || run.snapshot.controlOwner === owner) return;
+    run.snapshot.controlOwner = owner;
+    this.emitChanged(run.snapshot);
+    const batchId = run.snapshot.batchId;
+    if (owner === 'user' && batchId && this.batchStates.has(batchId)) {
+      if (this.activeBatchSiblings(batchId).length === 0) {
+        this.flushBatch(batchId, false);
+      }
+    }
+  }
+
   /** Only record explicit chat submissions. Raw terminal keystrokes can include secrets. */
-  recordTerminalFollowUp(ptySessionId: string, text: string): void {
+  recordTerminalFollowUp(
+    ptySessionId: string,
+    text: string,
+    origin: WorkerControlOwner = 'user',
+  ): void {
     const run = this.runs.get(ptySessionId);
     if (!run?.snapshot.interactive || run.snapshot.finishedAt !== undefined || !text.trim()) return;
+    const prevOwner = run.snapshot.controlOwner;
+    run.snapshot.controlOwner = origin;
     appendStep(run, {
       kind: 'followup', speaker: 'user', detail: text.trim().slice(0, 4096),
       startedAt: Date.now(), status: 'done',
     });
     this.emitChanged(run.snapshot);
+    const batchId = run.snapshot.batchId;
+    if (origin === 'user' && prevOwner !== 'user' && batchId && this.batchStates.has(batchId)) {
+      if (this.activeBatchSiblings(batchId).length === 0) {
+        this.flushBatch(batchId, false);
+      }
+    }
   }
 
-  /** Flip an idle/waiting terminal worker back to running when the user submits input in PTY. */
-  markTerminalInput(ptySessionId: string, data: string): void {
+  /** Flip an idle/waiting terminal worker back to running when input is submitted in PTY. */
+  markTerminalInput(
+    ptySessionId: string,
+    data: string,
+    origin: WorkerControlOwner = 'user',
+  ): void {
     if (!data.includes('\r') && !data.includes('\n')) return;
     const run = this.runs.get(ptySessionId);
     if (!run || run.snapshot.mode !== 'terminal') return;
+    let changed = false;
+    if (run.snapshot.interactive && run.snapshot.controlOwner !== origin) {
+      run.snapshot.controlOwner = origin;
+      changed = true;
+    }
     if (run.snapshot.state === 'idle' || run.snapshot.state === 'needs_attention') {
       run.snapshot.state = 'running';
       run.snapshot.finishedAt = undefined;
-      this.emitChanged(run.snapshot);
+      changed = true;
     }
+    if (changed) this.emitChanged(run.snapshot);
   }
 
   /** Record PTY process exit so terminal workers settle cleanly and can resume in structured mode later. */
@@ -993,7 +1153,14 @@ export class StructuredWorkerManager {
       s.state = exitCode === 0 ? 'completed' : 'exited';
     }
     cleanupWorkerHookFiles(s.dispatchId);
+    if (exitCode !== 0 && s.state !== 'stopped' && s.notifyOnComplete) {
+      this.emitFinished(s);
+      return;
+    }
     this.emitChanged(s);
+    if (s.batchId && this.batchStates.has(s.batchId) && this.activeBatchSiblings(s.batchId).length === 0) {
+      this.flushBatch(s.batchId, false);
+    }
   }
 }
 

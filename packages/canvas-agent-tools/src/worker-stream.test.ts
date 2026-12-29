@@ -793,3 +793,123 @@ it('normalizes persisted idle terminal workers to exited across host restarts', 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it('aggregates same-batch completions, emits partial timeout for stragglers, silences user takeover, and relays abnormal exits', async () => {
+  const mgr = createStructuredWorkerManager();
+  mgr.setBatchPartialTimeoutMs(40);
+  const batches: Array<{
+    partialTimeout: boolean;
+    completed: string[];
+    stillRunning: string[];
+  }> = [];
+  mgr.onDidRelayBatch((ev) => {
+    batches.push({
+      partialTimeout: ev.partialTimeout,
+      completed: ev.completed.map((s) => s.dispatchId),
+      stillRunning: ev.stillRunning.map((s) => s.dispatchId),
+    });
+  });
+
+  // 1. Two workers in same batch: first finishes -> waits; second finishes -> 1 combined relay
+  mgr.registerTerminalWorker({
+    dispatchId: 'w-b1',
+    ptySessionId: 'worker:w-b1',
+    agentType: 'codex',
+    title: 'Task 1',
+    cwd: '/tmp',
+    sessionId: 'sess-b',
+    batchId: 'batch-1',
+    notifyOnComplete: true,
+    interactive: true,
+  });
+  mgr.registerTerminalWorker({
+    dispatchId: 'w-b2',
+    ptySessionId: 'worker:w-b2',
+    agentType: 'claude-code',
+    title: 'Task 2',
+    cwd: '/tmp',
+    sessionId: 'sess-b',
+    batchId: 'batch-1',
+    notifyOnComplete: true,
+    interactive: true,
+  });
+  mgr.applyHookEvent({
+    dispatchId: 'w-b1',
+    ptySessionId: 'worker:w-b1',
+    state: 'idle',
+    ts: 100,
+    reply: 'Result 1',
+  });
+  expect(batches).toHaveLength(0);
+  mgr.applyHookEvent({
+    dispatchId: 'w-b2',
+    ptySessionId: 'worker:w-b2',
+    state: 'idle',
+    ts: 200,
+    reply: 'Result 2',
+  });
+  expect(batches).toEqual([
+    { partialTimeout: false, completed: ['w-b1', 'w-b2'], stillRunning: [] },
+  ]);
+
+  // 2. Partial timeout reports completed worker while straggler is still running
+  batches.length = 0;
+  mgr.registerTerminalWorker({
+    dispatchId: 'w-t1',
+    ptySessionId: 'worker:w-t1',
+    agentType: 'codex',
+    title: 'Fast task',
+    cwd: '/tmp',
+    sessionId: 'sess-b',
+    batchId: 'batch-2',
+    notifyOnComplete: true,
+    interactive: true,
+  });
+  mgr.registerTerminalWorker({
+    dispatchId: 'w-t2',
+    ptySessionId: 'worker:w-t2',
+    agentType: 'agy',
+    title: 'Slow task',
+    cwd: '/tmp',
+    sessionId: 'sess-b',
+    batchId: 'batch-2',
+    notifyOnComplete: true,
+    interactive: true,
+  });
+  mgr.applyHookEvent({
+    dispatchId: 'w-t1',
+    ptySessionId: 'worker:w-t1',
+    state: 'idle',
+    ts: 300,
+    reply: 'Fast done',
+  });
+  await new Promise((r) => setTimeout(r, 70));
+  expect(batches).toEqual([
+    { partialTimeout: true, completed: ['w-t1'], stillRunning: ['w-t2'] },
+  ]);
+  // Straggler crashes with exit code 1 -> relays abnormal exit without repeating w-t1
+  mgr.markTerminalExited('worker:w-t2', 1);
+  expect(batches).toHaveLength(2);
+  expect(batches[1]).toEqual({ partialTimeout: false, completed: ['w-t2'], stillRunning: [] });
+
+  // 3. User takeover silences batch relay until @Worker restores router ownership
+  batches.length = 0;
+  mgr.recordTerminalFollowUp('worker:w-b1', 'user direct question', 'user');
+  mgr.applyHookEvent({
+    dispatchId: 'w-b1',
+    ptySessionId: 'worker:w-b1',
+    state: 'idle',
+    ts: 400,
+    reply: 'Direct reply to user',
+  });
+  expect(batches).toHaveLength(0);
+  mgr.setControlOwner('worker:w-b1', 'router');
+  mgr.applyHookEvent({
+    dispatchId: 'w-b1',
+    ptySessionId: 'worker:w-b1',
+    state: 'idle',
+    ts: 500,
+    reply: 'Reply after router reclaim',
+  });
+  expect(batches).toEqual([{ partialTimeout: false, completed: ['w-b1'], stillRunning: [] }]);
+});

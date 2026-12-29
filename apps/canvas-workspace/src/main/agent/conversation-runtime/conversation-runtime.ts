@@ -337,7 +337,7 @@ export class ConversationRuntime {
     };
     let result: TurnRunnerResult = { response: '' };
     try {
-      result = await workerTurn.run(this.key, () => this.deps.runTurn({
+      result = await workerTurn.run({ ...this.key, batchId: `${this.key.sessionId}:${assistant.timestamp}` }, () => this.deps.runTurn({
         performanceTiming: external?.performanceTiming,
         message: senderName ? `[${senderName}]: ${input.message}` : input.message,
         history: this.messages.slice(0, -1),

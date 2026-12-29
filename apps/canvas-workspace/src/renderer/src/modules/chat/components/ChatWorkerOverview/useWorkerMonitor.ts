@@ -23,10 +23,26 @@ const labels: Record<string, string> = {
 
 type Reading = {
   state: WorkerOverviewState;
+  syncState?: 'synced' | 'reconnecting';
   snapshot?: StructuredWorkerSnapshot;
   summaryLine?: string;
   logLines?: string[];
 };
+
+function preserveLastSnapshot(
+  previous: StructuredWorkerSnapshot | undefined,
+  awaitingChange = false,
+): Reading {
+  if (!previous || awaitingChange) return { state: 'unavailable', syncState: 'reconnecting' };
+  const keepState = !WORKER_ACTIVE_STATES.has(previous.state);
+  return {
+    snapshot: previous,
+    state: keepState ? previous.state : 'unavailable',
+    summaryLine: previous.summaryLine,
+    logLines: previous.logLines,
+    syncState: 'reconnecting',
+  };
+}
 
 function readOutput(
   text: string,
@@ -158,27 +174,32 @@ export function useWorkerMonitor(
           const getCwd = window.canvasWorkspace?.pty?.getCwd;
           const cwd = getCwd ? await getCwd(ptySessionId, workspaceId) : { ok: true };
           const explicitWorking = /state=working/i.test(stripAnsiControlChars(response.text));
-          next = readOutput(
-            response.text,
-            ptySessionId,
-            conversationKey,
-            workspaceId,
-            Boolean(cwd?.ok) || explicitWorking,
-          );
+          next = {
+            ...readOutput(
+              response.text,
+              ptySessionId,
+              conversationKey,
+              workspaceId,
+              Boolean(cwd?.ok) || explicitWorking,
+            ),
+            syncState: 'synced',
+          };
         } else {
-          next = { state: 'unavailable' };
+          next = preserveLastSnapshot(latest.current, awaitingChange);
         }
       } catch {
-        next = { state: 'unavailable' };
+        next = preserveLastSnapshot(latest.current, awaitingChange);
       }
       if (generation !== request) return;
       pending = undefined;
       const snapshot = next.snapshot;
       const previous = latest.current;
+      const reconnecting = next.syncState === 'reconnecting';
       const terminal = WORKER_TERMINAL_STATES.has(next.state);
       const timestamp = snapshot?.updatedAt ?? snapshot?.finishedAt ?? snapshot?.startedAt;
       const lastTimestamp = previous?.updatedAt ?? previous?.finishedAt ?? previous?.startedAt;
       const stale =
+        !reconnecting &&
         snapshot &&
         previous &&
         (snapshot.startedAt < previous.startedAt ||
@@ -188,17 +209,19 @@ export function useWorkerMonitor(
             timestamp === lastTimestamp &&
             snapshot.finishedAt === previous.finishedAt));
       staleReads = stale ? staleReads + 1 : 0;
-      if (staleReads >= 3) setReading({ state: 'unavailable' });
+      if (staleReads >= 3) setReading(preserveLastSnapshot(latest.current, awaitingChange));
       if (!stale) {
-        if (snapshot) latest.current = snapshot;
-        if (next.state !== 'unavailable') awaitingChange = false;
-        if (terminal) clearStop();
+        if (snapshot && !reconnecting) latest.current = snapshot;
+        if (next.state !== 'unavailable' && !reconnecting) awaitingChange = false;
+        if (terminal && !reconnecting) clearStop();
         setReading(next);
       }
-      if (terminal && !stale && !verifyRestoredSend) return;
+      if (terminal && !stale && !reconnecting && !verifyRestoredSend) return;
       verifyRestoredSend = false;
       const delay =
-        staleReads >= 3 || next.state === 'idle' || next.state === 'unavailable' ? 6000 : 800;
+        staleReads >= 3 || reconnecting || next.state === 'idle' || next.state === 'unavailable'
+          ? 6000
+          : 800;
       timer = window.setTimeout(() => {
         if (!document.hidden) void refresh();
       }, delay);
@@ -298,6 +321,8 @@ export function useWorkerMonitor(
     steps: snapshot?.steps,
     deniedActions: snapshot?.deniedActions,
     state: card.error || card.status === 'failed' ? 'error' : reading.state,
+    syncState: reading.syncState,
+    controlOwner: snapshot?.controlOwner,
     stopStatus,
     sessionId: snapshot?.sessionId,
     interactive: snapshot?.interactive,
