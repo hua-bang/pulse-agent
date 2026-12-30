@@ -232,4 +232,27 @@ describe('Codemode isolated runtime', () => {
 
     await expect(run('return 1;', { maxOutputChars: 0 })).rejects.toThrow('Invalid Codemode maxOutputChars');
   });
+
+  it('fails fast with startup phase diagnostics when WASM loader stalls', async () => {
+    const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const dir = mkdtempSync(join(tmpdir(), 'codemode-stall-loader-'));
+    const stalledLoader = join(dir, 'stalled-loader.cjs');
+    writeFileSync(stalledLoader, 'module.exports = () => new Promise(() => { setInterval(() => {}, 1000); });\n');
+    try {
+      await expect(run('return 1;', { startupTimeoutMs: 0 })).rejects.toThrow('Invalid Codemode startupTimeoutMs');
+      const start = Date.now();
+      const result = await run('return 1;', {
+        wasmLoaderModulePath: stalledLoader,
+        timeoutMs: 10_000,
+        startupTimeoutMs: 250,
+      });
+      expect(result.ok).toBe(false);
+      expect(result.error).toContain('Codemode failed to start (stuck in loading-wasm)');
+      expect(Date.now() - start).toBeLessThan(3000);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

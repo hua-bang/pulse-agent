@@ -28,6 +28,8 @@ export interface CodemodeResult {
 
 export interface CodemodeRuntimeOptions {
   timeoutMs?: number;
+  /** Maximum time to wait for worker + QuickJS WASM initialization before failing fast. Defaults to min(timeoutMs, 10_000). */
+  startupTimeoutMs?: number;
   memoryLimitBytes?: number;
   /** Maximum combined characters across text() output and return value. Defaults to 30,000. */
   maxOutputChars?: number;
@@ -48,9 +50,10 @@ export async function runCodemode(options: CodemodeRuntimeOptions & {
   onCall?: (call: CodemodeCall) => void;
 }): Promise<CodemodeResult> {
   const timeoutMs = options.timeoutMs ?? 60_000;
+  const startupTimeoutMs = options.startupTimeoutMs ?? Math.min(timeoutMs, 10_000);
   const memoryLimitBytes = options.memoryLimitBytes ?? 64 * 1024 * 1024;
   const maxOutputChars = options.maxOutputChars ?? 30_000;
-  for (const [name, value] of Object.entries({ timeoutMs, memoryLimitBytes, maxOutputChars })) {
+  for (const [name, value] of Object.entries({ timeoutMs, startupTimeoutMs, memoryLimitBytes, maxOutputChars })) {
     if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`Invalid Codemode ${name}`);
   }
   const output: string[] = [];
@@ -85,6 +88,7 @@ export async function runCodemode(options: CodemodeRuntimeOptions & {
     return failure(`Codemode worker failed: ${String(error)}`);
   }
   let stopped = false;
+  let phase = 'spawning';
   let totalResultBytes = 0;
   let totalOutputChars = 0;
   let queuedArgumentBytes = 0;
@@ -97,6 +101,7 @@ export async function runCodemode(options: CodemodeRuntimeOptions & {
       if (stopped) return;
       stopped = true;
       clearTimeout(timer);
+      if (startupTimer) clearTimeout(startupTimer);
       options.signal?.removeEventListener('abort', abort);
       controller.abort();
       for (const call of calls) {
@@ -124,16 +129,32 @@ export async function runCodemode(options: CodemodeRuntimeOptions & {
     };
     const abort = () => { void finish(failure('Codemode aborted; completed calls were not undone')); };
     const timer = setTimeout(() => {
-      void finish(failure('Codemode timed out; completed calls were not undone'));
+      const detail = phase === 'evaluating'
+        ? 'Codemode timed out; completed calls were not undone'
+        : `Codemode timed out while starting (${phase}); completed calls were not undone`;
+      void finish(failure(detail));
     }, timeoutMs);
+    const startupTimer = startupTimeoutMs < timeoutMs
+      ? setTimeout(() => {
+          void finish(failure(`Codemode failed to start (stuck in ${phase}); completed calls were not undone`));
+        }, startupTimeoutMs)
+      : undefined;
     options.signal?.addEventListener('abort', abort, { once: true });
     if (options.signal?.aborted) abort();
+    worker.on('online', () => {
+      if (phase === 'spawning') phase = 'online';
+    });
     worker.on('error', error => { void finish(failure(`Codemode worker failed: ${String(error)}`)); });
     worker.on('exit', code => {
       if (!stopped) void finish(failure(`Codemode worker exited before completion (${code})`));
     });
     worker.on('message', (message) => {
       if (stopped) return;
+      if (message.type === 'phase') {
+        phase = String(message.phase);
+        if (phase === 'evaluating' && startupTimer) clearTimeout(startupTimer);
+        return;
+      }
       if (message.type === 'output') {
         totalOutputChars += message.text.length;
         if (totalOutputChars > maxOutputChars) void finish(failure('Codemode output limit exceeded'));

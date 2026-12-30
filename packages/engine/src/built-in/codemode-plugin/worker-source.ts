@@ -1,15 +1,35 @@
 /** Trusted Node bootstrap. Model code is evaluated only inside QuickJS. */
 export const CODEMODE_WORKER_SOURCE = String.raw`
 const { parentPort, workerData } = require('node:worker_threads');
+const fs = require('node:fs');
+const path = require('node:path');
+parentPort.postMessage({ type: 'phase', phase: 'loading-runtime' });
 const { newQuickJSWASMModuleFromVariant } = require(workerData.modulePath);
 const variant = require(workerData.variantPath).default;
 
 async function main() {
+  parentPort.postMessage({ type: 'phase', phase: 'loading-wasm' });
   const QuickJS = await newQuickJSWASMModuleFromVariant({
     ...variant,
-    // Resolve the CJS loader explicitly; the variant's dynamic import picks ESM.
-    importModuleLoader: async () => require(workerData.loaderPath),
+    // Resolve the CJS loader explicitly and instantiate WASM synchronously on
+    // this worker thread to avoid V8 background compilation thread-pool stalls
+    // inside Electron worker_threads.
+    importModuleLoader: async () => {
+      const raw = require(workerData.loaderPath);
+      const wasmPath = path.join(path.dirname(workerData.loaderPath), 'emscripten-module.wasm');
+      if (!fs.existsSync(wasmPath)) return raw;
+      return (moduleArg = {}) => raw({
+        ...moduleArg,
+        instantiateWasm(imports, receiveInstance) {
+          const mod = new WebAssembly.Module(fs.readFileSync(wasmPath));
+          const instance = new WebAssembly.Instance(mod, imports);
+          receiveInstance(instance, mod);
+          return instance.exports;
+        },
+      });
+    },
   });
+  parentPort.postMessage({ type: 'phase', phase: 'setup' });
   const vm = QuickJS.newContext();
   vm.runtime.setMemoryLimit(workerData.memoryLimitBytes);
   vm.runtime.setMaxStackSize(512 * 1024);
@@ -116,6 +136,7 @@ async function main() {
     pump();
   });
   try {
+    parentPort.postMessage({ type: 'phase', phase: 'evaluating' });
     // Capture serialization before model code can modify guest globals.
     const evaluation = vm.evalCode('(async () => { const stringify = JSON.stringify;' +
       'const value = await (async () => {\n' + workerData.code + '\n})();' +
