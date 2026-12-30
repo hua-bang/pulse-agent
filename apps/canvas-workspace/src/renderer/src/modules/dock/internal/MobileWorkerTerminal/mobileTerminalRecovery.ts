@@ -265,7 +265,9 @@ export function connectMobilePtySession(opts: ConnectMobilePtySessionOptions): (
         });
         return;
       }
-      removeData = subscribeFn(opts.target.ptySessionId, onData, onExit, opts.target.workspaceId);
+      removeData = opts.target.workspaceId
+        ? subscribeFn(opts.target.ptySessionId, onData, onExit, opts.target.workspaceId)
+        : subscribeFn(opts.target.ptySessionId, onData, onExit);
       if (!opts.api.onState) opts.setConnState({ status: 'live', transport: 'ws' });
       opts.setLastSentPtySize({ cols: opts.term.cols, rows: opts.term.rows });
     } else {

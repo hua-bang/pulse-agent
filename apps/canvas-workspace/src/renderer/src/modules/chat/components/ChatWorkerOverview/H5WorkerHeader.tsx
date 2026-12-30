@@ -93,7 +93,7 @@ export function H5WorkerHeader({
             <span>{agentShortName}</span>
             <i className="h5-worker-state" data-state={state} aria-hidden="true" />
             <span className="h5-worker-switcher-caret" aria-hidden="true">
-              ▾
+              <span>▾</span>
               {hasSiblingAttention && (
                 <i className="h5-worker-switcher-alert" data-testid="worker-sibling-attention" />
               )}

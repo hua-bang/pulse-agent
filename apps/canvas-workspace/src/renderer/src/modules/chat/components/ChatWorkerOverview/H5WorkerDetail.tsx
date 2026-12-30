@@ -421,6 +421,7 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
             zh={zh}
             desktop={desktop}
             terminal={terminal}
+            split={split}
             active={active}
             live={live}
             known={known}

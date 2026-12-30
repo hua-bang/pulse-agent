@@ -8,6 +8,7 @@ interface Props {
   zh: boolean;
   desktop: boolean;
   terminal: boolean;
+  split?: boolean;
   active: boolean;
   live: boolean;
   known: boolean;
@@ -40,6 +41,7 @@ export function H5WorkerFooter({
   zh,
   desktop,
   terminal,
+  split = false,
   active,
   live,
   known,
@@ -66,7 +68,8 @@ export function H5WorkerFooter({
   onUpdateDraft,
 }: Props) {
   const { mode, state } = entry;
-  const approvalContext = (entry.attentionPrompt || entry.summaryLine || '').trim();
+  const rawContext = (entry.attentionPrompt || entry.summaryLine || '').trim();
+  const approvalContext = rawContext.replace(/^[⚠!\s]+/, '').trim();
   return (
     <footer hidden={terminal && !notice && !confirmStop}>
       {notice && <div role="status">{notice}</div>}
@@ -116,19 +119,20 @@ export function H5WorkerFooter({
             {canSend && !blocked && state === 'needs_attention' && live && (
               <div className="h5-worker-approval" role="region">
                 <div className="h5-worker-approval__context">
-                  {approving
-                    ? zh
-                      ? '正在发送确认…'
-                      : 'Sending approval…'
-                    : approvalContext
-                      ? `${zh ? '待确认' : 'Confirm'} · ${approvalContext}`
-                      : zh
-                        ? '待确认 · 等待权限操作'
-                        : 'Confirm · Waiting for permission'}
+                  <span className="h5-worker-approval__dot" aria-hidden="true" />
+                  <span className="h5-worker-approval__text">
+                    {approving
+                      ? zh
+                        ? '正在发送确认…'
+                        : 'Sending approval…'
+                      : approvalContext ||
+                        (zh ? '等待权限确认' : 'Waiting for permission')}
+                  </span>
                 </div>
-                <div className="h5-worker-row h5-worker-approval__actions">
+                <div className="h5-worker-approval__actions">
                   <Button
                     variant="primary"
+                    className="h5-worker-approval__btn h5-worker-approval__btn--primary"
                     disabled={approving || opening}
                     onClick={() => onApprove('y')}
                   >
@@ -136,6 +140,7 @@ export function H5WorkerFooter({
                   </Button>
                   <Button
                     variant="secondary"
+                    className="h5-worker-approval__btn"
                     disabled={approving || opening}
                     onClick={() => onApprove('n')}
                   >
@@ -143,18 +148,22 @@ export function H5WorkerFooter({
                   </Button>
                   <Button
                     variant="secondary"
+                    className="h5-worker-approval__btn"
                     disabled={approving || opening}
                     onClick={() => onApprove('Enter')}
                   >
                     Enter
                   </Button>
-                  <Button
-                    variant="secondary"
-                    disabled={approving || opening}
-                    onClick={onOpenTerminalView}
-                  >
-                    {zh ? '终端' : 'Terminal'}
-                  </Button>
+                  {!split && (
+                    <Button
+                      variant="secondary"
+                      className="h5-worker-approval__btn h5-worker-approval__btn--ghost"
+                      disabled={approving || opening}
+                      onClick={onOpenTerminalView}
+                    >
+                      {zh ? '终端' : 'Terminal'}
+                    </Button>
+                  )}
                 </div>
               </div>
             )}

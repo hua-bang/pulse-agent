@@ -576,18 +576,16 @@ html[data-pulse-h5-keyboard="true"] .h5-worker {
 }
 
 .h5-worker-switcher-caret {
-  position: relative;
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   margin-left: 2px;
   font-size: 11px;
   color: var(--text-muted);
 }
 
 .h5-worker-switcher-alert {
-  position: absolute;
-  top: -1px;
-  right: -4px;
+  flex: none;
   width: 6px;
   height: 6px;
   border-radius: var(--radius-pill);
@@ -596,12 +594,11 @@ html[data-pulse-h5-keyboard="true"] .h5-worker {
 
 .h5-worker-subrow {
   flex: none;
-  padding: 4px 14px;
+  padding: 6px 16px 2px;
   font-size: 12px;
   line-height: 1.35;
-  color: var(--text-secondary);
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+  background: transparent;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -658,9 +655,11 @@ html[data-pulse-h5-keyboard="true"] .h5-worker {
   flex: none;
   display: flex;
   flex-direction: column;
-  background: var(--surface-alt);
-  border-bottom: 1px solid var(--border);
-  font-size: 12px;
+  gap: 2px;
+  padding: 4px 16px 6px;
+  background: transparent;
+  border-bottom: 1px solid var(--border-light, var(--border));
+  font-size: 11.5px;
   line-height: 1.4;
 }
 
@@ -669,12 +668,7 @@ html[data-pulse-h5-keyboard="true"] .h5-worker {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 5px 14px;
-  color: var(--text-secondary);
-}
-
-.h5-worker-status-strip__row + .h5-worker-status-strip__row {
-  border-top: 1px solid var(--border-light, var(--border));
+  color: var(--text-muted);
 }
 
 .h5-worker-status-strip__row.is-sync,
@@ -684,32 +678,85 @@ html[data-pulse-h5-keyboard="true"] .h5-worker {
 
 .h5-worker .h5-worker-status-strip__retry {
   min-width: auto;
-  min-height: 24px;
-  padding: 2px 10px;
-  font-size: 11.5px;
+  min-height: 22px;
+  padding: 1px 10px;
+  font-size: 11px;
 }
 
 .h5-worker-approval {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 8px 10px;
-  border: 1px solid color-mix(in srgb, var(--text-warning) 35%, var(--border));
-  border-radius: var(--radius-lg, var(--radius));
-  background: var(--surface);
+  gap: 8px;
+  padding: 4px 2px 6px;
 }
 
 .h5-worker-approval__context {
-  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
   line-height: 1.4;
-  color: var(--text);
-  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.h5-worker-approval__dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--text-warning);
+}
+
+.h5-worker-approval__text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
 }
 
 .h5-worker-approval__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   flex-wrap: wrap;
+}
+
+.h5-worker footer .h5-worker-approval__btn {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 12px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+}
+
+.h5-worker footer .h5-worker-approval__btn:hover:not(:disabled) {
+  background: var(--surface-alt);
+  color: var(--text);
+}
+
+.h5-worker footer .h5-worker-approval__btn--primary {
+  border-color: transparent;
+  background: var(--ink);
+  color: var(--ink-contrast);
+}
+
+.h5-worker footer .h5-worker-approval__btn--primary:hover:not(:disabled) {
+  opacity: 0.9;
+  background: var(--ink);
+  color: var(--ink-contrast);
+}
+
+.h5-worker footer .h5-worker-approval__btn--ghost {
+  margin-left: auto;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-muted);
 }
 
 .h5-worker-blocked-bar {
@@ -717,17 +764,14 @@ html[data-pulse-h5-keyboard="true"] .h5-worker {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid color-mix(in srgb, var(--text-warning) 35%, var(--border));
-  border-radius: var(--radius-lg, var(--radius));
-  background: var(--surface);
+  padding: 6px 2px;
 }
 
 .h5-worker-blocked-bar__text {
   flex: 1;
   min-width: 0;
   color: var(--text-warning);
-  font-size: 12.5px;
+  font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
