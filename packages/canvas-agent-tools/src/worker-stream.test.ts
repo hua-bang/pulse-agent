@@ -913,3 +913,78 @@ it('aggregates same-batch completions, emits partial timeout for stragglers, sil
   });
   expect(batches).toEqual([{ partialTimeout: false, completed: ['w-b1'], stillRunning: [] }]);
 });
+
+it('tails interactive worker transcripts chronologically across tool hooks and deduplicates final Stop reply', async () => {
+  const { appendFileSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'worker-transcript-tail-'));
+  const transcriptPath = join(dir, 'transcript.jsonl');
+  try {
+    writeFileSync(
+      transcriptPath,
+      [
+        JSON.stringify({ source: 'MODEL', type: 'THOUGHT', content: 'First, read context.tsx' }),
+        JSON.stringify({ source: 'MODEL', type: 'PLANNER_RESPONSE', content: 'Inspecting context.tsx now.' }),
+      ].join('\n') + '\n',
+      'utf8',
+    );
+    const mgr = createStructuredWorkerManager();
+    const id = { dispatchId: 'w-tail-1', ptySessionId: 'worker:w-tail-1' };
+    mgr.registerTerminalWorker({
+      ...id,
+      agentType: 'agy',
+      title: 'Fix syncState',
+      cwd: dir,
+      interactive: true,
+      prompt: 'Fix syncState',
+    });
+
+    // Tool starts after initial thinking + text -> thinking/text drained first
+    mgr.applyHookEvent({
+      ...id,
+      state: 'running',
+      ts: 100,
+      transcriptPath,
+      toolEvent: { toolId: 't1', phase: 'start', toolName: 'read_file', detail: 'context.tsx' },
+    });
+    mgr.applyHookEvent({
+      ...id,
+      state: 'running',
+      ts: 150,
+      transcriptPath,
+      toolEvent: { toolId: 't1', phase: 'end', toolName: 'read_file' },
+    });
+
+    // Second round of thinking + final reply written after tool completes
+    appendFileSync(
+      transcriptPath,
+      [
+        JSON.stringify({ source: 'MODEL', type: 'THOUGHT', content: 'Found missing syncState check' }),
+        JSON.stringify({ source: 'MODEL', type: 'PLANNER_RESPONSE', content: 'Fixed context.tsx and all tests pass.' }),
+      ].join('\n') + '\n',
+      'utf8',
+    );
+    mgr.applyHookEvent({
+      ...id,
+      state: 'idle',
+      ts: 200,
+      transcriptPath,
+      reply: 'Fixed context.tsx and all tests pass.',
+    });
+
+    const snap = mgr.getSnapshot(id.ptySessionId)!;
+    expect(
+      (snap.steps ?? []).map((step) => [step.kind, step.speaker ?? null, step.detail ?? step.toolName]),
+    ).toEqual([
+      ['thinking', null, 'First, read context.tsx'],
+      ['text', 'assistant', 'Inspecting context.tsx now.'],
+      ['tool', null, 'context.tsx'],
+      ['thinking', null, 'Found missing syncState check'],
+      ['text', 'assistant', 'Fixed context.tsx and all tests pass.'],
+    ]);
+    mgr.stop(id.ptySessionId, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

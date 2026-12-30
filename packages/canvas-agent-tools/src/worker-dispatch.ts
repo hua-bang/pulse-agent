@@ -220,7 +220,7 @@ export type WorkerLiveState =
 
 export interface StructuredWorkerStep {
   id: string;
-  kind: 'tool' | 'note' | 'error' | 'followup';
+  kind: 'tool' | 'thinking' | 'text' | 'note' | 'error' | 'followup';
   /** Only explicitly submitted messages and provider-reported replies have a speaker. */
   speaker?: 'user' | 'assistant';
   toolName?: string;
@@ -451,6 +451,7 @@ export type StructuredWorkerDelta =
   | { kind: 'session'; sessionId: string }
   | { kind: 'tool_start'; toolName: string; detail?: string }
   | { kind: 'tool_end'; toolName?: string; failed?: boolean; detail?: string; durationMs?: number }
+  | { kind: 'thinking'; text: string }
   | { kind: 'text'; text: string }
   | { kind: 'result'; text: string; isError?: boolean; deniedActions?: string[] }
   | { kind: 'error'; message: string };
@@ -544,6 +545,23 @@ function extractDeniedActions(raw: unknown): string[] {
   return out;
 }
 
+function extractReasoningText(rec: Record<string, unknown>): string {
+  if (typeof rec.text === 'string' && rec.text.trim()) return rec.text.trim();
+  if (Array.isArray(rec.summary)) {
+    const parts: string[] = [];
+    for (const entry of rec.summary) {
+      if (typeof entry === 'string' && entry.trim()) {
+        parts.push(entry.trim());
+      } else if (entry && typeof entry === 'object') {
+        const text = (entry as Record<string, unknown>).text;
+        if (typeof text === 'string' && text.trim()) parts.push(text.trim());
+      }
+    }
+    return parts.join('\n').trim();
+  }
+  return '';
+}
+
 /**
  * Parse a single JSONL line from headless Claude Code (`--output-format stream-json`),
  * Antigravity CLI (`agy --output-format stream-json`), or Codex (`codex exec --json`)
@@ -583,6 +601,8 @@ export function parseStructuredWorkerJsonlLine(
               toolName: String(b.name ?? 'tool'),
               detail: compactToolDetail(b.input),
             });
+          } else if (b.type === 'thinking' && typeof b.thinking === 'string' && b.thinking.trim()) {
+            deltas.push({ kind: 'thinking', text: b.thinking.trim() });
           } else if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
             deltas.push({ kind: 'text', text: b.text.trim() });
           }
@@ -637,7 +657,16 @@ export function parseStructuredWorkerJsonlLine(
           deltas.push({ kind: 'model', model: step.model.trim() });
         }
         const stepType = typeof step.step_type === 'string' ? step.step_type : '';
-        if (stepType === 'agent_response' && typeof step.text_delta === 'string' && step.text_delta.trim()) {
+        if (stepType === 'thought' || stepType === 'thinking') {
+          const thought =
+            (typeof step.text_delta === 'string' && step.text_delta.trim()) ||
+            (typeof step.thought === 'string' && step.thought.trim()) ||
+            (typeof step.content === 'string' && step.content.trim()) ||
+            '';
+          if (thought) {
+            deltas.push({ kind: 'thinking', text: thought });
+          }
+        } else if (stepType === 'agent_response' && typeof step.text_delta === 'string' && step.text_delta.trim()) {
           deltas.push({ kind: 'text', text: step.text_delta.trim() });
         } else if (stepType === 'tool') {
           const toolInfo =
@@ -719,7 +748,10 @@ export function parseStructuredWorkerJsonlLine(
     }
   } else if (event.type === 'item.completed' && item) {
     const itemType = String(item.type ?? '');
-    if (itemType === 'agent_message' && typeof item.text === 'string' && item.text.trim()) {
+    if (itemType === 'reasoning') {
+      const thought = extractReasoningText(item);
+      if (thought) deltas.push({ kind: 'thinking', text: thought });
+    } else if (itemType === 'agent_message' && typeof item.text === 'string' && item.text.trim()) {
       deltas.push({ kind: 'text', text: item.text.trim() });
     } else if (itemType === 'command_execution' || itemType === 'file_change' || itemType === 'mcp_tool_call') {
       const failed = item.status === 'failed' || (typeof item.exit_code === 'number' && item.exit_code !== 0);
@@ -737,6 +769,79 @@ export function parseStructuredWorkerJsonlLine(
     deltas.push({ kind: 'error', message: msg });
   }
   return deltas;
+}
+
+/**
+ * Parse a single JSONL line from an on-disk interactive worker transcript file
+ * into live `thinking` and `text` deltas without duplicating tool events already
+ * tracked by lifecycle hooks.
+ */
+export function parseWorkerTranscriptJsonlLine(
+  agentType: WorkerAgentType,
+  rawLine: string,
+): Array<Extract<StructuredWorkerDelta, { kind: 'thinking' | 'text' }>> {
+  const trimmed = rawLine.trim();
+  if (!trimmed || !trimmed.startsWith('{')) return [];
+  let row: Record<string, unknown>;
+  try {
+    row = JSON.parse(trimmed) as Record<string, unknown>;
+  } catch {
+    return [];
+  }
+
+  const out: Array<Extract<StructuredWorkerDelta, { kind: 'thinking' | 'text' }>> = [];
+
+  if (agentType === 'claude-code') {
+    if (row.type !== 'assistant') return out;
+    const msg = row.message as { content?: unknown } | undefined;
+    if (!Array.isArray(msg?.content)) return out;
+    for (const block of msg.content) {
+      if (!block || typeof block !== 'object') continue;
+      const b = block as Record<string, unknown>;
+      if (b.type === 'thinking' && typeof b.thinking === 'string' && b.thinking.trim()) {
+        out.push({ kind: 'thinking', text: b.thinking.trim() });
+      } else if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
+        out.push({ kind: 'text', text: b.text.trim() });
+      }
+    }
+    return out;
+  }
+
+  if (agentType === 'agy') {
+    if (row.source !== 'MODEL' || typeof row.content !== 'string') return out;
+    const content = row.content.trim();
+    if (!content) return out;
+    if (row.type === 'THOUGHT') {
+      out.push({ kind: 'thinking', text: content });
+    } else if (row.type === 'PLANNER_RESPONSE') {
+      out.push({ kind: 'text', text: content });
+    }
+    return out;
+  }
+
+  // Codex on-disk session rollout JSONL
+  if (row.type === 'response_item' && row.payload && typeof row.payload === 'object') {
+    const payload = row.payload as Record<string, unknown>;
+    if (payload.type === 'reasoning') {
+      const thought = extractReasoningText(payload);
+      if (thought) out.push({ kind: 'thinking', text: thought });
+    } else if (payload.type === 'message' && payload.role === 'assistant' && Array.isArray(payload.content)) {
+      for (const block of payload.content) {
+        if (!block || typeof block !== 'object') continue;
+        const text = (block as Record<string, unknown>).text;
+        if (typeof text === 'string' && text.trim()) {
+          out.push({ kind: 'text', text: text.trim() });
+        }
+      }
+    }
+    return out;
+  }
+  for (const delta of parseStructuredWorkerJsonlLine('codex', rawLine)) {
+    if (delta.kind === 'thinking' || delta.kind === 'text') {
+      out.push(delta);
+    }
+  }
+  return out;
 }
 
 export interface WorkerOutputSummary {

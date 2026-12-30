@@ -253,6 +253,10 @@ export function buildWorkerTimelineItems(
   let i = 0;
   while (i < source.length) {
     const current = source[i];
+    if (current.kind === 'thinking' || current.kind === 'text') {
+      i += 1;
+      continue;
+    }
     if (current.kind === 'tool' && current.toolName) {
       const groupKind = classifyTool(current.toolName);
       if (groupKind === 'read' || groupKind === 'search') {

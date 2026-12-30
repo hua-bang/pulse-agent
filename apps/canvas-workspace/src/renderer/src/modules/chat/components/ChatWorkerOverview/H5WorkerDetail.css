@@ -308,12 +308,85 @@ html[data-pulse-h5-keyboard="true"] .h5-worker {
   color: var(--error);
 }
 
+.h5-worker-steps {
+  margin: 8px 0;
+}
+
 .h5-worker-steps summary {
-  min-height: 44px;
+  min-height: 36px;
   align-content: center;
   color: var(--text-secondary);
   font-size: 13px;
   cursor: pointer;
+}
+
+.h5-worker-steps--active {
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+}
+
+.h5-worker-steps--attention {
+  border-color: var(--text-warning);
+}
+
+.h5-worker-thinking {
+  margin: 8px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-alt);
+  font-size: 13px;
+}
+
+.h5-worker-thinking__summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 10px;
+  cursor: pointer;
+  color: var(--text-secondary);
+  list-style: none;
+}
+
+.h5-worker-thinking__summary::-webkit-details-marker {
+  display: none;
+}
+
+.h5-worker-thinking__spinner {
+  flex: none;
+  color: var(--accent);
+}
+
+.h5-worker-thinking__glyph {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.h5-worker-thinking__label {
+  flex: none;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.h5-worker-thinking__preview {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.h5-worker-thinking__body {
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .h5-worker-terminal {

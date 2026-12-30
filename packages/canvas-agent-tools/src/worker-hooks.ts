@@ -18,6 +18,7 @@ export interface WorkerHookStatusEvent {
   state: WorkerLiveState;
   ts: number;
   codexSessionId?: string;
+  transcriptPath?: string;
   summaryLine?: string;
   reply?: string;
   prompt?: string;
@@ -165,20 +166,21 @@ export function prepareWorkerPtyHooks(
         INLINE_TOOL_DETAIL_HELPER,
         "const payload = JSON.parse(readFileSync(0, 'utf8'));",
         "const ev = payload.hook_event_name;",
+        "const transcriptPath = typeof payload.transcript_path === 'string' && payload.transcript_path ? payload.transcript_path : undefined;",
         `const base = ${JSON.stringify({ dispatchId, ptySessionId })};`,
         "if (ev === 'PreToolUse' || ev === 'PostToolUse') {",
         "  const toolName = typeof payload.tool_name === 'string' ? payload.tool_name : 'tool';",
         "  const toolId = typeof payload.tool_use_id === 'string' ? payload.tool_use_id : undefined;",
         "  const detail = summarizeToolDetail(payload.tool_input);",
         "  const err = ev === 'PostToolUse' && typeof payload.error === 'string' && payload.error.trim() ? payload.error.trim().slice(0, 200) : undefined;",
-        "  const rec = { ...base, state: 'running', ts: Date.now(), toolEvent: { ...(toolId ? { toolId } : {}), phase: ev === 'PreToolUse' ? 'start' : 'end', toolName, ...(detail ? { detail } : {}), ...(err ? { error: err } : {}) } };",
+        "  const rec = { ...base, state: 'running', ts: Date.now(), ...(transcriptPath ? { transcriptPath } : {}), toolEvent: { ...(toolId ? { toolId } : {}), phase: ev === 'PreToolUse' ? 'start' : 'end', toolName, ...(detail ? { detail } : {}), ...(err ? { error: err } : {}) } };",
         `  appendFileSync(${JSON.stringify(toolsFile)}, JSON.stringify(rec) + '\\n', { mode: 0o600 });`,
         "  process.exit(0);",
         "}",
         "const submitted = ev === 'UserPromptSubmit';",
         "const prompt = submitted && typeof payload.prompt === 'string' ? payload.prompt.slice(0, 4096) : '';",
         "const reply = typeof payload.last_assistant_message === 'string' ? payload.last_assistant_message.slice(0, 8192) : '';",
-        "const out = { ...base, state: submitted ? 'running' : 'idle', ts: Date.now(), prompt, reply, summaryLine: reply.slice(0, 120) };",
+        "const out = { ...base, state: submitted ? 'running' : 'idle', ts: Date.now(), ...(transcriptPath ? { transcriptPath } : {}), prompt, reply, summaryLine: reply.slice(0, 120) };",
         `const dest = ${JSON.stringify(stateFile)};`,
         // fs.watch can coalesce a quick submit and stop. Preserve that submit
         // only for the same live CLI session, never from an earlier completion.
@@ -271,17 +273,18 @@ export function prepareWorkerPtyHooks(
       "try {",
       "  const payload = JSON.parse(readFileSync(0, 'utf8') || '{}');",
       "  const ev = payload.hookEventName;",
+      "  const transcriptPath = typeof payload.transcriptPath === 'string' && payload.transcriptPath ? payload.transcriptPath : undefined;",
       "  if (ev === 'PreToolUse' || ev === 'PostToolUse') {",
       "    const tc = payload.toolCall || {};",
       "    const toolName = typeof tc.name === 'string' && tc.name ? tc.name : 'tool';",
       "    const toolId = typeof tc.id === 'string' ? tc.id : undefined;",
       "    const detail = summarizeToolDetail(tc.args);",
       "    const err = ev === 'PostToolUse' && typeof payload.error === 'string' && payload.error.trim() ? payload.error.trim().slice(0, 200) : undefined;",
-      "    const rec = { ...base, state: 'running', ts: Date.now(), toolEvent: { ...(toolId ? { toolId } : {}), phase: ev === 'PreToolUse' ? 'start' : 'end', toolName, ...(detail ? { detail } : {}), ...(err ? { error: err } : {}) } };",
+      "    const rec = { ...base, state: 'running', ts: Date.now(), ...(transcriptPath ? { transcriptPath } : {}), toolEvent: { ...(toolId ? { toolId } : {}), phase: ev === 'PreToolUse' ? 'start' : 'end', toolName, ...(detail ? { detail } : {}), ...(err ? { error: err } : {}) } };",
       "    appendFileSync(toolsDest, JSON.stringify(rec) + '\\n', { mode: 0o600 });",
       "  } else if (ev === 'PreInvocation' && Number(payload.invocationNum ?? 0) === 0) {",
       "    const prompt = typeof payload.lastUserInput === 'string' ? payload.lastUserInput.slice(0, 4096) : '';",
-      "    const out = { ...base, state: 'running', ts: Date.now(), prompt };",
+      "    const out = { ...base, state: 'running', ts: Date.now(), ...(transcriptPath ? { transcriptPath } : {}), prompt };",
       "    const tmp = dest + '.' + process.pid;",
       "    writeFileSync(tmp, JSON.stringify(out), { mode: 0o600 });",
       "    renameSync(tmp, dest);",
@@ -290,7 +293,7 @@ export function prepareWorkerPtyHooks(
       "    const prompt = typeof payload.lastUserInput === 'string' ? payload.lastUserInput.slice(0, 4096) : '';",
       "    const reply = extractLastReply(payload.transcriptPath);",
       "    const errText = isErr && typeof payload.error === 'string' ? payload.error.slice(0, 240) : '';",
-      "    const out = { ...base, state: isErr ? 'error' : 'idle', ts: Date.now(), prompt, reply, summaryLine: (errText || reply).slice(0, 120) };",
+      "    const out = { ...base, state: isErr ? 'error' : 'idle', ts: Date.now(), ...(transcriptPath ? { transcriptPath } : {}), prompt, reply, summaryLine: (errText || reply).slice(0, 120) };",
       "    const tmp = dest + '.' + process.pid;",
       "    writeFileSync(tmp, JSON.stringify(out), { mode: 0o600 });",
       "    renameSync(tmp, dest);",
@@ -482,6 +485,7 @@ function parseEventRecord(parsed: Partial<WorkerHookStatusEvent>): WorkerHookSta
     state: parsed.state as WorkerLiveState,
     ts: typeof parsed.ts === 'number' ? parsed.ts : Date.now(),
     codexSessionId: typeof parsed.codexSessionId === 'string' ? parsed.codexSessionId : undefined,
+    transcriptPath: typeof parsed.transcriptPath === 'string' && parsed.transcriptPath ? parsed.transcriptPath : undefined,
     prompt: typeof parsed.prompt === 'string' ? parsed.prompt.slice(0, 4096) : undefined,
     turnId: typeof parsed.turnId === 'string' ? parsed.turnId : undefined,
     reply: typeof parsed.reply === 'string' ? parsed.reply.slice(0, 8192) : undefined,
