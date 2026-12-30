@@ -3,6 +3,7 @@ import { act, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatWorkerOverview } from '../index';
+import { H5WorkerChat } from '../H5WorkerChat';
 import {
   ChatWorkerOverviewProvider,
   useReportWorkerCard,
@@ -343,5 +344,54 @@ describe('ChatWorkerOverview', () => {
       expect(sheet?.querySelector('details.chat-worker-detail__raw')).toBeNull();
       expect(sheet?.querySelectorAll('.chat-worker-detail__event')).toHaveLength(1);
     });
+  });
+
+  it('renders interleaved thinking, intermediate assistant text, and tool groups chronologically in H5WorkerChat', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const localRoot = createRoot(host);
+    try {
+      const entry: WorkerOverviewEntry = {
+        dispatchId: 'w-stream-1',
+        ptySessionId: 'worker:w-stream-1',
+        agentType: 'agy',
+        agentLabel: 'Antigravity',
+        title: 'Fix syncState',
+        mode: 'terminal',
+        interactive: true,
+        state: 'running',
+        startedAt: Date.now() - 5000,
+        promptPreview: 'Fix syncState bug',
+        steps: [
+          { id: 's1', kind: 'thinking', detail: 'First inspect context.tsx', status: 'done' },
+          { id: 's2', kind: 'text', speaker: 'assistant', detail: 'Checking context.tsx now.', status: 'done' },
+          { id: 's3', kind: 'tool', toolName: 'read_file', detail: 'context.tsx', status: 'done' },
+          { id: 's4', kind: 'thinking', detail: 'Found missing syncState equality check', status: 'done' },
+          { id: 's5', kind: 'tool', toolName: 'run_command', detail: 'vitest run', status: 'running' },
+        ],
+      };
+      act(() => {
+        localRoot.render(<H5WorkerChat entry={entry} sent={[]} zh={true} />);
+      });
+
+      const turns = host.querySelectorAll('.h5-worker-result');
+      expect(turns).toHaveLength(1);
+      const orderedClasses = Array.from(turns[0]!.children)
+        .filter((el) =>
+          el.classList.contains('h5-worker-thinking') ||
+          el.classList.contains('h5-worker-prose') ||
+          el.classList.contains('h5-worker-steps'),
+        )
+        .map((el) => {
+          if (el.classList.contains('h5-worker-thinking')) return 'thinking';
+          if (el.classList.contains('h5-worker-prose')) return 'assistant';
+          return el.classList.contains('h5-worker-steps--active') ? 'tools-active' : 'tools-done';
+        });
+      expect(orderedClasses).toEqual(['thinking', 'assistant', 'tools-done', 'thinking', 'tools-active']);
+      expect(host.textContent).not.toContain('chat.worker.progress.noReportedReply');
+    } finally {
+      act(() => localRoot.unmount());
+      host.remove();
+    }
   });
 });

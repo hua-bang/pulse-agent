@@ -1,11 +1,12 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
   buildStructuredWorkerSpec,
   encodeStructuredWorkerSnapshot,
   parseStructuredWorkerJsonlLine,
+  parseWorkerTranscriptJsonlLine,
   planWorkerLaunchCommand,
   stripAnsiControlChars,
   type StructuredWorkerDelta,
@@ -63,6 +64,9 @@ interface ManagedStructuredRun {
   stepSeq?: number;
   lastHook?: WorkerHookStatusEvent;
   activeToolSteps?: Map<string, string>;
+  transcriptPath?: string;
+  transcriptOffset?: number;
+  transcriptWatcher?: FSWatcher;
 }
 
 function isSnapshotResumable(s: Pick<StructuredWorkerSnapshot, 'agentType' | 'cliSessionId' | 'codexSessionId'>): boolean {
@@ -114,6 +118,63 @@ function settleRunningSteps(s: StructuredWorkerSnapshot, status: 'done' | 'error
       step.durationMs = Math.max(0, now - step.startedAt);
     }
   }
+}
+
+function appendThinkingDelta(run: ManagedStructuredRun, rawText: string, ts: number): boolean {
+  const text = rawText.trim();
+  if (!text) return false;
+  const turn = run.turnCount ?? 1;
+  const last = run.snapshot.steps?.at(-1);
+  if (last && last.kind === 'thinking' && last.turn === turn) {
+    const prev = last.detail ?? '';
+    if (prev === text || prev.endsWith(text)) return false;
+    last.detail = text.startsWith(prev)
+      ? text.slice(0, 4096)
+      : `${prev}\n${text}`.slice(0, 4096);
+    return true;
+  }
+  appendStep(run, {
+    kind: 'thinking',
+    detail: text.slice(0, 4096),
+    status: 'done',
+    startedAt: ts,
+    turn,
+  });
+  return true;
+}
+
+function appendTextDelta(run: ManagedStructuredRun, rawText: string, ts: number): boolean {
+  const text = rawText.trim();
+  if (!text) return false;
+  const turn = run.turnCount ?? 1;
+  const last = run.snapshot.steps?.at(-1);
+  if (last && last.kind === 'text' && last.speaker === 'assistant' && last.turn === turn) {
+    const prev = last.detail ?? '';
+    if (prev === text || prev.endsWith(text)) return false;
+    last.detail = text.startsWith(prev)
+      ? text.slice(0, 8192)
+      : `${prev}\n\n${text}`.slice(0, 8192);
+    return true;
+  }
+  appendStep(run, {
+    kind: 'text',
+    speaker: 'assistant',
+    detail: text.slice(0, 8192),
+    status: 'done',
+    startedAt: ts,
+    turn,
+  });
+  return true;
+}
+
+function closeTranscriptWatcher(run: ManagedStructuredRun): void {
+  if (!run.transcriptWatcher) return;
+  try {
+    run.transcriptWatcher.close();
+  } catch {
+    // Ignore close errors.
+  }
+  run.transcriptWatcher = undefined;
 }
 
 function applyDelta(run: ManagedStructuredRun, delta: StructuredWorkerDelta): void {
@@ -190,6 +251,11 @@ function applyDelta(run: ManagedStructuredRun, delta: StructuredWorkerDelta): vo
       s.currentTool = undefined;
       return;
     }
+    case 'thinking': {
+      s.state = 'running';
+      appendThinkingDelta(run, delta.text, Date.now());
+      return;
+    }
     case 'text': {
       s.state = 'running';
       const lines = delta.text
@@ -204,6 +270,7 @@ function applyDelta(run: ManagedStructuredRun, delta: StructuredWorkerDelta): vo
         appendLog(s.logLines, line);
       }
       s.finalResult = delta.text;
+      appendTextDelta(run, delta.text, Date.now());
       return;
     }
     case 'result': {
@@ -896,6 +963,7 @@ export class StructuredWorkerManager {
   stop(ptySessionId: string, silent = false): boolean {
     const run = this.runs.get(ptySessionId);
     if (!run) return false;
+    closeTranscriptWatcher(run);
     if (run.pendingFollowUps) run.pendingFollowUps.length = 0;
     if (run.timer) {
       clearTimeout(run.timer);
@@ -964,12 +1032,78 @@ export class StructuredWorkerManager {
     this.emitChanged(run.snapshot);
   }
 
+  private drainTranscriptFile(run: ManagedStructuredRun, emit: boolean): boolean {
+    const filePath = run.transcriptPath;
+    if (!filePath || !existsSync(filePath)) return false;
+    try {
+      const buf = readFileSync(filePath);
+      const prevOffset = run.transcriptOffset ?? 0;
+      const start = buf.length < prevOffset ? 0 : prevOffset;
+      if (buf.length <= start) return false;
+      const chunk = buf.subarray(start).toString('utf-8');
+      const lastNewline = chunk.lastIndexOf('\n');
+      if (lastNewline < 0) return false;
+      const consumedBytes = Buffer.byteLength(chunk.slice(0, lastNewline + 1), 'utf-8');
+      run.transcriptOffset = start + consumedBytes;
+      let changed = false;
+      const now = Date.now();
+      for (const line of chunk.slice(0, lastNewline).split('\n')) {
+        for (const delta of parseWorkerTranscriptJsonlLine(run.snapshot.agentType, line)) {
+          if (delta.kind === 'thinking') {
+            if (appendThinkingDelta(run, delta.text, now)) changed = true;
+          } else if (delta.kind === 'text') {
+            if (appendTextDelta(run, delta.text, now)) {
+              changed = true;
+              const firstLine = delta.text.split('\n')[0]?.trim() ?? '';
+              if (firstLine) {
+                run.snapshot.summaryLine =
+                  firstLine.length > 120 ? `${firstLine.slice(0, 118)}…` : firstLine;
+              }
+              run.snapshot.finalResult = delta.text.slice(0, 8192);
+            }
+          }
+        }
+      }
+      if (changed && emit) {
+        this.emitChanged(run.snapshot);
+      }
+      return changed;
+    } catch {
+      return false;
+    }
+  }
+
+  private attachTranscriptWatcher(run: ManagedStructuredRun, transcriptPath: string): void {
+    if (!transcriptPath) return;
+    if (run.transcriptPath !== transcriptPath) {
+      closeTranscriptWatcher(run);
+      run.transcriptPath = transcriptPath;
+      run.transcriptOffset = 0;
+      if (existsSync(transcriptPath)) {
+        try {
+          const watcher = watch(transcriptPath, () => {
+            if (run.snapshot.state === 'stopped' || run.snapshot.finishedAt !== undefined) return;
+            this.drainTranscriptFile(run, true);
+          });
+          watcher.unref?.();
+          run.transcriptWatcher = watcher;
+        } catch {
+          // Best-effort live watcher; hook events still trigger synchronous drains.
+        }
+      }
+    }
+    this.drainTranscriptFile(run, false);
+  }
+
   /** Apply a turn-level or tool-level status update reported by a lightweight PTY hook. */
   applyHookEvent(event: WorkerHookStatusEvent): void {
     const run = this.runs.get(event.ptySessionId);
     if (!run || run.snapshot.dispatchId !== event.dispatchId ||
         run.snapshot.state === 'stopped' || run.snapshot.finishedAt !== undefined) return;
     const s = run.snapshot;
+    if (event.transcriptPath) {
+      this.attachTranscriptWatcher(run, event.transcriptPath);
+    }
     if (event.toolEvent) {
       const te = event.toolEvent;
       if (te.phase === 'start') {
@@ -1047,6 +1181,7 @@ export class StructuredWorkerManager {
       const initial = !lastUser && s.promptPreview === prompt.slice(0, 400);
       const submitted = lastUser?.detail === prompt;
       if (!initial && !submitted) {
+        run.turnCount = (run.turnCount ?? 1) + 1;
         appendStep(run, {
           kind: 'followup', speaker: 'user', detail: prompt,
           status: 'done', startedAt: event.ts,
@@ -1056,10 +1191,17 @@ export class StructuredWorkerManager {
     const reply = s.interactive && event.state === 'idle' ? event.reply?.trim() : undefined;
     if (reply) {
       s.finalResult = reply.slice(0, 8192);
-      appendStep(run, {
-        kind: 'note', speaker: 'assistant', status: 'done',
-        detail: s.finalResult, startedAt: event.ts,
-      });
+      const lastStep = s.steps?.at(-1);
+      const alreadyRecorded =
+        lastStep?.speaker === 'assistant' &&
+        (lastStep.detail?.trim() === s.finalResult.trim() ||
+          lastStep.detail?.trim().endsWith(s.finalResult.trim()));
+      if (!alreadyRecorded) {
+        appendStep(run, {
+          kind: 'note', speaker: 'assistant', status: 'done',
+          detail: s.finalResult, startedAt: event.ts,
+        });
+      }
     }
     if (event.summaryLine) {
       s.summaryLine = event.summaryLine;
@@ -1103,6 +1245,7 @@ export class StructuredWorkerManager {
     if (!run?.snapshot.interactive || run.snapshot.finishedAt !== undefined || !text.trim()) return;
     const prevOwner = run.snapshot.controlOwner;
     run.snapshot.controlOwner = origin;
+    run.turnCount = (run.turnCount ?? 1) + 1;
     appendStep(run, {
       kind: 'followup', speaker: 'user', detail: text.trim().slice(0, 4096),
       startedAt: Date.now(), status: 'done',
@@ -1142,6 +1285,7 @@ export class StructuredWorkerManager {
   markTerminalExited(ptySessionId: string, exitCode: number | null): void {
     const run = this.runs.get(ptySessionId);
     if (!run || run.snapshot.mode !== 'terminal') return;
+    closeTranscriptWatcher(run);
     const s = run.snapshot;
     settleRunningSteps(s, exitCode === 0 ? 'done' : 'error');
     s.exitCode = exitCode;

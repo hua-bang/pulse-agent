@@ -153,6 +153,8 @@ export const ChatWorkerOverviewProvider = ({
         if (
           existing &&
           existing.state === entry.state &&
+          existing.syncState === entry.syncState &&
+          existing.controlOwner === entry.controlOwner &&
           existing.stopStatus === entry.stopStatus &&
           existing.mode === entry.mode &&
           existing.interactive === entry.interactive &&
@@ -371,6 +373,8 @@ export function useReportWorkerCard(
     entry.title,
     entry.mode,
     entry.state,
+    entry.syncState,
+    entry.controlOwner,
     entry.stopStatus,
     entry.startedAt,
     entry.finishedAt,

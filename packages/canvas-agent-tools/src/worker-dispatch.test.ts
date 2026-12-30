@@ -362,4 +362,60 @@ describe('worker-dispatch helpers', () => {
     );
     expect(persistentFooter.state).toBe('running');
   });
+
+  it('parses thinking and intermediate text from structured stream and on-disk transcript JSONL', async () => {
+    const { parseStructuredWorkerJsonlLine, parseWorkerTranscriptJsonlLine } = await import('./worker-dispatch.js');
+
+    expect(
+      parseStructuredWorkerJsonlLine(
+        'claude-code',
+        JSON.stringify({
+          type: 'assistant',
+          message: {
+            content: [
+              { type: 'thinking', thinking: 'Inspecting worker-stream first' },
+              { type: 'text', text: 'Let me check worker-stream.ts.' },
+            ],
+          },
+        }),
+      ),
+    ).toEqual([
+      { kind: 'thinking', text: 'Inspecting worker-stream first' },
+      { kind: 'text', text: 'Let me check worker-stream.ts.' },
+    ]);
+
+    expect(
+      parseStructuredWorkerJsonlLine(
+        'agy',
+        JSON.stringify({
+          event: 'step_update',
+          step_update: { step_type: 'thought', text_delta: 'Comparing hook events' },
+        }),
+      ),
+    ).toEqual([{ kind: 'thinking', text: 'Comparing hook events' }]);
+
+    expect(
+      parseStructuredWorkerJsonlLine(
+        'codex',
+        JSON.stringify({
+          type: 'item.completed',
+          item: { type: 'reasoning', summary: [{ text: 'Need to patch context.tsx' }] },
+        }),
+      ),
+    ).toEqual([{ kind: 'thinking', text: 'Need to patch context.tsx' }]);
+
+    expect(
+      parseWorkerTranscriptJsonlLine(
+        'agy',
+        JSON.stringify({ source: 'MODEL', type: 'THOUGHT', content: 'Checking test failure' }),
+      ),
+    ).toEqual([{ kind: 'thinking', text: 'Checking test failure' }]);
+
+    expect(
+      parseWorkerTranscriptJsonlLine(
+        'agy',
+        JSON.stringify({ source: 'MODEL', type: 'PLANNER_RESPONSE', content: 'Running unit tests now.' }),
+      ),
+    ).toEqual([{ kind: 'text', text: 'Running unit tests now.' }]);
+  });
 });
