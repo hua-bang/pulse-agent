@@ -4,6 +4,7 @@ import type { WorkerTimelineItem } from '../ChatMessage/ChatToolCalls/workerCard
 interface Props {
   zh: boolean;
   items: WorkerTimelineItem[];
+  hideHeader?: boolean;
 }
 
 function StepToneIcon({ tone }: { tone: WorkerTimelineItem['tone'] }) {
@@ -46,11 +47,13 @@ function StepToneIcon({ tone }: { tone: WorkerTimelineItem['tone'] }) {
   );
 }
 
-export const WorkerDetailTimeline = ({ zh, items }: Props) => (
+export const WorkerDetailTimeline = ({ zh, items, hideHeader = false }: Props) => (
   <div className="chat-worker-detail__section">
-    <div className="chat-worker-detail__section-label">
-      {zh ? `执行时间线 (${items.length})` : `Timeline (${items.length})`}
-    </div>
+    {!hideHeader && (
+      <div className="chat-worker-detail__section-label">
+        {zh ? `执行时间线 (${items.length})` : `Timeline (${items.length})`}
+      </div>
+    )}
     <div className="chat-worker-detail__timeline">
       {items.map((item) => (
         <div

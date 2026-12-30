@@ -374,15 +374,17 @@ describe('ChatWorkerOverview', () => {
         localRoot.render(<H5WorkerChat entry={entry} sent={[]} zh={true} />);
       });
 
-      const orderedClasses = Array.from(host.children)
+      const turns = host.querySelectorAll('.h5-worker-result');
+      expect(turns).toHaveLength(1);
+      const orderedClasses = Array.from(turns[0]!.children)
         .filter((el) =>
           el.classList.contains('h5-worker-thinking') ||
-          el.classList.contains('h5-worker-result') ||
+          el.classList.contains('h5-worker-prose') ||
           el.classList.contains('h5-worker-steps'),
         )
         .map((el) => {
           if (el.classList.contains('h5-worker-thinking')) return 'thinking';
-          if (el.classList.contains('h5-worker-result')) return 'assistant';
+          if (el.classList.contains('h5-worker-prose')) return 'assistant';
           return el.classList.contains('h5-worker-steps--active') ? 'tools-active' : 'tools-done';
         });
       expect(orderedClasses).toEqual(['thinking', 'assistant', 'tools-done', 'thinking', 'tools-active']);
