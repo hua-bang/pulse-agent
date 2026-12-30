@@ -1023,13 +1023,13 @@ export class StructuredWorkerManager {
     if (run.snapshot.interactive) return { ok: false, error: 'The interactive Worker has exited' };
     const clean = text.trim();
     if (!clean) return { ok: false, error: 'Follow-up text is empty' };
-    const prevOwner = run.snapshot.controlOwner;
-    run.snapshot.controlOwner = origin;
     if (run.child) {
       run.pendingFollowUps ??= [];
       if (run.pendingFollowUps.length >= 5) {
         return { ok: false, error: 'Too many queued follow-up messages (max 5).' };
       }
+      const prevOwner = run.snapshot.controlOwner;
+      run.snapshot.controlOwner = origin;
       run.pendingFollowUps.push(clean);
       const preview = clean.split('\n')[0]?.slice(0, 100) ?? clean.slice(0, 100);
       appendLog(run.snapshot.logLines, `⏳ Queued follow-up: ${preview}`);
@@ -1039,6 +1039,8 @@ export class StructuredWorkerManager {
       }
       return { ok: true, queued: true };
     }
+    const prevOwner = run.snapshot.controlOwner;
+    run.snapshot.controlOwner = origin;
     run.snapshot.mode = 'structured';
     run.takeoverConsumed = false;
     this.launchTurn(run, clean, isSnapshotResumable(run.snapshot));
@@ -1454,6 +1456,9 @@ export class StructuredWorkerManager {
     s.attentionPrompt = undefined;
     s.error = undefined;
     run.takeoverConsumed = true;
+    if (run.transcriptPath) {
+      this.attachTranscriptWatcher(run, run.transcriptPath);
+    }
     this.emitChanged(s);
   }
 

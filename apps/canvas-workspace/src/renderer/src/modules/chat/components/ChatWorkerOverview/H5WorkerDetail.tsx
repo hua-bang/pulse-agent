@@ -126,22 +126,30 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
   useEffect(() => {
     if (!draft.sent?.length) return;
     const remaining = draft.sent.filter((item) => {
-      if (
-        typeof entry.stepSeq === 'number' &&
-        typeof item.afterStepSeq === 'number' &&
-        entry.stepSeq > item.afterStepSeq
-      ) {
-        return false;
-      }
       if (entry.steps?.some((step) => step.speaker === 'user' && step.detail === item.text)) {
         return false;
+      }
+      if (!entry.interactive) {
+        const preview = item.text.trim().slice(0, 140);
+        const hasFollowUpStep = entry.steps?.some(
+          (step) => step.kind === 'followup' && step.detail?.trim() === preview,
+        );
+        const resultAdvanced =
+          Boolean(entry.finalResult) &&
+          entry.finalResult !== item.previousResult &&
+          typeof entry.stepSeq === 'number' &&
+          typeof item.afterStepSeq === 'number' &&
+          entry.stepSeq > item.afterStepSeq;
+        if (hasFollowUpStep || resultAdvanced) {
+          return false;
+        }
       }
       return true;
     });
     if (remaining.length !== draft.sent.length) {
       update({ ...draft, sent: remaining.length ? remaining : undefined });
     }
-  }, [draft, entry.stepSeq, entry.steps, update]);
+  }, [draft, entry.finalResult, entry.interactive, entry.stepSeq, entry.steps, update]);
 
   async function sendApproval(key: string) {
     if (!ctx || !canSend || approving || opening) return;

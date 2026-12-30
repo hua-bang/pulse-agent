@@ -601,7 +601,10 @@ export class WorkerHookWatcher {
     this.lastSeenTs.delete(ptySessionId);
     if (dispatchId) {
       const safeId = sanitizeId(dispatchId);
-      this.lastToolsOffset.delete(join(this.hookDir, `${safeId}.tools.jsonl`));
+      const toolsPath = join(this.hookDir, `${safeId}.tools.jsonl`);
+      if (!existsSync(toolsPath)) {
+        this.lastToolsOffset.delete(toolsPath);
+      }
     }
   }
 
