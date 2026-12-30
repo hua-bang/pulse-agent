@@ -27,6 +27,7 @@ import { EXPERIMENTAL_FLAG_AGENT_CODEMODE } from '../../shared/experimental-feat
  * existing scope, permission and approval checks.
  */
 export const CANVAS_CODEMODE_TOOLS = [
+  'workspace_list',
   'canvas_read_context',
   'canvas_read_node',
   'canvas_search_nodes',

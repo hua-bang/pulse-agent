@@ -60,3 +60,34 @@ export const toFileUrl = (filePath: string): string => {
 
   return `${SCHEME}${encodeAbsolutePath(value)}`;
 };
+
+const decodePathSegments = (pathname: string): string => {
+  const decoded = pathname
+    .split('/')
+    .map((segment) => {
+      try {
+        return decodeURIComponent(segment);
+      } catch {
+        return segment;
+      }
+    })
+    .join('/');
+  return /^\/[a-zA-Z]:\//.test(decoded) ? decoded.slice(1) : decoded;
+};
+
+/** Recovers the local filesystem path from a `pulse-canvas://local/...` or `file://...` URL. */
+export const fromLocalFileUrl = (url: string): string | null => {
+  const value = url.trim();
+  if (!value) return null;
+  if (value.startsWith(`${SCHEME}/`)) {
+    const withoutQuery = value.slice(SCHEME.length).split(/[?#]/, 1)[0];
+    return withoutQuery ? decodePathSegments(withoutQuery) : null;
+  }
+  if (/^file:\/\//i.test(value)) {
+    const withoutQuery = value.slice('file://'.length).split(/[?#]/, 1)[0];
+    if (!withoutQuery) return null;
+    return decodePathSegments(withoutQuery.startsWith('/') ? withoutQuery : `/${withoutQuery}`);
+  }
+  return null;
+};
+
