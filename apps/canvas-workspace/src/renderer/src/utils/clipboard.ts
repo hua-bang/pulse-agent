@@ -33,12 +33,16 @@ const imageElementToPngBlob = (img: HTMLImageElement): Promise<Blob | null> => {
   if (!ctx) return Promise.resolve(null);
   try {
     ctx.drawImage(img, 0, 0);
-    return new Promise<Blob | null>((resolve) => {
-      canvas.toBlob((blob) => resolve(blob), 'image/png');
-    });
   } catch {
     return Promise.resolve(null);
   }
+  return new Promise<Blob | null>((resolve) => {
+    try {
+      canvas.toBlob((blob) => resolve(blob), 'image/png');
+    } catch {
+      resolve(null);
+    }
+  });
 };
 
 /**

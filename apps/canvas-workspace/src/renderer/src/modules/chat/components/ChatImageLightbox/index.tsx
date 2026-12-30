@@ -124,6 +124,18 @@ export const ChatImageLightbox = ({ images, startIndex, onClose }: ChatImageLigh
   );
 
   useEffect(() => {
+    const onCopy = (event: ClipboardEvent) => {
+      if (window.getSelection()?.toString()) return;
+      event.preventDefault();
+      void handleCopy();
+    };
+    document.addEventListener('copy', onCopy);
+    return () => {
+      document.removeEventListener('copy', onCopy);
+    };
+  }, [handleCopy]);
+
+  useEffect(() => {
     setCopied(false);
   }, [index]);
 
