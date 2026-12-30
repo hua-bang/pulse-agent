@@ -1,4 +1,5 @@
 import { useEffect, useState, type MouseEvent, type MouseEventHandler, type RefObject } from 'react';
+import { fromLocalFileUrl } from '../../../../../utils/fileUrl';
 import { dispatchFocusNodeOnCanvas, parseNodeLinkHref } from '../../../../../utils/openNodeBridge';
 import { ChatImageLightbox, type LightboxImage } from '../../ChatImageLightbox';
 import './index.css';
@@ -56,7 +57,11 @@ export const MarkdownContent = ({
       event.preventDefault();
       event.stopPropagation();
       setPreview({
-        images: images.map(image => ({ src: image.src, caption: image.alt })),
+        images: images.map(image => ({
+          src: image.src,
+          filePath: fromLocalFileUrl(image.src) ?? undefined,
+          caption: image.alt,
+        })),
         index,
       });
     };

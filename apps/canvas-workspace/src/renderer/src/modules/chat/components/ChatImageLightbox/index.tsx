@@ -16,13 +16,20 @@
  * ESC, which Modal's `useEscapeClose` now owns outright.
  */
 
-import { useCallback, useEffect, useId, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import './index.css';
 import { CheckIcon, CloseIcon, CopyIcon } from '../../../../components/icons';
 import { Modal } from '../../../../components/ui';
 import { useI18n } from '../../../../i18n';
-import { copyTextToClipboard } from '../../../../utils/clipboard';
-import { toFileUrl } from '../../../../utils/fileUrl';
+import { copyImageToClipboard, copyTextToClipboard } from '../../../../utils/clipboard';
+import { fromLocalFileUrl, toFileUrl } from '../../../../utils/fileUrl';
 
 export interface LightboxImage {
   src: string;
@@ -40,6 +47,7 @@ export const ChatImageLightbox = ({ images, startIndex, onClose }: ChatImageLigh
   const { t } = useI18n();
   const [index, setIndex] = useState(startIndex);
   const [copied, setCopied] = useState(false);
+  const imgRef = useRef<HTMLImageElement>(null);
   const count = images.length;
 
   // Re-sync when the caller opens a different image without unmounting (e.g.
@@ -55,25 +63,33 @@ export const ChatImageLightbox = ({ images, startIndex, onClose }: ChatImageLigh
     setIndex(prev => (prev + 1) % count);
   }, [count]);
 
+  const markCopied = useCallback(() => {
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1200);
+  }, []);
+
   const handleCopy = useCallback(async () => {
     const image = images[Math.min(Math.max(index, 0), Math.max(count - 1, 0))];
     if (!image) return;
+    const localPath = image.filePath ?? fromLocalFileUrl(image.src) ?? undefined;
     try {
-      if (image.filePath) {
-        const result = await window.canvasWorkspace.file.copyImage(image.filePath);
+      if (localPath && window.canvasWorkspace?.file?.copyImage) {
+        const result = await window.canvasWorkspace.file.copyImage(localPath);
         if (result.ok) {
-          setCopied(true);
-          window.setTimeout(() => setCopied(false), 1200);
+          markCopied();
           return;
         }
       }
-      await copyTextToClipboard(image.filePath ? toFileUrl(image.filePath) : image.src);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1200);
+      if (await copyImageToClipboard(imgRef.current, image.src)) {
+        markCopied();
+        return;
+      }
+      await copyTextToClipboard(localPath ? toFileUrl(localPath) : image.src);
+      markCopied();
     } catch {
       /* clipboard unavailable — keep viewer open */
     }
-  }, [count, images, index]);
+  }, [count, images, index, markCopied]);
 
   // ESC is Modal's job now (useEscapeClose); this only locks background
   // scroll while the viewer is open — no keydown listener left here.
@@ -85,7 +101,7 @@ export const ChatImageLightbox = ({ images, startIndex, onClose }: ChatImageLigh
     };
   }, []);
 
-  const handleArrowNav = useCallback(
+  const handleKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
       if (event.key === 'ArrowLeft' && count > 1) {
         event.preventDefault();
@@ -93,9 +109,18 @@ export const ChatImageLightbox = ({ images, startIndex, onClose }: ChatImageLigh
       } else if (event.key === 'ArrowRight' && count > 1) {
         event.preventDefault();
         goNext();
+      } else if (
+        (event.metaKey || event.ctrlKey)
+        && !event.altKey
+        && !event.shiftKey
+        && event.key.toLowerCase() === 'c'
+        && !window.getSelection()?.toString()
+      ) {
+        event.preventDefault();
+        void handleCopy();
       }
     },
-    [count, goPrev, goNext],
+    [count, goNext, goPrev, handleCopy],
   );
 
   useEffect(() => {
@@ -111,7 +136,7 @@ export const ChatImageLightbox = ({ images, startIndex, onClose }: ChatImageLigh
     <Modal open onClose={onClose} labelledBy={titleId} className="chat-image-lightbox-card">
       <div
         className="chat-image-lightbox-surface"
-        onKeyDown={handleArrowNav}
+        onKeyDown={handleKeyDown}
         onClick={(event) => {
           // Only a click on the dim surface itself dismisses (not a
           // mousedown, so a text-selection drag that ends over empty space
@@ -159,7 +184,7 @@ export const ChatImageLightbox = ({ images, startIndex, onClose }: ChatImageLigh
         )}
 
         <figure className="chat-image-lightbox-figure">
-          <img src={current.src} alt={current.caption ?? t('chat.imageViewer')} draggable={false} />
+          <img ref={imgRef} src={current.src} alt={current.caption ?? t('chat.imageViewer')} draggable={false} />
           {(current.caption || count > 1) && (
             <figcaption className="chat-image-lightbox-caption">
               {current.caption && <span>{current.caption}</span>}
