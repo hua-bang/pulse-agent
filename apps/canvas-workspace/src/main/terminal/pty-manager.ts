@@ -306,13 +306,20 @@ export const setupPtyIpc = () => {
     }
   });
 
-  ipcMain.on('pty:kill', (_event, payload: { id: string; leaseId?: string }) => {
+  ipcMain.on('pty:kill', (_event, payload: { id: string; leaseId?: string; workspaceId?: string }) => {
     if (
       !sessions.has(payload.id) &&
       !payload.leaseId &&
       sharedStructuredWorkerManager.has(payload.id)
     ) {
       sharedStructuredWorkerManager.stop(payload.id);
+      return;
+    }
+    if (!sessions.has(payload.id) && !payload.leaseId && payload.workspaceId) {
+      const workspaceId = payload.workspaceId;
+      void import('../remote/pty-bridge').then(({ tryKillRemotePty }) =>
+        tryKillRemotePty(workspaceId, payload.id),
+      );
       return;
     }
     if (!sessionLeases.release(payload.id, payload.leaseId)) return;

@@ -15,8 +15,11 @@ import type {
   WorkerControlOwner,
   WorkerLiveState,
 } from '@pulse-coder/canvas-agent-tools/worker-dispatch';
+import type { WorkerInputKind } from '../../../../../../shared/api/workspace-api';
 
+export type { WorkerInputKind };
 export type WorkerOverviewState = WorkerLiveState | 'unknown' | 'unavailable';
+export type WorkerSyncState = 'live' | 'syncing' | 'reconnecting' | 'offline';
 
 export interface WorkerOverviewEntry {
   dispatchId: string;
@@ -27,12 +30,14 @@ export interface WorkerOverviewEntry {
   title: string;
   mode?: 'structured' | 'terminal';
   state: WorkerOverviewState;
-  syncState?: 'synced' | 'reconnecting';
+  syncState?: WorkerSyncState;
   controlOwner?: WorkerControlOwner;
   stopStatus?: 'pending' | 'failed' | 'unconfirmed';
   startedAt?: number;
   finishedAt?: number;
   stepCount?: number;
+  stepSeq?: number;
+  attentionPrompt?: string;
   summaryLine?: string;
   finalResult?: string;
   error?: string;
@@ -53,7 +58,7 @@ export interface WorkerOverviewEntry {
 
 export interface WorkerOverviewCallbacks {
   onOpenTerminal?: () => void;
-  onSendInput?: (text: string, submit?: boolean) => Promise<void>;
+  onSendInput?: (text: string, submit?: boolean, kind?: WorkerInputKind) => Promise<void>;
   onStop?: () => void;
   onRefresh?: () => Promise<void>;
 }
@@ -66,7 +71,12 @@ interface ChatWorkerOverviewActions {
   closeWorkerDetail: () => void;
   openWorkerTerminal: (dispatchId: string) => void;
   stopWorker: (dispatchId: string) => void;
-  sendWorkerInput: (dispatchId: string, text: string, submit?: boolean) => Promise<void>;
+  sendWorkerInput: (
+    dispatchId: string,
+    text: string,
+    submit?: boolean,
+    kind?: WorkerInputKind,
+  ) => Promise<void>;
   refreshWorker: (dispatchId: string) => Promise<void>;
 }
 
@@ -164,6 +174,8 @@ export const ChatWorkerOverviewProvider = ({
           existing.startedAt === entry.startedAt &&
           existing.finishedAt === entry.finishedAt &&
           existing.stepCount === entry.stepCount &&
+          existing.stepSeq === entry.stepSeq &&
+          existing.attentionPrompt === entry.attentionPrompt &&
           existing.summaryLine === entry.summaryLine &&
           existing.finalResult === entry.finalResult &&
           existing.error === entry.error &&
@@ -249,11 +261,14 @@ export const ChatWorkerOverviewProvider = ({
     callbacksRef.current.get(dispatchId)?.onStop?.();
   }, []);
 
-  const sendWorkerInput = useCallback(async (dispatchId: string, text: string, submit = true) => {
-    const send = callbacksRef.current.get(dispatchId)?.onSendInput;
-    if (!send && hasWorkerViews()) throw new Error('Worker unavailable');
-    await send?.(text, submit);
-  }, []);
+  const sendWorkerInput = useCallback(
+    async (dispatchId: string, text: string, submit = true, kind?: WorkerInputKind) => {
+      const send = callbacksRef.current.get(dispatchId)?.onSendInput;
+      if (!send && hasWorkerViews()) throw new Error('Worker unavailable');
+      await send?.(text, submit, kind);
+    },
+    [],
+  );
 
   const refreshWorker = useCallback(async (dispatchId: string) => {
     await callbacksRef.current.get(dispatchId)?.onRefresh?.();
@@ -307,7 +322,12 @@ export function useChatWorkerOverview(): {
   closeWorkerDetail: () => void;
   openWorkerTerminal: (dispatchId: string) => void;
   stopWorker: (dispatchId: string) => void;
-  sendWorkerInput: (dispatchId: string, text: string, submit?: boolean) => Promise<void>;
+  sendWorkerInput: (
+    dispatchId: string,
+    text: string,
+    submit?: boolean,
+    kind?: WorkerInputKind,
+  ) => Promise<void>;
   refreshWorker: (dispatchId: string) => Promise<void>;
 } | null {
   const state = useContext(ChatWorkerOverviewStateContext);
@@ -344,11 +364,11 @@ export function useReportWorkerCard(
         if (typeof cb === 'function') cb();
         else cb?.onOpenTerminal?.();
       },
-      onSendInput: async (text: string, submit = true) => {
+      onSendInput: async (text: string, submit = true, kind?: WorkerInputKind) => {
         const cb = callbacksRef.current;
         const send = typeof cb === 'function' ? undefined : cb?.onSendInput;
         if (!send && hasWorkerViews()) throw new Error('Worker unavailable');
-        await send?.(text, submit);
+        await send?.(text, submit, kind);
       },
       onStop: () => {
         const cb = callbacksRef.current;
@@ -379,6 +399,8 @@ export function useReportWorkerCard(
     entry.startedAt,
     entry.finishedAt,
     entry.stepCount,
+    entry.stepSeq,
+    entry.attentionPrompt,
     entry.summaryLine,
     entry.finalResult,
     entry.error,

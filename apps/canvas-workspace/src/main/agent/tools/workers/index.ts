@@ -7,6 +7,7 @@ import {
   WORKER_INLINE_PROMPT_THRESHOLD,
   buildWorkerDispatchIds,
   cleanupWorkerHookFiles,
+  ensureAgyWorkerHook,
   formatWorkerSubmissionParts,
   isWorkerAgentType,
   prepareInteractiveWorker,
@@ -144,7 +145,17 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
             return JSON.stringify({ ok: false, error: res.ok ? 'Duplicate Worker' : res.error });
           }
           sharedStructuredWorkerManager.registerTerminalWorker({
-            ...ids, agentType, title, cwd, workspaceId: owner, sessionId, batchId, notifyOnComplete, interactive: true, prompt,
+            ...ids,
+            codexSessionMarker: launch.codexSessionMarker ?? ids.codexSessionMarker,
+            agentType,
+            title,
+            cwd,
+            workspaceId: owner,
+            sessionId,
+            batchId,
+            notifyOnComplete,
+            interactive: true,
+            prompt,
           });
           return JSON.stringify({ ok: true, mode: 'terminal', ...ids, agentType, title, cwd, workspaceId: owner });
         }
@@ -206,6 +217,7 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
           sessionId,
           notifyOnComplete: false,
           cliSessionId: ids.cliSessionId,
+          codexSessionMarker: ids.codexSessionMarker,
           dangerousMode: input.dangerousMode !== false,
         });
 
@@ -236,13 +248,68 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
         const ptySessionId = String(input.ptySessionId ?? '').trim();
         const text = String(input.input ?? '');
         if (!ptySessionId) return JSON.stringify({ ok: false, error: 'ptySessionId is required' });
+        const currentBatchId = workerBatchId(workspaceId);
         const current = sharedStructuredWorkerManager.getSnapshot(ptySessionId);
         if (current?.interactive) {
           if (!current.sessionId || current.sessionId !== workerSession(workspaceId) ||
-              current.workspaceId !== (workspaceId || GLOBAL_CHAT_STORE_ID) || current.finishedAt !== undefined) {
+              current.workspaceId !== (workspaceId || GLOBAL_CHAT_STORE_ID)) {
             return JSON.stringify({ ok: false, error: 'Worker is not attached to this conversation' });
           }
-          const parts = formatWorkerSubmissionParts(current.agentType, text, current.state);
+          const isExited = current.finishedAt !== undefined;
+          if (isExited) {
+            if (!current.resumable) {
+              return JSON.stringify({ ok: false, error: 'Worker is not attached to this conversation' });
+            }
+            if (current.agentType === 'agy') ensureAgyWorkerHook();
+            const hooks = prepareWorkerPtyHooks(
+              current.agentType,
+              current.dispatchId,
+              ptySessionId,
+              undefined,
+              true,
+              text,
+            );
+            const plan = planWorkerLaunchCommand({
+              agentType: current.agentType,
+              cliSessionId: current.cliSessionId,
+              codexSessionId: current.codexSessionId,
+              resume: true,
+              dangerousMode: current.dangerousMode,
+              claudeSettingsFile: hooks.claudeSettingsFile,
+              codexNotifyCommand: hooks.codexNotifyCommand,
+            });
+            if ('error' in plan) {
+              cleanupWorkerHookFiles(current.dispatchId);
+              return JSON.stringify({ ok: false, error: `Failed to plan resume command: ${plan.error}` });
+            }
+            const resumeLaunch =
+              process.platform === 'win32'
+                ? { command: 'cmd.exe', args: ['/c', plan.commandLine.trim()] }
+                : { command: '/bin/sh', args: ['-lc', plan.commandLine.trim()] };
+            const mergedEnv: Record<string, string> = {
+              ...(workspaceId ? { PULSE_CANVAS_WORKSPACE_ID: workspaceId } : {}),
+              ...(hooks.env ?? {}),
+            };
+            const spawned = await spawnBackendSession(
+              {
+                id: ptySessionId,
+                workspaceId: workspaceId || undefined,
+                cwd: current.cwd,
+                cols: 120,
+                rows: 32,
+                ...(Object.keys(mergedEnv).length > 0 ? { env: mergedEnv } : {}),
+              },
+              resumeLaunch,
+            );
+            if (!spawned.ok) {
+              cleanupWorkerHookFiles(current.dispatchId);
+              return JSON.stringify({ ok: false, error: spawned.error });
+            }
+            sharedStructuredWorkerManager.markTerminalResumed(ptySessionId, 'router');
+            await waitForSessionShellReady(ptySessionId);
+          }
+          sharedStructuredWorkerManager.rebindBatch(ptySessionId, currentBatchId);
+          const parts = formatWorkerSubmissionParts(current.agentType, text, isExited ? 'running' : current.state);
           if (parts.body) {
             if (!writeToSession(ptySessionId, parts.body)) {
               return JSON.stringify({ ok: false, error: 'Worker is not attached to this conversation' });
@@ -257,8 +324,9 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
           return JSON.stringify({ ok: true, ptySessionId, sent: true, executionConfirmed: false });
         }
         if (sharedStructuredWorkerManager.has(ptySessionId) && !hasSession(ptySessionId)) {
+          sharedStructuredWorkerManager.rebindBatch(ptySessionId, currentBatchId);
           sharedStructuredWorkerManager.setControlOwner(ptySessionId, 'router');
-          const res = sharedStructuredWorkerManager.sendFollowUp(ptySessionId, text);
+          const res = sharedStructuredWorkerManager.sendFollowUp(ptySessionId, text, 'router');
           return JSON.stringify({ ...res, ptySessionId, sent: res.ok });
         }
         if (!writeToSession(ptySessionId, text)) {
@@ -267,6 +335,7 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
             error: `Worker PTY session is not running: ${ptySessionId}`,
           });
         }
+        sharedStructuredWorkerManager.rebindBatch(ptySessionId, currentBatchId);
         await delay(40);
         writeToSession(ptySessionId, '\r');
         sharedStructuredWorkerManager.markTerminalInput(ptySessionId, '\r', 'router');

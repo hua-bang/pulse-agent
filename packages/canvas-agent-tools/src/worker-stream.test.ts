@@ -988,3 +988,316 @@ it('tails interactive worker transcripts chronologically across tool hooks and d
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it('keeps stepSeq monotonic past MAX_STEPS, preserves controlOwner on approval, and flushes batches on rebind/takeover/stop/input', () => {
+  const mgr = createStructuredWorkerManager();
+  const batches: Array<{ batchId?: string; completed: string[]; stillRunning: string[] }> = [];
+  mgr.onDidRelayBatch((ev) => {
+    batches.push({
+      batchId: ev.batchId,
+      completed: ev.completed.map((s) => s.dispatchId),
+      stillRunning: ev.stillRunning.map((s) => s.dispatchId),
+    });
+  });
+
+  // 1. Approval transitions needs_attention -> running without flipping controlOwner or adding user bubble
+  mgr.registerTerminalWorker({
+    dispatchId: 'w-appr',
+    ptySessionId: 'worker:w-appr',
+    agentType: 'claude-code',
+    title: 'Approval worker',
+    cwd: '/tmp',
+    batchId: 'b-appr',
+    notifyOnComplete: true,
+    interactive: true,
+  });
+  mgr.applyHookEvent({
+    dispatchId: 'w-appr',
+    ptySessionId: 'worker:w-appr',
+    state: 'needs_attention',
+    ts: 10,
+    attentionPrompt: 'Allow pnpm test?',
+  });
+  let snap = mgr.getSnapshot('worker:w-appr')!;
+  expect(snap.state).toBe('needs_attention');
+  expect(snap.attentionPrompt).toBe('Allow pnpm test?');
+  expect(batches).toHaveLength(0); // Interactive needs_attention never wakes Router
+
+  mgr.markTerminalApproval('worker:w-appr');
+  snap = mgr.getSnapshot('worker:w-appr')!;
+  expect(snap.state).toBe('running');
+  expect(snap.attentionPrompt).toBeUndefined();
+  expect(snap.controlOwner).toBe('router');
+  expect((snap.steps ?? []).filter((s) => s.speaker === 'user')).toHaveLength(0);
+
+  // Also works via markTerminalInput(..., 'approval')
+  mgr.applyHookEvent({
+    dispatchId: 'w-appr',
+    ptySessionId: 'worker:w-appr',
+    state: 'needs_attention',
+    ts: 20,
+    attentionPrompt: 'Allow rm?',
+  });
+  mgr.markTerminalInput('worker:w-appr', 'y', 'user', 'approval');
+  expect(mgr.getSnapshot('worker:w-appr')?.state).toBe('running');
+  expect(mgr.getSnapshot('worker:w-appr')?.controlOwner).toBe('router');
+
+  // 2. stepSeq stays monotonic even after >80 steps evict old entries
+  for (let i = 0; i < 85; i++) {
+    mgr.applyHookEvent({
+      dispatchId: 'w-appr',
+      ptySessionId: 'worker:w-appr',
+      state: 'running',
+      ts: 100 + i,
+      toolEvent: { toolId: `t-${i}`, phase: 'start', toolName: 'Bash', detail: `cmd ${i}` },
+    });
+  }
+  snap = mgr.getSnapshot('worker:w-appr')!;
+  expect(snap.steps?.length).toBe(80);
+  expect(snap.stepSeq).toBeGreaterThanOrEqual(85);
+
+  // 3. rebindBatch evicts stale pending entry and flushes old batch siblings immediately
+  mgr.registerTerminalWorker({
+    dispatchId: 'w-rb1',
+    ptySessionId: 'worker:w-rb1',
+    agentType: 'claude-code',
+    title: 'Sibling 1',
+    cwd: '/tmp',
+    batchId: 'b-old',
+    notifyOnComplete: true,
+    interactive: true,
+  });
+  mgr.registerTerminalWorker({
+    dispatchId: 'w-rb2',
+    ptySessionId: 'worker:w-rb2',
+    agentType: 'claude-code',
+    title: 'Sibling 2',
+    cwd: '/tmp',
+    batchId: 'b-old',
+    notifyOnComplete: true,
+    interactive: true,
+  });
+  mgr.applyHookEvent({
+    dispatchId: 'w-rb1',
+    ptySessionId: 'worker:w-rb1',
+    state: 'idle',
+    ts: 200,
+    reply: 'Sibling 1 done',
+  });
+  expect(batches).toHaveLength(0);
+  mgr.rebindBatch('worker:w-rb2', 'b-new');
+  expect(mgr.getSnapshot('worker:w-rb2')?.batchId).toBe('b-new');
+  expect(batches).toEqual([{ batchId: 'b-old', completed: ['w-rb1'], stillRunning: [] }]);
+
+  // 4. stop() flushes remaining completed siblings in a batch
+  batches.length = 0;
+  mgr.registerTerminalWorker({
+    dispatchId: 'w-st1',
+    ptySessionId: 'worker:w-st1',
+    agentType: 'agy',
+    title: 'Stop sibling 1',
+    cwd: '/tmp',
+    batchId: 'b-stop',
+    notifyOnComplete: true,
+    interactive: true,
+  });
+  mgr.registerTerminalWorker({
+    dispatchId: 'w-st2',
+    ptySessionId: 'worker:w-st2',
+    agentType: 'agy',
+    title: 'Stop sibling 2',
+    cwd: '/tmp',
+    batchId: 'b-stop',
+    notifyOnComplete: true,
+    interactive: true,
+  });
+  mgr.applyHookEvent({
+    dispatchId: 'w-st1',
+    ptySessionId: 'worker:w-st1',
+    state: 'idle',
+    ts: 300,
+    reply: 'Done 1',
+  });
+  expect(batches).toHaveLength(0);
+  mgr.stop('worker:w-st2');
+  expect(batches).toEqual([{ batchId: 'b-stop', completed: ['w-st1'], stillRunning: [] }]);
+
+  // 5. markTakeoverConsumed flips controlOwner to 'user' and flushes siblings; markTerminalResumed resets exited worker
+  batches.length = 0;
+  mgr.markTerminalExited('worker:w-rb2', 1);
+  expect(mgr.getSnapshot('worker:w-rb2')?.state).toBe('exited');
+  mgr.markTerminalResumed('worker:w-rb2', 'router');
+  expect(mgr.getSnapshot('worker:w-rb2')?.state).toBe('running');
+  expect(mgr.getSnapshot('worker:w-rb2')?.finishedAt).toBeUndefined();
+  expect(mgr.getSnapshot('worker:w-rb2')?.controlOwner).toBe('router');
+
+  mgr.markTakeoverConsumed('worker:w-rb2');
+  expect(mgr.getSnapshot('worker:w-rb2')?.controlOwner).toBe('user');
+});
+
+it('handles interactive empty-reply idle, AGY cliSessionId binding, prompt-before-transcript turn ordering, late transcript creation, and Codex rollout resolver', async () => {
+  const { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'worker-interactive-align-'));
+  try {
+    const mgr = createStructuredWorkerManager();
+    const finished: string[] = [];
+    mgr.onDidFinish((s) => finished.push(`${s.dispatchId}:${s.state}`));
+
+    // 1. AGY cliSessionId binding + empty-reply idle turn transition + late transcript creation + prompt-before-drain
+    const lateTranscript = join(dir, 'late-agy.jsonl');
+    mgr.registerTerminalWorker({
+      dispatchId: 'w-agy-int',
+      ptySessionId: 'worker:w-agy-int',
+      agentType: 'agy',
+      title: 'AGY interactive',
+      cwd: dir,
+      interactive: true,
+      prompt: 'Initial task',
+      notifyOnComplete: true,
+    });
+    // First hook arrives BEFORE transcript file exists on disk
+    mgr.applyHookEvent({
+      dispatchId: 'w-agy-int',
+      ptySessionId: 'worker:w-agy-int',
+      state: 'running',
+      ts: 100,
+      cliSessionId: 'agy-conv-live',
+      transcriptPath: lateTranscript,
+      prompt: 'Initial task',
+    });
+    expect(mgr.getSnapshot('worker:w-agy-int')?.cliSessionId).toBe('agy-conv-live');
+    expect(mgr.getSnapshot('worker:w-agy-int')?.resumable).toBe(true);
+
+    // Transcript file is created later; turn 1 finishes with empty reply (tool-only turn) -> emits finish once
+    writeFileSync(
+      lateTranscript,
+      `${JSON.stringify({ source: 'MODEL', type: 'THOUGHT', content: 'Turn 1 thought' })}\n`,
+      'utf8',
+    );
+    mgr.applyHookEvent({
+      dispatchId: 'w-agy-int',
+      ptySessionId: 'worker:w-agy-int',
+      state: 'idle',
+      ts: 200,
+      transcriptPath: lateTranscript,
+      reply: '',
+    });
+    expect(finished).toEqual(['w-agy-int:idle']);
+    // Repeated empty idle with no turn transition should NOT double-fire emitFinished
+    mgr.applyHookEvent({
+      dispatchId: 'w-agy-int',
+      ptySessionId: 'worker:w-agy-int',
+      state: 'idle',
+      ts: 250,
+      transcriptPath: lateTranscript,
+      reply: '',
+    });
+    expect(finished).toEqual(['w-agy-int:idle']);
+
+    // Turn 2: new prompt + new transcript thought arrive together -> prompt increments turnCount BEFORE drain
+    appendFileSync(
+      lateTranscript,
+      `${JSON.stringify({ source: 'MODEL', type: 'THOUGHT', content: 'Turn 2 thought' })}\n`,
+      'utf8',
+    );
+    mgr.applyHookEvent({
+      dispatchId: 'w-agy-int',
+      ptySessionId: 'worker:w-agy-int',
+      state: 'idle',
+      ts: 300,
+      transcriptPath: lateTranscript,
+      prompt: 'Second turn',
+      reply: 'Done turn 2',
+    });
+    const agySteps = mgr.getSnapshot('worker:w-agy-int')?.steps ?? [];
+    const thoughts = agySteps.filter((s) => s.kind === 'thinking');
+    expect(thoughts).toHaveLength(2);
+    expect(thoughts[0].turn).toBe(1);
+    expect(thoughts[1].turn).toBe(2);
+    mgr.stop('worker:w-agy-int', true);
+
+    // 2. Codex interactive rollout resolver binds sessionId and streams thinking/text/tool steps
+    const codexHome = join(dir, 'codex-home');
+    const dayDir = join(codexHome, 'sessions', '2026', '12', '30');
+    mkdirSync(dayDir, { recursive: true });
+    const rolloutPath = join(dayDir, 'rollout-2026-12-30T12-00-00-33333333-3333-3333-3333-333333333333.jsonl');
+    writeFileSync(
+      rolloutPath,
+      [
+        JSON.stringify({ type: 'session_meta', payload: { id: '33333333-3333-3333-3333-333333333333' } }),
+        JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ text: 'Fix bug\n\n<!-- pulse-session:pulse-worker-cdx1 -->' }] } }),
+        JSON.stringify({ type: 'response_item', payload: { type: 'reasoning', summary: [{ text: 'Inspecting files' }] } }),
+        JSON.stringify({ type: 'response_item', payload: { type: 'function_call', name: 'shell_command', arguments: JSON.stringify({ command: 'pnpm test' }) } }),
+        JSON.stringify({ type: 'response_item', payload: { type: 'function_call_output', output: 'ok' } }),
+        JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ text: 'All tests pass.' }] } }),
+      ].join('\n') + '\n',
+      'utf8',
+    );
+    mgr.registerTerminalWorker({
+      dispatchId: 'w-cdx-live',
+      ptySessionId: 'worker:w-cdx-live',
+      agentType: 'codex',
+      title: 'Codex interactive',
+      cwd: dir,
+      interactive: true,
+      prompt: 'Fix bug',
+      codexSessionMarker: 'pulse-worker-cdx1',
+      codexHome,
+    });
+    const cdxSnap = mgr.getSnapshot('worker:w-cdx-live')!;
+    expect(cdxSnap.codexSessionId).toBe('33333333-3333-3333-3333-333333333333');
+    expect(cdxSnap.resumable).toBe(true);
+    expect(cdxSnap.steps?.map((s) => [s.kind, s.toolName ?? s.detail, s.status])).toEqual([
+      ['thinking', 'Inspecting files', 'done'],
+      ['tool', 'Bash', 'done'],
+      ['text', 'All tests pass.', 'done'],
+    ]);
+    mgr.stop('worker:w-cdx-live', true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('sets needs_attention on structured deniedActions even when result text is non-empty', async () => {
+  const { chmodSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'pulse-denied-with-text-'));
+  const bin = join(dir, 'fake-agy-denied-text.cjs');
+  writeFileSync(
+    bin,
+    [
+      '#!/usr/bin/env node',
+      'const fs = require("node:fs");',
+      'fs.readFileSync(0, "utf8");',
+      'console.log(JSON.stringify({ event: "result", result: { conversation_id: "agy-conv-dt", status: "SUCCESS", response: "I could not run pnpm test because permission was denied.", denied_actions: [{ tool_name: "run_command" }] } }));',
+    ].join('\n'),
+    'utf8',
+  );
+  chmodSync(bin, 0o755);
+  try {
+    const mgr = createStructuredWorkerManager();
+    mgr.start({
+      dispatchId: 'w-agy-dt',
+      ptySessionId: 'worker:w-agy-dt',
+      agentType: 'agy',
+      title: 'Denied with text',
+      prompt: 'Run tests',
+      cwd: dir,
+      commandOverride: bin,
+    });
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline && mgr.isRunning('worker:w-agy-dt')) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    const snap = mgr.getSnapshot('worker:w-agy-dt')!;
+    expect(snap.state).toBe('needs_attention');
+    expect(snap.deniedActions).toEqual(['run_command']);
+    expect(snap.attentionPrompt).toContain('run_command');
+    expect(snap.finalResult).toBe('I could not run pnpm test because permission was denied.');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

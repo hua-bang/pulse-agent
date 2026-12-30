@@ -35,6 +35,20 @@ describe('H5 Worker input delivery', () => {
     );
   });
 
+  it('forwards optional kind field when specified', async () => {
+    const request = vi.fn().mockResolvedValue(Response.json({ ok: true }));
+    vi.stubGlobal('fetch', request);
+    expect(await submitWorkerInput(session, 'worker:a', 'y\r', worker, 'approval')).toBe(
+      'accepted',
+    );
+    expect(request).toHaveBeenCalledWith(
+      'https://example.invalid/v1/pty/worker%3Aa/write',
+      expect.objectContaining({
+        body: JSON.stringify({ data: 'y\r', worker, kind: 'approval' }),
+      }),
+    );
+  });
+
   it('never retries an ambiguous transport failure or a refused write', async () => {
     const request = vi
       .fn()

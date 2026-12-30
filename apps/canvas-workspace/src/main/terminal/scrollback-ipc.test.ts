@@ -7,9 +7,13 @@ const mocks = vi.hoisted(() => ({
   snapshot: vi.fn(),
   has: vi.fn(),
   write: vi.fn(),
+  markInput: vi.fn(),
+  markApproval: vi.fn(),
   record: vi.fn(),
   observe: vi.fn(),
   markExited: vi.fn(),
+  remoteSubmit: vi.fn(),
+  remoteAttach: vi.fn(),
 }));
 
 vi.mock('electron', () => ({ ipcMain: { on: mocks.on, handle: mocks.handle } }));
@@ -18,11 +22,17 @@ vi.mock('./pty-manager', () => ({
   writeToSession: mocks.write,
   registerPtyObserver: mocks.observe,
 }));
+vi.mock('../remote/pty-bridge', () => ({
+  trySubmitRemoteWorkerInput: mocks.remoteSubmit,
+  tryAttachRemoteWorkerPty: mocks.remoteAttach,
+  tryGetRemotePtyScrollback: vi.fn(),
+}));
 vi.mock('@pulse-coder/canvas-agent-tools', async (original) => ({
   ...await original<typeof import('@pulse-coder/canvas-agent-tools')>(),
   sharedStructuredWorkerManager: {
     getSnapshot: mocks.snapshot,
-    markTerminalInput: vi.fn(),
+    markTerminalInput: mocks.markInput,
+    markTerminalApproval: mocks.markApproval,
     markTerminalExited: mocks.markExited,
     recordTerminalFollowUp: mocks.record,
     enablePersistence: vi.fn(),
@@ -43,6 +53,8 @@ describe('desktop Worker IPC', () => {
     mocks.snapshot.mockReturnValue(worker);
     mocks.has.mockReturnValue(true);
     mocks.write.mockReturnValue(true);
+    mocks.remoteSubmit.mockResolvedValue(null);
+    mocks.remoteAttach.mockResolvedValue(null);
     setupScrollbackIpc();
   });
 
@@ -67,20 +79,55 @@ describe('desktop Worker IPC', () => {
     expect(mocks.write).not.toHaveBeenCalled();
   });
 
-  it('rejects stale or missing PTYs and records only a successful host write', () => {
+  it('rejects stale or missing PTYs and records only a successful host write', async () => {
     const submit = mocks.handle.mock.calls.find(([name]) => name === 'pty:submitWorker')![1];
     for (const change of [{ startedAt: 11 }, { sessionId: 'old' }, { mode: 'structured' }, { dispatchId: 'other' }]) {
-      expect(submit({}, id, 'check\r', { ...owner, ...change })).toBe('rejected');
+      expect(await submit({}, id, 'check\r', { ...owner, ...change })).toBe('rejected');
     }
     mocks.has.mockReturnValueOnce(false);
-    expect(submit({}, id, 'check\r', owner)).toBe('rejected');
+    expect(await submit({}, id, 'check\r', owner)).toBe('rejected');
     expect(mocks.markExited).toHaveBeenCalledWith(id, null);
     expect(mocks.write).not.toHaveBeenCalled();
     mocks.write.mockReturnValueOnce(false);
-    expect(submit({}, id, 'check\r', owner)).toBe('rejected');
+    expect(await submit({}, id, 'check\r', owner)).toBe('rejected');
     expect(mocks.record).not.toHaveBeenCalled();
-    expect(submit({}, id, 'check\r', owner)).toBe('accepted');
+    expect(await submit({}, id, 'check\r', owner)).toBe('accepted');
     expect(mocks.write).toHaveBeenLastCalledWith(id, '\x1b[200~check\x1b[201~\r');
+    expect(mocks.markInput).toHaveBeenCalledWith(id, 'check\r');
     expect(mocks.record).toHaveBeenCalledExactlyOnceWith(id, 'check\r');
+  });
+
+  it('handles approval submissions without framing, ownership flip, or fake user follow-up', async () => {
+    const submit = mocks.handle.mock.calls.find(([name]) => name === 'pty:submitWorker')![1];
+    expect(await submit({}, id, 'y\r', owner, 'approval')).toBe('accepted');
+    expect(mocks.write).toHaveBeenCalledExactlyOnceWith(id, 'y\r');
+    expect(mocks.markApproval).toHaveBeenCalledExactlyOnceWith(id);
+    expect(mocks.markInput).not.toHaveBeenCalled();
+    expect(mocks.record).not.toHaveBeenCalled();
+  });
+
+  it('proxies submitWorker and attachWorker to remote/pty-bridge when session is not local', async () => {
+    mocks.snapshot.mockReturnValue(null);
+    mocks.has.mockReturnValue(false);
+    mocks.remoteSubmit.mockResolvedValue('accepted');
+    const submit = mocks.handle.mock.calls.find(([name]) => name === 'pty:submitWorker')![1];
+    expect(await submit({}, id, 'y\r', owner, 'approval', 'ws-remote')).toBe('accepted');
+    expect(mocks.remoteSubmit).toHaveBeenCalledWith('ws-remote', id, 'y\r', owner, 'approval');
+
+    const sender = Object.assign(new EventEmitter(), { id: 9, send: vi.fn(), isDestroyed: () => false });
+    const remoteStop = vi.fn();
+    mocks.remoteAttach.mockImplementation(async (_ws, _id, cbs) => {
+      cbs.onData('remote-chunk');
+      return remoteStop;
+    });
+    const attach = mocks.on.mock.calls.find(([name]) => name === 'pty:attachWorker')![1];
+    const close = mocks.on.mock.calls.find(([name]) => name === 'pty:detachWorker')![1];
+    attach({ sender }, id, 'ws-remote');
+    await vi.waitFor(() => {
+      expect(mocks.remoteAttach).toHaveBeenCalledWith('ws-remote', id, expect.any(Object));
+      expect(sender.send).toHaveBeenCalledWith('pty:workerData:' + id, 'remote-chunk');
+    });
+    close({ sender }, id, 'ws-remote');
+    expect(remoteStop).toHaveBeenCalledTimes(1);
   });
 });

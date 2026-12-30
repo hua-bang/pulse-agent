@@ -411,7 +411,7 @@ export function createWebPtyClient(
         body: JSON.stringify({ cols, rows }),
       }).catch(() => undefined);
     },
-    kill: (id, leaseId) => {
+    kill: (id, leaseId, workspaceId) => {
       if (leaseId) {
         if (activeLeases.get(id) && activeLeases.get(id) !== leaseId) return;
         activeLeases.delete(id);
@@ -433,9 +433,11 @@ export function createWebPtyClient(
       closeTransport(id);
       exitedSessions.add(id);
       registry.setState(id, { status: 'exited', exitCode: 0, reason: 'stopped' });
+      const targetWs = workspaceId || session.workspaceId || getActiveWorkspaceId();
       void fetch(`${session.endpoint}/v1/pty/${encodeURIComponent(id)}/kill`, {
         method: 'POST',
         headers: authHeaders(),
+        ...(targetWs ? { body: JSON.stringify({ workspaceId: targetWs }) } : {}),
       }).catch(() => undefined);
     },
     ...createWebPtyQueryHelpers(session.endpoint, session.token, snapshots),
@@ -468,8 +470,9 @@ export function createWebPtyClient(
   return {
     ...client,
     workerRuntime: session.role === 'admin' || session.role === 'collaborator',
-    submitWorkerInput: (id, data, worker) => submitWorkerInput(session, id, data, worker),
-    subscribe(id, onData, onExit) {
+    submitWorkerInput: (id, data, worker, kind) =>
+      submitWorkerInput(session, id, data, worker, kind),
+    subscribe(id, onData, onExit, _workspaceId) {
       if (session.role === 'viewer') return () => {};
       let active = true;
       const wasStreaming = isStreamActive(id);

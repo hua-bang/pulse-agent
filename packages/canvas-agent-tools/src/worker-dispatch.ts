@@ -264,6 +264,8 @@ export interface StructuredWorkerSnapshot {
   /** Truncated initial prompt sent by Router so users can inspect what was dispatched. */
   promptPreview?: string;
   stepCount: number;
+  /** Monotonically increasing step counter so UI can detect new steps even after MAX_STEPS eviction. */
+  stepSeq?: number;
   currentTool?: string;
   /** Only the model reported by the responding agent. */
   model?: string;
@@ -272,6 +274,8 @@ export interface StructuredWorkerSnapshot {
   steps?: StructuredWorkerStep[];
   /** Actions soft-denied by headless permission policy (e.g. AGY denied_actions). */
   deniedActions?: string[];
+  /** Contextual prompt excerpt when waiting on human approval (`needs_attention`). */
+  attentionPrompt?: string;
   /** Hook history retained separately when logLines contains the raw PTY tail. */
   progressLines?: string[];
   summaryLine: string;
@@ -753,9 +757,20 @@ export function parseStructuredWorkerJsonlLine(
       if (thought) deltas.push({ kind: 'thinking', text: thought });
     } else if (itemType === 'agent_message' && typeof item.text === 'string' && item.text.trim()) {
       deltas.push({ kind: 'text', text: item.text.trim() });
-    } else if (itemType === 'command_execution' || itemType === 'file_change' || itemType === 'mcp_tool_call') {
+    } else if (
+      itemType === 'command_execution' ||
+      itemType === 'file_change' ||
+      itemType === 'mcp_tool_call' ||
+      itemType === 'web_search'
+    ) {
+      const toolName =
+        itemType === 'command_execution'
+          ? 'Bash'
+          : itemType === 'file_change'
+            ? 'ApplyPatch'
+            : itemType;
       const failed = item.status === 'failed' || (typeof item.exit_code === 'number' && item.exit_code !== 0);
-      deltas.push({ kind: 'tool_end', toolName: itemType, failed });
+      deltas.push({ kind: 'tool_end', toolName, failed });
     }
   } else if (event.type === 'turn.completed') {
     deltas.push({ kind: 'result', text: '', isError: false });
@@ -771,15 +786,26 @@ export function parseStructuredWorkerJsonlLine(
   return deltas;
 }
 
+export type WorkerTranscriptDelta = Extract<
+  StructuredWorkerDelta,
+  { kind: 'thinking' | 'text' | 'tool_start' | 'tool_end' }
+>;
+
+function normalizeCodexRolloutToolName(rawName: string): string {
+  if (rawName === 'shell_command' || rawName === 'exec_command' || rawName === 'shell') return 'Bash';
+  if (rawName === 'apply_patch') return 'ApplyPatch';
+  return rawName;
+}
+
 /**
  * Parse a single JSONL line from an on-disk interactive worker transcript file
- * into live `thinking` and `text` deltas without duplicating tool events already
- * tracked by lifecycle hooks.
+ * into live `thinking`, `text`, and (for Codex rollout files that lack
+ * PreToolUse/PostToolUse hooks) `tool_start`/`tool_end` deltas.
  */
 export function parseWorkerTranscriptJsonlLine(
   agentType: WorkerAgentType,
   rawLine: string,
-): Array<Extract<StructuredWorkerDelta, { kind: 'thinking' | 'text' }>> {
+): WorkerTranscriptDelta[] {
   const trimmed = rawLine.trim();
   if (!trimmed || !trimmed.startsWith('{')) return [];
   let row: Record<string, unknown>;
@@ -789,7 +815,7 @@ export function parseWorkerTranscriptJsonlLine(
     return [];
   }
 
-  const out: Array<Extract<StructuredWorkerDelta, { kind: 'thinking' | 'text' }>> = [];
+  const out: WorkerTranscriptDelta[] = [];
 
   if (agentType === 'claude-code') {
     if (row.type !== 'assistant') return out;
@@ -833,6 +859,16 @@ export function parseWorkerTranscriptJsonlLine(
           out.push({ kind: 'text', text: text.trim() });
         }
       }
+    } else if (payload.type === 'function_call' || payload.type === 'custom_tool_call') {
+      const rawName = typeof payload.name === 'string' && payload.name.trim() ? payload.name.trim() : 'tool';
+      const detail = compactToolDetail(payload.arguments ?? payload.input);
+      out.push({
+        kind: 'tool_start',
+        toolName: normalizeCodexRolloutToolName(rawName),
+        ...(detail ? { detail } : {}),
+      });
+    } else if (payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') {
+      out.push({ kind: 'tool_end' });
     }
     return out;
   }

@@ -4,21 +4,21 @@ import { subscribe } from "./ipc";
 
 export const createPtyApi = (ipcRenderer: IpcRenderer): CanvasWorkspaceApi["pty"] => ({
   workerRuntime: true,
-  submitWorkerInput: async (id, data, owner) => {
+  submitWorkerInput: async (id, data, owner, kind, workspaceId) => {
     try {
-      return await ipcRenderer.invoke('pty:submitWorker', id, data, owner);
+      return await ipcRenderer.invoke('pty:submitWorker', id, data, owner, kind, workspaceId);
     } catch {
       return 'unknown';
     }
   },
-  subscribe: (id, onData, onExit) => {
+  subscribe: (id, onData, onExit, workspaceId) => {
     const removeData = subscribe<string>(ipcRenderer, `pty:workerData:${id}`, onData);
     const removeExit = subscribe<number>(ipcRenderer, `pty:workerExit:${id}`, onExit);
-    ipcRenderer.send('pty:attachWorker', id);
+    ipcRenderer.send('pty:attachWorker', id, workspaceId);
     return () => {
       removeData();
       removeExit();
-      ipcRenderer.send('pty:detachWorker', id);
+      ipcRenderer.send('pty:detachWorker', id, workspaceId);
     };
   },
 
@@ -31,7 +31,7 @@ export const createPtyApi = (ipcRenderer: IpcRenderer): CanvasWorkspaceApi["pty"
   resize: (id, cols, rows) =>
     ipcRenderer.send("pty:resize", { id, cols, rows }),
 
-  kill: (id, leaseId) => ipcRenderer.send("pty:kill", { id, leaseId }),
+  kill: (id, leaseId, workspaceId) => ipcRenderer.send("pty:kill", { id, leaseId, workspaceId }),
 
   getCwd: (id, workspaceId) => ipcRenderer.invoke("pty:getCwd", { id, workspaceId }),
 

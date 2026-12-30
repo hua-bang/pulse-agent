@@ -353,7 +353,7 @@ export class PtyHub {
       };
     }
 
-    if (sharedStructuredWorkerManager.getSnapshot(id)?.interactive) {
+    if (!worker && sharedStructuredWorkerManager.getSnapshot(id)?.interactive) {
       return { ok: false, error: 'This Worker process has ended' };
     }
 
@@ -527,11 +527,19 @@ export class PtyHub {
     });
   }
 
-  write(id: string, data: string): boolean {
+  write(
+    id: string,
+    data: string,
+    options?: { origin?: 'user' | 'router'; kind?: 'followup' | 'approval' },
+  ): boolean {
     const record = this.sessions.get(id);
     if (!record || record.exited) return false;
     record.proc.write(data);
-    sharedStructuredWorkerManager.markTerminalInput(id, data);
+    if (options?.kind === 'approval') {
+      sharedStructuredWorkerManager.markTerminalApproval(id);
+    } else {
+      sharedStructuredWorkerManager.markTerminalInput(id, data, options?.origin ?? 'user');
+    }
     return true;
   }
 
@@ -845,9 +853,11 @@ export class PtyHub {
     if (req.method === 'POST' && action === 'write') {
       const body = await readJsonBody<{
         data?: string;
+        kind?: 'followup' | 'approval';
         worker?: { dispatchId: string; sessionId: string; startedAt: number; mode: string };
       }>(req);
       const identity = body.worker;
+      const isApproval = body.kind === 'approval';
       const worker = this.reconcileDeadTerminal(sessionId);
       if (
         identity &&
@@ -860,6 +870,13 @@ export class PtyHub {
           (worker.mode === 'terminal') !== this.sessions.has(sessionId))
       ) {
         sendJson(res, 409, { ok: false, code: 'worker_changed' });
+        return true;
+      }
+      if (isApproval) {
+        const ok =
+          typeof body.data === 'string' &&
+          this.write(sessionId, body.data, { kind: 'approval' });
+        sendJson(res, ok ? 200 : 404, { ok });
         return true;
       }
       // Frame only identified chat submissions. Record the original text below,
@@ -889,8 +906,9 @@ export class PtyHub {
       return true;
     }
     if (req.method === 'POST' && action === 'kill') {
-      const killed = this.kill(sessionId) || sharedStructuredWorkerManager.stop(sessionId);
-      sendJson(res, 200, { ok: killed });
+      const ptyKilled = this.kill(sessionId);
+      const workerStopped = sharedStructuredWorkerManager.stop(sessionId);
+      sendJson(res, 200, { ok: ptyKilled || workerStopped });
       return true;
     }
     if (req.method === 'GET' && action === 'cwd') {

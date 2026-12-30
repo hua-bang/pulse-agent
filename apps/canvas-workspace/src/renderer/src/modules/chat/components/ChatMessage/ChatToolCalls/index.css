@@ -829,6 +829,18 @@
   flex-shrink: 0;
 }
 
+.chat-worker-card__taken-over {
+  font-size: 10.5px;
+  line-height: 1.25;
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .chat-worker-card--needs_attention .chat-worker-card__line-sub {
   padding-right: 76px;
 }

@@ -20,6 +20,14 @@ export const WORKER_TERMINAL_STATES = new Set<WorkerOverviewState>([
   'error',
 ]);
 
+export function getWorkerStateRank(state: WorkerOverviewState): number {
+  if (state === 'needs_attention') return 0;
+  if (state === 'running') return 1;
+  if (state === 'starting') return 2;
+  if (state === 'unknown') return 4;
+  return 3;
+}
+
 export function isLiveWorkerTerminal(entry: {
   mode?: 'structured' | 'terminal';
   finishedAt?: number;
@@ -87,6 +95,14 @@ export function getWorkerStatusLabel(
     case 'error':
       return zh ? '异常' : 'Error';
   }
+}
+
+export function getWorkerDisplayStatus(
+  state: WorkerOverviewState,
+  zh: boolean,
+  interactiveRunningLabel?: string,
+): string {
+  return interactiveRunningLabel ?? getWorkerStatusLabel(state, zh, 0);
 }
 
 export function workerInlineSummary({

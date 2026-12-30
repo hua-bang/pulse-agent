@@ -7,6 +7,7 @@ import {
   WORKER_INLINE_PROMPT_THRESHOLD,
   buildWorkerDispatchIds,
   cleanupWorkerHookFiles,
+  ensureAgyWorkerHook,
   formatWorkerSubmissionParts,
   prepareInteractiveWorker,
   isWorkerAgentType,
@@ -173,6 +174,7 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
             batchId,
             notifyOnComplete,
             cliSessionId: ids.cliSessionId,
+            codexSessionMarker: launch.codexSessionMarker ?? ids.codexSessionMarker,
             interactive: true,
             ownerScopeId: resolveStorageScopeId(principal ?? { kind: 'admin' }, workspaceId),
             prompt,
@@ -227,7 +229,7 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
         }
 
         await waitForVpsShellReady(ptyHub, ids.ptySessionId);
-        const wrote = ptyHub.write(ids.ptySessionId, plan.commandLine);
+        const wrote = ptyHub.write(ids.ptySessionId, plan.commandLine, { origin: 'router' });
         if (!wrote) {
           return JSON.stringify({
             ok: false,
@@ -245,6 +247,7 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
           sessionId,
           notifyOnComplete: false,
           cliSessionId: ids.cliSessionId,
+          codexSessionMarker: ids.codexSessionMarker,
           dangerousMode: input.dangerousMode !== false,
         });
 
@@ -283,14 +286,68 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
           if (worker.sessionId !== sessionId || worker.ownerScopeId !== scope) {
             return JSON.stringify({ ok: false, error: 'Worker is not attached to this conversation' });
           }
-          const parts = formatWorkerSubmissionParts(worker.agentType, text, worker.state);
+          const isExited =
+            worker.finishedAt !== undefined || ptyHub.getScrollback(ptySessionId, 16) === null;
+          if (isExited) {
+            if (!worker.resumable) {
+              return JSON.stringify({ ok: false, error: 'Worker is not attached to this conversation' });
+            }
+            if (worker.agentType === 'agy') ensureAgyWorkerHook();
+            const hooks = prepareWorkerPtyHooks(
+              worker.agentType,
+              worker.dispatchId,
+              ptySessionId,
+              undefined,
+              true,
+              text,
+            );
+            const plan = planWorkerLaunchCommand({
+              agentType: worker.agentType,
+              cliSessionId: worker.cliSessionId,
+              codexSessionId: worker.codexSessionId,
+              resume: true,
+              dangerousMode: worker.dangerousMode,
+              claudeSettingsFile: hooks.claudeSettingsFile,
+              codexNotifyCommand: hooks.codexNotifyCommand,
+            });
+            if ('error' in plan) {
+              cleanupWorkerHookFiles(worker.dispatchId);
+              return JSON.stringify({ ok: false, error: `Failed to plan resume command: ${plan.error}` });
+            }
+            const resumeLaunch =
+              process.platform === 'win32'
+                ? { command: 'cmd.exe', args: ['/c', plan.commandLine.trim()] }
+                : { command: '/bin/sh', args: ['-lc', plan.commandLine.trim()] };
+            const mergedEnv: Record<string, string> = {
+              ...(effectiveWorkspaceId ? { PULSE_CANVAS_WORKSPACE_ID: effectiveWorkspaceId } : {}),
+              ...(hooks.env ?? {}),
+            };
+            const spawned = await ptyHub.spawnOrReuse(
+              {
+                id: ptySessionId,
+                workspaceId: effectiveWorkspaceId,
+                cwd: worker.cwd || workDir,
+                env: Object.keys(mergedEnv).length > 0 ? mergedEnv : undefined,
+              },
+              principal,
+              resumeLaunch,
+            );
+            if (!spawned.ok) {
+              cleanupWorkerHookFiles(worker.dispatchId);
+              return JSON.stringify({ ok: false, error: spawned.error });
+            }
+            sharedStructuredWorkerManager.markTerminalResumed(ptySessionId, 'router');
+            await waitForVpsShellReady(ptyHub, ptySessionId);
+          }
+          sharedStructuredWorkerManager.rebindBatch(ptySessionId, batchId);
+          const parts = formatWorkerSubmissionParts(worker.agentType, text, isExited ? 'running' : worker.state);
           if (parts.body) {
-            if (!ptyHub.write(ptySessionId, parts.body)) {
+            if (!ptyHub.write(ptySessionId, parts.body, { origin: 'router' })) {
               return JSON.stringify({ ok: false, error: 'Worker is not attached to this conversation' });
             }
             await delay(40);
           }
-          if (!ptyHub.write(ptySessionId, parts.submit)) {
+          if (!ptyHub.write(ptySessionId, parts.submit, { origin: 'router' })) {
             return JSON.stringify({ ok: false, error: 'Worker is not attached to this conversation' });
           }
           sharedStructuredWorkerManager.markTerminalInput(ptySessionId, '\r', 'router');
@@ -298,19 +355,21 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
           return JSON.stringify({ ok: true, ptySessionId, sent: true, executionConfirmed: false });
         }
         if (sharedStructuredWorkerManager.has(ptySessionId) && ptyHub.getScrollback(ptySessionId, 16) === null) {
+          sharedStructuredWorkerManager.rebindBatch(ptySessionId, batchId);
           sharedStructuredWorkerManager.setControlOwner(ptySessionId, 'router');
-          const res = sharedStructuredWorkerManager.sendFollowUp(ptySessionId, text);
+          const res = sharedStructuredWorkerManager.sendFollowUp(ptySessionId, text, 'router');
           return JSON.stringify({ ...res, ptySessionId, sent: res.ok });
         }
-        const ok = ptyHub.write(ptySessionId, text);
+        const ok = ptyHub.write(ptySessionId, text, { origin: 'router' });
         if (!ok) {
           return JSON.stringify({
             ok: false,
             error: `Worker PTY session is not running: ${ptySessionId}`,
           });
         }
+        sharedStructuredWorkerManager.rebindBatch(ptySessionId, batchId);
         await delay(40);
-        ptyHub.write(ptySessionId, '\r');
+        ptyHub.write(ptySessionId, '\r', { origin: 'router' });
         sharedStructuredWorkerManager.markTerminalInput(ptySessionId, '\r', 'router');
         return JSON.stringify({ ok: true, ptySessionId, sent: true });
       },

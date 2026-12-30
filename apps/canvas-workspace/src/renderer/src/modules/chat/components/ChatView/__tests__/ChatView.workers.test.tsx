@@ -179,7 +179,8 @@ describe('ChatView worker history', () => {
     await act(() => vi.advanceTimersByTimeAsync(2000));
     expect(getScrollback).toHaveBeenCalledTimes(1);
     await render([message(dispatch)], { streamingTools: [send] });
-    expect(trigger()?.textContent).not.toContain('Completed');
+    // Axis A preserves the last valid snapshot while Axis B syncs.
+    expect(trigger()?.textContent).toContain('Completed');
     await act(() => vi.advanceTimersByTimeAsync(800));
     expect(trigger()?.textContent).toContain('1 Running');
     await render([message(dispatch), message(send)]);
@@ -290,7 +291,7 @@ describe('ChatView worker history', () => {
     expect(getScrollback).toHaveBeenCalledTimes(3);
   });
 
-  it('recovers automatically after losing a running worker without replaying its old status', async () => {
+  it('recovers automatically after losing a running worker without overwriting Axis A state', async () => {
     getScrollback
       .mockResolvedValueOnce(snapshot('running', 12))
       .mockResolvedValueOnce({ ok: false })
@@ -298,7 +299,7 @@ describe('ChatView worker history', () => {
     await render([message(send)]);
     expect(trigger()?.textContent).toContain('1 Running');
     await act(() => vi.advanceTimersByTimeAsync(800));
-    expect(trigger()?.textContent).toContain('Unknown');
+    expect(trigger()?.textContent).toContain('1 Running');
     await act(() => vi.advanceTimersByTimeAsync(6000));
     expect(trigger()?.textContent).toContain('Completed');
     expect(getScrollback).toHaveBeenCalledTimes(3);
@@ -317,7 +318,7 @@ describe('ChatView worker history', () => {
     await render([message(dispatch)]);
     expect(trigger()?.textContent).toContain('Exited');
     await render([message(dispatch), message(send)]);
-    expect(trigger()?.textContent).toContain('Unknown');
+    expect(trigger()?.textContent).toContain('Exited');
     await act(() => vi.advanceTimersByTimeAsync(6000));
     expect(trigger()?.textContent).toContain('1 Running');
     await act(() => vi.advanceTimersByTimeAsync(800));
@@ -361,7 +362,7 @@ describe('ChatView worker history', () => {
     await act(async () =>
       host.querySelector<HTMLButtonElement>('.chat-worker-overview__row-stop')?.click(),
     );
-    expect(kill).toHaveBeenCalledWith('worker:job');
+    expect(kill).toHaveBeenCalledWith('worker:job', undefined, 'workspace');
     expect(row()?.textContent).toContain('Awaiting stop confirmation');
     expect(stopButton()?.disabled).toBe(true);
     expect(host.querySelector('[data-worker-state="running"]')).not.toBeNull();
@@ -371,7 +372,7 @@ describe('ChatView worker history', () => {
     expect(detail()?.textContent).toContain('Awaiting stop confirmation');
     getScrollback.mockRejectedValueOnce(new Error('offline'));
     await act(() => vi.advanceTimersByTimeAsync(800));
-    expect(trigger()?.textContent).toContain('Unknown');
+    expect(trigger()?.textContent).toContain('1 Running');
     expect(detail()?.textContent).not.toContain('Stopped');
     await act(() => vi.advanceTimersByTimeAsync(4200));
     expect(detail()?.textContent).toContain('Stop unconfirmed');
@@ -482,6 +483,8 @@ describe('ChatView worker history', () => {
         'worker:job',
         'check\r',
         expect.objectContaining({ mode: 'terminal' }),
+        'followup',
+        'workspace',
       );
       expect(detail()?.textContent).toContain('Delivery unknown');
       expect(input.value).toBe('check');
@@ -506,6 +509,8 @@ describe('ChatView worker history', () => {
         'worker:job',
         'check',
         expect.objectContaining({ mode: 'structured' }),
+        'followup',
+        'workspace',
       );
       expect(detail()?.textContent).toContain('Host received input');
       expect(input.value).toBe('check');
@@ -664,7 +669,7 @@ describe('ChatView worker history', () => {
       expect(kill).not.toHaveBeenCalled();
     });
 
-    it('requires explicit takeover before any structured Worker transition', async () => {
+    it('requires co-located inline takeover confirmation before any structured Worker transition', async () => {
       getScrollback.mockResolvedValue(
         snapshot('error', 10, 'session', {
           workspaceId: 'workspace',
@@ -676,8 +681,10 @@ describe('ChatView worker history', () => {
       await click('.h5-worker [role=tab]:nth-child(2)');
       expect(detail()?.querySelector('[data-terminal]')).toBeNull();
       await click('.h5-worker-terminal .ui-btn--secondary');
+      expect(detail()?.querySelector('.h5-worker-takeover-confirm')).not.toBeNull();
       expect(detail()?.querySelector('[data-terminal]')).toBeNull();
-      await click('.h5-worker footer .ui-btn--secondary');
+      await click('.h5-worker-terminal .h5-worker-takeover-confirm .ui-btn--secondary');
+      expect(detail()?.querySelector('.h5-worker-takeover-confirm')).toBeNull();
       expect(detail()?.querySelector('[data-terminal]')).toBeNull();
     });
 
@@ -708,6 +715,105 @@ describe('ChatView worker history', () => {
       expect(detail()?.textContent).toContain('Terminal process has exited');
       await click('.h5-worker footer .ui-btn--secondary');
       expect(detail()?.querySelector('input')).toBeNull();
+    });
+
+    it('sends approval with kind=approval and renders contextualized prompt without transcript wipe', async () => {
+      getScrollback.mockResolvedValue(
+        snapshot('needs_attention', 10, 'session', {
+          mode: 'terminal',
+          interactive: true,
+          workspaceId: 'workspace',
+          codexSessionId: 'codex-thread',
+          attentionPrompt: 'Allow command pnpm test?',
+          steps: [
+            { id: '1', kind: 'text', speaker: 'assistant', detail: 'Ready to run tests', status: 'done' },
+          ],
+        }),
+      );
+      submitWorkerInput.mockResolvedValue('accepted');
+      await render([message(dispatch)]);
+      await click('.chat-worker-card__header');
+      expect(detail()?.querySelector('.h5-worker-approval__context')?.textContent).toContain(
+        'Allow command pnpm test?',
+      );
+      await click('.h5-worker-approval__actions .ui-btn--primary');
+      expect(submitWorkerInput).toHaveBeenCalledWith(
+        'worker:job',
+        'y\r',
+        expect.objectContaining({ mode: 'terminal' }),
+        'approval',
+        'workspace',
+      );
+      // Transcript remains mounted after approval without wiping to unknown.
+      expect(detail()?.textContent).toContain('Ready to run tests');
+    });
+
+    it('shows persistent status strip across views and Taken over badge on card', async () => {
+      getScrollback.mockResolvedValue(
+        snapshot('running', 10, 'session', {
+          mode: 'terminal',
+          interactive: true,
+          workspaceId: 'workspace',
+          controlOwner: 'user',
+        }),
+      );
+      await render([message(dispatch)]);
+      expect(host.querySelector('.chat-worker-card__taken-over')?.textContent).toBe('Taken over');
+      await click('.chat-worker-card__header');
+      expect(detail()?.querySelector('.h5-worker-status-strip')?.textContent).toContain(
+        'Taken over by you',
+      );
+      // Switch to terminal view: persistent top strip stays visible.
+      await click('.h5-worker [role=tab]:nth-child(2)');
+      expect(detail()?.querySelector('.h5-worker-status-strip')?.textContent).toContain(
+        'Taken over by you',
+      );
+    });
+
+    it('shows blocked deniedActions CTA and switches to inline takeover confirmation', async () => {
+      getScrollback.mockResolvedValue(
+        snapshot('needs_attention', 10, 'session', {
+          mode: 'structured',
+          workspaceId: 'workspace',
+          codexSessionId: 'thread',
+          deniedActions: ['bash: rm -rf'],
+        }),
+      );
+      await render([message(dispatch)]);
+      await click('.chat-worker-card__header');
+      expect(detail()?.querySelector('.h5-worker-blocked-bar')?.textContent).toContain(
+        'bash: rm -rf',
+      );
+      await click('.h5-worker-blocked-bar .ui-btn--secondary');
+      expect(detail()?.getAttribute('data-view')).toBe('terminal');
+      expect(detail()?.querySelector('.h5-worker-takeover-confirm')).not.toBeNull();
+    });
+
+    it('unlocks structured composer and prunes local receipts when monotonic stepSeq advances', async () => {
+      getScrollback.mockResolvedValue(
+        snapshot('completed', 10, 'session', {
+          mode: 'structured',
+          workspaceId: 'workspace',
+          codexSessionId: 'thread',
+          stepSeq: 5,
+        }),
+      );
+      submitWorkerInput.mockResolvedValue('accepted');
+      const input = await compose();
+      await click('.h5-worker .ui-btn--primary');
+      expect(input.value).toBe('check');
+      getScrollback.mockResolvedValue(
+        snapshot('running', 20, 'session', {
+          mode: 'structured',
+          workspaceId: 'workspace',
+          codexSessionId: 'thread',
+          stepSeq: 6,
+          steps: [{ id: 's6', kind: 'text', speaker: 'assistant', detail: 'Working on it', status: 'done' }],
+        }),
+      );
+      await act(() => vi.advanceTimersByTimeAsync(500));
+      expect(input.value).toBe('');
+      expect(input.readOnly).toBe(false);
     });
   });
 });

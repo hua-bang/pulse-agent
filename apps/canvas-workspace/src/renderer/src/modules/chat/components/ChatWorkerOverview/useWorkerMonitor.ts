@@ -11,7 +11,12 @@ import { isWebWorkerPty } from '../../../../shared/workerTerminalEvents';
 import { useI18n } from '../../../../i18n';
 import type { WorkerDispatchCardData } from '../ChatMessage/ChatToolCalls/DelegationCards';
 import { workerProgressLines } from '../ChatMessage/ChatToolCalls/workerCardSteps';
-import type { WorkerOverviewEntry, WorkerOverviewState } from './context';
+import type {
+  WorkerInputKind,
+  WorkerOverviewEntry,
+  WorkerOverviewState,
+  WorkerSyncState,
+} from './context';
 import { WORKER_ACTIVE_STATES, WORKER_TERMINAL_STATES } from './workerStatusFormat';
 
 const labels: Record<string, string> = {
@@ -23,24 +28,32 @@ const labels: Record<string, string> = {
 
 type Reading = {
   state: WorkerOverviewState;
-  syncState?: 'synced' | 'reconnecting';
+  syncState?: WorkerSyncState;
   snapshot?: StructuredWorkerSnapshot;
   summaryLine?: string;
   logLines?: string[];
 };
 
+function isNavigatorOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
 function preserveLastSnapshot(
   previous: StructuredWorkerSnapshot | undefined,
-  awaitingChange = false,
+  syncState: Exclude<WorkerSyncState, 'live'> = 'reconnecting',
 ): Reading {
-  if (!previous || awaitingChange) return { state: 'unavailable', syncState: 'reconnecting' };
-  const keepState = !WORKER_ACTIVE_STATES.has(previous.state);
+  if (!previous) {
+    return {
+      state: syncState === 'syncing' ? 'unknown' : 'unavailable',
+      syncState,
+    };
+  }
   return {
     snapshot: previous,
-    state: keepState ? previous.state : 'unavailable',
+    state: previous.state,
     summaryLine: previous.summaryLine,
     logLines: previous.logLines,
-    syncState: 'reconnecting',
+    syncState,
   };
 }
 
@@ -83,22 +96,44 @@ function readOutput(
 
 /** Reject stale controls before writing, attaching, or changing execution mode. */
 export async function verifyWorkerIdentity(
-  expected: Pick<WorkerOverviewEntry,
-    'dispatchId' | 'ptySessionId' | 'agentType' | 'mode' | 'state' | 'startedAt' | 'finishedAt'
-    | 'cliSessionId' | 'codexSessionId' | 'sessionId' | 'workspaceId'>,
+  expected: Pick<
+    WorkerOverviewEntry,
+    | 'dispatchId'
+    | 'ptySessionId'
+    | 'agentType'
+    | 'mode'
+    | 'startedAt'
+    | 'cliSessionId'
+    | 'codexSessionId'
+    | 'sessionId'
+    | 'workspaceId'
+  >,
 ) {
   const { ptySessionId, workspaceId } = expected;
   const pty = window.canvasWorkspace?.pty;
   if (!pty || !expected.sessionId || !canControlWorker()) return false;
   const result = await pty.getScrollback(ptySessionId, 8000, workspaceId);
   const current = result.ok ? decodeStructuredWorkerSnapshot(result.text) : null;
-  if (!current || current.ptySessionId !== ptySessionId || current.dispatchId !== expected.dispatchId ||
-      current.agentType !== expected.agentType || current.sessionId !== expected.sessionId ||
-      (current.workspaceId ?? GLOBAL_CHAT_STORE_ID) !== (workspaceId ?? GLOBAL_CHAT_STORE_ID) || current.mode !== expected.mode || current.state !== expected.state ||
-      current.startedAt !== expected.startedAt || current.finishedAt !== expected.finishedAt ||
-      current.cliSessionId !== expected.cliSessionId || current.codexSessionId !== expected.codexSessionId) return false;
-  if (current.mode === 'terminal' &&
-      (current.finishedAt !== undefined || !(await pty.getCwd(ptySessionId, workspaceId)).ok)) return false;
+  if (
+    !current ||
+    current.ptySessionId !== ptySessionId ||
+    current.dispatchId !== expected.dispatchId ||
+    current.agentType !== expected.agentType ||
+    current.sessionId !== expected.sessionId ||
+    (current.workspaceId ?? GLOBAL_CHAT_STORE_ID) !== (workspaceId ?? GLOBAL_CHAT_STORE_ID) ||
+    current.mode !== expected.mode ||
+    current.startedAt !== expected.startedAt ||
+    (expected.cliSessionId && current.cliSessionId !== expected.cliSessionId) ||
+    (expected.codexSessionId && current.codexSessionId !== expected.codexSessionId)
+  ) {
+    return false;
+  }
+  if (
+    current.mode === 'terminal' &&
+    (current.finishedAt !== undefined || !(await pty.getCwd(ptySessionId, workspaceId)).ok)
+  ) {
+    return false;
+  }
   return canControlWorker();
 }
 
@@ -129,11 +164,15 @@ export function useWorkerMonitor(
 
   useEffect(() => {
     if (!canRead) return;
+    if (latest.current && latest.current.ptySessionId !== ptySessionId) {
+      latest.current = undefined;
+    }
     let generation = 0;
     let pending: Promise<void> | undefined;
     let timer: number | undefined;
     let stopTimer: number | undefined;
     let staleReads = 0;
+    let failedReads = 0;
     let awaitingChange = previousRevision.current !== revision;
     previousRevision.current = revision;
     let verifyRestoredSend = Boolean(revision) && !latest.current;
@@ -171,6 +210,7 @@ export function useWorkerMonitor(
           );
         }
         if (response?.ok && response.text) {
+          failedReads = 0;
           const getCwd = window.canvasWorkspace?.pty?.getCwd;
           const cwd = getCwd ? await getCwd(ptySessionId, workspaceId) : { ok: true };
           const explicitWorking = /state=working/i.test(stripAnsiControlChars(response.text));
@@ -182,24 +222,32 @@ export function useWorkerMonitor(
               workspaceId,
               Boolean(cwd?.ok) || explicitWorking,
             ),
-            syncState: 'synced',
+            syncState: 'live',
           };
         } else {
-          next = preserveLastSnapshot(latest.current, awaitingChange);
+          failedReads++;
+          next = preserveLastSnapshot(
+            latest.current,
+            isNavigatorOffline() || failedReads >= 3 ? 'offline' : 'reconnecting',
+          );
         }
       } catch {
-        next = preserveLastSnapshot(latest.current, awaitingChange);
+        failedReads++;
+        next = preserveLastSnapshot(
+          latest.current,
+          isNavigatorOffline() || failedReads >= 3 ? 'offline' : 'reconnecting',
+        );
       }
       if (generation !== request) return;
       pending = undefined;
       const snapshot = next.snapshot;
       const previous = latest.current;
-      const reconnecting = next.syncState === 'reconnecting';
+      const disconnected = next.syncState === 'reconnecting' || next.syncState === 'offline';
       const terminal = WORKER_TERMINAL_STATES.has(next.state);
       const timestamp = snapshot?.updatedAt ?? snapshot?.finishedAt ?? snapshot?.startedAt;
       const lastTimestamp = previous?.updatedAt ?? previous?.finishedAt ?? previous?.startedAt;
       const stale =
-        !reconnecting &&
+        !disconnected &&
         snapshot &&
         previous &&
         (snapshot.startedAt < previous.startedAt ||
@@ -209,17 +257,19 @@ export function useWorkerMonitor(
             timestamp === lastTimestamp &&
             snapshot.finishedAt === previous.finishedAt));
       staleReads = stale ? staleReads + 1 : 0;
-      if (staleReads >= 3) setReading(preserveLastSnapshot(latest.current, awaitingChange));
+      if (staleReads >= 3) {
+        setReading(preserveLastSnapshot(latest.current, 'offline'));
+      }
       if (!stale) {
-        if (snapshot && !reconnecting) latest.current = snapshot;
-        if (next.state !== 'unavailable' && !reconnecting) awaitingChange = false;
-        if (terminal && !reconnecting) clearStop();
+        if (snapshot && !disconnected) latest.current = snapshot;
+        if (next.state !== 'unavailable' && !disconnected) awaitingChange = false;
+        if (terminal && !disconnected) clearStop();
         setReading(next);
       }
-      if (terminal && !stale && !reconnecting && !verifyRestoredSend) return;
+      if (terminal && !stale && !disconnected && !verifyRestoredSend) return;
       verifyRestoredSend = false;
       const delay =
-        staleReads >= 3 || reconnecting || next.state === 'idle' || next.state === 'unavailable'
+        staleReads >= 3 || disconnected || next.state === 'idle' || next.state === 'unavailable'
           ? 6000
           : 800;
       timer = window.setTimeout(() => {
@@ -247,7 +297,9 @@ export function useWorkerMonitor(
         setStopStatus('unconfirmed');
       }, 5000);
       try {
-        const result = window.canvasWorkspace.pty.kill(ptySessionId);
+        const result = workspaceId
+          ? window.canvasWorkspace.pty.kill(ptySessionId, undefined, workspaceId)
+          : window.canvasWorkspace.pty.kill(ptySessionId);
         void refresh();
         await result;
       } catch {
@@ -265,12 +317,12 @@ export function useWorkerMonitor(
         invalidate();
         clearStop();
         awaitingChange = true;
-        setReading({ state: 'unknown' });
+        setReading(preserveLastSnapshot(latest.current, 'syncing'));
         timer = window.setTimeout(refresh, 350);
       },
     };
     clearStop();
-    if (awaitingChange) setReading({ state: 'unknown' });
+    if (awaitingChange) setReading(preserveLastSnapshot(latest.current, 'syncing'));
     void refresh();
     const sync = () => {
       if (!document.hidden) void refresh();
@@ -330,6 +382,8 @@ export function useWorkerMonitor(
     startedAt: snapshot?.startedAt,
     finishedAt: snapshot?.finishedAt,
     stepCount: snapshot?.stepCount,
+    stepSeq: snapshot?.stepSeq,
+    attentionPrompt: snapshot?.attentionPrompt,
     model: snapshot?.model,
     device: snapshot?.device,
     finalResult: snapshot?.finalResult,
@@ -339,20 +393,34 @@ export function useWorkerMonitor(
     logLines: reading.logLines,
   };
 
-  async function sendInput(text: string, submit = true) {
+  async function sendInput(text: string, submit = true, kind?: WorkerInputKind) {
     const pty = window.canvasWorkspace?.pty;
     if (hasWorkerViews()) {
       const control = controls.current;
-      if (!isWebWorkerPty(pty) || !control || !snapshot?.sessionId || snapshot.sessionId !== conversationKey ||
-          snapshot.dispatchId !== card.dispatchId || !(await verifyWorkerIdentity(snapshot)) ||
-          control !== controls.current) throw new Error('Worker unavailable');
+      if (
+        !isWebWorkerPty(pty) ||
+        !control ||
+        !snapshot?.sessionId ||
+        snapshot.sessionId !== conversationKey ||
+        snapshot.dispatchId !== card.dispatchId ||
+        !(await verifyWorkerIdentity(snapshot)) ||
+        control !== controls.current
+      ) {
+        throw new Error('Worker unavailable');
+      }
       const terminal = snapshot.mode === 'terminal';
-      const outcome = await pty.submitWorkerInput(ptySessionId, terminal && submit ? text + '\r' : text, {
-        dispatchId: snapshot.dispatchId,
-        sessionId: snapshot.sessionId,
-        startedAt: snapshot.startedAt,
-        mode: snapshot.mode,
-      });
+      const outcome = await pty.submitWorkerInput(
+        ptySessionId,
+        terminal && submit ? text + '\r' : text,
+        {
+          dispatchId: snapshot.dispatchId,
+          sessionId: snapshot.sessionId,
+          startedAt: snapshot.startedAt,
+          mode: snapshot.mode,
+        },
+        kind,
+        workspaceId,
+      );
       if (control === controls.current) {
         if (outcome === 'accepted') control.resume();
         else void control.refresh();

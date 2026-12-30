@@ -46,7 +46,12 @@ describe('createVpsWorkerTools', () => {
       expect(result).toMatchObject({ ok: true, mode: 'terminal' });
       const { ptySessionId } = result;
       expect(launches[0].shell).toBe(command);
-      expect(launches[0].args?.at(-1)).toBe(prompt);
+      if (agentType === 'codex') {
+        expect(launches[0].args?.at(-1)).toContain(prompt);
+        expect(launches[0].args?.at(-1)).toContain('<!-- pulse-session:');
+      } else {
+        expect(launches[0].args?.at(-1)).toBe(prompt);
+      }
       expect(launches[0].args?.some(arg => arg.includes('dangerously'))).toBe(false);
       const worker = sharedStructuredWorkerManager.getSnapshot(ptySessionId);
       expect(worker).toMatchObject({ sessionId: 'chat', interactive: true, promptPreview: prompt });
@@ -56,6 +61,7 @@ describe('createVpsWorkerTools', () => {
       })));
       expect((await sent(other)).ok).toBe(false);
       expect(await sent(tools)).toMatchObject({ ok: true, executionConfirmed: false });
+      expect(sharedStructuredWorkerManager.getSnapshot(ptySessionId)?.controlOwner).toBe('router');
       expect(ptyHub.write(ptySessionId, 'from terminal\r')).toBe(true);
       const promptBody = agentType === 'codex' ? '\x1b[200~check again\x1b[201~' : 'check again';
       expect(writes).toEqual([promptBody, '\r', 'from terminal\r']);
@@ -63,9 +69,20 @@ describe('createVpsWorkerTools', () => {
       expect(launches).toHaveLength(1);
       ptyHub.kill(ptySessionId);
       sharedStructuredWorkerManager.markTerminalExited(ptySessionId, 0);
-      expect((await sent(tools)).ok).toBe(false);
       expect((await ptyHub.spawnOrReuse({ id: ptySessionId })).ok).toBe(false);
-      expect(launches).toHaveLength(1);
+      if (agentType === 'claude-code') {
+        // claude-code has a cliSessionId from dispatch, so worker_send resumes it in-place.
+        expect(await sent(tools)).toMatchObject({ ok: true, sent: true });
+        expect(launches).toHaveLength(2);
+        expect(launches[1].args?.join(' ')).toContain('--resume');
+        const resumedSnap = sharedStructuredWorkerManager.getSnapshot(ptySessionId);
+        expect(resumedSnap?.state).toBe('running');
+        expect(resumedSnap?.finishedAt).toBeUndefined();
+        expect(resumedSnap?.controlOwner).toBe('router');
+      } else {
+        expect((await sent(tools)).ok).toBe(false);
+        expect(launches).toHaveLength(1);
+      }
     },
   );
 

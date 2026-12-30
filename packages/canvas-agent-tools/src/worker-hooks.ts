@@ -1,8 +1,26 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  rmSync,
+  watch,
+  writeFileSync,
+  type FSWatcher,
+} from 'node:fs';
 import { createHash } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { getWorkerCliCommand, type WorkerAgentType, type WorkerLiveState } from './worker-dispatch.js';
+import {
+  formatCodexBindingComment,
+  getWorkerCliCommand,
+  type WorkerAgentType,
+  type WorkerLiveState,
+} from './worker-dispatch.js';
 
 export interface WorkerHookToolEvent {
   toolId?: string;
@@ -17,8 +35,10 @@ export interface WorkerHookStatusEvent {
   ptySessionId: string;
   state: WorkerLiveState;
   ts: number;
+  cliSessionId?: string;
   codexSessionId?: string;
   transcriptPath?: string;
+  attentionPrompt?: string;
   summaryLine?: string;
   reply?: string;
   prompt?: string;
@@ -54,21 +74,47 @@ function shellQuote(value: string): string {
 }
 
 /**
- * Build a tiny POSIX command that atomically writes a single-line JSON status
- * file and prints nothing to stdout (so Claude Code never injects hook stdout
- * into model context).
+ * Positionally read newly appended newline-terminated UTF-8 lines starting at
+ * `prevOffset` without re-reading the entire file from byte 0.
  */
-function buildAtomicStateWriteCommand(
-  stateFile: string,
-  dispatchId: string,
-  ptySessionId: string,
-  state: WorkerLiveState,
-): string {
-  const tmpFile = `${stateFile}.tmp.$$`;
-  const payload = JSON.stringify({ dispatchId, ptySessionId, state });
-  // Append numeric timestamp in shell so each write has a fresh ts without spawning node.
-  const jsonPrefix = payload.slice(0, -1);
-  return `printf '%s,"ts":%s000}\\n' ${shellQuote(jsonPrefix)} "$(date +%s)" > ${shellQuote(tmpFile)} && mv -f ${shellQuote(tmpFile)} ${shellQuote(stateFile)} >/dev/null 2>&1 || true`;
+export function readAppendedFileLines(
+  filePath: string,
+  prevOffset: number,
+): { lines: string[]; nextOffset: number } | null {
+  let fd: number | undefined;
+  try {
+    fd = openSync(filePath, 'r');
+    const { size } = fstatSync(fd);
+    const start = size < prevOffset ? 0 : prevOffset;
+    if (size <= start) return null;
+    const toRead = size - start;
+    const buf = Buffer.allocUnsafe(toRead);
+    let totalRead = 0;
+    while (totalRead < toRead) {
+      const bytes = readSync(fd, buf, totalRead, toRead - totalRead, start + totalRead);
+      if (bytes <= 0) break;
+      totalRead += bytes;
+    }
+    if (totalRead === 0) return null;
+    const slice = buf.subarray(0, totalRead);
+    const lastNewlineIdx = slice.lastIndexOf(0x0a);
+    if (lastNewlineIdx < 0) return null;
+    const chunk = slice.subarray(0, lastNewlineIdx).toString('utf-8');
+    return {
+      lines: chunk.split('\n'),
+      nextOffset: start + lastNewlineIdx + 1,
+    };
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        // Ignore close errors.
+      }
+    }
+  }
 }
 
 const PULSE_AGY_WORKER_HOOK_NAME = 'pulse-canvas-worker-hook';
@@ -160,56 +206,66 @@ export function prepareWorkerPtyHooks(
   if (agentType === 'claude-code') {
     const settingsFile = join(dir, `${safeId}.claude-settings.json`);
     const stopScript = join(dir, `${safeId}.claude-stop.mjs`);
-    if (includeReply) {
-      writeFileSync(stopScript, [
-        "import { appendFileSync, readFileSync, renameSync, writeFileSync } from 'node:fs';",
-        INLINE_TOOL_DETAIL_HELPER,
-        "const payload = JSON.parse(readFileSync(0, 'utf8'));",
-        "const ev = payload.hook_event_name;",
-        "const transcriptPath = typeof payload.transcript_path === 'string' && payload.transcript_path ? payload.transcript_path : undefined;",
-        `const base = ${JSON.stringify({ dispatchId, ptySessionId })};`,
-        "if (ev === 'PreToolUse' || ev === 'PostToolUse') {",
-        "  const toolName = typeof payload.tool_name === 'string' ? payload.tool_name : 'tool';",
-        "  const toolId = typeof payload.tool_use_id === 'string' ? payload.tool_use_id : undefined;",
-        "  const detail = summarizeToolDetail(payload.tool_input);",
-        "  const err = ev === 'PostToolUse' && typeof payload.error === 'string' && payload.error.trim() ? payload.error.trim().slice(0, 200) : undefined;",
-        "  const rec = { ...base, state: 'running', ts: Date.now(), ...(transcriptPath ? { transcriptPath } : {}), toolEvent: { ...(toolId ? { toolId } : {}), phase: ev === 'PreToolUse' ? 'start' : 'end', toolName, ...(detail ? { detail } : {}), ...(err ? { error: err } : {}) } };",
-        `  appendFileSync(${JSON.stringify(toolsFile)}, JSON.stringify(rec) + '\\n', { mode: 0o600 });`,
-        "  process.exit(0);",
-        "}",
-        "const submitted = ev === 'UserPromptSubmit';",
-        "const prompt = submitted && typeof payload.prompt === 'string' ? payload.prompt.slice(0, 4096) : '';",
-        "const reply = typeof payload.last_assistant_message === 'string' ? payload.last_assistant_message.slice(0, 8192) : '';",
-        "const out = { ...base, state: submitted ? 'running' : 'idle', ts: Date.now(), ...(transcriptPath ? { transcriptPath } : {}), prompt, reply, summaryLine: reply.slice(0, 120) };",
-        `const dest = ${JSON.stringify(stateFile)};`,
-        // fs.watch can coalesce a quick submit and stop. Preserve that submit
-        // only for the same live CLI session, never from an earlier completion.
-        "out.sessionId = payload.session_id;",
-        "if (!submitted && out.sessionId) {",
-        "  try {",
-        "    const prev = JSON.parse(readFileSync(dest, 'utf8'));",
-        "    if (prev.state === 'running' && prev.dispatchId === out.dispatchId &&",
-        "        prev.ptySessionId === out.ptySessionId && prev.sessionId === out.sessionId) {",
-        "      out.prompt = prev.prompt;",
-        "    }",
-        "  } catch {}",
-        "}",
-        "const tmp = dest + '.' + process.pid;",
-        "writeFileSync(tmp, JSON.stringify(out), { mode: 0o600 });",
-        'renameSync(tmp, dest);',
-      ].join('\n'), { mode: 0o600 });
-    }
+    writeFileSync(stopScript, [
+      "import { appendFileSync, readFileSync, renameSync, writeFileSync } from 'node:fs';",
+      ...(includeReply ? [INLINE_TOOL_DETAIL_HELPER] : []),
+      "const payload = JSON.parse(readFileSync(0, 'utf8') || '{}');",
+      "const ev = payload.hook_event_name;",
+      "const transcriptPath = typeof payload.transcript_path === 'string' && payload.transcript_path ? payload.transcript_path : undefined;",
+      `const base = ${JSON.stringify({ dispatchId, ptySessionId })};`,
+      ...(includeReply
+        ? [
+            "if (ev === 'PreToolUse' || ev === 'PostToolUse') {",
+            "  const toolName = typeof payload.tool_name === 'string' ? payload.tool_name : 'tool';",
+            "  const toolId = typeof payload.tool_use_id === 'string' ? payload.tool_use_id : undefined;",
+            "  const detail = summarizeToolDetail(payload.tool_input);",
+            "  const err = ev === 'PostToolUse' && typeof payload.error === 'string' && payload.error.trim() ? payload.error.trim().slice(0, 200) : undefined;",
+            "  const rec = { ...base, state: 'running', ts: Date.now(), ...(transcriptPath ? { transcriptPath } : {}), toolEvent: { ...(toolId ? { toolId } : {}), phase: ev === 'PreToolUse' ? 'start' : 'end', toolName, ...(detail ? { detail } : {}), ...(err ? { error: err } : {}) } };",
+            `  appendFileSync(${JSON.stringify(toolsFile)}, JSON.stringify(rec) + '\\n', { mode: 0o600 });`,
+            "  process.exit(0);",
+            "}",
+          ]
+        : []),
+      "const submitted = ev === 'UserPromptSubmit';",
+      "const isNotification = ev === 'Notification';",
+      "const isFailure = ev === 'StopFailure';",
+      "const state = submitted ? 'running' : isNotification ? 'needs_attention' : isFailure ? 'error' : 'idle';",
+      `const includeReply = ${JSON.stringify(includeReply)};`,
+      "const prompt = includeReply && submitted && typeof payload.prompt === 'string' ? payload.prompt.slice(0, 4096) : '';",
+      "const reply = includeReply && state === 'idle' && typeof payload.last_assistant_message === 'string' ? payload.last_assistant_message.slice(0, 8192) : '';",
+      "const attentionPrompt = isNotification ? ((typeof payload.message === 'string' && payload.message.trim()) || (typeof payload.title === 'string' && payload.title.trim()) || '').slice(0, 400) : '';",
+      "const errText = isFailure ? ((typeof payload.error === 'string' && payload.error.trim()) || (typeof payload.message === 'string' && payload.message.trim()) || (typeof payload.last_assistant_message === 'string' && payload.last_assistant_message.trim()) || '').slice(0, 240) : '';",
+      "const summaryLine = (attentionPrompt || errText || reply).slice(0, 120);",
+      "const out = { ...base, state, ts: Date.now(), ...(transcriptPath ? { transcriptPath } : {}), ...(attentionPrompt ? { attentionPrompt } : {}), ...(includeReply ? { prompt, reply } : {}), ...(summaryLine ? { summaryLine } : {}) };",
+      `const dest = ${JSON.stringify(stateFile)};`,
+      // fs.watch can coalesce a quick submit and stop/notification. Preserve that submit
+      // and transcriptPath only for the same live CLI session, never from an earlier completion.
+      "out.sessionId = payload.session_id;",
+      "if (!submitted && out.sessionId) {",
+      "  try {",
+      "    const prev = JSON.parse(readFileSync(dest, 'utf8'));",
+      "    if (prev.dispatchId === out.dispatchId && prev.ptySessionId === out.ptySessionId && prev.sessionId === out.sessionId) {",
+      "      if (!out.transcriptPath && typeof prev.transcriptPath === 'string' && prev.transcriptPath) {",
+      "        out.transcriptPath = prev.transcriptPath;",
+      "      }",
+      "      if (includeReply && prev.state === 'running' && typeof prev.prompt === 'string' && prev.prompt) {",
+      "        out.prompt = prev.prompt;",
+      "      }",
+      "    }",
+      "  } catch {}",
+      "}",
+      "const tmp = dest + '.' + process.pid;",
+      "writeFileSync(tmp, JSON.stringify(out), { mode: 0o600 });",
+      'renameSync(tmp, dest);',
+    ].join('\n'), { mode: 0o600 });
     const claudeHookCmd = `ELECTRON_RUN_AS_NODE=1 ${shellQuote(process.execPath)} ${shellQuote(stopScript)}`;
-    const makeHook = (state: WorkerLiveState) => [
+    const makeHook = (asyncMode: boolean) => [
       {
         hooks: [
           {
             type: 'command',
-            command: includeReply && (state === 'idle' || state === 'running')
-              ? claudeHookCmd
-              : buildAtomicStateWriteCommand(stateFile, dispatchId, ptySessionId, state),
-            // Finish the local atomic write before the next interactive hook starts.
-            async: !(includeReply && (state === 'idle' || state === 'running')),
+            command: claudeHookCmd,
+            async: asyncMode,
           },
         ],
       },
@@ -219,7 +275,7 @@ export function prepareWorkerPtyHooks(
       : undefined;
     const settings = {
       hooks: {
-        UserPromptSubmit: makeHook('running'),
+        UserPromptSubmit: makeHook(false),
         ...(toolHookGroup ? { PreToolUse: toolHookGroup, PostToolUse: toolHookGroup } : {}),
         Notification: [
           {
@@ -227,73 +283,77 @@ export function prepareWorkerPtyHooks(
             hooks: [
               {
                 type: 'command',
-                command: buildAtomicStateWriteCommand(stateFile, dispatchId, ptySessionId, 'needs_attention'),
-                async: true,
+                command: claudeHookCmd,
+                async: false,
               },
             ],
           },
         ],
-        Stop: makeHook('idle'),
-        StopFailure: makeHook('error'),
+        Stop: makeHook(false),
+        StopFailure: makeHook(false),
       },
     };
     const tmp = `${settingsFile}.tmp`;
     writeFileSync(tmp, JSON.stringify(settings), 'utf-8');
     renameSync(tmp, settingsFile);
-    return { claudeSettingsFile: settingsFile, stateFile, toolsFile };
+    return { claudeSettingsFile: settingsFile, stateFile, ...(includeReply ? { toolsFile } : {}) };
   }
 
   if (agentType === 'agy') {
-    if (!includeReply) {
-      return { stateFile };
-    }
     const agyHookScript = join(dir, `${safeId}.agy-hook.mjs`);
     writeFileSync(agyHookScript, [
       "import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';",
-      INLINE_TOOL_DETAIL_HELPER,
-      "function extractLastReply(transcriptPath) {",
-      "  if (typeof transcriptPath !== 'string' || !transcriptPath || !existsSync(transcriptPath)) return '';",
-      "  try {",
-      "    const lines = readFileSync(transcriptPath, 'utf8').trim().split('\\n');",
-      "    for (let i = lines.length - 1; i >= 0; i--) {",
-      "      if (!lines[i]) continue;",
-      "      try {",
-      "        const row = JSON.parse(lines[i]);",
-      "        if (row && row.source === 'MODEL' && row.type === 'PLANNER_RESPONSE' && typeof row.content === 'string' && row.content.trim()) {",
-      "          return row.content.trim().slice(0, 8192);",
-      "        }",
-      "      } catch {}",
-      "    }",
-      "  } catch {}",
-      "  return '';",
-      "}",
+      ...(includeReply ? [INLINE_TOOL_DETAIL_HELPER] : []),
+      ...(includeReply
+        ? [
+            "function extractLastReply(transcriptPath) {",
+            "  if (typeof transcriptPath !== 'string' || !transcriptPath || !existsSync(transcriptPath)) return '';",
+            "  try {",
+            "    const lines = readFileSync(transcriptPath, 'utf8').trim().split('\\n');",
+            "    for (let i = lines.length - 1; i >= 0; i--) {",
+            "      if (!lines[i]) continue;",
+            "      try {",
+            "        const row = JSON.parse(lines[i]);",
+            "        if (row && row.source === 'MODEL' && row.type === 'PLANNER_RESPONSE' && typeof row.content === 'string' && row.content.trim()) {",
+            "          return row.content.trim().slice(0, 8192);",
+            "        }",
+            "      } catch {}",
+            "    }",
+            "  } catch {}",
+            "  return '';",
+            "}",
+          ]
+        : []),
       `const base = ${JSON.stringify({ dispatchId, ptySessionId })};`,
       `const dest = ${JSON.stringify(stateFile)};`,
       `const toolsDest = ${JSON.stringify(toolsFile)};`,
+      `const includeReply = ${JSON.stringify(includeReply)};`,
       "try {",
       "  const payload = JSON.parse(readFileSync(0, 'utf8') || '{}');",
       "  const ev = payload.hookEventName;",
       "  const transcriptPath = typeof payload.transcriptPath === 'string' && payload.transcriptPath ? payload.transcriptPath : undefined;",
-      "  if (ev === 'PreToolUse' || ev === 'PostToolUse') {",
+      "  const cliSessionId = (typeof payload.conversationId === 'string' && payload.conversationId) || (typeof payload.sessionId === 'string' && payload.sessionId) || undefined;",
+      "  if (includeReply && (ev === 'PreToolUse' || ev === 'PostToolUse')) {",
       "    const tc = payload.toolCall || {};",
       "    const toolName = typeof tc.name === 'string' && tc.name ? tc.name : 'tool';",
       "    const toolId = typeof tc.id === 'string' ? tc.id : undefined;",
       "    const detail = summarizeToolDetail(tc.args);",
       "    const err = ev === 'PostToolUse' && typeof payload.error === 'string' && payload.error.trim() ? payload.error.trim().slice(0, 200) : undefined;",
-      "    const rec = { ...base, state: 'running', ts: Date.now(), ...(transcriptPath ? { transcriptPath } : {}), toolEvent: { ...(toolId ? { toolId } : {}), phase: ev === 'PreToolUse' ? 'start' : 'end', toolName, ...(detail ? { detail } : {}), ...(err ? { error: err } : {}) } };",
+      "    const rec = { ...base, state: 'running', ts: Date.now(), ...(cliSessionId ? { cliSessionId } : {}), ...(transcriptPath ? { transcriptPath } : {}), toolEvent: { ...(toolId ? { toolId } : {}), phase: ev === 'PreToolUse' ? 'start' : 'end', toolName, ...(detail ? { detail } : {}), ...(err ? { error: err } : {}) } };",
       "    appendFileSync(toolsDest, JSON.stringify(rec) + '\\n', { mode: 0o600 });",
       "  } else if (ev === 'PreInvocation' && Number(payload.invocationNum ?? 0) === 0) {",
-      "    const prompt = typeof payload.lastUserInput === 'string' ? payload.lastUserInput.slice(0, 4096) : '';",
-      "    const out = { ...base, state: 'running', ts: Date.now(), ...(transcriptPath ? { transcriptPath } : {}), prompt };",
+      "    const prompt = includeReply && typeof payload.lastUserInput === 'string' ? payload.lastUserInput.slice(0, 4096) : '';",
+      "    const out = { ...base, state: 'running', ts: Date.now(), ...(cliSessionId ? { cliSessionId } : {}), ...(transcriptPath ? { transcriptPath } : {}), ...(includeReply ? { prompt } : {}) };",
       "    const tmp = dest + '.' + process.pid;",
       "    writeFileSync(tmp, JSON.stringify(out), { mode: 0o600 });",
       "    renameSync(tmp, dest);",
       "  } else if (ev === 'Stop') {",
       "    const isErr = payload.terminationReason === 'ERROR';",
-      "    const prompt = typeof payload.lastUserInput === 'string' ? payload.lastUserInput.slice(0, 4096) : '';",
-      "    const reply = extractLastReply(payload.transcriptPath);",
+      "    const prompt = includeReply && typeof payload.lastUserInput === 'string' ? payload.lastUserInput.slice(0, 4096) : '';",
+      "    const reply = includeReply ? extractLastReply(payload.transcriptPath) : '';",
       "    const errText = isErr && typeof payload.error === 'string' ? payload.error.slice(0, 240) : '';",
-      "    const out = { ...base, state: isErr ? 'error' : 'idle', ts: Date.now(), ...(transcriptPath ? { transcriptPath } : {}), prompt, reply, summaryLine: (errText || reply).slice(0, 120) };",
+      "    const summaryLine = (errText || reply).slice(0, 120);",
+      "    const out = { ...base, state: isErr ? 'error' : 'idle', ts: Date.now(), ...(cliSessionId ? { cliSessionId } : {}), ...(transcriptPath ? { transcriptPath } : {}), ...(includeReply ? { prompt, reply } : {}), ...(summaryLine ? { summaryLine } : {}) };",
       "    const tmp = dest + '.' + process.pid;",
       "    writeFileSync(tmp, JSON.stringify(out), { mode: 0o600 });",
       "    renameSync(tmp, dest);",
@@ -308,7 +368,7 @@ export function prepareWorkerPtyHooks(
         [AGY_NODE_BIN_ENV]: process.execPath,
       },
       stateFile,
-      toolsFile,
+      ...(includeReply ? { toolsFile } : {}),
     };
   }
 
@@ -413,7 +473,7 @@ export function ensureManagedWorkspaceTrustedForClaude(
 // interactive login shell behind after the CLI exits.
 export function prepareInteractiveWorker(
   agentType: WorkerAgentType,
-  ids: { dispatchId: string; ptySessionId: string; cliSessionId?: string },
+  ids: { dispatchId: string; ptySessionId: string; cliSessionId?: string; codexSessionMarker?: string },
   prompt: string,
   workspaceId?: string,
   cwd?: string,
@@ -421,7 +481,16 @@ export function prepareInteractiveWorker(
   if (agentType === 'claude-code') {
     ensureManagedWorkspaceTrustedForClaude(cwd);
   }
-  const hooks = prepareWorkerPtyHooks(agentType, ids.dispatchId, ids.ptySessionId, undefined, true, prompt);
+  const codexSessionMarker =
+    agentType === 'codex'
+      ? ids.codexSessionMarker?.trim() || `pulse-worker-${sanitizeId(ids.dispatchId)}`
+      : undefined;
+  const effectivePrompt = codexSessionMarker
+    ? prompt.trim()
+      ? `${prompt.trim()}\n\n${formatCodexBindingComment(codexSessionMarker)}`
+      : formatCodexBindingComment(codexSessionMarker)
+    : prompt;
+  const hooks = prepareWorkerPtyHooks(agentType, ids.dispatchId, ids.ptySessionId, undefined, true, effectivePrompt);
   const args: string[] = [];
   if (agentType === 'claude-code' && ids.cliSessionId && hooks.claudeSettingsFile) {
     args.push('--session-id', ids.cliSessionId, '--settings', hooks.claudeSettingsFile);
@@ -438,11 +507,16 @@ export function prepareInteractiveWorker(
     if (managedCwd) {
       args.push('--settings', JSON.stringify({ trustedWorkspaces: [managedCwd] }));
     }
-    args.push('-i', prompt);
+    args.push('-i', effectivePrompt);
   } else {
-    args.push('--', prompt);
+    args.push('--', effectivePrompt);
   }
-  return { command: getWorkerCliCommand(agentType), args, ...(hooks.env ? { env: hooks.env } : {}) };
+  return {
+    command: getWorkerCliCommand(agentType),
+    args,
+    ...(hooks.env ? { env: hooks.env } : {}),
+    ...(codexSessionMarker ? { codexSessionMarker } : {}),
+  };
 }
 
 export function cleanupWorkerHookFiles(dispatchId: string, hookDir = DEFAULT_HOOK_DIR): void {
@@ -484,8 +558,13 @@ function parseEventRecord(parsed: Partial<WorkerHookStatusEvent>): WorkerHookSta
     ptySessionId: parsed.ptySessionId,
     state: parsed.state as WorkerLiveState,
     ts: typeof parsed.ts === 'number' ? parsed.ts : Date.now(),
+    cliSessionId: typeof parsed.cliSessionId === 'string' && parsed.cliSessionId ? parsed.cliSessionId : undefined,
     codexSessionId: typeof parsed.codexSessionId === 'string' ? parsed.codexSessionId : undefined,
     transcriptPath: typeof parsed.transcriptPath === 'string' && parsed.transcriptPath ? parsed.transcriptPath : undefined,
+    attentionPrompt:
+      typeof parsed.attentionPrompt === 'string' && parsed.attentionPrompt.trim()
+        ? parsed.attentionPrompt.trim().slice(0, 400)
+        : undefined,
     prompt: typeof parsed.prompt === 'string' ? parsed.prompt.slice(0, 4096) : undefined,
     turnId: typeof parsed.turnId === 'string' ? parsed.turnId : undefined,
     reply: typeof parsed.reply === 'string' ? parsed.reply.slice(0, 8192) : undefined,
@@ -518,29 +597,32 @@ export class WorkerHookWatcher {
     private readonly hookDir = DEFAULT_HOOK_DIR,
   ) {}
 
+  forget(ptySessionId: string, dispatchId?: string): void {
+    this.lastSeenTs.delete(ptySessionId);
+    if (dispatchId) {
+      const safeId = sanitizeId(dispatchId);
+      this.lastToolsOffset.delete(join(this.hookDir, `${safeId}.tools.jsonl`));
+    }
+  }
+
   private drainToolsFile(fullPath: string): void {
-    try {
-      const buf = readFileSync(fullPath);
-      const prevOffset = this.lastToolsOffset.get(fullPath) ?? 0;
-      const start = buf.length < prevOffset ? 0 : prevOffset;
-      if (buf.length <= start) return;
-      const chunk = buf.subarray(start).toString('utf-8');
-      const lastNewline = chunk.lastIndexOf('\n');
-      if (lastNewline < 0) return;
-      const consumedBytes = Buffer.byteLength(chunk.slice(0, lastNewline + 1), 'utf-8');
-      this.lastToolsOffset.set(fullPath, start + consumedBytes);
-      for (const line of chunk.slice(0, lastNewline).split('\n')) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        try {
-          const event = parseEventRecord(JSON.parse(trimmed) as Partial<WorkerHookStatusEvent>);
-          if (event) this.onEvent(event);
-        } catch {
-          // Ignore malformed partial lines.
-        }
+    if (!existsSync(fullPath)) {
+      this.lastToolsOffset.delete(fullPath);
+      return;
+    }
+    const prevOffset = this.lastToolsOffset.get(fullPath) ?? 0;
+    const read = readAppendedFileLines(fullPath, prevOffset);
+    if (!read) return;
+    this.lastToolsOffset.set(fullPath, read.nextOffset);
+    for (const line of read.lines) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const event = parseEventRecord(JSON.parse(trimmed) as Partial<WorkerHookStatusEvent>);
+        if (event) this.onEvent(event);
+      } catch {
+        // Ignore malformed partial lines.
       }
-    } catch {
-      // File may have been cleaned up.
     }
   }
 
@@ -580,5 +662,7 @@ export class WorkerHookWatcher {
       // Ignore close errors.
     }
     this.watcher = null;
+    this.lastSeenTs.clear();
+    this.lastToolsOffset.clear();
   }
 }

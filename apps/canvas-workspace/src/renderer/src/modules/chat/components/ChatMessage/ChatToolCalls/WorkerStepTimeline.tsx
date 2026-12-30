@@ -14,6 +14,18 @@ interface Props {
   cwd?: string;
 }
 
+export const WORKER_CARD_CHEVRON = (
+  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <path
+      d="M4.5 6.5L8 10l3.5-3.5"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
 const STEP_CHECK_SVG = (
   <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
     <path
