@@ -9,6 +9,7 @@ import {
   cleanupWorkerHookFiles,
   ensureAgyWorkerHook,
   formatWorkerSubmissionParts,
+  parseSafeInteractiveAgentArgs,
   prepareInteractiveWorker,
   isWorkerAgentType,
   planWorkerLaunchCommand,
@@ -145,10 +146,21 @@ export function createVpsWorkerTools(ctx: VpsWorkerToolsContext): Record<string,
           }
           // Launch the CLI directly. A failed/finished CLI must never leave a bare shell
           // receiving later chat prompts. H5 uses the CLI's standard permission prompts.
-          if (typeof input.agentArgs === 'string' && input.agentArgs.trim()) {
-            return JSON.stringify({ ok: false, error: 'Extra CLI flags are unavailable in interactive Worker chat' });
+          const parsedExtraArgs = parseSafeInteractiveAgentArgs(
+            agentType,
+            typeof input.agentArgs === 'string' ? input.agentArgs : undefined,
+          );
+          if (!parsedExtraArgs.ok) {
+            return JSON.stringify({ ok: false, error: parsedExtraArgs.error });
           }
-          const launch = prepareInteractiveWorker(agentType, ids, prompt, effectiveWorkspaceId, cwd);
+          const launch = prepareInteractiveWorker(
+            agentType,
+            ids,
+            prompt,
+            effectiveWorkspaceId,
+            cwd,
+            parsedExtraArgs.args,
+          );
           const mergedEnv: Record<string, string> = {
             ...(effectiveWorkspaceId ? { PULSE_CANVAS_WORKSPACE_ID: effectiveWorkspaceId } : {}),
             ...(launch.env ?? {}),

@@ -791,6 +791,63 @@ html[data-pulse-h5-keyboard="true"] .h5-worker {
   color: var(--text-secondary);
 }
 
+.h5-worker-terminal-fallback {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.h5-worker-terminal-empty {
+  padding: 14px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg, var(--radius));
+  background: var(--surface-alt);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.h5-worker-terminal-empty p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.h5-worker-terminal-actions {
+  margin-top: 6px;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.h5-worker-terminal-snapshot {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, var(--radius));
+  background: var(--surface-alt);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.h5-worker-terminal-snapshot__header {
+  padding: 8px 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-light);
+}
+
+.h5-worker-terminal-snapshot__body {
+  margin: 0;
+  padding: 12px;
+  font: 12px / 1.55 var(--font-mono);
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: auto;
+  max-height: 55vh;
+}
+
 @media (max-width: 360px) {
   .h5-worker header .h5-worker-title {
     font-size: 12px;

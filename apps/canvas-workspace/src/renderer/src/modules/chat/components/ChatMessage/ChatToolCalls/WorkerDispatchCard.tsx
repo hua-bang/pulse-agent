@@ -270,7 +270,7 @@ export const WorkerDispatchCard = ({ card, onOpenTerminal, onStateChange }: Prop
             <span className="chat-worker-card__main">
               {layout === 'agent' && (
                 <span className="chat-worker-card__identity">
-                  {agentLabel} · {entry.dispatchId} · {statusText}
+                  {[agentLabel, entry.dispatchId, statusText].filter(Boolean).join(' · ')}
                 </span>
               )}
               <span className="chat-worker-card__line-top">

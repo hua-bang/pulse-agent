@@ -82,6 +82,7 @@ export function H5WorkerDetail({
   const writable = canControlWorker() && isWebWorkerPty(window.canvasWorkspace?.pty);
   const canSend = writable && known && (live || (mode === 'structured' && (active || bound)));
   const canTakeOver = writable && known && mode === 'structured' && bound;
+  const canResumeTerminal = writable && known && mode === 'terminal' && !live && bound;
   const pending = draft.delivery === 'pending';
   const review = draft.delivery === 'unknown';
 
@@ -262,9 +263,15 @@ export function H5WorkerDetail({
 
   async function openTerminal() {
     const channel = window.canvasWorkspace?.pty;
-    if (!isWebWorkerPty(channel) || !writable || opening || !known || (!live && !canTakeOver))
+    if (
+      !isWebWorkerPty(channel) ||
+      !writable ||
+      opening ||
+      !known ||
+      (!live && !canTakeOver && !canResumeTerminal)
+    )
       return;
-    if (!live && confirm !== 'takeover') {
+    if (!live && canTakeOver && confirm !== 'takeover') {
       setConfirm('takeover');
       return;
     }
@@ -285,7 +292,7 @@ export function H5WorkerDetail({
         codexSessionId: entry.codexSessionId,
         attachMode: live ? 'attach' : 'spawn',
       });
-      if (!live)
+      if (!live && canTakeOver)
         setNotice(
           zh ? '已请求接管，请在终端核对会话。' : 'Takeover requested. Check the terminal session.',
         );
@@ -385,10 +392,12 @@ export function H5WorkerDetail({
           live={live}
           bound={bound}
           canTakeOver={canTakeOver}
+          canResumeTerminal={canResumeTerminal}
           pending={pending}
           confirmTakeover={confirm === 'takeover'}
           hasOtherConfirm={Boolean(confirm)}
           onOpenTerminal={() => void openTerminal()}
+          onBackToChat={() => selectView('chat')}
           onCancelTakeover={() => setConfirm(null)}
           onSessionExit={() => {
             if (mounted.current) void refresh?.(dispatchId);

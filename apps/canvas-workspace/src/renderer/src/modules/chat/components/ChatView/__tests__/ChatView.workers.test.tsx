@@ -818,5 +818,33 @@ describe('ChatView worker history', () => {
       expect(input.value).toBe('');
       expect(input.readOnly).toBe(false);
     });
+
+    it('shows captured terminal output snapshot and one-tap Resume session when an interactive terminal has exited', async () => {
+      getScrollback.mockResolvedValue(
+        snapshot('completed', 20, 'session', {
+          mode: 'terminal',
+          interactive: true,
+          workspaceId: 'workspace',
+          codexSessionId: 'codex-thread-99',
+          finishedAt: 100,
+          logLines: ['step 1: checked timeline', 'step 2: all 4 accounts verified'],
+        }),
+      );
+      await render([message(dispatch)]);
+      await click('.chat-worker-card__header');
+      await click('.h5-worker [role=tab]:last-child');
+      expect(detail()?.querySelector('.h5-worker-terminal-snapshot__body')?.textContent).toContain(
+        'step 2: all 4 accounts verified',
+      );
+      const resumeBtn = Array.from(detail()?.querySelectorAll('button') ?? []).find((btn) =>
+        /Resume session|恢复终端会话/.test(btn.textContent ?? ''),
+      );
+      expect(resumeBtn).toBeTruthy();
+      await act(async () => {
+        resumeBtn?.click();
+      });
+      // One-tap resume spawns directly without requiring takeover confirmation.
+      expect(detail()?.querySelector('.h5-worker-takeover-confirm')).toBeNull();
+    });
   });
 });
