@@ -11,6 +11,7 @@ export interface LocalFollowUp {
   text: string;
   previousResult?: string;
   afterStep?: string;
+  afterStepSeq?: number;
 }
 
 interface Props {

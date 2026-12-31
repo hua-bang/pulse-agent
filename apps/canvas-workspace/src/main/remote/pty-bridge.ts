@@ -1,6 +1,12 @@
+import type { WorkerInputIdentity, WorkerInputKind } from '../../shared/api/workspace-api';
 import { resolveRemoteWorkspaceTarget, type ResolvedRemoteTarget } from './client';
 import { getRunningLocalHostTarget } from './local-host';
-import { connectRemotePty, type RemotePtyHandle } from './runtime-client';
+import {
+  connectRemotePty,
+  streamRemotePty,
+  type RemotePtyCallbacks,
+  type RemotePtyHandle,
+} from './runtime-client';
 
 export interface RemotePtyAdapter {
   readonly isRemote: true;
@@ -163,5 +169,75 @@ export async function tryGetRemotePtyScrollback(
     return json.ok && typeof json.text === 'string' ? { ok: true, text: json.text } : null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Proxy an identified worker follow-up or permission approval to a remote VPS or
+ * local-host daemon. Returns `null` when `workspaceId` is purely local.
+ */
+export async function trySubmitRemoteWorkerInput(
+  workspaceId: string,
+  sessionId: string,
+  data: string,
+  worker: WorkerInputIdentity,
+  kind?: WorkerInputKind,
+): Promise<'accepted' | 'rejected' | 'unknown' | null> {
+  const target = await resolvePtyTarget(workspaceId, 'any');
+  if (!target) return null;
+  try {
+    const res = await fetch(`${target.endpoint}/v1/pty/${encodeURIComponent(sessionId)}/write`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${target.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(kind ? { data, worker, kind } : { data, worker }),
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (res.status === 403 || res.status === 404 || res.status === 409) return 'rejected';
+    if (!res.ok) return 'unknown';
+    const json = (await res.json()) as { ok?: boolean };
+    return json.ok === true ? 'accepted' : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
+/**
+ * Attach to a remote VPS or local-host worker PTY's SSE output stream without spawning.
+ * Returns a detach callback, or `null` when `workspaceId` is purely local.
+ */
+export async function tryAttachRemoteWorkerPty(
+  workspaceId: string,
+  sessionId: string,
+  callbacks: RemotePtyCallbacks,
+): Promise<(() => void) | null> {
+  const target = await resolvePtyTarget(workspaceId, 'any');
+  if (!target) return null;
+  const stream = streamRemotePty(target, sessionId, callbacks, {
+    refreshTarget: () => resolvePtyTarget(workspaceId, 'any'),
+  });
+  return () => stream.detach();
+}
+
+/**
+ * Stop a remote VPS or local-host worker/PTY session. Returns `null` when purely local.
+ */
+export async function tryKillRemotePty(
+  workspaceId: string,
+  sessionId: string,
+): Promise<boolean | null> {
+  const target = await resolvePtyTarget(workspaceId, 'any');
+  if (!target) return null;
+  try {
+    const res = await fetch(`${target.endpoint}/v1/pty/${encodeURIComponent(sessionId)}/kill`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${target.token}` },
+      signal: AbortSignal.timeout(5_000),
+    });
+    return res.ok;
+  } catch {
+    return false;
   }
 }

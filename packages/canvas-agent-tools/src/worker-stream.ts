@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { findCodexRolloutByMarker } from './codex-sessions.js';
 import {
   buildStructuredWorkerSpec,
   encodeStructuredWorkerSnapshot,
@@ -18,6 +19,7 @@ import {
 import {
   cleanupWorkerHookFiles,
   prepareWorkerPtyHooks,
+  readAppendedFileLines,
   WorkerHookWatcher,
   type PreparedWorkerPtyHooks,
   type WorkerHookStatusEvent,
@@ -28,6 +30,8 @@ const MAX_STEPS = 80;
 const MAX_RETAINED_RUNS = 40;
 const DEFAULT_RUN_TIMEOUT_MS = 60 * 60_000;
 const DEFAULT_BATCH_PARTIAL_TIMEOUT_MS = 3 * 60_000;
+const CODEX_ROLLOUT_POLL_MS = 1_000;
+const CODEX_ROLLOUT_MAX_WAIT_MS = 15_000;
 const DEFAULT_PERSIST_PATH = join(homedir(), '.pulse-coder', 'worker-snapshots.json');
 const ACTIVE_STATES = new Set(['starting', 'running', 'needs_attention']);
 
@@ -67,6 +71,7 @@ interface ManagedStructuredRun {
   transcriptPath?: string;
   transcriptOffset?: number;
   transcriptWatcher?: FSWatcher;
+  codexRolloutTimer?: ReturnType<typeof setInterval>;
 }
 
 function isSnapshotResumable(s: Pick<StructuredWorkerSnapshot, 'agentType' | 'cliSessionId' | 'codexSessionId'>): boolean {
@@ -99,7 +104,8 @@ function appendLog(lines: string[], line: string): void {
 function appendStep(run: ManagedStructuredRun, step: Omit<StructuredWorkerStep, 'id'>): StructuredWorkerStep {
   const s = run.snapshot;
   s.steps ??= [];
-  run.stepSeq = (run.stepSeq ?? s.steps.length) + 1;
+  run.stepSeq = (run.stepSeq ?? s.stepSeq ?? s.steps.length) + 1;
+  s.stepSeq = run.stepSeq;
   const created: StructuredWorkerStep = { id: `step-${run.stepSeq}`, ...step };
   s.steps.push(created);
   if (s.steps.length > MAX_STEPS) {
@@ -175,6 +181,12 @@ function closeTranscriptWatcher(run: ManagedStructuredRun): void {
     // Ignore close errors.
   }
   run.transcriptWatcher = undefined;
+}
+
+function clearCodexRolloutTimer(run: ManagedStructuredRun): void {
+  if (!run.codexRolloutTimer) return;
+  clearInterval(run.codexRolloutTimer);
+  run.codexRolloutTimer = undefined;
 }
 
 function applyDelta(run: ManagedStructuredRun, delta: StructuredWorkerDelta): void {
@@ -299,12 +311,18 @@ function applyDelta(run: ManagedStructuredRun, delta: StructuredWorkerDelta): vo
       if (delta.isError) {
         s.state = 'error';
         s.error = delta.text || 'Worker reported an error';
-      } else if (delta.deniedActions && delta.deniedActions.length > 0 && !delta.text) {
+        s.attentionPrompt = undefined;
+      } else if (delta.deniedActions && delta.deniedActions.length > 0) {
+        const deniedSummary = delta.deniedActions.slice(0, 3).join(', ');
         s.state = 'needs_attention';
-        s.error = `Action denied by permission policy: ${delta.deniedActions.slice(0, 3).join(', ')}`;
-        s.summaryLine = s.error.slice(0, 120);
+        s.error = `Action denied by permission policy: ${deniedSummary}`;
+        s.attentionPrompt = `Permission denied: ${deniedSummary}`;
+        if (!delta.text) {
+          s.summaryLine = s.error.slice(0, 120);
+        }
       } else {
         s.state = 'completed';
+        s.attentionPrompt = undefined;
       }
       s.currentTool = undefined;
       return;
@@ -313,6 +331,7 @@ function applyDelta(run: ManagedStructuredRun, delta: StructuredWorkerDelta): vo
       settleRunningSteps(s, 'error');
       s.state = 'error';
       s.error = delta.message;
+      s.attentionPrompt = undefined;
       s.summaryLine = delta.message.slice(0, 120);
       s.currentTool = undefined;
       appendLog(s.logLines, `✗ ${delta.message}`);
@@ -381,6 +400,10 @@ export class StructuredWorkerManager {
               status: step.status === 'running' ? ('done' as const) : step.status,
             }))
           : undefined;
+        const restoredStepSeq =
+          typeof snap.stepSeq === 'number' && Number.isFinite(snap.stepSeq)
+            ? snap.stepSeq
+            : (steps?.length ?? 0);
         // Any run that was active or waiting on a live PTY before a host restart is no longer alive.
         const staleLive =
           ACTIVE_STATES.has(snap.state) ||
@@ -392,6 +415,7 @@ export class StructuredWorkerManager {
           resumable: isSnapshotResumable(snap),
           state: staleLive ? 'exited' : snap.state,
           finishedAt: staleLive ? (snap.finishedAt ?? snap.updatedAt ?? now) : snap.finishedAt,
+          stepSeq: restoredStepSeq,
           logLines: Array.isArray(snap.logLines) ? snap.logLines.slice(-MAX_LOG_LINES) : [],
           ...(steps ? { steps } : {}),
         };
@@ -403,7 +427,7 @@ export class StructuredWorkerManager {
             : undefined,
           child: null,
           stderrTail: [],
-          stepSeq: steps?.length ?? 0,
+          stepSeq: restoredStepSeq,
         });
       }
       this.pruneOldRuns();
@@ -539,6 +563,13 @@ export class StructuredWorkerManager {
     });
   }
 
+  private maybeFlushBatch(batchId?: string): void {
+    if (!batchId || !this.batchStates.has(batchId)) return;
+    if (this.activeBatchSiblings(batchId).length === 0) {
+      this.flushBatch(batchId, false);
+    }
+  }
+
   private enqueueBatchRelay(snapshot: StructuredWorkerSnapshot): void {
     if (this.batchRelayListeners.size === 0) return;
     if (snapshot.controlOwner === 'user') return;
@@ -618,6 +649,7 @@ export class StructuredWorkerManager {
     s.finalResult = undefined;
     s.error = undefined;
     s.deniedActions = undefined;
+    s.attentionPrompt = undefined;
     s.exitCode = undefined;
     s.finishedAt = undefined;
     s.currentTool = undefined;
@@ -818,6 +850,7 @@ export class StructuredWorkerManager {
       dangerousMode,
       promptPreview: input.prompt.trim().slice(0, 400),
       stepCount: 0,
+      stepSeq: 0,
       steps: [],
       summaryLine: '',
       logLines: [],
@@ -840,11 +873,50 @@ export class StructuredWorkerManager {
     return cloneSnapshot(snapshot);
   }
 
+  private startCodexRolloutResolver(
+    run: ManagedStructuredRun,
+    marker: string,
+    startedAtMs: number,
+    codexHome?: string,
+  ): void {
+    clearCodexRolloutTimer(run);
+    const deadline = Date.now() + CODEX_ROLLOUT_MAX_WAIT_MS;
+    const tryResolve = (): boolean => {
+      if (run.snapshot.state === 'stopped' || run.snapshot.finishedAt !== undefined || run.transcriptPath) {
+        clearCodexRolloutTimer(run);
+        return true;
+      }
+      const found = findCodexRolloutByMarker(marker, startedAtMs, codexHome);
+      if (found) {
+        clearCodexRolloutTimer(run);
+        if (found.sessionId && !run.snapshot.codexSessionId) {
+          run.snapshot.codexSessionId = found.sessionId;
+          run.snapshot.resumable = isSnapshotResumable(run.snapshot);
+        }
+        this.attachTranscriptWatcher(run, found.rolloutPath);
+        this.emitChanged(run.snapshot);
+        return true;
+      }
+      if (Date.now() >= deadline) {
+        clearCodexRolloutTimer(run);
+        return true;
+      }
+      return false;
+    };
+    if (tryResolve()) return;
+    run.codexRolloutTimer = setInterval(() => {
+      tryResolve();
+    }, CODEX_ROLLOUT_POLL_MS);
+    run.codexRolloutTimer.unref?.();
+  }
+
   /** Register a terminal-mode worker in the unified SSOT store so hooks and exit events keep it synced. */
   registerTerminalWorker(input: Omit<StartStructuredWorkerInput, 'prompt'> & {
     interactive?: boolean;
     prompt?: string;
     ownerScopeId?: string;
+    codexSessionMarker?: string;
+    codexHome?: string;
   }): StructuredWorkerSnapshot {
     this.ensureHookWatcher();
     const dangerousMode = Boolean(input.dangerousMode);
@@ -872,12 +944,13 @@ export class StructuredWorkerManager {
       codexSessionId: input.codexSessionId,
       dangerousMode,
       stepCount: 0,
+      stepSeq: 0,
       steps: [],
       summaryLine: '',
       logLines: [],
     };
     snapshot.resumable = isSnapshotResumable(snapshot);
-    this.runs.set(input.ptySessionId, {
+    const run: ManagedStructuredRun = {
       snapshot,
       dangerousMode,
       commandOverride: input.commandOverride,
@@ -887,9 +960,13 @@ export class StructuredWorkerManager {
       takeoverConsumed: true,
       turnCount: 1,
       stepSeq: 0,
-    });
+    };
+    this.runs.set(input.ptySessionId, run);
     this.pruneOldRuns();
     this.emitChanged(snapshot);
+    if (input.agentType === 'codex' && input.interactive && input.codexSessionMarker?.trim()) {
+      this.startCodexRolloutResolver(run, input.codexSessionMarker.trim(), snapshot.startedAt, input.codexHome);
+    }
     return cloneSnapshot(snapshot);
   }
 
@@ -936,7 +1013,11 @@ export class StructuredWorkerManager {
     return encodeStructuredWorkerSnapshot(snap);
   }
 
-  sendFollowUp(ptySessionId: string, text: string): { ok: boolean; queued?: boolean; error?: string } {
+  sendFollowUp(
+    ptySessionId: string,
+    text: string,
+    origin: WorkerControlOwner = 'user',
+  ): { ok: boolean; queued?: boolean; error?: string } {
     const run = this.runs.get(ptySessionId);
     if (!run) return { ok: false, error: `Structured worker not found: ${ptySessionId}` };
     if (run.snapshot.interactive) return { ok: false, error: 'The interactive Worker has exited' };
@@ -947,16 +1028,26 @@ export class StructuredWorkerManager {
       if (run.pendingFollowUps.length >= 5) {
         return { ok: false, error: 'Too many queued follow-up messages (max 5).' };
       }
+      const prevOwner = run.snapshot.controlOwner;
+      run.snapshot.controlOwner = origin;
       run.pendingFollowUps.push(clean);
       const preview = clean.split('\n')[0]?.slice(0, 100) ?? clean.slice(0, 100);
       appendLog(run.snapshot.logLines, `⏳ Queued follow-up: ${preview}`);
       this.emitChanged(run.snapshot);
+      if (origin === 'user' && prevOwner !== 'user') {
+        this.maybeFlushBatch(run.snapshot.batchId);
+      }
       return { ok: true, queued: true };
     }
+    const prevOwner = run.snapshot.controlOwner;
+    run.snapshot.controlOwner = origin;
     run.snapshot.mode = 'structured';
     run.takeoverConsumed = false;
     this.launchTurn(run, clean, isSnapshotResumable(run.snapshot));
     this.emitChanged(run.snapshot);
+    if (origin === 'user' && prevOwner !== 'user') {
+      this.maybeFlushBatch(run.snapshot.batchId);
+    }
     return { ok: true };
   }
 
@@ -964,6 +1055,8 @@ export class StructuredWorkerManager {
     const run = this.runs.get(ptySessionId);
     if (!run) return false;
     closeTranscriptWatcher(run);
+    clearCodexRolloutTimer(run);
+    this.hookWatcher?.forget(ptySessionId, run.snapshot.dispatchId);
     if (run.pendingFollowUps) run.pendingFollowUps.length = 0;
     if (run.timer) {
       clearTimeout(run.timer);
@@ -979,9 +1072,11 @@ export class StructuredWorkerManager {
       run.snapshot.state = 'stopped';
       run.snapshot.finishedAt = Date.now();
       run.snapshot.currentTool = undefined;
+      run.snapshot.attentionPrompt = undefined;
       if (run.snapshot.mode === 'terminal') run.takeoverConsumed = false;
       appendLog(run.snapshot.logLines, '■ Stopped by user');
       this.emitChanged(run.snapshot);
+      this.maybeFlushBatch(run.snapshot.batchId);
     }
     return true;
   }
@@ -1016,11 +1111,14 @@ export class StructuredWorkerManager {
     if (!run) return;
     this.ensureHookWatcher();
     settleRunningSteps(run.snapshot, 'done');
+    const prevOwner = run.snapshot.controlOwner;
     run.takeoverConsumed = true;
+    run.snapshot.controlOwner = 'user';
     run.snapshot.mode = 'terminal';
     run.snapshot.state = 'running';
     run.snapshot.finishedAt = undefined;
     run.snapshot.currentTool = undefined;
+    run.snapshot.attentionPrompt = undefined;
     appendLog(run.snapshot.logLines, '→ Switched to interactive terminal');
     appendStep(run, {
       kind: 'note',
@@ -1030,47 +1128,44 @@ export class StructuredWorkerManager {
       turn: run.turnCount ?? 1,
     });
     this.emitChanged(run.snapshot);
+    if (prevOwner !== 'user') {
+      this.maybeFlushBatch(run.snapshot.batchId);
+    }
   }
 
   private drainTranscriptFile(run: ManagedStructuredRun, emit: boolean): boolean {
     const filePath = run.transcriptPath;
     if (!filePath || !existsSync(filePath)) return false;
-    try {
-      const buf = readFileSync(filePath);
-      const prevOffset = run.transcriptOffset ?? 0;
-      const start = buf.length < prevOffset ? 0 : prevOffset;
-      if (buf.length <= start) return false;
-      const chunk = buf.subarray(start).toString('utf-8');
-      const lastNewline = chunk.lastIndexOf('\n');
-      if (lastNewline < 0) return false;
-      const consumedBytes = Buffer.byteLength(chunk.slice(0, lastNewline + 1), 'utf-8');
-      run.transcriptOffset = start + consumedBytes;
-      let changed = false;
-      const now = Date.now();
-      for (const line of chunk.slice(0, lastNewline).split('\n')) {
-        for (const delta of parseWorkerTranscriptJsonlLine(run.snapshot.agentType, line)) {
-          if (delta.kind === 'thinking') {
-            if (appendThinkingDelta(run, delta.text, now)) changed = true;
-          } else if (delta.kind === 'text') {
-            if (appendTextDelta(run, delta.text, now)) {
-              changed = true;
-              const firstLine = delta.text.split('\n')[0]?.trim() ?? '';
-              if (firstLine) {
-                run.snapshot.summaryLine =
-                  firstLine.length > 120 ? `${firstLine.slice(0, 118)}…` : firstLine;
-              }
-              run.snapshot.finalResult = delta.text.slice(0, 8192);
+    const prevOffset = run.transcriptOffset ?? 0;
+    const read = readAppendedFileLines(filePath, prevOffset);
+    if (!read) return false;
+    run.transcriptOffset = read.nextOffset;
+    let changed = false;
+    const now = Date.now();
+    for (const line of read.lines) {
+      for (const delta of parseWorkerTranscriptJsonlLine(run.snapshot.agentType, line)) {
+        if (delta.kind === 'thinking') {
+          if (appendThinkingDelta(run, delta.text, now)) changed = true;
+        } else if (delta.kind === 'text') {
+          if (appendTextDelta(run, delta.text, now)) {
+            changed = true;
+            const firstLine = delta.text.split('\n')[0]?.trim() ?? '';
+            if (firstLine) {
+              run.snapshot.summaryLine =
+                firstLine.length > 120 ? `${firstLine.slice(0, 118)}…` : firstLine;
             }
+            run.snapshot.finalResult = delta.text.slice(0, 8192);
           }
+        } else if (delta.kind === 'tool_start' || delta.kind === 'tool_end') {
+          applyDelta(run, delta);
+          changed = true;
         }
       }
-      if (changed && emit) {
-        this.emitChanged(run.snapshot);
-      }
-      return changed;
-    } catch {
-      return false;
     }
+    if (changed && emit) {
+      this.emitChanged(run.snapshot);
+    }
+    return changed;
   }
 
   private attachTranscriptWatcher(run: ManagedStructuredRun, transcriptPath: string): void {
@@ -1079,17 +1174,17 @@ export class StructuredWorkerManager {
       closeTranscriptWatcher(run);
       run.transcriptPath = transcriptPath;
       run.transcriptOffset = 0;
-      if (existsSync(transcriptPath)) {
-        try {
-          const watcher = watch(transcriptPath, () => {
-            if (run.snapshot.state === 'stopped' || run.snapshot.finishedAt !== undefined) return;
-            this.drainTranscriptFile(run, true);
-          });
-          watcher.unref?.();
-          run.transcriptWatcher = watcher;
-        } catch {
-          // Best-effort live watcher; hook events still trigger synchronous drains.
-        }
+    }
+    if (!run.transcriptWatcher && existsSync(transcriptPath)) {
+      try {
+        const watcher = watch(transcriptPath, () => {
+          if (run.snapshot.state === 'stopped' || run.snapshot.finishedAt !== undefined) return;
+          this.drainTranscriptFile(run, true);
+        });
+        watcher.unref?.();
+        run.transcriptWatcher = watcher;
+      } catch {
+        // Best-effort live watcher; hook events still trigger synchronous drains.
       }
     }
     this.drainTranscriptFile(run, false);
@@ -1101,14 +1196,23 @@ export class StructuredWorkerManager {
     if (!run || run.snapshot.dispatchId !== event.dispatchId ||
         run.snapshot.state === 'stopped' || run.snapshot.finishedAt !== undefined) return;
     const s = run.snapshot;
-    if (event.transcriptPath) {
-      this.attachTranscriptWatcher(run, event.transcriptPath);
-    }
     if (event.toolEvent) {
+      if (event.codexSessionId && s.agentType === 'codex') {
+        s.codexSessionId = event.codexSessionId;
+        s.resumable = isSnapshotResumable(s);
+      }
+      if (event.cliSessionId && (s.agentType === 'agy' || s.agentType === 'claude-code')) {
+        s.cliSessionId = event.cliSessionId;
+        s.resumable = isSnapshotResumable(s);
+      }
+      if (event.transcriptPath) {
+        this.attachTranscriptWatcher(run, event.transcriptPath);
+      }
       const te = event.toolEvent;
       if (te.phase === 'start') {
         s.state = 'running';
         s.finishedAt = undefined;
+        s.attentionPrompt = undefined;
         s.currentTool = te.toolName;
         const step = appendStep(run, {
           kind: 'tool',
@@ -1159,34 +1263,67 @@ export class StructuredWorkerManager {
     // Identical text on a later turn is still a separate event.
     const prev = run.lastHook;
     if (prev && event.ts < prev.ts) return;
-    if (prev && event.state === prev.state && event.codexSessionId === prev.codexSessionId) {
+    if (
+      prev &&
+      event.state === prev.state &&
+      event.codexSessionId === prev.codexSessionId &&
+      event.cliSessionId === prev.cliSessionId
+    ) {
       if (event.turnId && prev.turnId === event.turnId) return;
-      if (event.ts === prev.ts && event.summaryLine === prev.summaryLine &&
-          event.prompt === prev.prompt && event.reply === prev.reply && event.turnId === prev.turnId) return;
+      if (
+        event.ts === prev.ts &&
+        event.summaryLine === prev.summaryLine &&
+        event.attentionPrompt === prev.attentionPrompt &&
+        event.prompt === prev.prompt &&
+        event.reply === prev.reply &&
+        event.turnId === prev.turnId
+      ) {
+        return;
+      }
     }
+    const prevState = s.state;
     run.lastHook = event;
-    s.state = event.state;
-    if (event.state === 'idle' || event.state === 'error') {
-      settleRunningSteps(s, event.state === 'error' ? 'error' : 'done');
-      s.currentTool = undefined;
-      run.activeToolSteps?.clear();
-    }
     if (event.codexSessionId && s.agentType === 'codex') {
       s.codexSessionId = event.codexSessionId;
       s.resumable = isSnapshotResumable(s);
     }
-    const prompt = s.interactive && event.prompt?.trim();
-    if (prompt) {
+    if (event.cliSessionId && (s.agentType === 'agy' || s.agentType === 'claude-code')) {
+      s.cliSessionId = event.cliSessionId;
+      s.resumable = isSnapshotResumable(s);
+    }
+    const rawPrompt = s.interactive ? event.prompt?.replace(/\s*<!--\s*pulse-session:[^>]+-->\s*$/, '').trim() : '';
+    let addedUserPrompt = false;
+    if (rawPrompt) {
       const lastUser = [...(s.steps ?? [])].reverse().find((step) => step.speaker === 'user');
-      const initial = !lastUser && s.promptPreview === prompt.slice(0, 400);
-      const submitted = lastUser?.detail === prompt;
+      const initial = !lastUser && s.promptPreview === rawPrompt.slice(0, 400);
+      const submitted = lastUser?.detail === rawPrompt;
       if (!initial && !submitted) {
         run.turnCount = (run.turnCount ?? 1) + 1;
+        addedUserPrompt = true;
         appendStep(run, {
-          kind: 'followup', speaker: 'user', detail: prompt,
-          status: 'done', startedAt: event.ts,
+          kind: 'followup',
+          speaker: 'user',
+          detail: rawPrompt,
+          status: 'done',
+          startedAt: event.ts,
+          turn: run.turnCount,
         });
       }
+    }
+    if (event.transcriptPath) {
+      this.attachTranscriptWatcher(run, event.transcriptPath);
+    }
+    s.state = event.state;
+    if (event.state === 'needs_attention') {
+      const promptText = event.attentionPrompt?.trim() || event.summaryLine?.trim();
+      if (promptText) s.attentionPrompt = promptText.slice(0, 400);
+    } else {
+      s.attentionPrompt = undefined;
+    }
+    if (event.state === 'idle' || event.state === 'error') {
+      settleRunningSteps(s, event.state === 'error' ? 'error' : 'done');
+      s.currentTool = undefined;
+      run.activeToolSteps?.clear();
     }
     const reply = s.interactive && event.state === 'idle' ? event.reply?.trim() : undefined;
     if (reply) {
@@ -1198,26 +1335,37 @@ export class StructuredWorkerManager {
           lastStep.detail?.trim().endsWith(s.finalResult.trim()));
       if (!alreadyRecorded) {
         appendStep(run, {
-          kind: 'note', speaker: 'assistant', status: 'done',
-          detail: s.finalResult, startedAt: event.ts,
+          kind: 'note',
+          speaker: 'assistant',
+          status: 'done',
+          detail: s.finalResult,
+          startedAt: event.ts,
+          turn: run.turnCount ?? 1,
         });
       }
     }
     if (event.summaryLine) {
       s.summaryLine = event.summaryLine;
       appendLog(s.logLines, event.summaryLine);
-      if (!reply) appendStep(run, {
-        kind: event.state === 'error' ? 'error' : 'note',
-        detail: event.summaryLine,
-        status: event.state === 'error' ? 'error' : 'done',
-        startedAt: event.ts || Date.now(),
-        turn: run.turnCount ?? 1,
-      });
+      if (!reply) {
+        appendStep(run, {
+          kind: event.state === 'error' ? 'error' : 'note',
+          detail: event.summaryLine,
+          status: event.state === 'error' ? 'error' : 'done',
+          startedAt: event.ts || Date.now(),
+          turn: run.turnCount ?? 1,
+        });
+      }
     }
     if (event.state === 'running') {
       s.finishedAt = undefined;
     }
-    if ((reply || event.state === 'error') && s.notifyOnComplete) this.emitFinished(s);
+    const shouldFinish =
+      Boolean(s.notifyOnComplete) &&
+      (event.state === 'error' ||
+        Boolean(reply) ||
+        (Boolean(s.interactive) && event.state === 'idle' && (prevState !== 'idle' || addedUserPrompt)));
+    if (shouldFinish) this.emitFinished(s);
     else this.emitChanged(s);
   }
 
@@ -1227,11 +1375,27 @@ export class StructuredWorkerManager {
     if (!run || run.snapshot.controlOwner === owner) return;
     run.snapshot.controlOwner = owner;
     this.emitChanged(run.snapshot);
-    const batchId = run.snapshot.batchId;
-    if (owner === 'user' && batchId && this.batchStates.has(batchId)) {
-      if (this.activeBatchSiblings(batchId).length === 0) {
-        this.flushBatch(batchId, false);
+    if (owner === 'user') {
+      this.maybeFlushBatch(run.snapshot.batchId);
+    }
+  }
+
+  /** Rebind a worker to a new Router batch (e.g. on `worker_send`), evicting any stale entry from the old batch. */
+  rebindBatch(ptySessionId: string, batchId?: string): void {
+    const run = this.runs.get(ptySessionId);
+    if (!run) return;
+    const oldBatchId = run.snapshot.batchId;
+    if (oldBatchId === batchId) return;
+    if (oldBatchId) {
+      const oldBatch = this.batchStates.get(oldBatchId);
+      if (oldBatch) {
+        oldBatch.pending.delete(ptySessionId);
       }
+    }
+    run.snapshot.batchId = batchId;
+    this.emitChanged(run.snapshot);
+    if (oldBatchId) {
+      this.maybeFlushBatch(oldBatchId);
     }
   }
 
@@ -1247,16 +1411,55 @@ export class StructuredWorkerManager {
     run.snapshot.controlOwner = origin;
     run.turnCount = (run.turnCount ?? 1) + 1;
     appendStep(run, {
-      kind: 'followup', speaker: 'user', detail: text.trim().slice(0, 4096),
-      startedAt: Date.now(), status: 'done',
+      kind: 'followup',
+      speaker: 'user',
+      detail: text.trim().slice(0, 4096),
+      startedAt: Date.now(),
+      status: 'done',
+      turn: run.turnCount,
     });
     this.emitChanged(run.snapshot);
-    const batchId = run.snapshot.batchId;
-    if (origin === 'user' && prevOwner !== 'user' && batchId && this.batchStates.has(batchId)) {
-      if (this.activeBatchSiblings(batchId).length === 0) {
-        this.flushBatch(batchId, false);
-      }
+    if (origin === 'user' && prevOwner !== 'user') {
+      this.maybeFlushBatch(run.snapshot.batchId);
     }
+  }
+
+  /** Transition a terminal worker out of `needs_attention` after a permission approval without changing controlOwner. */
+  markTerminalApproval(ptySessionId: string): void {
+    const run = this.runs.get(ptySessionId);
+    if (!run || run.snapshot.mode !== 'terminal') return;
+    let changed = false;
+    if (run.snapshot.state === 'needs_attention') {
+      run.snapshot.state = 'running';
+      run.snapshot.finishedAt = undefined;
+      changed = true;
+    }
+    if (run.snapshot.attentionPrompt !== undefined) {
+      run.snapshot.attentionPrompt = undefined;
+      changed = true;
+    }
+    if (changed) this.emitChanged(run.snapshot);
+  }
+
+  /** Reset an exited/stopped terminal worker back to running after in-place PTY `--resume` respawn. */
+  markTerminalResumed(ptySessionId: string, origin: WorkerControlOwner = 'router'): void {
+    const run = this.runs.get(ptySessionId);
+    if (!run) return;
+    this.ensureHookWatcher();
+    const s = run.snapshot;
+    s.mode = 'terminal';
+    s.state = 'running';
+    s.controlOwner = origin;
+    s.finishedAt = undefined;
+    s.exitCode = undefined;
+    s.currentTool = undefined;
+    s.attentionPrompt = undefined;
+    s.error = undefined;
+    run.takeoverConsumed = true;
+    if (run.transcriptPath) {
+      this.attachTranscriptWatcher(run, run.transcriptPath);
+    }
+    this.emitChanged(s);
   }
 
   /** Flip an idle/waiting terminal worker back to running when input is submitted in PTY. */
@@ -1264,11 +1467,17 @@ export class StructuredWorkerManager {
     ptySessionId: string,
     data: string,
     origin: WorkerControlOwner = 'user',
+    kind: 'followup' | 'approval' = 'followup',
   ): void {
+    if (kind === 'approval') {
+      this.markTerminalApproval(ptySessionId);
+      return;
+    }
     if (!data.includes('\r') && !data.includes('\n')) return;
     const run = this.runs.get(ptySessionId);
     if (!run || run.snapshot.mode !== 'terminal') return;
     let changed = false;
+    const prevOwner = run.snapshot.controlOwner;
     if (run.snapshot.interactive && run.snapshot.controlOwner !== origin) {
       run.snapshot.controlOwner = origin;
       changed = true;
@@ -1276,9 +1485,13 @@ export class StructuredWorkerManager {
     if (run.snapshot.state === 'idle' || run.snapshot.state === 'needs_attention') {
       run.snapshot.state = 'running';
       run.snapshot.finishedAt = undefined;
+      run.snapshot.attentionPrompt = undefined;
       changed = true;
     }
     if (changed) this.emitChanged(run.snapshot);
+    if (origin === 'user' && prevOwner !== 'user') {
+      this.maybeFlushBatch(run.snapshot.batchId);
+    }
   }
 
   /** Record PTY process exit so terminal workers settle cleanly and can resume in structured mode later. */
@@ -1286,11 +1499,14 @@ export class StructuredWorkerManager {
     const run = this.runs.get(ptySessionId);
     if (!run || run.snapshot.mode !== 'terminal') return;
     closeTranscriptWatcher(run);
+    clearCodexRolloutTimer(run);
+    this.hookWatcher?.forget(ptySessionId, run.snapshot.dispatchId);
     const s = run.snapshot;
     settleRunningSteps(s, exitCode === 0 ? 'done' : 'error');
     s.exitCode = exitCode;
     s.finishedAt = Date.now();
     s.currentTool = undefined;
+    s.attentionPrompt = undefined;
     s.resumable = isSnapshotResumable(s);
     run.takeoverConsumed = false;
     if (s.state !== 'stopped' && s.state !== 'error') {
@@ -1302,9 +1518,7 @@ export class StructuredWorkerManager {
       return;
     }
     this.emitChanged(s);
-    if (s.batchId && this.batchStates.has(s.batchId) && this.activeBatchSiblings(s.batchId).length === 0) {
-      this.flushBatch(s.batchId, false);
-    }
+    this.maybeFlushBatch(s.batchId);
   }
 }
 

@@ -8,6 +8,7 @@ import {
   linkTabId,
   mcpAppTabId,
   nodeDetailTabId,
+  workerTabId,
   skillTabId,
   terminalTabId,
   type DockLinkSessions,
@@ -202,6 +203,29 @@ describe('DockStore', () => {
 
     dock.closeMcpApp('call-1');
     expect(dock.getSnapshot().tabs.some(tab => tab.kind === 'mcp-app')).toBe(false);
+  });
+
+  it('opens one deduplicated worker tab and closes it cleanly', () => {
+    const dock = new DockStore();
+
+    dock.openWorker('dispatch-1', 'Review architecture', 'claude-code');
+    dock.openArtifact('ws1', 'a1');
+    dock.openWorker('dispatch-1', 'Review architecture (updated)', 'claude-code');
+
+    expect(dock.getSnapshot()).toMatchObject({
+      activeTabId: workerTabId('dispatch-1'),
+      expanded: true,
+    });
+    expect(dock.getSnapshot().tabs.filter(tab => tab.kind === 'worker')).toEqual([{
+      id: workerTabId('dispatch-1'),
+      kind: 'worker',
+      title: 'Review architecture (updated)',
+      dispatchId: 'dispatch-1',
+      agentType: 'claude-code',
+    }]);
+
+    dock.closeWorker('dispatch-1');
+    expect(dock.getSnapshot().tabs.some(tab => tab.kind === 'worker')).toBe(false);
   });
 
   it('promotes a node detail into one deduplicated dock tab', () => {

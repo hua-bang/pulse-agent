@@ -8,25 +8,28 @@ interface Props {
   zh: boolean;
   desktop: boolean;
   terminal: boolean;
+  split?: boolean;
   active: boolean;
   live: boolean;
   known: boolean;
   bound: boolean;
   writable: boolean;
   canSend: boolean;
+  canTakeOver: boolean;
   pending: boolean;
   review: boolean;
-  canContinue: boolean;
   opening: boolean;
   approving: boolean;
   blocked: boolean;
   notice: string;
-  confirm: 'stop' | 'takeover' | null;
+  confirmStop: boolean;
   deliveryText?: string;
   inputValue: string;
   onCancelConfirm: () => void;
-  onConfirmAction: () => void;
+  onConfirmStop: () => void;
   onApprove: (key: string) => void;
+  onOpenTerminalView: () => void;
+  onTakeOverFromBlocked: () => void;
   onSubmit: (text: string) => void;
   onUpdateDraft: (next: WorkerDraft) => void;
 }
@@ -37,75 +40,56 @@ export function H5WorkerFooter({
   zh,
   desktop,
   terminal,
+  split = false,
   active,
   live,
   known,
   bound,
   writable,
   canSend,
+  canTakeOver,
   pending,
   review,
-  canContinue,
   opening,
   approving,
   blocked,
   notice,
-  confirm,
+  confirmStop,
   deliveryText,
   inputValue,
   onCancelConfirm,
-  onConfirmAction,
+  onConfirmStop,
   onApprove,
+  onOpenTerminalView,
+  onTakeOverFromBlocked,
   onSubmit,
   onUpdateDraft,
 }: Props) {
   const { mode, state } = entry;
+  const rawContext = (entry.attentionPrompt || entry.summaryLine || '').trim();
+  const approvalContext = rawContext.replace(/^[⚠!\s]+/, '').trim();
   return (
-    <footer hidden={terminal && !notice && !confirm}>
+    <footer hidden={terminal && !notice && !confirmStop}>
       {notice && <div role="status">{notice}</div>}
-      {confirm ? (
+      {confirmStop ? (
         <>
           <p>
-            {confirm === 'stop'
-              ? zh
-                ? '停止此 Worker？正在进行的工作会中断。'
-                : 'Stop this Worker and interrupt its work?'
-              : zh
-                ? '接管会停止结构化执行，待发追问可能丢失。终端恢复可能失败。'
-                : 'Takeover stops structured execution. Queued input may be lost and resume can fail.'}
+            {zh
+              ? '停止此 Worker？正在进行的工作会中断。'
+              : 'Stop this Worker and interrupt its work?'}
           </p>
           <div className="h5-worker-row">
             <Button variant="secondary" onClick={onCancelConfirm}>
               {zh ? '取消' : 'Cancel'}
             </Button>
-            <Button variant="danger" onClick={onConfirmAction}>
-              {confirm === 'stop'
-                ? zh
-                  ? '确认停止'
-                  : 'Stop Worker'
-                : zh
-                  ? '确认接管'
-                  : 'Take over'}
+            <Button variant="danger" onClick={onConfirmStop}>
+              {zh ? '确认停止' : 'Stop Worker'}
             </Button>
           </div>
         </>
       ) : (
         (!terminal || (desktop && !notice)) && (
           <>
-            {entry.syncState === 'reconnecting' && (
-              <div role="status">
-                {zh
-                  ? '连接中断，当前展示最近有效快照，正在自动重连…'
-                  : 'Connection interrupted. Showing last valid snapshot while reconnecting…'}
-              </div>
-            )}
-            {entry.controlOwner === 'user' && (
-              <small>
-                {zh
-                  ? '你已接管 · 主对话静默（主对话 @ 此 Worker 可自动恢复托管）'
-                  : 'Taken over by you · Main chat quiet (@mention in chat to resume auto-relay)'}
-              </small>
-            )}
             {!writable ? (
               <small>{zh ? '只读' : 'Read only'}</small>
             ) : !known ? (
@@ -114,18 +98,71 @@ export function H5WorkerFooter({
               <small>{zh ? '等待会话绑定' : 'Waiting for session binding'}</small>
             ) : null}
             {deliveryText && <div role="status">{deliveryText}</div>}
-            {canSend && !blocked && state === 'needs_attention' && live && (
-              <div className="h5-worker-row">
-                {['y', 'n', 'Enter'].map((key) => (
+            {blocked && (
+              <div className="h5-worker-blocked-bar" role="status">
+                <span className="h5-worker-blocked-bar__text">
+                  {zh ? '权限受限' : 'Blocked'} · {entry.deniedActions?.join(', ')}
+                </span>
+                {writable && known && (live || canTakeOver) && (
                   <Button
-                    key={key}
                     variant="secondary"
-                    disabled={approving || opening}
-                    onClick={() => onApprove(key)}
+                    disabled={opening || pending}
+                    onClick={onTakeOverFromBlocked}
                   >
-                    {key}
+                    {zh ? '在终端接管' : 'Take over in terminal'}
                   </Button>
-                ))}
+                )}
+              </div>
+            )}
+            {canSend && !blocked && state === 'needs_attention' && live && (
+              <div className="h5-worker-approval" role="region">
+                <div className="h5-worker-approval__context">
+                  <span className="h5-worker-approval__dot" aria-hidden="true" />
+                  <span className="h5-worker-approval__text">
+                    {approving
+                      ? zh
+                        ? '正在发送确认…'
+                        : 'Sending approval…'
+                      : approvalContext ||
+                        (zh ? '等待权限确认' : 'Waiting for permission')}
+                  </span>
+                </div>
+                <div className="h5-worker-approval__actions">
+                  <Button
+                    variant="primary"
+                    className="h5-worker-approval__btn h5-worker-approval__btn--primary"
+                    disabled={approving || opening}
+                    onClick={() => onApprove('y')}
+                  >
+                    {zh ? '允许 (y)' : 'Allow (y)'}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    className="h5-worker-approval__btn"
+                    disabled={approving || opening}
+                    onClick={() => onApprove('n')}
+                  >
+                    {zh ? '拒绝 (n)' : 'Deny (n)'}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    className="h5-worker-approval__btn"
+                    disabled={approving || opening}
+                    onClick={() => onApprove('Enter')}
+                  >
+                    Enter
+                  </Button>
+                  {!split && (
+                    <Button
+                      variant="secondary"
+                      className="h5-worker-approval__btn h5-worker-approval__btn--ghost"
+                      disabled={approving || opening}
+                      onClick={onOpenTerminalView}
+                    >
+                      {zh ? '终端' : 'Terminal'}
+                    </Button>
+                  )}
+                </div>
               </div>
             )}
             {(canSend || draft.text) && !blocked && (
@@ -133,31 +170,25 @@ export function H5WorkerFooter({
                 className="h5-worker-row h5-worker-composer"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (canSend && (!review || canContinue)) onSubmit(inputValue.trim());
+                  if (canSend && !review) onSubmit(inputValue.trim());
                 }}
               >
                 <TextField
                   aria-label={zh ? '追问此 Worker' : 'Worker follow-up'}
                   enterKeyHint="send"
                   value={inputValue}
-                  readOnly={pending || (review && !canContinue)}
+                  readOnly={pending || review}
                   placeholder={zh ? `追问 ${entry.agentLabel}…` : `Ask ${entry.agentLabel}…`}
                   onChange={(event) =>
                     onUpdateDraft({ text: event.target.value, sent: draft.sent })
                   }
                 />
-                {(review && !canContinue) || (draft.delivery === 'failed' && !canSend) ? (
+                {review || (draft.delivery === 'failed' && !canSend) ? (
                   <Button
                     variant="secondary"
                     onClick={() => onUpdateDraft({ text: '', sent: draft.sent })}
                   >
-                    {review && draft.delivery === 'accepted'
-                      ? zh
-                        ? '继续追问'
-                        : 'New follow-up'
-                      : zh
-                        ? '清除原文'
-                        : 'Clear'}
+                    {zh ? '清除原文' : 'Clear'}
                   </Button>
                 ) : (
                   <Button

@@ -258,4 +258,88 @@ describe('multi-client PTY liveness and resize guards', () => {
     const reusedAfter = await hub.spawnOrReuse({ id: 'geo-1', cols: 45, rows: 24 });
     expect(reusedAfter).toEqual({ ok: true, pid: 4242, reused: true, cols: 80, rows: 28 });
   });
+
+  it('handles approval writes without flipping controlOwner and executes both kill and worker stop', async () => {
+    const { createServer } = await import('node:http');
+    const { sharedStructuredWorkerManager } = await import('@pulse-coder/canvas-agent-tools');
+    const writes: string[] = [];
+    let ptyKilled = false;
+    const spawner: PtySpawner = async () => ({
+      pid: 7777,
+      write(data) {
+        writes.push(data);
+      },
+      resize() {},
+      kill() {
+        ptyKilled = true;
+      },
+      onData() {},
+      onExit() {},
+    });
+    const hub = new PtyHub(tmpdir(), spawner);
+    const id = 'worker:w-approval-test';
+    await hub.spawnOrReuse({ id, cols: 120, rows: 32 });
+    const snap = sharedStructuredWorkerManager.registerTerminalWorker({
+      dispatchId: 'w-approval-test',
+      ptySessionId: id,
+      agentType: 'codex',
+      title: 'Approval test',
+      cwd: tmpdir(),
+      workspaceId: 'ws-1',
+      sessionId: 'sess-1',
+      notifyOnComplete: true,
+      interactive: true,
+      prompt: 'run tests',
+    });
+    sharedStructuredWorkerManager.applyHookEvent({
+      dispatchId: 'w-approval-test',
+      ptySessionId: id,
+      state: 'needs_attention',
+      ts: Date.now() + 10,
+      attentionPrompt: 'Allow pnpm test?',
+    });
+
+    const server = createServer((req, res) => {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      void hub.handleHttp(req, res, url, { kind: 'admin' });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+
+    try {
+      const writeRes = await fetch(`http://127.0.0.1:${port}/v1/pty/${encodeURIComponent(id)}/write`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          data: 'y\r',
+          kind: 'approval',
+          worker: {
+            dispatchId: snap.dispatchId,
+            sessionId: snap.sessionId,
+            startedAt: snap.startedAt,
+            mode: snap.mode,
+          },
+        }),
+      });
+      expect(writeRes.status).toBe(200);
+      expect(writes).toEqual(['y\r']);
+      const afterApproval = sharedStructuredWorkerManager.getSnapshot(id);
+      expect(afterApproval?.controlOwner).toBe('router');
+      expect(afterApproval?.state).toBe('running');
+      expect(afterApproval?.attentionPrompt).toBeUndefined();
+      expect(afterApproval?.steps?.some((step) => step.speaker === 'user')).toBe(false);
+
+      const killRes = await fetch(`http://127.0.0.1:${port}/v1/pty/${encodeURIComponent(id)}/kill`, {
+        method: 'POST',
+      });
+      expect(killRes.status).toBe(200);
+      expect(ptyKilled).toBe(true);
+      const afterKill = sharedStructuredWorkerManager.getSnapshot(id);
+      expect(afterKill?.state).toBe('stopped');
+      expect(afterKill?.finishedAt).toBeDefined();
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });

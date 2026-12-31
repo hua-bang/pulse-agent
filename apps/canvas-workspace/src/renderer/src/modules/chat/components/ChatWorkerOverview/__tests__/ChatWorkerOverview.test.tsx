@@ -394,4 +394,93 @@ describe('ChatWorkerOverview', () => {
       host.remove();
     }
   });
+
+  it('supports in-modal quick worker switching with needs_attention priority and H5 sub-row', () => {
+    vi.stubGlobal('innerWidth', 390);
+    Object.assign(document.documentElement.dataset, {
+      pulseWeb: 'true',
+      pulseH5Tab: 'chat',
+      pulseH5Runtime: 'true',
+    });
+    try {
+      withMobileViewport(() => {
+        mount([
+          {
+            dispatchId: 'w-run',
+            agentType: 'codex',
+            agentLabel: 'Codex',
+            title: 'Run test suite',
+            state: 'running',
+            startedAt: 100,
+          },
+          {
+            dispatchId: 'w-attn',
+            agentType: 'claude-code',
+            agentLabel: 'Claude Code',
+            title: 'Approve migration',
+            state: 'needs_attention',
+            startedAt: 200,
+          },
+        ]);
+
+        act(() => {
+          document.body.querySelector<HTMLButtonElement>('.chat-worker-overview__trigger')?.click();
+        });
+        const rows = Array.from(
+          document.body.querySelectorAll<HTMLButtonElement>('.chat-worker-overview__row'),
+        );
+        // Open the running worker first so the sibling needs_attention dot is visible.
+        act(() => {
+          rows[1]?.click();
+        });
+        expect(document.body.querySelector('[data-worker-detail-id="w-run"]')).not.toBeNull();
+        expect(document.body.querySelector('.h5-worker-subrow')?.textContent).toBe('Run test suite');
+        expect(document.body.querySelector('[data-testid="worker-sibling-attention"]')).not.toBeNull();
+
+        act(() => {
+          document.body
+            .querySelector<HTMLButtonElement>('.h5-worker-title--switchable')
+            ?.click();
+        });
+        const items = Array.from(
+          document.body.querySelectorAll<HTMLButtonElement>('.h5-worker-switcher__item'),
+        );
+        expect(items).toHaveLength(2);
+        expect(items[0]?.textContent).toContain('Approve migration');
+
+        act(() => {
+          items[0]?.click();
+        });
+        expect(document.body.querySelector('[data-worker-detail-id="w-attn"]')).not.toBeNull();
+        expect(document.body.querySelector('.h5-worker-switcher')).toBeNull();
+      });
+    } finally {
+      delete document.documentElement.dataset.pulseWeb;
+      delete document.documentElement.dataset.pulseH5Tab;
+      delete document.documentElement.dataset.pulseH5Runtime;
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('closes H5 overview sheet on pulse-h5-worker-back', () => {
+    withMobileViewport(() => {
+      mount([
+        {
+          dispatchId: 'w-1',
+          agentType: 'claude-code',
+          agentLabel: 'Claude Code',
+          title: 'Analyze pipeline',
+          state: 'running',
+        },
+      ]);
+      act(() => {
+        document.body.querySelector<HTMLButtonElement>('.chat-worker-overview__trigger')?.click();
+      });
+      expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+      act(() => {
+        window.dispatchEvent(new CustomEvent('pulse-h5-worker-back'));
+      });
+      expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    });
+  });
 });

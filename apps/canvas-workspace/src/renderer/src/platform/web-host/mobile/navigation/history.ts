@@ -160,12 +160,16 @@ export function bindH5History(options: Options) {
     return undefined;
   }
 
-  let workerLayer: 'detail' | 'terminal' | null = null;
+  let workerLayer: 'overview' | 'detail' | 'terminal' | null = null;
 
   function onWorkerLayer(event: Event) {
-    const nextLayer = (event as CustomEvent<{ layer?: 'detail' | 'terminal' | 'closed' }>).detail
-      ?.layer;
-    workerLayer = nextLayer === 'detail' || nextLayer === 'terminal' ? nextLayer : null;
+    const nextLayer = (
+      event as CustomEvent<{ layer?: 'overview' | 'detail' | 'terminal' | 'closed' }>
+    ).detail?.layer;
+    workerLayer =
+      nextLayer === 'overview' || nextLayer === 'detail' || nextLayer === 'terminal'
+        ? nextLayer
+        : null;
     syncLayers();
   }
 
@@ -186,7 +190,19 @@ export function bindH5History(options: Options) {
       if (current.layer === 'worker-detail') return;
       if (current.layer === 'worker-terminal') return consume();
       remember();
-      write({ visit: current.visit, layer: 'worker-detail' }, Boolean(current.layer));
+      write(
+        { visit: current.visit, layer: 'worker-detail' },
+        Boolean(current.layer && current.layer !== 'worker-overview'),
+      );
+      return;
+    }
+    if (workerLayer === 'overview') {
+      if (current.layer === 'worker-overview') return;
+      if (current.layer === 'worker-detail' || current.layer === 'worker-terminal') {
+        return consume();
+      }
+      remember();
+      write({ visit: current.visit, layer: 'worker-overview' }, Boolean(current.layer));
       return;
     }
     if (root.dataset.pulseMobileTerminal === 'true') {
@@ -215,7 +231,7 @@ export function bindH5History(options: Options) {
   }
 
   function dismiss() {
-    if (workerLayer === 'terminal' || workerLayer === 'detail') {
+    if (workerLayer === 'terminal' || workerLayer === 'detail' || workerLayer === 'overview') {
       workerLayer = workerLayer === 'terminal' ? 'detail' : null;
       window.dispatchEvent(new CustomEvent('pulse-h5-worker-back'));
       return;
@@ -249,6 +265,7 @@ export function bindH5History(options: Options) {
 
   function reopen(layer: string) {
     if (layer === 'worker-detail' && workerLayer === 'detail') return;
+    if (layer === 'worker-overview' && workerLayer === 'overview') return;
     if (layer === 'today') options.openToday();
     else if (layer === 'half' || layer === 'full') options.openCanvasChat(layer);
     else if (layer === 'pulse-h5-drawer-backdrop') {

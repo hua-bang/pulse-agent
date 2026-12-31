@@ -48,7 +48,9 @@ describe('main createWorkerTools', () => {
     try {
       expect(spawnBackendSessionMock).toHaveBeenCalledTimes(2);
       expect(spawnBackendSessionMock.mock.calls[0][1]).toMatchObject({ command: 'codex' });
-      expect(spawnBackendSessionMock.mock.calls[0][1].args.slice(-2)).toEqual(['--', 'check the total']);
+      expect(spawnBackendSessionMock.mock.calls[0][1].args.at(-2)).toBe('--');
+      expect(spawnBackendSessionMock.mock.calls[0][1].args.at(-1)).toContain('check the total');
+      expect(spawnBackendSessionMock.mock.calls[0][1].args.at(-1)).toContain('<!-- pulse-session:');
       expect(writeToSessionMock).not.toHaveBeenCalled();
       expect(workers.map(worker => sharedStructuredWorkerManager.getSnapshot(worker.ptySessionId)?.sessionId))
         .toEqual(['first', 'second']);
@@ -67,6 +69,54 @@ describe('main createWorkerTools', () => {
         sharedStructuredWorkerManager.markTerminalExited(worker.ptySessionId, 0);
         cleanupWorkerHookFiles(worker.dispatchId);
       }
+    }
+  });
+
+  it('resumes an exited resumable interactive worker in-place and rebinds batchId on worker_send', async () => {
+    spawnBackendSessionMock.mockResolvedValue({ ok: true, pid: 2222, reused: false });
+    hasSessionMock.mockReturnValue(false);
+    writeToSessionMock.mockReturnValue(true);
+    const tools = createWorkerTools('ws-1');
+    const dispatched = await workerTurn.run({ storeId: 'ws-1', sessionId: 's-resume', batchId: 'batch-1' }, async () =>
+      JSON.parse(
+        String(
+          await tools.worker_dispatch.execute({
+            agentType: 'claude-code',
+            title: 'Resume test',
+            prompt: 'initial prompt',
+            mode: 'terminal',
+          }),
+        ),
+      ),
+    );
+    try {
+      const ptySessionId = dispatched.ptySessionId as string;
+      sharedStructuredWorkerManager.markTerminalExited(ptySessionId, 0);
+      expect(sharedStructuredWorkerManager.getSnapshot(ptySessionId)?.finishedAt).toBeDefined();
+      expect(sharedStructuredWorkerManager.getSnapshot(ptySessionId)?.resumable).toBe(true);
+
+      const resumed = await workerTurn.run({ storeId: 'ws-1', sessionId: 's-resume', batchId: 'batch-2' }, async () =>
+        JSON.parse(
+          String(
+            await tools.worker_send.execute({
+              ptySessionId,
+              input: 'follow up after exit',
+            }),
+          ),
+        ),
+      );
+      expect(resumed).toMatchObject({ ok: true, sent: true });
+      expect(spawnBackendSessionMock).toHaveBeenCalledTimes(2);
+      const resumeLaunch = spawnBackendSessionMock.mock.calls[1][1] as { command: string; args: string[] };
+      expect(resumeLaunch.args.join(' ')).toContain('--resume');
+      const snap = sharedStructuredWorkerManager.getSnapshot(ptySessionId);
+      expect(snap?.state).toBe('running');
+      expect(snap?.finishedAt).toBeUndefined();
+      expect(snap?.controlOwner).toBe('router');
+      expect(snap?.batchId).toBe('batch-2');
+    } finally {
+      sharedStructuredWorkerManager.markTerminalExited(dispatched.ptySessionId, 0);
+      cleanupWorkerHookFiles(dispatched.dispatchId);
     }
   });
 

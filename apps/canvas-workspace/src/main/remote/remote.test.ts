@@ -1063,4 +1063,84 @@ describe('remote VPS workspace client', () => {
     expect(trashed).toEqual({ items: [] });
     expect(reopens).toBe(1);
   });
+
+  it('proxies remote worker submit, SSE attach/detach, and kill via pty-bridge', async () => {
+    const { tryAttachRemoteWorkerPty, tryKillRemotePty, trySubmitRemoteWorkerInput } = await import(
+      './pty-bridge'
+    );
+    const token = 'worker-proxy-tok';
+    const receivedWrites: unknown[] = [];
+    let killed = false;
+    let streamClosed = false;
+
+    const server = createServer(async (req, res) => {
+      if (req.headers.authorization !== `Bearer ${token}`) {
+        res.writeHead(401);
+        res.end();
+        return;
+      }
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      if (url.pathname === '/v1/pty/worker%3Aw1/write' && req.method === 'POST') {
+        const chunks: Buffer[] = [];
+        for await (const c of req) chunks.push(Buffer.from(c));
+        receivedWrites.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      if (url.pathname === '/v1/pty/worker%3Aw1/stream' && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.write(`event: data\ndata: ${JSON.stringify({ data: 'hello remote', offset: 12 })}\n\n`);
+        req.on('close', () => {
+          streamClosed = true;
+        });
+        return;
+      }
+      if (url.pathname === '/v1/pty/worker%3Aw1/kill' && req.method === 'POST') {
+        killed = true;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    cleanups.push(async () => new Promise<void>((resolve) => server.close(() => resolve())));
+
+    process.env.TEST_VPS_TOKEN = token;
+    await saveRemoteWorkspaceConfig('ws-remote-worker', {
+      kind: 'vps',
+      endpoint: `http://127.0.0.1:${port}`,
+      tokenEnv: 'TEST_VPS_TOKEN',
+      storage: 'vps',
+      runtime: 'vps',
+    });
+
+    const owner = { dispatchId: 'w1', sessionId: 's1', startedAt: 100, mode: 'terminal' as const };
+    const status = await trySubmitRemoteWorkerInput('ws-remote-worker', 'worker:w1', 'y\r', owner, 'approval');
+    expect(status).toBe('accepted');
+    expect(receivedWrites).toEqual([{ data: 'y\r', worker: owner, kind: 'approval' }]);
+
+    const chunks: string[] = [];
+    const detach = await tryAttachRemoteWorkerPty('ws-remote-worker', 'worker:w1', {
+      onData: (chunk) => chunks.push(chunk),
+      onExit: () => {},
+    });
+    expect(detach).toBeTruthy();
+    await new Promise<void>((resolve) => {
+      const check = () => (chunks.length > 0 ? resolve() : setTimeout(check, 20));
+      check();
+    });
+    expect(chunks).toEqual(['hello remote']);
+    detach?.();
+    await new Promise<void>((resolve) => setTimeout(resolve, 40));
+    expect(streamClosed).toBe(true);
+
+    expect(await tryKillRemotePty('ws-remote-worker', 'worker:w1')).toBe(true);
+    expect(killed).toBe(true);
+  });
 });

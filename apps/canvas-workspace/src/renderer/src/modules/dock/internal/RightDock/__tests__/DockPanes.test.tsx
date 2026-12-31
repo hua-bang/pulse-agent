@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DockPanes } from '../DockPanes';
 import { CHAT_TAB_ID, DockStore, TERMINAL_TAB_ID } from '../state/dock-store';
-import { dockPaneElementId, dockTabElementId, mcpAppDockHostElementId } from '../../../../../shared/dock/dock-tab-ids';
+import { dockPaneElementId, dockTabElementId, mcpAppDockHostElementId, workerDockHostElementId } from '../../../../../shared/dock/dock-tab-ids';
 import { I18nProvider } from '../../../../../i18n';
 import type { AgentContextDomReviewComment, AgentContextTabRef } from '../../../../../types';
 
@@ -124,6 +124,42 @@ describe('DockPanes split focus', () => {
     const host = document.getElementById(mcpAppDockHostElementId('call-1'));
     expect(host).toBeTruthy();
     expect(host?.closest('[role="tabpanel"]')?.getAttribute('aria-hidden')).toBe('false');
+  });
+
+  it('mounts a worker portal host inside an active worker tab pane', () => {
+    const store = new DockStore();
+    store.openWorker('dispatch-1', 'Audit worker flow', 'codex');
+    mount = document.createElement('div');
+    document.body.appendChild(mount);
+    root = createRoot(mount);
+    const registered: Array<[string, HTMLDivElement | null]> = [];
+
+    flushSync(() => root?.render(
+      <I18nProvider><DockPanes
+        store={store}
+        state={store.getSnapshot()}
+        activePaneId={store.getSnapshot().activeTabId}
+        dockVisible
+        chatTabEnabled={false}
+        splitContentWidth={320}
+        splitDividerWidth={6}
+        onDividerMouseDown={() => undefined}
+        setChatHost={() => undefined}
+        setTerminalHost={() => undefined}
+        setWorkerHost={(id, el) => registered.push([id, el])}
+        terminalHostMounted={false}
+        activeWorkspaceId="ws1"
+        workspaces={[]}
+        onOpenNodePage={() => undefined}
+        pinUrlReference={() => undefined}
+        onAddDomSelectionToChat={async () => ({ status: 'unavailable', target: null })}
+      /></I18nProvider>,
+    ));
+
+    const host = document.getElementById(workerDockHostElementId('dispatch-1'));
+    expect(host).toBeTruthy();
+    expect(host?.closest('[role="tabpanel"]')?.getAttribute('aria-hidden')).toBe('false');
+    expect(registered).toContainEqual(['dispatch-1', host]);
   });
 
   it('renders two non-chat content tabs on stable left and right panes', () => {

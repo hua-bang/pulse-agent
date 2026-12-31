@@ -45,6 +45,10 @@ interface RightDockContextValue {
   setTerminalHost: (el: HTMLDivElement | null) => void;
   mcpAppHosts: Readonly<Record<string, HTMLDivElement>>;
   setMcpAppHost: (instanceId: string, el: HTMLDivElement | null) => void;
+  workerHosts: Readonly<Record<string, HTMLDivElement>>;
+  setWorkerHost: (dispatchId: string, el: HTMLDivElement | null) => void;
+  hostView: string | undefined;
+  setHostView: (view: string | undefined) => void;
   canvasHosts: Readonly<Record<string, DockCanvasHost>>;
   setCanvasHost: (workspaceId: string, host: DockCanvasHost | null) => void;
   pinUrlReference: (url: string, title?: string) => void;
@@ -100,6 +104,18 @@ export const RightDockProvider = ({ children }: { children: ReactNode }) => {
       return next;
     });
   }, []);
+  const [workerHosts, setWorkerHosts] = useState<Record<string, HTMLDivElement>>({});
+  const setWorkerHost = useCallback((dispatchId: string, el: HTMLDivElement | null) => {
+    setWorkerHosts((current) => {
+      if (el && current[dispatchId] === el) return current;
+      if (!el && !current[dispatchId]) return current;
+      const next = { ...current };
+      if (el) next[dispatchId] = el;
+      else delete next[dispatchId];
+      return next;
+    });
+  }, []);
+  const [hostView, setHostView] = useState<string | undefined>(undefined);
   const [canvasHosts, setCanvasHosts] = useState<Record<string, DockCanvasHost>>({});
   const setCanvasHost = useCallback((workspaceId: string, host: DockCanvasHost | null) => {
     setCanvasHosts((current) => {
@@ -213,6 +229,10 @@ export const RightDockProvider = ({ children }: { children: ReactNode }) => {
       setTerminalHost,
       mcpAppHosts,
       setMcpAppHost,
+      workerHosts,
+      setWorkerHost,
+      hostView,
+      setHostView,
       canvasHosts,
       setCanvasHost,
       pinUrlReference,
@@ -232,6 +252,9 @@ export const RightDockProvider = ({ children }: { children: ReactNode }) => {
       terminalHost,
       mcpAppHosts,
       setMcpAppHost,
+      workerHosts,
+      setWorkerHost,
+      hostView,
       canvasHosts,
       setCanvasHost,
       pinUrlReference,
@@ -283,6 +306,9 @@ export function useRightDock(): DockActions {
         store.activate(mcpAppTabId(instanceId));
       },
       closeMcpApp: (instanceId: string) => store.closeMcpApp(instanceId),
+      openWorker: (dispatchId: string, title: string, agentType?: string) =>
+        store.openWorker(dispatchId, title, agentType),
+      closeWorker: (dispatchId: string) => store.closeWorker(dispatchId),
       openNodeDetail: (workspaceId: string, nodeId: string, title: string, preview?: boolean) =>
         store.openNodeDetail(workspaceId, nodeId, title, preview),
       enterNodePage: (workspaceId: string, nodeId: string) =>
@@ -443,6 +469,8 @@ const DockPortBridge = ({ children }: { children: ReactNode }) => {
       chatHost: context.chatHost,
       terminalHost: context.terminalHost,
       mcpAppHosts: context.mcpAppHosts,
+      workerHosts: context.workerHosts,
+      hostView: context.hostView,
       canvasHosts: context.canvasHosts,
     }),
     [
@@ -451,6 +479,8 @@ const DockPortBridge = ({ children }: { children: ReactNode }) => {
       context.chatHost,
       context.terminalHost,
       context.mcpAppHosts,
+      context.workerHosts,
+      context.hostView,
       context.canvasHosts,
     ],
   );

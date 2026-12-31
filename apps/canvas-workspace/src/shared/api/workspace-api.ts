@@ -47,6 +47,8 @@ export interface PluginBridge {
   ): Promise<T>;
 }
 
+export type WorkerInputKind = 'followup' | 'approval';
+
 export interface WorkerInputIdentity {
   dispatchId: string;
   sessionId: string;
@@ -72,9 +74,18 @@ export interface CanvasWorkspaceApi {
   pluginFlags: Record<string, boolean>;
   pty: {
     workerRuntime?: boolean;
-    subscribe?: (id: string, onData: (data: string) => void, onExit: (code: number) => void) => () => void;
+    subscribe?: (
+      id: string,
+      onData: (data: string) => void,
+      onExit: (code: number) => void,
+      workspaceId?: string,
+    ) => () => void;
     submitWorkerInput?: (
-      id: string, data: string, worker: WorkerInputIdentity,
+      id: string,
+      data: string,
+      worker: WorkerInputIdentity,
+      kind?: WorkerInputKind,
+      workspaceId?: string,
     ) => Promise<'accepted' | 'rejected' | 'unknown'>;
     spawn: (
       id: string,
@@ -94,7 +105,7 @@ export interface CanvasWorkspaceApi {
     }>;
     write: (id: string, data: string) => void;
     resize: (id: string, cols: number, rows: number) => void;
-    kill: (id: string, leaseId?: string) => void;
+    kill: (id: string, leaseId?: string, workspaceId?: string) => void;
     getCwd: (id: string, workspaceId?: string) => Promise<{ ok: boolean; cwd?: string | null }>;
     /** Hand main the rendered text of a session; it is kept in memory, never saved. */
     publishSnapshot: (id: string, text: string) => void;

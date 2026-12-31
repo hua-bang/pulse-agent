@@ -24,6 +24,7 @@ export type DockPreviewTab = (
   }
   | { id: string; kind: 'canvas'; title: string; workspaceId: string }
   | { id: string; kind: 'mcp-app'; title: string; instanceId: string }
+  | { id: string; kind: 'worker'; title: string; dispatchId: string; agentType?: string }
   | { id: string; kind: 'skill'; title: string; scope: CanvasConfigScope; skill: CanvasSkillEntry }
 ) & {
   /** Pinned by the user: automatic cleanup never closes it. */

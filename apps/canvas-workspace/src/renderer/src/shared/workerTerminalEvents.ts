@@ -23,6 +23,7 @@ export interface WorkerTerminalTarget {
     id: string,
     onData: (data: string) => void,
     onExit: (code: number) => void,
+    workspaceId?: string,
   ) => () => void;
 }
 
@@ -106,6 +107,8 @@ export interface WebWorkerPty {
     id: string,
     data: string,
     worker: WorkerInputIdentity,
+    kind?: 'followup' | 'approval',
+    workspaceId?: string,
   ) => Promise<'accepted' | 'rejected' | 'unknown'>;
 }
 

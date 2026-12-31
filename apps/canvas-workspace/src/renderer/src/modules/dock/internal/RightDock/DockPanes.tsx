@@ -18,7 +18,7 @@ import type {
 import { isTerminalTabId, type DockPreviewTab, type DockState, type DockStore } from './state/dock-store';
 import { linkPaneKey } from './links/dock-link-tabs';
 import { isDockTabPresented } from '../../../../shared/dock/dock-split-state';
-import { CHAT_TAB_ID, dockPaneElementId, dockTabElementId, mcpAppDockHostElementId } from '../../../../shared/dock/dock-tab-ids';
+import { CHAT_TAB_ID, dockPaneElementId, dockTabElementId, mcpAppDockHostElementId, workerDockHostElementId } from '../../../../shared/dock/dock-tab-ids';
 import type { DockComparisonPair } from './state/dock-types';
 import type { ChatDeliveryReceipt } from '../../../chat';
 import { focusActiveDockTarget } from './links/dock-browser-commands';
@@ -64,6 +64,7 @@ interface Props {
   setChatHost: (element: HTMLDivElement | null) => void;
   setTerminalHost: (element: HTMLDivElement | null) => void;
   setMcpAppHost?: (instanceId: string, element: HTMLDivElement | null) => void;
+  setWorkerHost?: (dispatchId: string, element: HTMLDivElement | null) => void;
   setCanvasHost?: (workspaceId: string, host: DockCanvasHost | null) => void;
   terminalHostMounted: boolean;
   activeWorkspaceId: string;
@@ -122,6 +123,20 @@ const McpAppDockHost = ({
   return <div ref={registerHost} id={mcpAppDockHostElementId(instanceId)} className="right-dock__mcp-app-host" />;
 };
 
+const WorkerDockHost = ({
+  dispatchId,
+  setHost,
+}: {
+  dispatchId: string;
+  setHost: NonNullable<Props['setWorkerHost']>;
+}) => {
+  const registerHost = useCallback(
+    (element: HTMLDivElement | null) => setHost(dispatchId, element),
+    [dispatchId, setHost],
+  );
+  return <div ref={registerHost} id={workerDockHostElementId(dispatchId)} className="right-dock__worker-host" />;
+};
+
 // Link-tab webviews mount only after their first visible activation, then stay
 // mounted so switching back preserves navigation, scroll, forms, and sign-in.
 // The mounted key is workspace-qualified and pruned after close/eviction; the
@@ -145,6 +160,7 @@ export const DockPanes = ({
   setChatHost,
   setTerminalHost,
   setMcpAppHost = () => undefined,
+  setWorkerHost = () => undefined,
   setCanvasHost,
   terminalHostMounted,
   activeWorkspaceId,
@@ -362,6 +378,8 @@ export const DockPanes = ({
             </Suspense>
           ) : tab.kind === 'mcp-app' ? (
             <McpAppDockHost instanceId={tab.instanceId} setHost={setMcpAppHost} />
+          ) : tab.kind === 'worker' ? (
+            <WorkerDockHost dispatchId={tab.dispatchId} setHost={setWorkerHost} />
           ) : null}
           </div>
         );

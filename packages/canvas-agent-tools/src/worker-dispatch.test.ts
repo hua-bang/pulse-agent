@@ -418,4 +418,201 @@ describe('worker-dispatch helpers', () => {
       ),
     ).toEqual([{ kind: 'text', text: 'Running unit tests now.' }]);
   });
+
+  it('normalizes Codex structured item.completed tool names and parses Codex rollout function_call/output', async () => {
+    const { parseStructuredWorkerJsonlLine, parseWorkerTranscriptJsonlLine } = await import('./worker-dispatch.js');
+
+    expect(
+      parseStructuredWorkerJsonlLine(
+        'codex',
+        JSON.stringify({
+          type: 'item.completed',
+          item: { type: 'command_execution', status: 'completed', exit_code: 0 },
+        }),
+      ),
+    ).toEqual([{ kind: 'tool_end', toolName: 'Bash', failed: false }]);
+
+    expect(
+      parseStructuredWorkerJsonlLine(
+        'codex',
+        JSON.stringify({
+          type: 'item.completed',
+          item: { type: 'file_change', status: 'failed' },
+        }),
+      ),
+    ).toEqual([{ kind: 'tool_end', toolName: 'ApplyPatch', failed: true }]);
+
+    expect(
+      parseStructuredWorkerJsonlLine(
+        'codex',
+        JSON.stringify({
+          type: 'item.completed',
+          item: { type: 'web_search', status: 'completed' },
+        }),
+      ),
+    ).toEqual([{ kind: 'tool_end', toolName: 'web_search', failed: false }]);
+
+    expect(
+      parseWorkerTranscriptJsonlLine(
+        'codex',
+        JSON.stringify({
+          type: 'response_item',
+          payload: {
+            type: 'function_call',
+            name: 'exec_command',
+            arguments: JSON.stringify({ cmd: 'pnpm test' }),
+          },
+        }),
+      ),
+    ).toEqual([{ kind: 'tool_start', toolName: 'Bash', detail: 'pnpm test' }]);
+
+    expect(
+      parseWorkerTranscriptJsonlLine(
+        'codex',
+        JSON.stringify({
+          type: 'response_item',
+          payload: {
+            type: 'function_call',
+            name: 'apply_patch',
+            arguments: '*** Begin Patch',
+          },
+        }),
+      ),
+    ).toEqual([{ kind: 'tool_start', toolName: 'ApplyPatch' }]);
+
+    expect(
+      parseWorkerTranscriptJsonlLine(
+        'codex',
+        JSON.stringify({
+          type: 'response_item',
+          payload: { type: 'function_call_output', call_id: 'call-1', output: 'ok' },
+        }),
+      ),
+    ).toEqual([{ kind: 'tool_end' }]);
+  });
+
+  it('routes Claude Notification/StopFailure through claude-stop.mjs with ms timestamps and attentionPrompt, and emits AGY cliSessionId for both full and lightweight hooks', () => {
+    const hookDir = mkdtempSync(join(tmpdir(), 'pulse-hook-notif-'));
+    try {
+      const ccHooks = prepareWorkerPtyHooks('claude-code', 'w-cc-notif', 'worker:w-cc-notif', hookDir, true, 'Run check');
+      const settings = JSON.parse(readFileSync(ccHooks.claudeSettingsFile!, 'utf-8'));
+      expect(settings.hooks.Notification[0].hooks[0].command).toContain('w-cc-notif.claude-stop.mjs');
+      expect(settings.hooks.Notification[0].hooks[0].async).toBe(false);
+      expect(settings.hooks.StopFailure[0].hooks[0].command).toContain('w-cc-notif.claude-stop.mjs');
+
+      const stopScript = join(hookDir, 'w-cc-notif.claude-stop.mjs');
+      execFileSync(process.execPath, [stopScript], {
+        input: JSON.stringify({
+          hook_event_name: 'UserPromptSubmit',
+          session_id: 'cc-s1',
+          transcript_path: '/tmp/cc-t1.jsonl',
+          prompt: 'Run check',
+        }),
+      });
+      const submitTs = JSON.parse(readFileSync(ccHooks.stateFile, 'utf-8')).ts as number;
+      expect(submitTs).toBeGreaterThan(1_700_000_000_000);
+
+      execFileSync(process.execPath, [stopScript], {
+        input: JSON.stringify({
+          hook_event_name: 'Notification',
+          session_id: 'cc-s1',
+          message: 'Allow command pnpm test?',
+          title: 'Permission required',
+        }),
+      });
+      const notifState = JSON.parse(readFileSync(ccHooks.stateFile, 'utf-8'));
+      expect(notifState.state).toBe('needs_attention');
+      expect(notifState.attentionPrompt).toBe('Allow command pnpm test?');
+      expect(notifState.prompt).toBe('Run check');
+      expect(notifState.transcriptPath).toBe('/tmp/cc-t1.jsonl');
+      expect(notifState.ts).toBeGreaterThanOrEqual(submitTs);
+
+      execFileSync(process.execPath, [stopScript], {
+        input: JSON.stringify({
+          hook_event_name: 'StopFailure',
+          session_id: 'cc-s1',
+          error: 'API overloaded',
+        }),
+      });
+      const failState = JSON.parse(readFileSync(ccHooks.stateFile, 'utf-8'));
+      expect(failState.state).toBe('error');
+      expect(failState.summaryLine).toBe('API overloaded');
+      expect(failState.transcriptPath).toBe('/tmp/cc-t1.jsonl');
+
+      // AGY full hook emits cliSessionId from conversationId
+      const agyFull = prepareWorkerPtyHooks('agy', 'w-agy-cid', 'worker:w-agy-cid', hookDir, true);
+      execFileSync(process.execPath, [agyFull.agyHookScript!], {
+        input: JSON.stringify({
+          hookEventName: 'PreInvocation',
+          invocationNum: 0,
+          conversationId: 'agy-conv-777',
+          lastUserInput: 'Fix bug',
+        }),
+      });
+      const agyPre = JSON.parse(readFileSync(agyFull.stateFile, 'utf-8'));
+      expect(agyPre.cliSessionId).toBe('agy-conv-777');
+
+      // AGY lightweight (includeReply=false) hook still generates script + env for takeover
+      const agyLite = prepareWorkerPtyHooks('agy', 'w-agy-lite', 'worker:w-agy-lite', hookDir, false);
+      expect(agyLite.agyHookScript).toBeTruthy();
+      expect(agyLite.env?.PULSE_WORKER_AGY_HOOK_SCRIPT).toBe(agyLite.agyHookScript);
+      expect(agyLite.toolsFile).toBeUndefined();
+      execFileSync(process.execPath, [agyLite.agyHookScript!], {
+        input: JSON.stringify({
+          hookEventName: 'Stop',
+          sessionId: 'agy-sess-888',
+          terminationReason: 'NO_TOOL_CALL',
+        }),
+      });
+      const agyLiteState = JSON.parse(readFileSync(agyLite.stateFile, 'utf-8'));
+      expect(agyLiteState.state).toBe('idle');
+      expect(agyLiteState.cliSessionId).toBe('agy-sess-888');
+    } finally {
+      rmSync(hookDir, { recursive: true, force: true });
+    }
+  });
+
+  it('injects codexSessionMarker in prepareInteractiveWorker and finds rollout via pure node:fs findCodexRolloutByMarker', async () => {
+    const { mkdirSync, utimesSync } = await import('node:fs');
+    const { findCodexRolloutByMarker } = await import('./codex-sessions.js');
+
+    const ids = buildWorkerDispatchIds('codex');
+    const launch = prepareInteractiveWorker('codex', ids, 'Audit worker stream', 'ws-1');
+    try {
+      expect(launch.codexSessionMarker).toBe(ids.codexSessionMarker);
+      const markedPrompt = launch.args.at(-1)!;
+      expect(markedPrompt).toContain('Audit worker stream');
+      expect(markedPrompt).toContain(`<!-- pulse-session:${ids.codexSessionMarker} -->`);
+    } finally {
+      cleanupWorkerHookFiles(ids.dispatchId);
+    }
+
+    const fakeCodexHome = mkdtempSync(join(tmpdir(), 'pulse-codex-home-'));
+    try {
+      const dayDir = join(fakeCodexHome, 'sessions', '2026', '12', '30');
+      mkdirSync(dayDir, { recursive: true });
+      const now = Date.now();
+      const stalePath = join(dayDir, 'rollout-2026-12-30T01-00-00-11111111-1111-1111-1111-111111111111.jsonl');
+      writeFileSync(stalePath, `{"type":"session_meta","payload":{"id":"11111111-1111-1111-1111-111111111111"}}\n{"text":"pulse-worker-match"}\n`);
+      const oldSec = (now - 30_000) / 1000;
+      utimesSync(stalePath, oldSec, oldSec);
+
+      const livePath = join(dayDir, 'rollout-2026-12-30T12-00-00-22222222-2222-2222-2222-222222222222.jsonl');
+      writeFileSync(
+        livePath,
+        [
+          JSON.stringify({ type: 'session_meta', payload: { id: '22222222-2222-2222-2222-222222222222' } }),
+          JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ text: 'hello <!-- pulse-session:pulse-worker-match -->' }] } }),
+        ].join('\n') + '\n',
+      );
+
+      expect(findCodexRolloutByMarker('pulse-worker-match', now, fakeCodexHome)).toEqual({
+        sessionId: '22222222-2222-2222-2222-222222222222',
+        rolloutPath: livePath,
+      });
+      expect(findCodexRolloutByMarker('nonexistent-marker', now, fakeCodexHome)).toBeNull();
+    } finally {
+      rmSync(fakeCodexHome, { recursive: true, force: true });
+    }
+  });
 });

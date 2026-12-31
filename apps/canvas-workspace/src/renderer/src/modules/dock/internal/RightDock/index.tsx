@@ -111,7 +111,7 @@ export const RightDock = ({
   onActivateWorkspace,
   onOpenFullCanvas,
 }: RightDockProps) => {
-  const { store, setChatHost, setTerminalHost, setMcpAppHost, setCanvasHost, pinUrlReference,
+  const { store, setChatHost, setTerminalHost, setMcpAppHost, setWorkerHost, setHostView, setCanvasHost, pinUrlReference,
     addDomSelectionToChat, submitDomReviewComments, addTabToChat, startSkillChat } = useDockContext();
   const state = useRightDockState();
   const { t } = useI18n();
@@ -153,6 +153,11 @@ export const RightDock = ({
       dispose?.();
     };
   }, [store]);
+
+  useLayoutEffect(() => {
+    setHostView(hidden ? undefined : hostView);
+    return () => setHostView(undefined);
+  }, [hidden, hostView, setHostView]);
 
   useLayoutEffect(() => {
     store.setAllowMountedCanvasTabs(canvasTabEditingAllowed);
@@ -434,6 +439,7 @@ export const RightDock = ({
         setChatHost={setChatHost}
         setTerminalHost={setTerminalHost}
         setMcpAppHost={setMcpAppHost}
+        setWorkerHost={setWorkerHost}
         setCanvasHost={setCanvasHost}
         terminalHostMounted={terminalHostMounted}
         activeWorkspaceId={activeWorkspaceId}

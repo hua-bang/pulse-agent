@@ -570,6 +570,227 @@ html[data-pulse-h5-keyboard="true"] .h5-worker {
   font-family: var(--font-mono);
 }
 
+.h5-worker header .h5-worker-title {
+  display: flex;
+  align-items: center;
+}
+
+.h5-worker-switcher-caret {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 2px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.h5-worker-switcher-alert {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--text-warning);
+}
+
+.h5-worker-subrow {
+  flex: none;
+  padding: 6px 16px 2px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--text-muted);
+  background: transparent;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.h5-worker-switcher {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  padding: 6px 8px;
+  gap: 2px;
+  max-height: 45%;
+  overflow-y: auto;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.h5-worker-switcher__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font: 13px / 1.35 var(--font);
+  text-align: left;
+  cursor: pointer;
+}
+
+.h5-worker-switcher__item:hover,
+.h5-worker-switcher__item.is-current {
+  background: var(--surface-alt);
+}
+
+.h5-worker-switcher__agent {
+  flex: none;
+  font-weight: 500;
+}
+
+.h5-worker-switcher__title {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.h5-worker-status-strip {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 16px 6px;
+  background: transparent;
+  border-bottom: 1px solid var(--border-light, var(--border));
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.h5-worker-status-strip__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-muted);
+}
+
+.h5-worker-status-strip__row.is-sync,
+.h5-worker-status-strip__row.is-offline {
+  color: var(--text-warning);
+}
+
+.h5-worker .h5-worker-status-strip__retry {
+  min-width: auto;
+  min-height: 22px;
+  padding: 1px 10px;
+  font-size: 11px;
+}
+
+.h5-worker-approval {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 2px 6px;
+}
+
+.h5-worker-approval__context {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.h5-worker-approval__dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--text-warning);
+}
+
+.h5-worker-approval__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.h5-worker-approval__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.h5-worker footer .h5-worker-approval__btn {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 12px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+}
+
+.h5-worker footer .h5-worker-approval__btn:hover:not(:disabled) {
+  background: var(--surface-alt);
+  color: var(--text);
+}
+
+.h5-worker footer .h5-worker-approval__btn--primary {
+  border-color: transparent;
+  background: var(--ink);
+  color: var(--ink-contrast);
+}
+
+.h5-worker footer .h5-worker-approval__btn--primary:hover:not(:disabled) {
+  opacity: 0.9;
+  background: var(--ink);
+  color: var(--ink-contrast);
+}
+
+.h5-worker footer .h5-worker-approval__btn--ghost {
+  margin-left: auto;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.h5-worker-blocked-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 2px;
+}
+
+.h5-worker-blocked-bar__text {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-warning);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.h5-worker-takeover-confirm {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, var(--radius));
+  background: var(--surface);
+}
+
+.h5-worker-takeover-confirm p {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
 @media (max-width: 360px) {
   .h5-worker header .h5-worker-title {
     font-size: 12px;

@@ -42,6 +42,160 @@ function authHeaders(token: string, json = false): Record<string, string> {
 }
 
 /**
+ * Attach to an existing remote PTY's SSE output stream with idle-watchdog and
+ * bounded reconnect. Shared by `connectRemotePty` and remote worker terminal attach.
+ */
+export function streamRemotePty(
+  initialTarget: ResolvedRemoteTarget,
+  sessionId: string,
+  callbacks: RemotePtyCallbacks,
+  options?: {
+    refreshTarget?: () => Promise<ResolvedRemoteTarget | null>;
+    onTargetUpdate?: (target: ResolvedRemoteTarget) => void;
+    onExited?: () => void;
+  },
+): { detach: () => void } {
+  let target = initialTarget;
+  const encodedId = encodeURIComponent(sessionId);
+  let streamController: AbortController | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  let detached = false;
+  let exited = false;
+  let firstConnect = true;
+  let reconnectDelayMs = 1_000;
+  // End offset of the last output chunk received. Daemons that report it let a
+  // reconnect replay exactly what was missed; older daemons omit it.
+  let lastOffset: number | undefined;
+
+  const refresh = async () => {
+    if (!options?.refreshTarget) return;
+    try {
+      const next = await options.refreshTarget();
+      if (next) {
+        target = next;
+        options.onTargetUpdate?.(next);
+      }
+    } catch {
+      // Keep the last known target; the next retry tries again.
+    }
+  };
+
+  const armIdleWatchdog = (controller: AbortController) => {
+    if (idleTimer) clearTimeout(idleTimer);
+    // The daemon pings every 20s. Silence beyond that means a half-open
+    // connection (e.g. a dropped Tailscale path), which never errors on its own.
+    idleTimer = setTimeout(() => controller.abort(), STREAM_IDLE_TIMEOUT_MS);
+    idleTimer.unref?.();
+  };
+
+  const consumeStream = async () => {
+    while (!detached && !exited) {
+      const controller = new AbortController();
+      streamController = controller;
+      const query = lastOffset !== undefined
+        ? `since=${lastOffset}`
+        : `scrollback=${firstConnect ? '1' : '0'}`;
+      firstConnect = false;
+      try {
+        armIdleWatchdog(controller);
+        const res = await fetch(
+          `${target.endpoint}/v1/pty/${encodedId}/stream?${query}`,
+          {
+            method: 'GET',
+            headers: { ...authHeaders(target.token), Accept: 'text/event-stream' },
+            signal: streamController.signal,
+          },
+        );
+        if (res.status === 404) {
+          // The session is gone (exited or daemon restarted).
+          exited = true;
+          options?.onExited?.();
+          callbacks.onExit(1);
+          return;
+        }
+        if (res.status === 401 || res.status === 403) {
+          // Auth/permission denial is not a process exit; stop retrying without
+          // marking the shared node as exited for other clients.
+          exited = true;
+          options?.onExited?.();
+          return;
+        }
+        if (!res.ok || !res.body) {
+          throw new Error(`PTY stream HTTP ${res.status}`);
+        }
+        reconnectDelayMs = 1_000;
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+
+        while (!detached && !exited) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          armIdleWatchdog(controller);
+          buffer += decoder.decode(value, { stream: true });
+          let boundary = buffer.indexOf('\n\n');
+          while (boundary >= 0) {
+            const block = buffer.slice(0, boundary);
+            buffer = buffer.slice(boundary + 2);
+            let eventName = 'message';
+            let dataLine = '';
+            for (const line of block.split('\n')) {
+              if (line.startsWith('event:')) eventName = line.slice(6).trim();
+              else if (line.startsWith('data:')) dataLine += line.slice(5).trim();
+            }
+            if (dataLine) {
+              try {
+                const parsed = JSON.parse(dataLine) as { data?: string; offset?: number; exitCode?: number };
+                if (eventName === 'data' && typeof parsed.data === 'string') {
+                  if (typeof parsed.offset === 'number') lastOffset = parsed.offset;
+                  if (parsed.data) callbacks.onData(parsed.data);
+                } else if (eventName === 'exit') {
+                  exited = true;
+                  options?.onExited?.();
+                  callbacks.onExit(parsed.exitCode ?? 0);
+                  return;
+                }
+              } catch {
+                // Ignore keepalive or malformed frame.
+              }
+            }
+            boundary = buffer.indexOf('\n\n');
+          }
+        }
+      } catch {
+        // Transient drop: retry with bounded backoff unless detached or exited.
+      } finally {
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = null;
+      }
+      if (detached || exited) return;
+      await new Promise<void>((resolveWait) => {
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          resolveWait();
+        }, reconnectDelayMs);
+        reconnectTimer.unref?.();
+      });
+      reconnectDelayMs = Math.min(reconnectDelayMs * 2, 5_000);
+      await refresh();
+    }
+  };
+  void consumeStream();
+
+  return {
+    detach() {
+      detached = true;
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = null;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+      streamController?.abort();
+    },
+  };
+}
+
+/**
  * Spawn or attach to a persistent PTY session on the VPS daemon.
  * Output streams over SSE; input/resize/kill use authenticated HTTP POSTs.
  */
@@ -95,115 +249,17 @@ export async function connectRemotePty(
   }
 
   const encodedId = encodeURIComponent(payload.id);
-  let streamController: AbortController | null = null;
-  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let detached = false;
   let exited = false;
-  let firstConnect = true;
-  let reconnectDelayMs = 1_000;
-
-  // End offset of the last output chunk received. Daemons that report it let a
-  // reconnect replay exactly what was missed; older daemons omit it.
-  let lastOffset: number | undefined;
-  let idleTimer: ReturnType<typeof setTimeout> | null = null;
-  const armIdleWatchdog = (controller: AbortController) => {
-    if (idleTimer) clearTimeout(idleTimer);
-    // The daemon pings every 20s. Silence beyond that means a half-open
-    // connection (e.g. a dropped Tailscale path), which never errors on its own.
-    idleTimer = setTimeout(() => controller.abort(), STREAM_IDLE_TIMEOUT_MS);
-    idleTimer.unref?.();
-  };
-
-  const consumeStream = async () => {
-    while (!detached && !exited) {
-      const controller = new AbortController();
-      streamController = controller;
-      const query = lastOffset !== undefined
-        ? `since=${lastOffset}`
-        : `scrollback=${firstConnect ? '1' : '0'}`;
-      firstConnect = false;
-      try {
-        armIdleWatchdog(controller);
-        const res = await fetch(
-          `${target.endpoint}/v1/pty/${encodedId}/stream?${query}`,
-          {
-            method: 'GET',
-            headers: { ...authHeaders(target.token), Accept: 'text/event-stream' },
-            signal: streamController.signal,
-          },
-        );
-        if (res.status === 404) {
-          // The session is gone (exited or daemon restarted).
-          exited = true;
-          callbacks.onExit(1);
-          return;
-        }
-        if (res.status === 401 || res.status === 403) {
-          // Auth/permission denial is not a process exit; stop retrying without
-          // marking the shared node as exited for other clients.
-          exited = true;
-          return;
-        }
-        if (!res.ok || !res.body) {
-          throw new Error(`PTY stream HTTP ${res.status}`);
-        }
-        reconnectDelayMs = 1_000;
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder('utf-8');
-        let buffer = '';
-
-        while (!detached && !exited) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          armIdleWatchdog(controller);
-          buffer += decoder.decode(value, { stream: true });
-          let boundary = buffer.indexOf('\n\n');
-          while (boundary >= 0) {
-            const block = buffer.slice(0, boundary);
-            buffer = buffer.slice(boundary + 2);
-            let eventName = 'message';
-            let dataLine = '';
-            for (const line of block.split('\n')) {
-              if (line.startsWith('event:')) eventName = line.slice(6).trim();
-              else if (line.startsWith('data:')) dataLine += line.slice(5).trim();
-            }
-            if (dataLine) {
-              try {
-                const parsed = JSON.parse(dataLine) as { data?: string; offset?: number; exitCode?: number };
-                if (eventName === 'data' && typeof parsed.data === 'string') {
-                  if (typeof parsed.offset === 'number') lastOffset = parsed.offset;
-                  if (parsed.data) callbacks.onData(parsed.data);
-                } else if (eventName === 'exit') {
-                  exited = true;
-                  callbacks.onExit(parsed.exitCode ?? 0);
-                  return;
-                }
-              } catch {
-                // Ignore keepalive or malformed frame.
-              }
-            }
-            boundary = buffer.indexOf('\n\n');
-          }
-        }
-      } catch {
-        // Transient drop: retry with bounded backoff unless detached or exited.
-      } finally {
-        if (idleTimer) clearTimeout(idleTimer);
-        idleTimer = null;
-      }
-      if (detached || exited) return;
-      await new Promise<void>((resolveWait) => {
-        reconnectTimer = setTimeout(() => {
-          reconnectTimer = null;
-          resolveWait();
-        }, reconnectDelayMs);
-        reconnectTimer.unref?.();
-      });
-      reconnectDelayMs = Math.min(reconnectDelayMs * 2, 5_000);
-      await refresh();
-    }
-  };
-  void consumeStream();
+  const stream = streamRemotePty(target, payload.id, callbacks, {
+    refreshTarget,
+    onTargetUpdate: (next) => {
+      target = next;
+    },
+    onExited: () => {
+      exited = true;
+    },
+  });
 
   // Ordered micro-batched write queue so rapid typing never arrives out-of-order.
   let pendingWrite = '';
@@ -262,8 +318,7 @@ export async function connectRemotePty(
       detached = true;
       exited = true;
       if (writeFlushTimer) clearTimeout(writeFlushTimer);
-      if (reconnectTimer) clearTimeout(reconnectTimer);
-      streamController?.abort();
+      stream.detach();
       void fetch(`${target.endpoint}/v1/pty/${encodedId}/kill`, {
         method: 'POST',
         headers: authHeaders(target.token, true),
@@ -289,8 +344,7 @@ export async function connectRemotePty(
     detach() {
       detached = true;
       if (writeFlushTimer) clearTimeout(writeFlushTimer);
-      if (reconnectTimer) clearTimeout(reconnectTimer);
-      streamController?.abort();
+      stream.detach();
     },
   };
 

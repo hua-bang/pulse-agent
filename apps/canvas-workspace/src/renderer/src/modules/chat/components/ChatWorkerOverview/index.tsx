@@ -9,34 +9,17 @@ import {
   type WorkerOverviewEntry,
   type WorkerOverviewState,
 } from './context';
-import { WorkerDetailSheet } from './WorkerDetailSheet';
-import { getWorkerStatusLabel, getWorkerStopNotice } from './workerStatusFormat';
+import {
+  formatWorkerDuration,
+  getWorkerStateRank,
+  getWorkerStatusLabel,
+  getWorkerStopNotice,
+  WORKER_ACTIVE_STATES,
+} from './workerStatusFormat';
 import { hasWorkerViews, useWorkerLayout } from './useWorkerLayout';
-import { H5WorkerDetail, type WorkerDraft } from './H5WorkerDetail';
+import type { WorkerDraft } from './H5WorkerDetail';
+import { WorkerDockPortals } from './WorkerDockPortals';
 import './index.css';
-
-const ACTIVE_STATES = new Set<WorkerOverviewState>(['needs_attention', 'running', 'starting']);
-
-function isActiveState(state: WorkerOverviewState): boolean {
-  return ACTIVE_STATES.has(state);
-}
-
-function formatElapsed(startedAt: number | undefined, now: number, finishedAt?: number): string {
-  if (!startedAt) return '';
-  const sec = Math.max(1, Math.round(((finishedAt ?? now) - startedAt) / 1000));
-  if (sec < 60) return `${sec}s`;
-  const min = Math.floor(sec / 60);
-  const rem = sec % 60;
-  return rem > 0 ? `${min}m ${rem}s` : `${min}m`;
-}
-
-function stateRank(state: WorkerOverviewState): number {
-  if (state === 'needs_attention') return 0;
-  if (state === 'running') return 1;
-  if (state === 'starting') return 2;
-  if (state === 'unknown') return 4;
-  return 3;
-}
 
 export const ChatWorkerOverview = memo(() => {
   const ctx = useChatWorkerOverview();
@@ -60,11 +43,13 @@ export const ChatWorkerOverview = memo(() => {
     const active: WorkerOverviewEntry[] = [];
     const completed: WorkerOverviewEntry[] = [];
     for (const entry of entries) {
-      if (isActiveState(entry.state)) active.push(entry);
+      if (WORKER_ACTIVE_STATES.has(entry.state)) active.push(entry);
       else completed.push(entry);
     }
     active.sort(
-      (a, b) => stateRank(a.state) - stateRank(b.state) || (a.startedAt ?? 0) - (b.startedAt ?? 0),
+      (a, b) =>
+        getWorkerStateRank(a.state) - getWorkerStateRank(b.state) ||
+        (a.startedAt ?? 0) - (b.startedAt ?? 0),
     );
     completed.sort(
       (a, b) => (b.finishedAt ?? b.startedAt ?? 0) - (a.finishedAt ?? a.startedAt ?? 0),
@@ -90,12 +75,27 @@ export const ChatWorkerOverview = memo(() => {
     return () => window.clearInterval(id);
   }, [open, activeEntries.length]);
 
-  // Hide mobile Jump-to-latest pill while the overview bottom sheet is open.
+  // Hide mobile Jump-to-latest pill and register H5 back-stack layer while overview sheet is open.
   useEffect(() => {
     if (!open || !isMobileSheet) return;
     document.documentElement.dataset.pulseH5WorkerSheet = 'true';
+    if (!ctx?.activeDetailId) {
+      window.dispatchEvent(
+        new CustomEvent('pulse-h5-worker-layer', { detail: { layer: 'overview' } }),
+      );
+    }
+    const onWorkerBack = () => {
+      if (!ctx?.activeDetailId) setOpen(false);
+    };
+    window.addEventListener('pulse-h5-worker-back', onWorkerBack);
     return () => {
-      if (!ctx?.activeDetailId) delete document.documentElement.dataset.pulseH5WorkerSheet;
+      window.removeEventListener('pulse-h5-worker-back', onWorkerBack);
+      if (!ctx?.activeDetailId) {
+        delete document.documentElement.dataset.pulseH5WorkerSheet;
+        window.dispatchEvent(
+          new CustomEvent('pulse-h5-worker-layer', { detail: { layer: 'closed' } }),
+        );
+      }
     };
   }, [open, isMobileSheet, ctx?.activeDetailId]);
 
@@ -179,7 +179,7 @@ export const ChatWorkerOverview = memo(() => {
     if (unified || isMobileSheet || entry.state === 'unavailable' || entry.state === 'unknown') {
       return showDetails(entry);
     }
-    if (isActiveState(entry.state) && entry.mode !== 'terminal') {
+    if (WORKER_ACTIVE_STATES.has(entry.state) && entry.mode !== 'terminal') {
       ctx.locateWorker(entry.dispatchId);
       setConfirmTakeoverId((prev) => (prev === entry.dispatchId ? null : entry.dispatchId));
       return;
@@ -257,7 +257,7 @@ export const ChatWorkerOverview = memo(() => {
             </div>
             <div className="chat-worker-overview__list">
               {group.items.map((entry) => {
-                const elapsed = formatElapsed(entry.startedAt, nowTick);
+                const elapsed = formatWorkerDuration(entry.startedAt, undefined, nowTick) ?? '';
                 const subText = entry.summaryLine
                   ? entry.summaryLine.replace(/^▶ /, '')
                   : entry.mode === 'terminal'
@@ -475,26 +475,16 @@ export const ChatWorkerOverview = memo(() => {
       {overlayContent &&
         (isMobileSheet ? createPortal(overlayContent, document.body) : overlayContent)}
 
-      {activeDetailEntry && (unified ? (
-        <H5WorkerDetail
-          key={activeDetailEntry.ptySessionId}
-          entry={activeDetailEntry}
-          draft={drafts.get(activeDetailEntry.ptySessionId)}
-          update={next => setDrafts(prev => new Map(prev).set(activeDetailEntry.ptySessionId, next))}
-        />
-      ) : (
-        <WorkerDetailSheet
-          entry={activeDetailEntry}
-          onClose={ctx.closeWorkerDetail}
-          onLocate={() => ctx.locateWorker(activeDetailEntry.dispatchId)}
-          onOpenTerminal={() => ctx.openWorkerTerminal(activeDetailEntry.dispatchId)}
-          onStop={() => ctx.stopWorker(activeDetailEntry.dispatchId)}
-          onSendInput={(text, submit) =>
-            ctx.sendWorkerInput(activeDetailEntry.dispatchId, text, submit)
-          }
-          onRefresh={() => ctx.refreshWorker(activeDetailEntry.dispatchId)}
-        />
-      ))}
+      <WorkerDockPortals
+        entries={entries}
+        activeDetailEntry={activeDetailEntry}
+        unified={unified}
+        isMobileSheet={isMobileSheet}
+        drafts={drafts}
+        onUpdateDraft={(ptySessionId, next) =>
+          setDrafts((prev) => new Map(prev).set(ptySessionId, next))
+        }
+      />
     </div>
   );
 });

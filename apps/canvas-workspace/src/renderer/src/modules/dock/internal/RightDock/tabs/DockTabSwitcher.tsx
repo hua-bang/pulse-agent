@@ -163,7 +163,7 @@ export const DockTabSwitcher = ({
                   <Button id={`${listId}-${index}`} size="sm" role="option" aria-selected={index === currentIndex}
                     className="right-dock__tab-search-row" title={item.url || item.title}
                     onMouseEnter={() => setSelected(index)} onClick={() => choose(index)}>
-                    {item.kind === 'terminal' && item.agentType
+                    {(item.kind === 'terminal' || item.kind === 'worker') && item.agentType
                       ? <DockAgentTabIcon agentType={item.agentType} />
                       : <DockTabIcon kind={item.kind} faviconUrl={item.faviconUrl} />}
                     <span className="right-dock__tab-search-label"><strong>{item.title}</strong>

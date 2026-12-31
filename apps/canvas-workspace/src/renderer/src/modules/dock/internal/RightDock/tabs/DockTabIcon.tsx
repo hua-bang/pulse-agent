@@ -26,6 +26,8 @@ export const DockTabIcon = ({ kind, faviconUrl }: Props) => {
         <FolderIcon size={14} />
       ) : kind === 'mcp-app' ? (
         <AppWindow size={14} weight="regular" />
+      ) : kind === 'worker' ? (
+        <NodeTypeIcon type="terminal" size={14} />
       ) : (
         <span className={`right-dock__tab-dot right-dock__tab-dot--${kind}`} />
       )}

@@ -13,7 +13,7 @@ import { useWorkerMonitor } from '../../ChatWorkerOverview/useWorkerMonitor';
 import {
   formatShortSession,
   formatWorkerDuration,
-  getWorkerStatusLabel,
+  getWorkerDisplayStatus,
   getWorkerStopNotice,
   isLiveWorkerTerminal,
   resolveWorkerTerminalOpenOverrides,
@@ -24,25 +24,13 @@ import type { WorkerDispatchCardData } from './DelegationCards';
 import { WorkerCardBody } from './WorkerCardBody';
 import { WorkerCardFooter } from './WorkerCardFooter';
 import { buildWorkerTimelineItems } from './workerCardSteps';
-import { WorkerStepTimeline } from './WorkerStepTimeline';
+import { WorkerStepTimeline, WORKER_CARD_CHEVRON } from './WorkerStepTimeline';
 
 interface Props {
   card: WorkerDispatchCardData;
   onOpenTerminal: (card: WorkerDispatchCardData) => void;
   onStateChange?: (dispatchId: string, state: WorkerOverviewState) => void;
 }
-
-const CHEVRON_SVG = (
-  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-    <path
-      d="M4.5 6.5L8 10l3.5-3.5"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  </svg>
-);
 
 export const WorkerDispatchCard = ({ card, onOpenTerminal, onStateChange }: Props) => {
   const { language } = useI18n();
@@ -175,10 +163,9 @@ export const WorkerDispatchCard = ({ card, onOpenTerminal, onStateChange }: Prop
       liveState === 'idle' ||
       Boolean(structuredSnap && liveState !== 'starting'));
   const effectiveStart = structuredSnap?.startedAt;
-  const durationLabel = isActivelyRunning
-    ? formatWorkerDuration(effectiveStart, undefined, nowTick)
-    : structuredSnap?.finishedAt
-      ? formatWorkerDuration(effectiveStart, structuredSnap.finishedAt)
+  const durationLabel =
+    isActivelyRunning || structuredSnap?.finishedAt
+      ? formatWorkerDuration(effectiveStart, isActivelyRunning ? undefined : structuredSnap?.finishedAt, nowTick)
       : undefined;
   const [stepsOpenInCompleted, setStepsOpenInCompleted] = useState(false);
   const shortSession = formatShortSession(
@@ -221,12 +208,15 @@ export const WorkerDispatchCard = ({ card, onOpenTerminal, onStateChange }: Prop
   );
 
   const Header = canInteract ? Button : 'div';
-  const statusText =
+  const statusText = getWorkerDisplayStatus(
+    liveState,
+    zh,
     layout === 'agent' && entry.interactive && liveState === 'running'
       ? zh
         ? '终端进程在线'
         : 'Terminal process live'
-      : getWorkerStatusLabel(liveState, zh, 0);
+      : undefined,
+  );
   const hasCompletedResult =
     (liveState === 'completed' || liveState === 'exited') && Boolean(structuredSnap?.finalResult);
   const showInlineBody = !useDetailSheet || liveState === 'error';
@@ -238,6 +228,10 @@ export const WorkerDispatchCard = ({ card, onOpenTerminal, onStateChange }: Prop
       isActivelyRunning ||
       liveState === 'needs_attention' ||
       liveState === 'error');
+  const takenOverTag =
+    entry.controlOwner === 'user' ? (
+      <span className="chat-worker-card__taken-over">{zh ? '已接管' : 'Taken over'}</span>
+    ) : null;
 
   return (
     <div
@@ -287,6 +281,7 @@ export const WorkerDispatchCard = ({ card, onOpenTerminal, onStateChange }: Prop
                   {detailText}
                 </span>
                 <span className="chat-worker-card__row-meta">
+                  {takenOverTag}
                   {durationLabel && (
                     <span className="chat-worker-card__name" title={fullMetaTooltip}>
                       {durationLabel}
@@ -326,6 +321,7 @@ export const WorkerDispatchCard = ({ card, onOpenTerminal, onStateChange }: Prop
                 )}
               </span>
               <span className="chat-worker-card__row-meta">
+                {takenOverTag}
                 {liveState !== 'completed' && (
                   <span
                     className={`chat-worker-card__status chat-worker-card__status--${liveState}`}
@@ -338,7 +334,7 @@ export const WorkerDispatchCard = ({ card, onOpenTerminal, onStateChange }: Prop
                     className={`chat-worker-card__disclosure${previewOpen ? ' chat-worker-card__disclosure--open' : ''}`}
                     aria-hidden="true"
                   >
-                    {CHEVRON_SVG}
+                    {WORKER_CARD_CHEVRON}
                   </span>
                 )}
               </span>
@@ -443,7 +439,7 @@ export const WorkerDispatchCard = ({ card, onOpenTerminal, onStateChange }: Prop
                 className={`chat-worker-card__disclosure${stepsOpenInCompleted ? ' chat-worker-card__disclosure--open' : ''}`}
                 aria-hidden="true"
               >
-                {CHEVRON_SVG}
+                {WORKER_CARD_CHEVRON}
               </span>
             </button>
             {stepsOpenInCompleted && (

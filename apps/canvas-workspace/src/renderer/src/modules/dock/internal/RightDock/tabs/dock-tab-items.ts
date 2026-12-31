@@ -38,6 +38,7 @@ export function getDockTabSwitcherItems(
       kind: tab.kind,
       ...(tab.kind === 'link' ? { url: tab.url } : {}),
       ...(tab.kind === 'link' && tab.faviconUrl ? { faviconUrl: tab.faviconUrl } : {}),
+      ...(tab.kind === 'worker' && tab.agentType ? { agentType: tab.agentType } : {}),
     })),
   ];
 }
