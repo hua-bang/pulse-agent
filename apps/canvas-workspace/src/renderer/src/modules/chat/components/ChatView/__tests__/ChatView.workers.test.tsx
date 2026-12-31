@@ -495,7 +495,7 @@ describe('ChatView worker history', () => {
       expect(submitWorkerInput).toHaveBeenCalledTimes(1);
     });
 
-    it('confirms host receipt only and does not insert a second enter for structured follow-up', async () => {
+    it('clears the composer immediately on accepted follow-up without inserting a second enter', async () => {
       getScrollback.mockResolvedValue(
         snapshot('completed', 10, 'session', {
           workspaceId: 'workspace',
@@ -512,8 +512,9 @@ describe('ChatView worker history', () => {
         'followup',
         'workspace',
       );
-      expect(detail()?.textContent).toContain('Host received input');
-      expect(input.value).toBe('check');
+      expect(detail()?.textContent).not.toContain('Host received input');
+      expect(input.value).toBe('');
+      expect(input.readOnly).toBe(false);
     });
 
     it.each([390, 1280])(
@@ -571,7 +572,7 @@ describe('ChatView worker history', () => {
       expect(steps?.textContent).toContain('Inspect Git changes');
     });
 
-    it('renders the reported dialogue once and releases the composer after a matching reply', async () => {
+    it('renders the reported dialogue once and clears the composer immediately on accepted send', async () => {
       const identity = {
         interactive: true,
         mode: 'terminal',
@@ -582,7 +583,8 @@ describe('ChatView worker history', () => {
       submitWorkerInput.mockResolvedValue('accepted');
       const input = await compose();
       await click('.h5-worker .ui-btn--primary');
-      expect(input.value).toBe('check');
+      expect(input.value).toBe('');
+      expect(input.readOnly).toBe(false);
       getScrollback.mockResolvedValue(
         snapshot('idle', 20, 'session', {
           ...identity,
@@ -789,7 +791,7 @@ describe('ChatView worker history', () => {
       expect(detail()?.querySelector('.h5-worker-takeover-confirm')).not.toBeNull();
     });
 
-    it('unlocks structured composer and prunes local receipts when monotonic stepSeq advances', async () => {
+    it('clears structured composer immediately and prunes local receipts when monotonic stepSeq advances', async () => {
       getScrollback.mockResolvedValue(
         snapshot('completed', 10, 'session', {
           mode: 'structured',
@@ -801,7 +803,8 @@ describe('ChatView worker history', () => {
       submitWorkerInput.mockResolvedValue('accepted');
       const input = await compose();
       await click('.h5-worker .ui-btn--primary');
-      expect(input.value).toBe('check');
+      expect(input.value).toBe('');
+      expect(input.readOnly).toBe(false);
       getScrollback.mockResolvedValue(
         snapshot('running', 20, 'session', {
           mode: 'structured',

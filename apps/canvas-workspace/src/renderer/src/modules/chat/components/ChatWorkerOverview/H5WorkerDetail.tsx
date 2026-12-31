@@ -19,17 +19,25 @@ export type WorkerDraft = {
   sent?: LocalFollowUp[];
   afterStep?: string;
   sentAfterStepSeq?: number;
-  delivery?: 'pending' | 'accepted' | 'unknown' | 'failed';
+  delivery?: 'pending' | 'unknown' | 'failed';
 };
 
 interface Props {
   entry: WorkerOverviewEntry;
   draft?: WorkerDraft;
   update: (next: WorkerDraft) => void;
+  inline?: boolean;
+  onCloseInline?: () => void;
 }
 
 /** The transcript here is the host's task record. Only an explicit action opens xterm. */
-export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
+export function H5WorkerDetail({
+  entry,
+  draft = { text: '' },
+  update,
+  inline = false,
+  onCloseInline,
+}: Props) {
   const ctx = useChatWorkerOverview();
   const zh = useI18n().language === 'zh';
   const { dispatchId, ptySessionId, mode, workspaceId, state } = entry;
@@ -37,7 +45,7 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
   const Terminal = useDockWorkerTerminal();
   const [actionsHost, setActionsHost] = useState<HTMLDivElement | null>(null);
   const [target, setTarget] = useState<WorkerTerminalTarget>();
-  const desktop = useWorkerLayout() !== 'agent';
+  const desktop = inline || useWorkerLayout() !== 'agent';
   const [view, setView] = useState('chat');
   const [menu, setMenu] = useState<WorkerHeaderMenu>(null);
   const terminal = view === 'terminal';
@@ -56,7 +64,7 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
   // Keep reading position if the user scrolled up; otherwise follow new replies.
   const activityScroll = useRef(Number.MAX_SAFE_INTEGER);
 
-  const close = ctx?.closeWorkerDetail;
+  const close = inline ? (onCloseInline ?? ctx?.closeWorkerDetail) : ctx?.closeWorkerDetail;
   const refresh = ctx?.refreshWorker;
   const active = WORKER_ACTIVE_STATES.has(state);
   const live =
@@ -75,7 +83,7 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
   const canSend = writable && known && (live || (mode === 'structured' && (active || bound)));
   const canTakeOver = writable && known && mode === 'structured' && bound;
   const pending = draft.delivery === 'pending';
-  const review = draft.delivery === 'accepted' || draft.delivery === 'unknown';
+  const review = draft.delivery === 'unknown';
 
   useEffect(() => {
     mounted.current = true;
@@ -195,11 +203,10 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
       ].slice(-20);
       activityScroll.current = Number.MAX_SAFE_INTEGER;
       update({
-        text,
+        text: '',
         sent: entry.interactive ? undefined : sent,
         afterStep,
         sentAfterStepSeq,
-        delivery: 'accepted',
       });
     } catch (error) {
       void refresh?.(dispatchId);
@@ -294,8 +301,6 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
     }
   }
 
-  const cursor = entry.steps?.findIndex((step) => step.id === draft.afterStep) ?? -1;
-  const recent = entry.steps?.slice(cursor + 1) ?? [];
   // Provider hooks can update the dialogue while the terminal has focus.
   useEffect(() => {
     if (!desktop || !target || !live) return;
@@ -305,25 +310,9 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
     return () => window.clearInterval(timer);
   }, [desktop, target, live, dispatchId, refresh]);
 
-  const submittedAt = recent.findIndex(
-    (step) => step.speaker === 'user' && step.detail === draft.text,
-  );
-  const stepSeqAdvanced =
-    typeof entry.stepSeq === 'number' &&
-    typeof draft.sentAfterStepSeq === 'number' &&
-    entry.stepSeq > draft.sentAfterStepSeq;
-  const reportedReply = entry.interactive
-    ? ((!draft.afterStep || cursor >= 0) &&
-        submittedAt >= 0 &&
-        recent.slice(submittedAt + 1).some((step) => step.speaker === 'assistant')) ||
-      (Boolean(draft.afterStep) && cursor < 0 && stepSeqAdvanced)
-    : stepSeqAdvanced;
   const terminalExited = mode === 'terminal' && !live;
   const delivery = {
     pending: zh ? '正在提交…' : 'Submitting…',
-    accepted: zh
-      ? '主机已接收，执行未确认。请核对对话或终端。'
-      : 'Host received input. Check the log or terminal for execution.',
     failed:
       !canSend && terminalExited
         ? zh
@@ -337,10 +326,117 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
       : 'Delivery unknown. Check before sending again.',
   };
   const blocked = Boolean(entry.deniedActions?.length);
-  const canContinue = draft.delivery === 'accepted' && reportedReply;
-  const inputValue = canContinue ? '' : draft.text;
+  const inputValue = draft.text;
 
   if (!close) return null;
+  const content = (
+    <section
+      className={inline ? 'h5-worker h5-worker--inline' : 'h5-worker'}
+      data-view={view}
+      data-worker-detail-id={dispatchId}
+    >
+      <H5WorkerHeader
+        entry={entry}
+        titleId={titleId}
+        onActionsHost={setActionsHost}
+        desktop={desktop}
+        view={view}
+        menu={menu}
+        onMenuChange={setMenu}
+        selectView={selectView}
+        canStop={
+          known &&
+          writable &&
+          (active || live) &&
+          !opening &&
+          !pending &&
+          entry.stopStatus !== 'pending'
+        }
+        onStop={() => setConfirm('stop')}
+        onDismissConfirm={() => setConfirm(null)}
+        inline={inline}
+      />
+      <div className="worker-panes">
+        <div
+          hidden={terminal}
+          className="h5-worker-scroll"
+          ref={scrollRef}
+          onScroll={(event) => {
+            if (terminal) return;
+            const { scrollHeight, clientHeight, scrollTop } = event.currentTarget;
+            activityScroll.current =
+              scrollHeight - clientHeight - scrollTop < 20 ? Number.MAX_SAFE_INTEGER : scrollTop;
+          }}
+        >
+          <H5WorkerChat entry={entry} sent={draft.sent ?? []} zh={zh} />
+        </div>
+        <H5WorkerTerminalPane
+          entry={entry}
+          Terminal={Terminal}
+          target={target}
+          actionsHost={actionsHost}
+          zh={zh}
+          desktop={desktop}
+          hidden={!terminal && !split}
+          visible={terminal || split}
+          opening={opening}
+          writable={writable}
+          known={known}
+          live={live}
+          bound={bound}
+          canTakeOver={canTakeOver}
+          pending={pending}
+          confirmTakeover={confirm === 'takeover'}
+          hasOtherConfirm={Boolean(confirm)}
+          onOpenTerminal={() => void openTerminal()}
+          onCancelTakeover={() => setConfirm(null)}
+          onSessionExit={() => {
+            if (mounted.current) void refresh?.(dispatchId);
+          }}
+          onCloseTerminal={() => {
+            setTarget(undefined);
+            selectView('chat');
+          }}
+        />
+        <H5WorkerFooter
+          entry={entry}
+          draft={draft}
+          zh={zh}
+          desktop={desktop}
+          terminal={terminal}
+          split={split}
+          active={active}
+          live={live}
+          known={known}
+          bound={bound}
+          writable={writable}
+          canSend={canSend}
+          canTakeOver={canTakeOver}
+          pending={pending}
+          review={review}
+          opening={opening}
+          approving={approving}
+          blocked={blocked}
+          notice={notice}
+          confirmStop={confirm === 'stop'}
+          deliveryText={draft.delivery ? delivery[draft.delivery] : undefined}
+          inputValue={inputValue}
+          onCancelConfirm={() => setConfirm(null)}
+          onConfirmStop={() => void stopWorker()}
+          onApprove={(key) => void sendApproval(key)}
+          onOpenTerminalView={() => selectView(desktop ? 'split' : 'terminal')}
+          onTakeOverFromBlocked={takeOverFromBlocked}
+          onSubmit={(text) => void submit(text)}
+          onUpdateDraft={update}
+        />
+      </div>
+    </section>
+  );
+
+  if (inline) {
+    return <div className="desktop-worker-inline">{content}</div>;
+  }
+
   return (
     <Modal
       open
@@ -352,103 +448,7 @@ export function H5WorkerDetail({ entry, draft = { text: '' }, update }: Props) {
         Boolean(event.target.closest('.h5-worker-terminal .xterm'))
       }
     >
-      <section className="h5-worker" data-view={view} data-worker-detail-id={dispatchId}>
-        <H5WorkerHeader
-          entry={entry}
-          titleId={titleId}
-          onActionsHost={setActionsHost}
-          desktop={desktop}
-          view={view}
-          menu={menu}
-          onMenuChange={setMenu}
-          selectView={selectView}
-          canStop={
-            known &&
-            writable &&
-            (active || live) &&
-            !opening &&
-            !pending &&
-            entry.stopStatus !== 'pending'
-          }
-          onStop={() => setConfirm('stop')}
-          onDismissConfirm={() => setConfirm(null)}
-        />
-        <div className="worker-panes">
-          <div
-            hidden={terminal}
-            className="h5-worker-scroll"
-            ref={scrollRef}
-            onScroll={(event) => {
-              if (terminal) return;
-              const { scrollHeight, clientHeight, scrollTop } = event.currentTarget;
-              activityScroll.current =
-                scrollHeight - clientHeight - scrollTop < 20 ? Number.MAX_SAFE_INTEGER : scrollTop;
-            }}
-          >
-            <H5WorkerChat entry={entry} sent={draft.sent ?? []} zh={zh} />
-          </div>
-          <H5WorkerTerminalPane
-            entry={entry}
-            Terminal={Terminal}
-            target={target}
-            actionsHost={actionsHost}
-            zh={zh}
-            desktop={desktop}
-            hidden={!terminal && !split}
-            visible={terminal || split}
-            opening={opening}
-            writable={writable}
-            known={known}
-            live={live}
-            bound={bound}
-            canTakeOver={canTakeOver}
-            pending={pending}
-            confirmTakeover={confirm === 'takeover'}
-            hasOtherConfirm={Boolean(confirm)}
-            onOpenTerminal={() => void openTerminal()}
-            onCancelTakeover={() => setConfirm(null)}
-            onSessionExit={() => {
-              if (mounted.current) void refresh?.(dispatchId);
-            }}
-            onCloseTerminal={() => {
-              setTarget(undefined);
-              selectView('chat');
-            }}
-          />
-          <H5WorkerFooter
-            entry={entry}
-            draft={draft}
-            zh={zh}
-            desktop={desktop}
-            terminal={terminal}
-            split={split}
-            active={active}
-            live={live}
-            known={known}
-            bound={bound}
-            writable={writable}
-            canSend={canSend}
-            canTakeOver={canTakeOver}
-            pending={pending}
-            review={review}
-            canContinue={Boolean(canContinue)}
-            opening={opening}
-            approving={approving}
-            blocked={blocked}
-            notice={notice}
-            confirmStop={confirm === 'stop'}
-            deliveryText={draft.delivery && !canContinue ? delivery[draft.delivery] : undefined}
-            inputValue={inputValue}
-            onCancelConfirm={() => setConfirm(null)}
-            onConfirmStop={() => void stopWorker()}
-            onApprove={(key) => void sendApproval(key)}
-            onOpenTerminalView={() => selectView(desktop ? 'split' : 'terminal')}
-            onTakeOverFromBlocked={takeOverFromBlocked}
-            onSubmit={(text) => void submit(text)}
-            onUpdateDraft={update}
-          />
-        </div>
-      </section>
+      {content}
     </Modal>
   );
 }

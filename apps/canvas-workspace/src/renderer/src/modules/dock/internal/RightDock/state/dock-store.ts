@@ -3,7 +3,7 @@ import { DockFolderEditor } from './dock-folder-editor';
  * Owns activation, dedupe, workspace sessions, closing order, comparison pairing,
  * collapse retention, and chat unread policy. React binds with
  * `useSyncExternalStore` in modules/dock/internal/RightDock. */
-import { CHAT_TAB_ID, artifactTabId, canvasPreviewTabId, isTerminalTabId, mcpAppTabId, nodeDetailTabId } from '../../../../../shared/dock/dock-tab-ids';
+import { CHAT_TAB_ID, canvasPreviewTabId, isTerminalTabId, mcpAppTabId, nodeDetailTabId, workerTabId } from '../../../../../shared/dock/dock-tab-ids';
 import {
   closeTerminalCommit, newTerminalCommit, openTerminalCommit, openWorkerTerminalCommit,
   projectTerminalWorkspace, renameTerminalCommit, terminalWorkspaceFor, terminalCwdCommit,
@@ -25,11 +25,11 @@ import { openSkillTab } from './dock-skill-tabs';
 import { getCloseScheduledChatPatch, getOpenChatPatch, getOpenScheduledChatPatch, getRefreshScheduledChatPatch } from './dock-chat-state';
 import { getToggleContentTabsPatch } from '../../../../../shared/dock/dock-content-tabs';
 import { getOpenWorkspaceLinkMutation, getRetainedLinkTabMutation } from '../links/dock-retained-links';
-import { getOpenMcpAppPatch } from './dock-mcp-app';
+import { getOpenArtifactPatch, getOpenMcpAppPatch, getOpenWorkerPatch } from './dock-mcp-app';
 import { getKeepNodeDetailPatch, getOpenNodeDetailPatch } from './dock-node-detail';
 import type { DockPreviewTab, DockState, DockTerminalPersistence, DockTerminalTab, DockTerminalWorkspaceState } from './dock-types';
 import type { CanvasConfigScope, CanvasSkillEntry } from '../../../../../types';
-export { CHAT_TAB_ID, LINK_TAB_ID, TERMINAL_TAB_ID, artifactTabId, canvasPreviewTabId, isTerminalTabId, linkTabId, mcpAppTabId, nodeDetailTabId, skillTabId, terminalTabId } from '../../../../../shared/dock/dock-tab-ids';
+export { CHAT_TAB_ID, LINK_TAB_ID, TERMINAL_TAB_ID, artifactTabId, canvasPreviewTabId, isTerminalTabId, linkTabId, mcpAppTabId, nodeDetailTabId, skillTabId, terminalTabId, workerTabId } from '../../../../../shared/dock/dock-tab-ids';
 export type { DockLinkSession, DockLinkSessions, DockLinkTab, DockSessionPersistence } from '../links/dock-link-sessions';
 export type { DockPreviewTab, DockState, DockTerminalTab, DockTerminalWorkspaceState, RetainedLinkWorkspace } from './dock-types';
 export type { DockOpenLinkOptions } from '../links/dock-link-commands';
@@ -140,19 +140,20 @@ export class DockStore {
   }
 
   openArtifact(workspaceId: string, artifactId: string): void {
-    const id = artifactTabId(workspaceId, artifactId);
-    if (this.state.tabs.some((tab) => tab.id === id)) {
-      this.commit({ expanded: true, activeTabId: id });
-      return;
-    }
-    const tab: DockPreviewTab = { id, kind: 'artifact', title: 'Artifact', workspaceId, artifactId };
-    this.commit({ tabs: [...this.state.tabs, tab], activeTabId: id, expanded: true });
+    this.commit(getOpenArtifactPatch(this.state, workspaceId, artifactId));
   }
 
   openMcpApp(instanceId: string, title: string): void { this.commit(getOpenMcpAppPatch(this.state, instanceId, title)); }
   closeMcpApp(instanceId: string): void {
     this.linkSessions.removePreview(mcpAppTabId(instanceId));
     this.close(mcpAppTabId(instanceId));
+  }
+  openWorker(dispatchId: string, title: string, agentType?: string): void {
+    this.commit(getOpenWorkerPatch(this.state, dispatchId, title, agentType));
+  }
+  closeWorker(dispatchId: string): void {
+    this.linkSessions.removePreview(workerTabId(dispatchId));
+    this.close(workerTabId(dispatchId));
   }
   openNodeDetail(workspaceId: string, nodeId: string, title: string, preview?: boolean): void {
     this.commit(getOpenNodeDetailPatch(this.state, workspaceId, nodeId, title, preview));

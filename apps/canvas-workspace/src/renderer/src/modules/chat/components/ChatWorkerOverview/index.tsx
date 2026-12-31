@@ -9,7 +9,6 @@ import {
   type WorkerOverviewEntry,
   type WorkerOverviewState,
 } from './context';
-import { WorkerDetailSheet } from './WorkerDetailSheet';
 import {
   formatWorkerDuration,
   getWorkerStateRank,
@@ -18,7 +17,8 @@ import {
   WORKER_ACTIVE_STATES,
 } from './workerStatusFormat';
 import { hasWorkerViews, useWorkerLayout } from './useWorkerLayout';
-import { H5WorkerDetail, type WorkerDraft } from './H5WorkerDetail';
+import type { WorkerDraft } from './H5WorkerDetail';
+import { WorkerDockPortals } from './WorkerDockPortals';
 import './index.css';
 
 export const ChatWorkerOverview = memo(() => {
@@ -475,26 +475,16 @@ export const ChatWorkerOverview = memo(() => {
       {overlayContent &&
         (isMobileSheet ? createPortal(overlayContent, document.body) : overlayContent)}
 
-      {activeDetailEntry && (unified ? (
-        <H5WorkerDetail
-          key={activeDetailEntry.ptySessionId}
-          entry={activeDetailEntry}
-          draft={drafts.get(activeDetailEntry.ptySessionId)}
-          update={next => setDrafts(prev => new Map(prev).set(activeDetailEntry.ptySessionId, next))}
-        />
-      ) : (
-        <WorkerDetailSheet
-          entry={activeDetailEntry}
-          onClose={ctx.closeWorkerDetail}
-          onLocate={() => ctx.locateWorker(activeDetailEntry.dispatchId)}
-          onOpenTerminal={() => ctx.openWorkerTerminal(activeDetailEntry.dispatchId)}
-          onStop={() => ctx.stopWorker(activeDetailEntry.dispatchId)}
-          onSendInput={(text, submit) =>
-            ctx.sendWorkerInput(activeDetailEntry.dispatchId, text, submit)
-          }
-          onRefresh={() => ctx.refreshWorker(activeDetailEntry.dispatchId)}
-        />
-      ))}
+      <WorkerDockPortals
+        entries={entries}
+        activeDetailEntry={activeDetailEntry}
+        unified={unified}
+        isMobileSheet={isMobileSheet}
+        drafts={drafts}
+        onUpdateDraft={(ptySessionId, next) =>
+          setDrafts((prev) => new Map(prev).set(ptySessionId, next))
+        }
+      />
     </div>
   );
 });

@@ -18,7 +18,6 @@ interface Props {
   canTakeOver: boolean;
   pending: boolean;
   review: boolean;
-  canContinue: boolean;
   opening: boolean;
   approving: boolean;
   blocked: boolean;
@@ -51,7 +50,6 @@ export function H5WorkerFooter({
   canTakeOver,
   pending,
   review,
-  canContinue,
   opening,
   approving,
   blocked,
@@ -172,31 +170,25 @@ export function H5WorkerFooter({
                 className="h5-worker-row h5-worker-composer"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (canSend && (!review || canContinue)) onSubmit(inputValue.trim());
+                  if (canSend && !review) onSubmit(inputValue.trim());
                 }}
               >
                 <TextField
                   aria-label={zh ? '追问此 Worker' : 'Worker follow-up'}
                   enterKeyHint="send"
                   value={inputValue}
-                  readOnly={pending || (review && !canContinue)}
+                  readOnly={pending || review}
                   placeholder={zh ? `追问 ${entry.agentLabel}…` : `Ask ${entry.agentLabel}…`}
                   onChange={(event) =>
                     onUpdateDraft({ text: event.target.value, sent: draft.sent })
                   }
                 />
-                {(review && !canContinue) || (draft.delivery === 'failed' && !canSend) ? (
+                {review || (draft.delivery === 'failed' && !canSend) ? (
                   <Button
                     variant="secondary"
                     onClick={() => onUpdateDraft({ text: '', sent: draft.sent })}
                   >
-                    {review && draft.delivery === 'accepted'
-                      ? zh
-                        ? '继续追问'
-                        : 'New follow-up'
-                      : zh
-                        ? '清除原文'
-                        : 'Clear'}
+                    {zh ? '清除原文' : 'Clear'}
                   </Button>
                 ) : (
                   <Button

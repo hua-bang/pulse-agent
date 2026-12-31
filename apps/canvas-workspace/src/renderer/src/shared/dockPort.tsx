@@ -21,6 +21,8 @@ export interface DockActions {
   openMcpApp: (instanceId: string, title: string) => void;
   activateMcpApp: (instanceId: string) => void;
   closeMcpApp: (instanceId: string) => void;
+  openWorker: (dispatchId: string, title: string, agentType?: string) => void;
+  closeWorker: (dispatchId: string) => void;
   /** `preview` reuses one browsing tab instead of adding a tab per open. */
   openNodeDetail: (workspaceId: string, nodeId: string, title: string, preview?: boolean) => void;
   enterNodePage: (workspaceId: string, nodeId: string) => void;
@@ -90,10 +92,13 @@ interface DockPortValue {
   chatHost: HTMLDivElement | null;
   terminalHost: HTMLDivElement | null;
   mcpAppHosts: Readonly<Record<string, HTMLDivElement>>;
+  workerHosts: Readonly<Record<string, HTMLDivElement>>;
+  hostView?: string;
   canvasHosts: Readonly<Record<string, DockCanvasHost>>;
 }
 
 const DockPortContext = createContext<DockPortValue | null>(null);
+const EMPTY_WORKER_HOSTS: Readonly<Record<string, HTMLDivElement>> = {};
 
 export const DockPortProvider = ({ children, value }: { children: ReactNode; value: DockPortValue }) => (
   <DockPortContext.Provider value={value}>{children}</DockPortContext.Provider>
@@ -106,6 +111,24 @@ const useDockPort = (): DockPortValue => {
 };
 
 export const useDockWorkerTerminal = () => useContext(DockPortContext)?.workerTerminal;
+
+export const useRightDockWorkerPortal = () => {
+  const value = useContext(DockPortContext);
+  if (!value) {
+    return {
+      canOpenInTab: false,
+      workerHosts: EMPTY_WORKER_HOSTS,
+      openWorker: undefined as DockActions['openWorker'] | undefined,
+      closeWorker: undefined as DockActions['closeWorker'] | undefined,
+    };
+  }
+  return {
+    canOpenInTab: value.hostView === 'chat',
+    workerHosts: value.workerHosts,
+    openWorker: value.actions.openWorker,
+    closeWorker: value.actions.closeWorker,
+  };
+};
 
 export const useRightDock = (): DockActions => useDockPort().actions;
 export const useRightDockState = (): DockState => {

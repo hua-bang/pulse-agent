@@ -38,6 +38,12 @@ export const mcpAppTabId = (instanceId: string): string =>
 export const mcpAppDockHostElementId = (instanceId: string): string =>
   `right-dock-mcp-app-host-${encodeURIComponent(instanceId)}`;
 
+export const workerTabId = (dispatchId: string): string =>
+  `worker:${encodeURIComponent(dispatchId)}`;
+
+export const workerDockHostElementId = (dispatchId: string): string =>
+  `right-dock-worker-host-${encodeURIComponent(dispatchId)}`;
+
 export const skillTabId = (scopeKey: string, skillName: string): string =>
   `skill:${encodeURIComponent(scopeKey)}:${encodeURIComponent(skillNameKey(skillName))}`;
 

@@ -24,6 +24,7 @@ interface Props {
   canStop: boolean;
   onStop: () => void;
   onDismissConfirm: () => void;
+  inline?: boolean;
 }
 
 export function H5WorkerHeader({
@@ -38,6 +39,7 @@ export function H5WorkerHeader({
   canStop,
   onStop,
   onDismissConfirm,
+  inline = false,
 }: Props) {
   const ctx = useChatWorkerOverview();
   const zh = useI18n().language === 'zh';
@@ -73,9 +75,11 @@ export function H5WorkerHeader({
   return (
     <>
       <header>
-        <Button variant="icon" aria-label={zh ? '返回主对话' : 'Back to chat'} onClick={close}>
-          <ChevronRightIcon size={18} className="h5-worker-back" />
-        </Button>
+        {!inline && (
+          <Button variant="icon" aria-label={zh ? '返回主对话' : 'Back to chat'} onClick={close}>
+            <ChevronRightIcon size={18} className="h5-worker-back" />
+          </Button>
+        )}
         {canSwitch ? (
           <Button
             className="h5-worker-title h5-worker-title--switchable"
