@@ -17,6 +17,7 @@ import {
   cleanupWorkerHookFiles,
   ensureAgyWorkerHook,
   ensureManagedWorkspaceTrustedForClaude,
+  parseSafeInteractiveAgentArgs,
   prepareInteractiveWorker,
   prepareWorkerPtyHooks,
 } from './worker-hooks.js';
@@ -613,6 +614,31 @@ describe('worker-dispatch helpers', () => {
       expect(findCodexRolloutByMarker('nonexistent-marker', now, fakeCodexHome)).toBeNull();
     } finally {
       rmSync(fakeCodexHome, { recursive: true, force: true });
+    }
+  });
+
+  it('parses safe interactive CLI flags and blocks Pulse-managed flags', () => {
+    const claudeOk = parseSafeInteractiveAgentArgs('claude-code', '--model claude-opus-4-6 --effort high');
+    expect(claudeOk).toEqual({ ok: true, args: ['--model', 'claude-opus-4-6', '--effort', 'high'] });
+
+    const codexOk = parseSafeInteractiveAgentArgs('codex', '-m gpt-5.4 -c model_reasoning_effort="high"');
+    expect(codexOk).toEqual({ ok: true, args: ['-m', 'gpt-5.4', '-c', 'model_reasoning_effort=high'] });
+
+    expect(parseSafeInteractiveAgentArgs('claude-code', '--settings /tmp/x.json').ok).toBe(false);
+    expect(parseSafeInteractiveAgentArgs('claude-code', '-p "hello"').ok).toBe(false);
+    expect(parseSafeInteractiveAgentArgs('agy', '-i "hello"').ok).toBe(false);
+    expect(parseSafeInteractiveAgentArgs('codex', '-c notify=echo').ok).toBe(false);
+    expect(parseSafeInteractiveAgentArgs('claude-code', '--model "unterminated').ok).toBe(false);
+
+    const ids = buildWorkerDispatchIds('claude-code');
+    const launch = prepareInteractiveWorker('claude-code', ids, 'Check timeline', 'ws-1', undefined, claudeOk.ok ? claudeOk.args : []);
+    try {
+      const sepIdx = launch.args.indexOf('--');
+      expect(sepIdx).toBeGreaterThan(0);
+      expect(launch.args.slice(sepIdx - 4, sepIdx)).toEqual(['--model', 'claude-opus-4-6', '--effort', 'high']);
+      expect(launch.args[sepIdx + 1]).toBe('Check timeline');
+    } finally {
+      cleanupWorkerHookFiles(ids.dispatchId);
     }
   });
 });

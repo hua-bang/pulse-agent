@@ -469,6 +469,123 @@ export function ensureManagedWorkspaceTrustedForClaude(
   }
 }
 
+const COMMON_RESERVED_INTERACTIVE_FLAGS = new Set([
+  '--',
+  '--settings',
+  '--session-id',
+  '--resume',
+  '-r',
+  '--continue',
+]);
+
+const AGENT_RESERVED_INTERACTIVE_FLAGS: Record<WorkerAgentType, ReadonlySet<string>> = {
+  'claude-code': new Set(['--print', '-p']),
+  codex: new Set([]),
+  agy: new Set(['-i', '--interactive']),
+};
+
+function tokenizeArgvString(raw: string): { ok: true; tokens: string[] } | { ok: false; error: string } {
+  const tokens: string[] = [];
+  let current = '';
+  let quote: '"' | "'" | null = null;
+  let hasToken = false;
+
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i]!;
+    if (quote === "'") {
+      if (ch === "'") {
+        quote = null;
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '"') {
+        quote = null;
+      } else if (ch === '\\' && i + 1 < raw.length) {
+        const next = raw[i + 1]!;
+        if (next === '"' || next === '\\' || next === '$' || next === '`') {
+          current += next;
+          i += 1;
+        } else {
+          current += ch;
+        }
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      hasToken = true;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (hasToken) {
+        tokens.push(current);
+        current = '';
+        hasToken = false;
+      }
+      continue;
+    }
+    if (ch === '\\' && i + 1 < raw.length) {
+      current += raw[i + 1]!;
+      i += 1;
+      hasToken = true;
+      continue;
+    }
+    current += ch;
+    hasToken = true;
+  }
+
+  if (quote !== null) {
+    return { ok: false, error: 'Unterminated quote in agentArgs' };
+  }
+  if (hasToken) tokens.push(current);
+  return { ok: true, tokens };
+}
+
+/**
+ * Parses extra CLI flags for direct PTY-spawned interactive Workers (no shell).
+ * Allows safe user/model flags such as `--model`, `--effort`, `--permission-mode`,
+ * and rejects flags that collide with Pulse Canvas hook or session management.
+ */
+export function parseSafeInteractiveAgentArgs(
+  agentType: WorkerAgentType,
+  rawArgs?: string,
+): { ok: true; args: string[] } | { ok: false; error: string } {
+  if (typeof rawArgs !== 'string' || !rawArgs.trim()) {
+    return { ok: true, args: [] };
+  }
+  const tokenized = tokenizeArgvString(rawArgs.trim());
+  if (!tokenized.ok) return tokenized;
+
+  const agentReserved = AGENT_RESERVED_INTERACTIVE_FLAGS[agentType];
+  for (let i = 0; i < tokenized.tokens.length; i += 1) {
+    const token = tokenized.tokens[i]!;
+    const flagName = token.includes('=') ? token.slice(0, token.indexOf('=')) : token;
+    if (COMMON_RESERVED_INTERACTIVE_FLAGS.has(flagName) || agentReserved.has(flagName)) {
+      return {
+        ok: false,
+        error: `CLI flag "${flagName}" is managed by Pulse Canvas and cannot be passed via agentArgs`,
+      };
+    }
+    if (agentType === 'codex' && (flagName === '-c' || flagName === '--config')) {
+      const configValue = token.includes('=')
+        ? token.slice(token.indexOf('=') + 1)
+        : (tokenized.tokens[i + 1] ?? '');
+      if (/^(notify|shell_environment_policy)\b/i.test(configValue.trim())) {
+        return {
+          ok: false,
+          error: `Codex config "${configValue.trim()}" is managed by Pulse Canvas and cannot be overridden via agentArgs`,
+        };
+      }
+    }
+  }
+  return { ok: true, args: tokenized.tokens };
+}
+
 // Direct PTY launch is shared by the desktop host and daemon. Never leave an
 // interactive login shell behind after the CLI exits.
 export function prepareInteractiveWorker(
@@ -477,6 +594,7 @@ export function prepareInteractiveWorker(
   prompt: string,
   workspaceId?: string,
   cwd?: string,
+  extraArgs?: readonly string[],
 ) {
   if (agentType === 'claude-code') {
     ensureManagedWorkspaceTrustedForClaude(cwd);
@@ -507,8 +625,14 @@ export function prepareInteractiveWorker(
     if (managedCwd) {
       args.push('--settings', JSON.stringify({ trustedWorkspaces: [managedCwd] }));
     }
+    if (extraArgs?.length) {
+      args.push(...extraArgs);
+    }
     args.push('-i', effectivePrompt);
   } else {
+    if (extraArgs?.length) {
+      args.push(...extraArgs);
+    }
     args.push('--', effectivePrompt);
   }
   return {

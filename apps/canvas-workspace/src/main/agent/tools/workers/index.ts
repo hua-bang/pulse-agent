@@ -10,6 +10,7 @@ import {
   ensureAgyWorkerHook,
   formatWorkerSubmissionParts,
   isWorkerAgentType,
+  parseSafeInteractiveAgentArgs,
   prepareInteractiveWorker,
   planWorkerLaunchCommand,
   prepareWorkerPtyHooks,
@@ -120,14 +121,25 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
         }
 
         if (sessionId) {
-          if (typeof input.agentArgs === 'string' && input.agentArgs.trim()) {
-            return JSON.stringify({ ok: false, error: 'Extra CLI flags are unavailable in interactive Worker chat' });
+          const parsedExtraArgs = parseSafeInteractiveAgentArgs(
+            agentType,
+            typeof input.agentArgs === 'string' ? input.agentArgs : undefined,
+          );
+          if (!parsedExtraArgs.ok) {
+            return JSON.stringify({ ok: false, error: parsedExtraArgs.error });
           }
           if (hasSession(ids.ptySessionId) || sharedStructuredWorkerManager.has(ids.ptySessionId)) {
             return JSON.stringify({ ok: false, error: 'Duplicate Worker' });
           }
           const owner = workspaceId || GLOBAL_CHAT_STORE_ID;
-          const launch = prepareInteractiveWorker(agentType, ids, prompt, workspaceId, cwd);
+          const launch = prepareInteractiveWorker(
+            agentType,
+            ids,
+            prompt,
+            workspaceId,
+            cwd,
+            parsedExtraArgs.args,
+          );
           const mergedEnv: Record<string, string> = {
             ...(workspaceId ? { PULSE_CANVAS_WORKSPACE_ID: workspaceId } : {}),
             ...(launch.env ?? {}),
