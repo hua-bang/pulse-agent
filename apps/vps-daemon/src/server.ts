@@ -798,7 +798,10 @@ export async function startVpsDaemon(options: VpsDaemonOptions): Promise<Running
     if (req.method === 'POST' && url.pathname === '/v1/tools/exec') {
       logShareAudit(principal, 'tools-exec');
       const effectiveWorkDir = await resolveEffectiveWorkDir(principal);
-      await handleToolExecRequest(req, res, principal, readJsonBody, sendJson, effectiveWorkDir);
+      await handleToolExecRequest(req, res, principal, readJsonBody, sendJson, effectiveWorkDir, {
+        ptyHub,
+        resolveWorkspaceDir: (wsId, fallbackCwd) => workspaceDirs.resolve(wsId, fallbackCwd, principal),
+      });
       return;
     }
 

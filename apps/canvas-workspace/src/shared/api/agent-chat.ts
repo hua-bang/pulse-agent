@@ -90,6 +90,8 @@ export interface MentionItem {
   /** For type === 'role': the persona's accent color (popup icon tint). */
   roleColor?: string;
   nodeType?: CanvasNode['type'];
+  /** For type === 'node' & nodeType === 'agent': coding agent brand id ('claude-code' | 'codex' | 'pi' | 'agy'). */
+  nodeAgentType?: string;
   /** For type === 'node': the canvas node id, used to focus it when clicked. */
   nodeId?: string;
   path?: string;

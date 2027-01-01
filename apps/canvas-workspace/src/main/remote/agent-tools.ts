@@ -94,3 +94,71 @@ export async function tryExecuteRemoteBuiltinTool(
 
   return { handled: true, result: body.result };
 }
+
+export type RemoteWorkerToolName = 'worker_dispatch' | 'worker_send' | 'worker_read_output';
+
+export type RemoteWorkerToolResult =
+  | { handled: false }
+  | { handled: true; result: string };
+
+export async function tryExecuteRemoteWorkerTool(
+  workspaceId: string,
+  tool: RemoteWorkerToolName,
+  input: Record<string, unknown>,
+  context?: { sessionId?: string; batchId?: string },
+): Promise<RemoteWorkerToolResult> {
+  if (!workspaceId) return { handled: false };
+  const target = await resolveRemoteWorkspaceTarget(workspaceId, 'runtime');
+  if (!target) return { handled: false };
+
+  let res: Response;
+  try {
+    res = await fetch(`${target.endpoint}/v1/tools/exec`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${target.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        tool,
+        input,
+        cwd: target.cwd,
+        workspaceId: target.remoteWorkspaceId,
+        ...(context?.sessionId ? { sessionId: context.sessionId } : {}),
+        ...(context?.batchId ? { batchId: context.batchId } : {}),
+      }),
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return {
+      handled: true,
+      result: JSON.stringify({ ok: false, error: `Remote ${tool} failed: ${message}` }),
+    };
+  }
+
+  const body = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    result?: unknown;
+    error?: string;
+    message?: string;
+  };
+
+  if (!res.ok || body.ok === false) {
+    const errMsg = body.error || body.message || `Remote ${tool} failed (HTTP ${res.status})`;
+    if (res.status === 400 && errMsg.includes(`unsupported tool: ${tool}`)) {
+      return {
+        handled: true,
+        result: JSON.stringify({
+          ok: false,
+          error: `Remote host daemon does not support ${tool} yet. Update the host Pulse Canvas / vps-daemon and reconnect.`,
+        }),
+      };
+    }
+    return { handled: true, result: JSON.stringify({ ok: false, error: errMsg }) };
+  }
+
+  const serialized =
+    typeof body.result === 'string' ? body.result : JSON.stringify(body.result ?? { ok: true });
+  return { handled: true, result: serialized };
+}
+

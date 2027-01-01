@@ -172,6 +172,9 @@ function toListItem(record: WorkspaceNodeRecord, canvasNodes: Map<string, Canvas
   const mindmapPreview = record.type === 'mindmap'
     ? mindmapPreviewFromData(record.data) ?? mindmapPreviewFromData(canvasNode?.data)
     : null;
+  const agentType = record.type === 'agent'
+    ? stringFromUnknown(record.data.agentType) || stringFromUnknown(canvasNode?.data?.agentType)
+    : '';
   return {
     id: record.id,
     type: record.type,
@@ -181,6 +184,7 @@ function toListItem(record: WorkspaceNodeRecord, canvasNodes: Map<string, Canvas
     ...(aiSummary ? { aiSummary } : {}),
     ...(previewPath ? { previewPath } : {}),
     ...(mindmapPreview ? { mindmapPreview } : {}),
+    ...(agentType ? { agentType } : {}),
     tags: tagsFromRecord(record),
     links: record.links ?? [],
     updatedAt: record.updatedAt,

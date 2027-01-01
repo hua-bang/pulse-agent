@@ -3,10 +3,19 @@ import { homedir } from 'node:os';
 import { isAbsolute, resolve } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { BuiltinToolsMap, type ToolExecutionContext } from 'pulse-coder-engine';
+import { createVpsWorkerTools } from './agent-worker-tools.js';
 import { isPathWithin } from './auth.js';
-import { canUseRuntime, type AuthPrincipal } from './shares.js';
+import type { PtyHub } from './pty-hub.js';
+import { canUseRuntime, GLOBAL_CHAT_SCOPE_ID, type AuthPrincipal } from './shares.js';
 
 export type RemoteBuiltinToolName = 'bash' | 'read' | 'write' | 'edit' | 'ls' | 'grep';
+export type RemoteWorkerToolName = 'worker_dispatch' | 'worker_send' | 'worker_read_output';
+const WORKER_TOOL_NAMES: readonly RemoteWorkerToolName[] = ['worker_dispatch', 'worker_send', 'worker_read_output'];
+
+export interface ToolExecWorkerRuntime {
+  ptyHub: PtyHub;
+  resolveWorkspaceDir: (workspaceId: string, fallbackCwd?: string) => Promise<string>;
+}
 
 const SHARE_BLOCKED_SEGMENTS = new Set(['.pulse-coder', '.ssh', '.gnupg', '.aws']);
 
@@ -118,6 +127,7 @@ export async function handleToolExecRequest(
   readJsonBody: (req: IncomingMessage) => Promise<Record<string, unknown>>,
   sendJson: (res: ServerResponse, status: number, body: unknown) => void,
   scopeWorkDir?: string,
+  workerRuntime?: ToolExecWorkerRuntime,
 ): Promise<void> {
   if (!canUseRuntime(principal)) {
     sendJson(res, 403, { ok: false, error: 'forbidden: role cannot execute remote tools' });
@@ -125,7 +135,7 @@ export async function handleToolExecRequest(
   }
 
   const body = await readJsonBody(req);
-  const tool = body.tool as RemoteBuiltinToolName;
+  const tool = body.tool as RemoteBuiltinToolName | RemoteWorkerToolName;
   const input = (body.input && typeof body.input === 'object' ? body.input : {}) as Record<string, unknown>;
   const shareRoot = principal.kind === 'share' ? resolve(scopeWorkDir || homedir()) : undefined;
   const defaultDir = shareRoot ?? (scopeWorkDir ? resolve(scopeWorkDir) : homedir());
@@ -174,13 +184,61 @@ export async function handleToolExecRequest(
   };
 
   try {
+    if (WORKER_TOOL_NAMES.includes(tool as RemoteWorkerToolName)) {
+      if (!workerRuntime) {
+        sendJson(res, 501, { ok: false, error: `worker runtime unavailable for tool: ${String(tool)}` });
+        return;
+      }
+      const requestedWorkspaceId =
+        typeof body.workspaceId === 'string' && body.workspaceId.trim() ? body.workspaceId.trim() : '';
+      const effectiveWorkspaceId =
+        principal.kind === 'share'
+          ? principal.share.workspaceId
+          : requestedWorkspaceId || GLOBAL_CHAT_SCOPE_ID;
+      const sessionId =
+        typeof body.sessionId === 'string' && body.sessionId.trim() ? body.sessionId.trim() : undefined;
+      const batchId =
+        typeof body.batchId === 'string' && body.batchId.trim() ? body.batchId.trim() : undefined;
+      const workerWorkDir =
+        shareRoot ??
+        (effectiveWorkspaceId !== GLOBAL_CHAT_SCOPE_ID
+          ? await workerRuntime.resolveWorkspaceDir(
+              effectiveWorkspaceId,
+              typeof body.cwd === 'string' && body.cwd.trim() ? body.cwd.trim() : undefined,
+            )
+          : baseDir);
+      let effectiveInput = input;
+      if (tool === 'worker_dispatch' && typeof input.cwd === 'string' && input.cwd.trim()) {
+        const resolvedCwd = resolveRemotePath(workerWorkDir, input.cwd.trim(), !shareRoot);
+        if (shareRoot) {
+          await assertShareToolTargetWithinRoot(shareRoot, resolvedCwd);
+        }
+        effectiveInput = { ...input, cwd: resolvedCwd };
+      }
+      const workerTools = createVpsWorkerTools({
+        ptyHub: workerRuntime.ptyHub,
+        interactiveWorkers: Boolean(sessionId),
+        workspaceId: effectiveWorkspaceId,
+        sessionId,
+        batchId,
+        workDir: workerWorkDir,
+        principal,
+      });
+      const workerTool = workerTools[tool];
+      const result = await workerTool.execute(effectiveInput, { abortSignal: controller.signal });
+      if (!res.writableEnded) {
+        sendJson(res, 200, { ok: true, result });
+      }
+      return;
+    }
+
     const validTools: readonly RemoteBuiltinToolName[] = ['bash', 'read', 'write', 'edit', 'ls', 'grep'];
-    if (!validTools.includes(tool)) {
+    if (!validTools.includes(tool as RemoteBuiltinToolName)) {
       sendJson(res, 400, { ok: false, error: `unsupported tool: ${String(tool)}` });
       return;
     }
     const result = await executeRemoteBuiltinTool(
-      tool,
+      tool as RemoteBuiltinToolName,
       input,
       baseDir,
       controller.signal,

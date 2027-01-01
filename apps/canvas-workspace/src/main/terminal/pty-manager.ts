@@ -156,7 +156,7 @@ async function spawnPtyInternal(
     const spawnEnv: Record<string, string> = buildPtyEnv();
     const canvasEnv: Record<string, string> = {};
     for (const [key, value] of Object.entries(payload.env ?? {})) {
-      if (!/^PULSE_CANVAS_[A-Z0-9_]+$/.test(key)) continue;
+      if (!/^PULSE_(?:CANVAS|WORKER)_[A-Z0-9_]+$/.test(key)) continue;
       if (typeof value === 'string' && value.length > 0) {
         spawnEnv[key] = value;
         canvasEnv[key] = value;

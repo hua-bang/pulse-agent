@@ -25,6 +25,7 @@ async function readCanvasNodeMentionItems(
     nodeId: node.id,
     label: node.displayTitle?.trim() || node.title?.trim() || node.id,
     nodeType: node.type as CanvasNode['type'],
+    ...(node.agentType ? { nodeAgentType: node.agentType } : {}),
     workspaceId: workspace.id,
     description: workspace.name,
   }));

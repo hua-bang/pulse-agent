@@ -108,4 +108,55 @@ describe('ChatMentionPopup', () => {
     expect(host.querySelector('[role="status"]')?.textContent).toBe('No matching mentions');
     expect(host.querySelector('.chat-spin')).toBeNull();
   });
+
+  it('renders the coding agent brand icon for agent canvas nodes with nodeAgentType', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+
+    await act(async () => {
+      root?.render(
+        <I18nProvider>
+          <ChatMentionPopup
+            mentionItems={[
+              {
+                type: 'node',
+                nodeId: 'agent-agy',
+                label: 'AGY 猫酷',
+                nodeType: 'agent',
+                nodeAgentType: 'agy',
+              },
+              {
+                type: 'node',
+                nodeId: 'agent-claude',
+                label: 'Claude Helper',
+                nodeType: 'agent',
+                nodeAgentType: 'claude-code',
+              },
+              {
+                type: 'node',
+                nodeId: 'agent-generic',
+                label: 'Legacy Agent',
+                nodeType: 'agent',
+              },
+            ]}
+            mentionIndex={0}
+            onSelectMention={vi.fn()}
+            onMentionIndexChange={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    const options = Array.from(host.querySelectorAll<HTMLElement>('[role="option"]'));
+    expect(options).toHaveLength(3);
+    // AGY brand mark uses its multi-stop linearGradient
+    expect(options[0].querySelector('linearGradient')).not.toBeNull();
+    // Claude Code brand mark uses its signature coral fill
+    expect(options[1].querySelector('path[fill="#D97757"]')).not.toBeNull();
+    // Agent node without nodeAgentType falls back to the generic MentionNodeIcon
+    expect(options[2].querySelector('linearGradient')).toBeNull();
+    expect(options[2].querySelector('svg[viewBox="0 0 14 14"]')).not.toBeNull();
+  });
 });
+

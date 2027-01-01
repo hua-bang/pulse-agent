@@ -123,6 +123,8 @@ export interface WorkspaceNodeListItem {
     root: string;
     branches: string[];
   };
+  /** For type === 'agent': coding agent brand id (e.g. 'claude-code', 'codex', 'pi', 'agy'). */
+  agentType?: string;
   tags: string[];
   links?: WorkspaceNodeLink[];
   updatedAt?: number;

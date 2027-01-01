@@ -27,11 +27,15 @@ export const buildStaticMentionItems = ({
   }
   if (workspaceId) {
     for (const node of nodes ?? []) {
+      const nodeAgentType = node.type === 'agent'
+        ? (node.data as { agentType?: string })?.agentType
+        : undefined;
       items.push({
         type: 'node',
         nodeId: node.id,
         label: getNodeDisplayLabel(node),
         nodeType: node.type,
+        ...(nodeAgentType ? { nodeAgentType } : {}),
         path: (node.data as { filePath?: string })?.filePath,
       });
     }

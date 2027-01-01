@@ -25,6 +25,7 @@ import { hasSession, spawnBackendSession, writeToSession } from '../../../termin
 import { getSessionScrollback, waitForSessionShellReady } from '../../../terminal/session-output';
 import { writeWorkerPromptFile } from '../../../terminal/session-subscribers';
 import { readWorkspaceMeta } from '../../workspace/workspace-meta';
+import { tryExecuteRemoteWorkerTool } from '../../../remote/agent-tools';
 import type { CanvasTool } from '../types';
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -64,11 +65,17 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
         agentArgs: z.string().optional().describe('Optional extra CLI flags.'),
       }),
       execute: async (input) => {
+        const sessionId = workerSession(workspaceId);
+        const batchId = workerBatchId(workspaceId);
+        const remote = await tryExecuteRemoteWorkerTool(workspaceId, 'worker_dispatch', input, {
+          sessionId,
+          batchId,
+        });
+        if (remote.handled) return remote.result;
+
         const agentType = (input.agentType as WorkerAgentType | undefined) ?? 'claude-code';
         const title = String(input.title ?? '').trim() || `${agentType} task`;
         const prompt = String(input.prompt ?? '').trim();
-        const sessionId = workerSession(workspaceId);
-        const batchId = workerBatchId(workspaceId);
         if (input.mode !== undefined && input.mode !== 'structured' && input.mode !== 'terminal') {
           return JSON.stringify({ ok: false, error: 'Invalid Worker mode' });
         }
@@ -257,6 +264,12 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
         input: z.string().min(1).describe('Text to send to the worker.'),
       }),
       execute: async (input) => {
+        const remote = await tryExecuteRemoteWorkerTool(workspaceId, 'worker_send', input, {
+          sessionId: workerSession(workspaceId),
+          batchId: workerBatchId(workspaceId),
+        });
+        if (remote.handled) return remote.result;
+
         const ptySessionId = String(input.ptySessionId ?? '').trim();
         const text = String(input.input ?? '');
         if (!ptySessionId) return JSON.stringify({ ok: false, error: 'ptySessionId is required' });
@@ -370,6 +383,12 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
           .describe('Maximum trailing characters to return (default 6000).'),
       }),
       execute: async (input) => {
+        const remote = await tryExecuteRemoteWorkerTool(workspaceId, 'worker_read_output', input, {
+          sessionId: workerSession(workspaceId),
+          batchId: workerBatchId(workspaceId),
+        });
+        if (remote.handled) return remote.result;
+
         const ptySessionId = String(input.ptySessionId ?? '').trim();
         const maxChars = typeof input.maxChars === 'number' ? input.maxChars : 6000;
         const structured = sharedStructuredWorkerManager.getSnapshot(ptySessionId);
