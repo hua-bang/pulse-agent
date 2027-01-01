@@ -127,6 +127,8 @@ export const ChatMentionPopup = ({
                 >
                   {item.type === 'worker'
                     ? <AgentIcon id={item.workerAgentType ?? 'claude-code'} size={15} />
+                    : item.type === 'node' && item.nodeType === 'agent' && item.nodeAgentType
+                    ? <AgentIcon id={item.nodeAgentType} size={15} />
                     : item.type === 'app' && item.app
                     ? <GlobalMcpAppTile title={item.label} icon={item.app.icon} size={16} />
                     : item.type === 'tag'

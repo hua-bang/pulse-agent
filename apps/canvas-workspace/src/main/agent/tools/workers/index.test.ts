@@ -4,6 +4,7 @@ const spawnBackendSessionMock = vi.fn();
 const writeToSessionMock = vi.fn();
 const hasSessionMock = vi.fn();
 const getSessionScrollbackMock = vi.fn();
+const tryExecuteRemoteWorkerToolMock = vi.fn();
 
 vi.mock('../../../terminal/pty-manager', () => ({
   spawnBackendSession: (...args: unknown[]) => spawnBackendSessionMock(...args),
@@ -20,6 +21,10 @@ vi.mock('../../workspace/workspace-meta', () => ({
   readWorkspaceMeta: vi.fn(async () => ({ rootFolder: process.cwd() })),
 }));
 
+vi.mock('../../../remote/agent-tools', () => ({
+  tryExecuteRemoteWorkerTool: (...args: unknown[]) => tryExecuteRemoteWorkerToolMock(...args),
+}));
+
 import { createWorkerTools } from './index';
 import { workerTurn } from './turn';
 import { sharedStructuredWorkerManager, cleanupWorkerHookFiles } from '@pulse-coder/canvas-agent-tools';
@@ -30,6 +35,8 @@ describe('main createWorkerTools', () => {
     writeToSessionMock.mockReset();
     hasSessionMock.mockReset();
     getSessionScrollbackMock.mockReset();
+    tryExecuteRemoteWorkerToolMock.mockReset();
+    tryExecuteRemoteWorkerToolMock.mockResolvedValue({ handled: false });
   });
 
   it('binds concurrent interactive Workers to the dispatching conversation and rejects cross-session writes', async () => {
@@ -174,4 +181,92 @@ describe('main createWorkerTools', () => {
       output: 'all tests passed',
     });
   });
+
+  it('forwards remote workspace worker tools to the host daemon before local existsSync', async () => {
+    const remoteDispatchResult = JSON.stringify({
+      ok: true,
+      mode: 'terminal',
+      dispatchId: 'w-agy-remote',
+      ptySessionId: 'worker:w-agy-remote',
+      agentType: 'agy',
+      title: 'Remote agy task',
+      cwd: '/Users/host-only/project/ai-network',
+    });
+    tryExecuteRemoteWorkerToolMock
+      .mockResolvedValueOnce({ handled: true, result: remoteDispatchResult })
+      .mockResolvedValueOnce({ handled: true, result: JSON.stringify({ ok: true, sent: true }) })
+      .mockResolvedValueOnce({ handled: true, result: JSON.stringify({ ok: true, output: 'remote ok' }) });
+
+    const tools = createWorkerTools('ws-remote');
+    await workerTurn.run({ storeId: 'ws-remote', sessionId: 'sess-remote', batchId: 'batch-r1' }, async () => {
+      const dispatched = JSON.parse(
+        String(
+          await tools.worker_dispatch.execute({
+            agentType: 'agy',
+            title: 'Remote agy task',
+            prompt: 'inspect repo',
+            cwd: '/Users/host-only/project/ai-network',
+          }),
+        ),
+      );
+      expect(dispatched).toMatchObject({
+        ok: true,
+        ptySessionId: 'worker:w-agy-remote',
+        cwd: '/Users/host-only/project/ai-network',
+      });
+      expect(spawnBackendSessionMock).not.toHaveBeenCalled();
+      expect(tryExecuteRemoteWorkerToolMock).toHaveBeenNthCalledWith(
+        1,
+        'ws-remote',
+        'worker_dispatch',
+        expect.objectContaining({ cwd: '/Users/host-only/project/ai-network', agentType: 'agy' }),
+        { sessionId: 'sess-remote', batchId: 'batch-r1' },
+      );
+
+      const sent = JSON.parse(
+        String(await tools.worker_send.execute({ ptySessionId: 'worker:w-agy-remote', input: 'continue' })),
+      );
+      expect(sent).toMatchObject({ ok: true, sent: true });
+
+      const read = JSON.parse(
+        String(await tools.worker_read_output.execute({ ptySessionId: 'worker:w-agy-remote' })),
+      );
+      expect(read).toMatchObject({ ok: true, output: 'remote ok' });
+    });
+  });
+
+  it('passes PULSE_WORKER_* hook env vars to spawnBackendSession for local agy workers', async () => {
+    spawnBackendSessionMock.mockResolvedValue({ ok: true, pid: 3333, reused: false });
+    hasSessionMock.mockReturnValue(false);
+    const tools = createWorkerTools('ws-local');
+    const dispatched = await workerTurn.run({ storeId: 'ws-local', sessionId: 's-agy' }, async () =>
+      JSON.parse(
+        String(
+          await tools.worker_dispatch.execute({
+            agentType: 'agy',
+            title: 'Local agy',
+            prompt: 'check hooks',
+          }),
+        ),
+      ),
+    );
+    try {
+      expect(dispatched.ok).toBe(true);
+      expect(spawnBackendSessionMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: dispatched.ptySessionId,
+          env: expect.objectContaining({
+            PULSE_CANVAS_WORKSPACE_ID: 'ws-local',
+            PULSE_WORKER_AGY_HOOK_SCRIPT: expect.stringContaining('.agy-hook.mjs'),
+            PULSE_WORKER_NODE_BIN: expect.any(String),
+          }),
+        }),
+        expect.objectContaining({ command: 'agy' }),
+      );
+    } finally {
+      sharedStructuredWorkerManager.markTerminalExited(dispatched.ptySessionId, 0);
+      cleanupWorkerHookFiles(dispatched.dispatchId);
+    }
+  });
 });
+

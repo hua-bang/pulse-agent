@@ -2,11 +2,11 @@
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  width: fit-content;
+  width: 100%;
   max-width: min(100%, 640px);
   box-sizing: border-box;
   margin-top: 9px;
-  padding: 8px;
+  padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--surface-subtle);
@@ -23,6 +23,7 @@
 .chat-turn-outcome--stopped {
   align-items: center;
   gap: 5px;
+  width: fit-content;
   margin-top: 6px;
   padding: 0;
   border: 0;

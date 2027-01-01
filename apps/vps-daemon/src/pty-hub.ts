@@ -281,7 +281,7 @@ export class PtyHub {
     return snap;
   }
 
-  private canAccessSession(id: string, principal: AuthPrincipal): boolean {
+  canAccessSession(id: string, principal: AuthPrincipal): boolean {
     if (principal.kind === 'admin') return true;
     const snapshot = sharedStructuredWorkerManager.getSnapshot(id);
     if (
@@ -291,7 +291,7 @@ export class PtyHub {
     )
       return false;
     const existing = this.sessions.get(id);
-    if (!existing && snapshot?.interactive)
+    if (!existing && snapshot)
       return (
         snapshot.workspaceId === principal.share.workspaceId ||
         snapshot.ownerScopeId === resolveStorageScopeId(principal, '__global_chat__')

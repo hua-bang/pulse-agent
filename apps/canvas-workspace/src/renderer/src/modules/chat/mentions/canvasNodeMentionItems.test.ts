@@ -18,7 +18,7 @@ const stubWorkspaceNodes = () => {
       nodes: [
         { id: 'text-1', type: 'text', title: 'Text', displayTitle: 'Harness notes', tags: [], updatedAt: 1 },
         { id: 'mind-1', type: 'mindmap', title: '', displayTitle: '', tags: [] },
-        { id: 'agent-1', type: 'agent', title: 'Harness agent', tags: [], updatedAt: 2 },
+        { id: 'agent-1', type: 'agent', title: 'Harness agent', agentType: 'agy', tags: [], updatedAt: 2 },
       ],
     };
   });
@@ -41,6 +41,7 @@ describe('canvas node mention items', () => {
         nodeId: 'agent-1',
         label: 'Harness agent',
         nodeType: 'agent',
+        nodeAgentType: 'agy',
         workspaceId: 'ws-harness',
         description: 'Harness',
       },
