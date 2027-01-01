@@ -322,6 +322,49 @@ describe('createVpsWorkerTools', () => {
         }),
       });
       expect(escapeRes.status).toBe(403);
+
+      // Collaborator share token for a different workspace cannot read or write ws-remote-1's worker or plain PTY.
+      const plainPtyRes = await fetch(`${daemon.url}/v1/pty/spawn`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ id: 'plain-ws-remote-1', workspaceId: 'ws-remote-1', cwd: hostProjectDir }),
+      });
+      expect(plainPtyRes.status).toBe(200);
+
+      const otherShareRes = await fetch(`${daemon.url}/v1/shares`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ workspaceId: 'ws-other', role: 'collaborator' }),
+      });
+      const otherShare = (await otherShareRes.json()) as { share: { token: string } };
+      const otherHeaders = {
+        Authorization: `Bearer ${otherShare.share.token}`,
+        'Content-Type': 'application/json',
+      };
+
+      for (const targetId of [ptySessionId, 'plain-ws-remote-1']) {
+        const crossSend = await fetch(`${daemon.url}/v1/tools/exec`, {
+          method: 'POST',
+          headers: otherHeaders,
+          body: JSON.stringify({
+            tool: 'worker_send',
+            workspaceId: 'ws-other',
+            input: { ptySessionId: targetId, input: 'injected' },
+          }),
+        });
+        expect(crossSend.status).toBe(403);
+
+        const crossRead = await fetch(`${daemon.url}/v1/tools/exec`, {
+          method: 'POST',
+          headers: otherHeaders,
+          body: JSON.stringify({
+            tool: 'worker_read_output',
+            workspaceId: 'ws-other',
+            input: { ptySessionId: targetId },
+          }),
+        });
+        expect(crossRead.status).toBe(403);
+      }
     } finally {
       if (ptySessionId) sharedStructuredWorkerManager.markTerminalExited(ptySessionId, 0);
       if (dispatchId) cleanupWorkerHookFiles(dispatchId);

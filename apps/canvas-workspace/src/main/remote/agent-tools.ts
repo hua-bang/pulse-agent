@@ -157,8 +157,19 @@ export async function tryExecuteRemoteWorkerTool(
     return { handled: true, result: JSON.stringify({ ok: false, error: errMsg }) };
   }
 
-  const serialized =
+  let serialized =
     typeof body.result === 'string' ? body.result : JSON.stringify(body.result ?? { ok: true });
+  if (tool === 'worker_dispatch' && target.remoteWorkspaceId !== workspaceId) {
+    try {
+      const parsed = JSON.parse(serialized) as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.ok === true) {
+        parsed.workspaceId = workspaceId;
+        serialized = JSON.stringify(parsed);
+      }
+    } catch {
+      // Keep raw response if not a JSON object.
+    }
+  }
   return { handled: true, result: serialized };
 }
 

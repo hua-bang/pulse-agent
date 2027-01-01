@@ -207,6 +207,16 @@ export async function handleToolExecRequest(
               typeof body.cwd === 'string' && body.cwd.trim() ? body.cwd.trim() : undefined,
             )
           : baseDir);
+      if (tool === 'worker_send' || tool === 'worker_read_output') {
+        const targetPtyId = typeof input.ptySessionId === 'string' ? input.ptySessionId.trim() : '';
+        if (targetPtyId && !workerRuntime.ptyHub.canAccessSession(targetPtyId, principal)) {
+          sendJson(res, 403, {
+            ok: false,
+            error: 'forbidden: share token cannot access PTY session outside its workspace',
+          });
+          return;
+        }
+      }
       let effectiveInput = input;
       if (tool === 'worker_dispatch' && typeof input.cwd === 'string' && input.cwd.trim()) {
         const resolvedCwd = resolveRemotePath(workerWorkDir, input.cwd.trim(), !shareRoot);
