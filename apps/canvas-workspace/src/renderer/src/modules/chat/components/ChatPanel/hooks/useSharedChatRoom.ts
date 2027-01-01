@@ -31,6 +31,7 @@ interface UseSharedChatRoomOptions {
   input: string;
   mentionOpen: boolean;
   onSubmit: () => Promise<boolean>;
+  onQueue?: () => Promise<boolean>;
   onKeyDown: KeyboardEventHandler<HTMLDivElement>;
   sendMessage: (message: string) => Promise<boolean> | boolean | void;
   clearInput: () => void;
@@ -43,10 +44,11 @@ export interface SharedChatRoomState {
   queue: RemoteVpsChatRoomQueuedItem[];
   typingPeers: string[];
   displayMessages: AgentChatMessage[];
-  /** True when a peer's turn or queued turn is active in this conversation while local loading is false. */
+  /** True when a peer's turn is actively streaming in this conversation while local loading is false. */
   peerStreaming: boolean;
   cancelQueued: (itemId: string) => void;
   onSubmit: () => Promise<boolean>;
+  onQueue?: () => Promise<boolean>;
   onKeyDown: KeyboardEventHandler<HTMLDivElement>;
 }
 
@@ -60,6 +62,7 @@ export function useSharedChatRoom({
   input,
   mentionOpen,
   onSubmit,
+  onQueue,
   onKeyDown,
   sendMessage,
   clearInput,
@@ -371,15 +374,16 @@ export function useSharedChatRoom({
     if (hasPendingReference(editableRef?.current)) return false;
     const api = window.canvasWorkspace?.remoteVps;
     const trimmed = input.trim();
+    const runFallback = () => (loadingRef.current && onQueue ? onQueue() : onSubmit());
     if (!isRemote || !supported || !workspaceId || !conversationId || !trimmed || !api?.enqueueChatRoom) {
-      return await onSubmit();
+      return await runFallback();
     }
     if (wasTypingRef.current) {
       wasTypingRef.current = false;
       void api.setChatRoomTyping?.(workspaceId, conversationId, false).catch(() => undefined);
     }
     const res = await api.enqueueChatRoom(workspaceId, conversationId, trimmed);
-    if (res.fallback) return await onSubmit();
+    if (res.fallback) return await runFallback();
     if (res.forbidden) {
       notify({ tone: 'info', title: t('chatRoom.viewerReadOnly'), autoCloseMs: 2600 });
       return false;
@@ -408,7 +412,12 @@ export function useSharedChatRoom({
     }
     clearInput();
     return true;
-  }, [clearInput, conversationId, editableRef, input, isRemote, notify, onSubmit, supported, t, workspaceId]);
+  }, [clearInput, conversationId, editableRef, input, isRemote, notify, onQueue, onSubmit, supported, t, workspaceId]);
+
+  const wrappedOnQueue = useMemo(
+    () => (onQueue ? () => wrappedOnSubmit() : undefined),
+    [onQueue, wrappedOnSubmit],
+  );
 
   const wrappedOnKeyDown = useCallback<KeyboardEventHandler<HTMLDivElement>>(
     (event) => {
@@ -436,11 +445,11 @@ export function useSharedChatRoom({
 
   const turnMatchesView = Boolean(activeTurn && activeTurn.conversationId === conversationId);
   const hasPeerTurn = Boolean(isRemote && !loading && turnMatchesView && activeTurn && !activeTurn.self);
-  const peerStreaming = Boolean(isRemote && !loading && (hasPeerTurn || queue.length > 0));
+  const peerStreaming = hasPeerTurn;
 
   const displayMessages = useMemo<AgentChatMessage[]>(
-    () => (isRemote ? buildSharedDisplayMessages(messages, activeTurn, hasPeerTurn, queue) : (messages as AgentChatMessage[])),
-    [activeTurn, hasPeerTurn, isRemote, messages, queue],
+    () => (isRemote ? buildSharedDisplayMessages(messages, activeTurn, hasPeerTurn) : (messages as AgentChatMessage[])),
+    [activeTurn, hasPeerTurn, isRemote, messages],
   );
 
   if (!isRemote) {
@@ -453,6 +462,7 @@ export function useSharedChatRoom({
       peerStreaming: false,
       cancelQueued,
       onSubmit,
+      onQueue,
       onKeyDown,
     };
   }
@@ -466,6 +476,7 @@ export function useSharedChatRoom({
     peerStreaming,
     cancelQueued,
     onSubmit: wrappedOnSubmit,
+    onQueue: wrappedOnQueue,
     onKeyDown: wrappedOnKeyDown,
   };
 }

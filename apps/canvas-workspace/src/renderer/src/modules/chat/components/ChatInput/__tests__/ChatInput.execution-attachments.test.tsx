@@ -376,6 +376,31 @@ describe('ChatInput execution and attachment states', () => {
     expect(host.querySelector('.chat-execution-mode-btn')).toBeNull();
     expect(host.querySelector('[aria-live]')).toBeNull();
 
+    act(() => root.render(
+      <I18nProvider>
+        <ChatInput
+          {...baseProps}
+          loading
+          composerAccessory={<div className="chat-room-bar">Queued (1)</div>}
+        />
+      </I18nProvider>,
+    ));
+    expect(host.textContent).not.toContain('Generating. You can keep typing.');
+    expect(host.textContent).toContain('Queued (1)');
+
+    act(() => root.render(
+      <I18nProvider>
+        <ChatInput
+          {...baseProps}
+          loading
+          queuedInputs={[{ id: 1, mode: 'follow-up', text: 'follow up' }]}
+          onSteerQueued={vi.fn(async () => true)}
+          onRemoveQueued={vi.fn()}
+        />
+      </I18nProvider>,
+    ));
+    expect(host.textContent).not.toContain('Generating. You can keep typing.');
+
     act(() => root.unmount());
   });
 });

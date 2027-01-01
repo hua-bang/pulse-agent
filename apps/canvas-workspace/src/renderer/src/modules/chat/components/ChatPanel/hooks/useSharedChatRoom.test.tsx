@@ -250,7 +250,7 @@ describe('useSharedChatRoom streaming deduplication', () => {
     });
   });
 
-  it('exposes peerStreaming without static ellipsis text while a peer turn or queue is waiting', async () => {
+  it('exposes peerStreaming only for an active peer turn and keeps queued items out of displayMessages', async () => {
     const root = createRoot(host);
 
     await act(async () => {
@@ -301,9 +301,59 @@ describe('useSharedChatRoom streaming deduplication', () => {
       });
     });
 
-    expect(latest?.peerStreaming).toBe(true);
-    expect(latest?.displayMessages).toHaveLength(1);
-    expect(latest?.displayMessages[0]).toMatchObject({ role: 'user', content: 'queued question' });
+    expect(latest?.peerStreaming).toBe(false);
+    expect(latest?.queue).toHaveLength(1);
+    expect(latest?.displayMessages).toHaveLength(0);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('keeps the live streaming assistant last in displayMessages when a follow-up is queued locally', async () => {
+    const root = createRoot(host);
+    const liveMessages: AgentChatMessage[] = [
+      { role: 'user', content: '先 login 吧', timestamp: 10 },
+      { role: 'assistant', content: '', timestamp: 11 },
+    ];
+
+    await act(async () => {
+      root.render(
+        createElement(I18nProvider, null, createElement(Harness, { messages: liveMessages, loading: true })),
+      );
+      await Promise.resolve();
+    });
+
+    act(() => {
+      emitEvent?.({
+        workspaceId: 'ws-1',
+        conversationId: 'sess-1',
+        activeTurn: {
+          clientId: 'self',
+          senderName: 'jasperhu',
+          conversationId: 'sess-1',
+          prompt: '先 login 吧',
+          text: '',
+          startedAt: 10,
+          updatedAt: 12,
+          self: true,
+        },
+        queue: [
+          {
+            id: 'q-self',
+            clientId: 'self',
+            senderName: 'jasperhu',
+            message: '如何了',
+            createdAt: 20,
+            self: true,
+          },
+        ],
+      });
+    });
+
+    expect(latest?.queue).toHaveLength(1);
+    expect(latest?.displayMessages).toEqual(liveMessages);
+    expect(latest?.displayMessages[latest!.displayMessages.length - 1]?.role).toBe('assistant');
 
     await act(async () => {
       root.unmount();
@@ -509,6 +559,62 @@ describe('useSharedChatRoom streaming deduplication', () => {
     expect(onSubmit).not.toHaveBeenCalled();
     expect(clearInput).toHaveBeenCalledTimes(1);
     expect(latest?.queue).toHaveLength(1);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('routes Queue button through enqueueChatRoom and falls back to local onQueue on fallback', async () => {
+    const enqueueChatRoom = vi.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        claimed: false,
+        queuedItem: { id: 'q-btn', clientId: 'self', senderName: 'Me', message: 'via button', createdAt: 201, self: true },
+        queue: [{ id: 'q-btn', clientId: 'self', senderName: 'Me', message: 'via button', createdAt: 201, self: true }],
+      })
+      .mockResolvedValueOnce({ ok: true, fallback: true });
+    const onSubmit = vi.fn(async () => true);
+    const onQueue = vi.fn(async () => true);
+    const clearInput = vi.fn();
+    (window as unknown as { canvasWorkspace: { remoteVps: Record<string, unknown> } }).canvasWorkspace.remoteVps.enqueueChatRoom = enqueueChatRoom;
+
+    const root = createRoot(host);
+    function QueueHarness() {
+      latest = useSharedChatRoom({
+        workspaceId: 'ws-1',
+        conversationId: 'sess-1',
+        messages: [],
+        loading: true,
+        input: 'via button',
+        mentionOpen: false,
+        onSubmit,
+        onQueue,
+        onKeyDown: () => {},
+        sendMessage: () => {},
+        clearInput,
+        reloadSession: () => {},
+      });
+      return null;
+    }
+
+    await act(async () => {
+      root.render(createElement(I18nProvider, null, createElement(QueueHarness)));
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      expect(await latest?.onQueue?.()).toBe(true);
+    });
+    expect(enqueueChatRoom).toHaveBeenNthCalledWith(1, 'ws-1', 'sess-1', 'via button');
+    expect(onQueue).not.toHaveBeenCalled();
+    expect(clearInput).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      expect(await latest?.onQueue?.()).toBe(true);
+    });
+    expect(onQueue).toHaveBeenCalledTimes(1);
+    expect(onSubmit).not.toHaveBeenCalled();
 
     await act(async () => {
       root.unmount();

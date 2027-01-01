@@ -797,8 +797,7 @@
   }
 
   html[data-pulse-web="true"][data-pulse-h5-tab] .chat-attachment-strip,
-  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-context-chips,
-  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-room-bar__queue {
+  html[data-pulse-web="true"][data-pulse-h5-tab] .chat-context-chips {
     flex-wrap: nowrap;
     overflow-x: auto;
     scrollbar-width: none;
