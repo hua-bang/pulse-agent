@@ -20,11 +20,14 @@ export const ChatPanel = (props: ChatPanelProps) => {
     input: viewProps.composer.input,
     mentionOpen: viewProps.composer.mentionOpen,
     onSubmit: viewProps.composer.onSubmit,
+    onQueue: viewProps.composer.onQueue,
     onKeyDown: viewProps.composer.onKeyDown,
     sendMessage: chatRoom.sendMessage,
     clearInput: chatRoom.clearInput,
     reloadSession: chatRoom.reloadSession,
   });
+  const hasSharedRoomBar =
+    sharedRoom.chatRoomActive && (sharedRoom.queue.length > 0 || sharedRoom.typingPeers.length > 0);
 
   return (
     <ChatView
@@ -37,11 +40,12 @@ export const ChatPanel = (props: ChatPanelProps) => {
       composer={{
         ...viewProps.composer,
         onSubmit: sharedRoom.onSubmit,
+        onQueue: sharedRoom.onQueue,
         onKeyDown: sharedRoom.onKeyDown,
       }}
       chrome={{
         ...viewProps.chrome,
-        composerAccessory: sharedRoom.chatRoomActive ? (
+        composerAccessory: hasSharedRoomBar ? (
           <SharedChatRoomBar
             active={sharedRoom.chatRoomActive}
             typingPeers={sharedRoom.typingPeers}

@@ -211,7 +211,7 @@ export const ChatInput = memo(({
   return (
     <div className="chat-input-container">
       {mentionPopup}
-      {contextComposer && loading && (
+      {contextComposer && loading && queuedInputs.length === 0 && !composerAccessory && (
         <div className="chat-generating-status">{t('chat.generatingCanContinue')}</div>
       )}
       {onSteerQueued && onRemoveQueued && (
