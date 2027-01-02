@@ -155,7 +155,7 @@ html[data-pulse-h5-keyboard="true"] .h5-worker {
 
 .h5-worker-options__title {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.4;
   color: var(--text);
   display: -webkit-box;
