@@ -382,6 +382,7 @@ export function useWorkerMonitor(
     interactive: snapshot?.interactive,
     mode: snapshot?.mode,
     startedAt: snapshot?.startedAt,
+    turnStartedAt: snapshot?.turnStartedAt,
     finishedAt: snapshot?.finishedAt,
     stepCount: snapshot?.stepCount,
     stepSeq: snapshot?.stepSeq,

@@ -14,6 +14,7 @@ import {
   getWorkerStateRank,
   getWorkerStatusLabel,
   getWorkerStopNotice,
+  getWorkerTurnStartAt,
   WORKER_ACTIVE_STATES,
 } from './workerStatusFormat';
 import { hasWorkerViews, useWorkerLayout } from './useWorkerLayout';
@@ -257,7 +258,8 @@ export const ChatWorkerOverview = memo(() => {
             </div>
             <div className="chat-worker-overview__list">
               {group.items.map((entry) => {
-                const elapsed = formatWorkerDuration(entry.startedAt, undefined, nowTick) ?? '';
+                const elapsed =
+                  formatWorkerDuration(getWorkerTurnStartAt(entry), undefined, nowTick) ?? '';
                 const subText = entry.summaryLine
                   ? entry.summaryLine.replace(/^▶ /, '')
                   : entry.mode === 'terminal'

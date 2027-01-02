@@ -252,6 +252,8 @@ export interface StructuredWorkerSnapshot {
   mode: 'structured' | 'terminal';
   state: WorkerLiveState;
   startedAt: number;
+  /** Start timestamp of the current active turn (for multi-turn / resumed workers). */
+  turnStartedAt?: number;
   finishedAt?: number;
   updatedAt?: number;
   exitCode?: number | null;
