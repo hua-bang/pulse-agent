@@ -154,6 +154,8 @@ export function H5WorkerChat({ entry, sent, zh }: Props) {
     turns.length > 0 &&
     (!lastTurnIsAgent || hasPendingSent) &&
     (active ||
+      entry.state === 'stopped' ||
+      entry.state === 'exited' ||
       Boolean(entry.error) ||
       Boolean(entry.deniedActions?.length) ||
       showStructuredFinalResult);
