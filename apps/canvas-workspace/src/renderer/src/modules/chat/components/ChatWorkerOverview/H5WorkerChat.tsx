@@ -68,9 +68,12 @@ function buildWorkerTurns(steps: readonly StructuredWorkerStep[]): WorkerTurn[] 
     if ((step.speaker === 'assistant' || step.kind === 'text') && step.detail?.trim()) {
       const text = step.detail.trim();
       const agentTurn = ensureAgentTurn(step.id);
-      const prev = agentTurn.blocks.at(-1);
-      if (prev?.kind === 'assistant' && prev.text.trim() === text) {
-        continue;
+      const dupIndex = agentTurn.blocks.findIndex(
+        (block) => block.kind === 'assistant' && block.text.trim() === text,
+      );
+      if (dupIndex !== -1) {
+        if (dupIndex === agentTurn.blocks.length - 1) continue;
+        agentTurn.blocks.splice(dupIndex, 1);
       }
       agentTurn.blocks.push({ kind: 'assistant', id: step.id, text: step.detail });
       continue;
@@ -143,7 +146,17 @@ export function H5WorkerChat({ entry, sent, zh }: Props) {
     Boolean(entry.deniedActions?.length) ||
     showStructuredFinalResult ||
     !hasLiveActivity;
-  const lastAgentTurnId = [...turns].reverse().find((turn) => turn.kind === 'agent')?.id;
+  const hasPendingSent = !entry.interactive && sent.length > 0;
+  const lastTurn = turns.at(-1);
+  const lastTurnIsAgent = lastTurn?.kind === 'agent';
+  const lastAgentTurnId = lastTurnIsAgent && !hasPendingSent ? lastTurn.id : undefined;
+  const showTrailingProgress =
+    turns.length > 0 &&
+    (!lastTurnIsAgent || hasPendingSent) &&
+    (active ||
+      Boolean(entry.error) ||
+      Boolean(entry.deniedActions?.length) ||
+      showStructuredFinalResult);
 
   const renderFallbackInline = () => (
     <>
@@ -285,6 +298,16 @@ export function H5WorkerChat({ entry, sent, zh }: Props) {
             </div>
           </div>
         ))}
+      {showTrailingProgress && (
+        <div className="h5-worker-result">
+          {speaker}
+          <div className={`h5-worker-progress h5-worker-progress--${phaseTone}`} role="status">
+            {active && <SpinnerIcon size={11} className="chat-spin h5-worker-progress__spinner" />}
+            <span className="h5-worker-progress__phase">{phase}</span>
+          </div>
+          {hasStandaloneFallback && renderFallbackInline()}
+        </div>
+      )}
     </>
   );
 }

@@ -1448,6 +1448,8 @@ export class StructuredWorkerManager {
     if (effectiveTranscriptPath) {
       clearAgySessionTimer(run);
       this.attachTranscriptWatcher(run, effectiveTranscriptPath);
+    } else if (run.transcriptPath) {
+      this.drainTranscriptFile(run, false);
     }
     s.state = event.state;
     if (event.state === 'needs_attention') {

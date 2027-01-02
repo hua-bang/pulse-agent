@@ -130,7 +130,7 @@ export function H5WorkerDetail({
     if (node && !terminal) {
       node.scrollTop = activityScroll.current;
     }
-  }, [terminal, entry.steps, entry.finalResult, entry.summaryLine, draft.sent]);
+  }, [terminal, entry.state, entry.steps, entry.finalResult, entry.summaryLine, draft.sent]);
 
   useEffect(() => {
     if (!draft.sent?.length) return;
