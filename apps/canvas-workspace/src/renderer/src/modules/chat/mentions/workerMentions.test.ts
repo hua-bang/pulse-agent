@@ -61,12 +61,16 @@ describe('workerMentions', () => {
       workerAgentType: 'claude-code',
     });
     expect(typeChip.dataset.mention).toBe('worker:type:claude-code|Claude%20Code');
+    expect(typeChip.dataset.agentType).toBe('claude-code');
+    expect(typeChip.querySelector('.chat-mention-chip-icon')?.innerHTML).toContain('#D97757');
 
     const agyChip = buildWorkerMentionChip({
       label: 'Antigravity (agy)',
       workerAgentType: 'agy',
     });
     expect(agyChip.dataset.mention).toBe('worker:type:agy|Antigravity%20(agy)');
+    expect(agyChip.dataset.agentType).toBe('agy');
+    expect(agyChip.querySelector('.chat-mention-chip-icon')?.innerHTML).toContain('agy-chip-grad-');
 
     const sessionChip = buildWorkerMentionChip({
       label: '补单测',
@@ -78,9 +82,11 @@ describe('workerMentions', () => {
       'worker:session:worker%3Aw-cdx-aabbcc|codex|%E8%A1%A5%E5%8D%95%E6%B5%8B',
     );
     expect(sessionChip.dataset.workerPtySessionId).toBe('worker:w-cdx-aabbcc');
+    expect(sessionChip.dataset.agentType).toBe('codex');
 
     const html = renderWorkerMentionHtml(sessionChip.dataset.mention ?? '');
     expect(html).toContain('chat-mention-chip--agent');
+    expect(html).toContain('data-agent-type="codex"');
     expect(html).toContain('补单测');
     expect(html).toContain('data-worker-pty-session-id="worker:w-cdx-aabbcc"');
   });

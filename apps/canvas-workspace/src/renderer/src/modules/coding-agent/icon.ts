@@ -1,1 +1,1 @@
-export { AgentIcon } from './components/AgentNodeBody/AgentIcon';
+export { AgentIcon, agentIconMarkup } from './components/AgentNodeBody/AgentIcon';

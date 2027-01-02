@@ -1,10 +1,12 @@
 import { useEffect } from 'react';
-import type { CanvasNode } from '../../../../../../types';
+import type { AgentNodeData, CanvasNode } from '../../../../../../types';
 import { getNodeDefaultSize } from '../../../../../../utils/nodeFactory';
 import { DOCK_LINK_DRAG_TYPE } from '../../../../../../shared/dock/dock-link-drag';
 import {
   ADD_CANVAS_NOTE_EVENT,
+  ADD_CANVAS_WORKER_EVENT,
   type AddCanvasNoteDetail,
+  type AddCanvasWorkerDetail,
 } from '../../../../../../shared/canvasNoteRequest';
 import type { AddNodeOptions } from '../../../../document/useCanvasContentCommands';
 import { placeBesideSource } from './nodePlacement';
@@ -196,6 +198,63 @@ export const useCanvasExternalNodeEvents = ({
     window.addEventListener(ADD_CANVAS_NOTE_EVENT, handler);
     return () => {
       window.removeEventListener(ADD_CANVAS_NOTE_EVENT, handler);
+    };
+  }, [addNode, canvasId, containerRef, loaded, nodesRef, screenToCanvas, setSelectedNodeIds]);
+
+  // Promote a chat Worker onto the mounted canvas as a Coding Agent node, or
+  // select the existing agent node if this worker session is already on canvas.
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<AddCanvasWorkerDetail>).detail;
+      if (!detail || detail.outcome || detail.workspaceId !== canvasId) return;
+      const existing = nodesRef.current.find((node) => {
+        if (node.type !== 'agent') return false;
+        const data = node.data as AgentNodeData | undefined;
+        if (!data) return false;
+        if (detail.ptySessionId && data.sessionId === detail.ptySessionId) return true;
+        if (detail.cliSessionId && data.cliSessionId === detail.cliSessionId) return true;
+        if (detail.codexSessionId && data.codexSessionId === detail.codexSessionId) return true;
+        return false;
+      });
+      if (existing) {
+        setSelectedNodeIds([existing.id]);
+        detail.outcome = 'located';
+        detail.nodeId = existing.id;
+        return;
+      }
+      const container = containerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      const center = screenToCanvas(
+        rect.left + rect.width / 2,
+        rect.top + rect.height / 2,
+        container,
+      );
+      const size = getNodeDefaultSize('agent');
+      const live = Boolean(detail.live && detail.ptySessionId);
+      const data: AgentNodeData = {
+        agentType: detail.agentType,
+        sessionId: live ? detail.ptySessionId : '',
+        ...(detail.cwd ? { cwd: detail.cwd } : {}),
+        ...(detail.cliSessionId ? { cliSessionId: detail.cliSessionId } : {}),
+        ...(detail.codexSessionId ? { codexSessionId: detail.codexSessionId } : {}),
+        ...(detail.promptPreview ? { lastInitPrompt: detail.promptPreview } : {}),
+        viewMode: live ? 'running' : 'restart',
+        status: live ? 'running' : 'done',
+      };
+      const node = addNode('agent', center.x - size.width / 2, center.y - size.height / 2, {
+        nodePatch: {
+          ...(detail.title ? { title: detail.title } : {}),
+          data,
+        },
+      });
+      setSelectedNodeIds([node.id]);
+      detail.outcome = 'added';
+      detail.nodeId = node.id;
+    };
+    window.addEventListener(ADD_CANVAS_WORKER_EVENT, handler);
+    return () => {
+      window.removeEventListener(ADD_CANVAS_WORKER_EVENT, handler);
     };
   }, [addNode, canvasId, containerRef, loaded, nodesRef, screenToCanvas, setSelectedNodeIds]);
 };
