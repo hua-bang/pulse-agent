@@ -40,3 +40,35 @@ export const requestAddCanvasNote = (input: Omit<AddCanvasNoteDetail, 'handled'>
   window.dispatchEvent(new CustomEvent<AddCanvasNoteDetail>(ADD_CANVAS_NOTE_EVENT, { detail }));
   return detail.handled;
 };
+
+/**
+ * Ask a mounted canvas to add (or locate an existing) Coding Agent node for a
+ * chat Worker so the user can pin a live or resumable worker onto the canvas.
+ */
+export const ADD_CANVAS_WORKER_EVENT = 'canvas:add-worker';
+
+export interface AddCanvasWorkerDetail {
+  workspaceId: string;
+  title: string;
+  agentType: string;
+  ptySessionId: string;
+  cwd?: string;
+  cliSessionId?: string;
+  codexSessionId?: string;
+  promptPreview?: string;
+  live?: boolean;
+  /** Set by the canvas that added or located the agent node. */
+  outcome?: 'added' | 'located';
+  nodeId?: string;
+}
+
+export const requestAddCanvasWorker = (
+  input: Omit<AddCanvasWorkerDetail, 'outcome' | 'nodeId'>,
+): { outcome: 'added' | 'located' | 'unavailable'; nodeId?: string } => {
+  const detail: AddCanvasWorkerDetail = { ...input };
+  window.dispatchEvent(new CustomEvent<AddCanvasWorkerDetail>(ADD_CANVAS_WORKER_EVENT, { detail }));
+  return {
+    outcome: detail.outcome ?? 'unavailable',
+    nodeId: detail.nodeId,
+  };
+};

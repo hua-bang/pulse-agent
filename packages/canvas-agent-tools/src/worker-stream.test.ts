@@ -1301,3 +1301,68 @@ it('sets needs_attention on structured deniedActions even when result text is no
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it('discovers AGY transcript on disk when hooks do not fire and drains updates on scrollback poll', async () => {
+  const { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'pulse-agy-disk-'));
+  const agyHome = join(dir, 'agy-home');
+  const prevHome = process.env.AGY_CLI_HOME;
+  process.env.AGY_CLI_HOME = agyHome;
+  const projectDir = join(dir, 'repo');
+  mkdirSync(projectDir, { recursive: true });
+  mkdirSync(join(agyHome, 'cache'), { recursive: true });
+  const convId = '11111111-2222-4333-8444-555555555555';
+  const transcriptDir = join(agyHome, 'brain', convId, '.system_generated', 'logs');
+  const transcriptPath = join(transcriptDir, 'transcript.jsonl');
+  try {
+    const mgr = createStructuredWorkerManager();
+    mgr.registerTerminalWorker({
+      dispatchId: 'w-agy-disk',
+      ptySessionId: 'worker:w-agy-disk',
+      agentType: 'agy',
+      title: 'AGY disk fallback',
+      cwd: projectDir,
+      interactive: true,
+      prompt: 'Benchmark gateway',
+      agySessionBaseline: { sessionIds: [] },
+    });
+
+    // Simulate AGY creating its session and transcript after spawn without firing any hook.
+    mkdirSync(transcriptDir, { recursive: true });
+    writeFileSync(
+      join(agyHome, 'cache', 'last_conversations.json'),
+      JSON.stringify({ [projectDir]: convId }),
+      'utf8',
+    );
+    writeFileSync(
+      transcriptPath,
+      `${JSON.stringify({ source: 'MODEL', type: 'THOUGHT', content: 'Measuring gateway TTFB' })}\n`,
+      'utf8',
+    );
+
+    const deadline = Date.now() + 4000;
+    while (Date.now() < deadline && !mgr.getSnapshot('worker:w-agy-disk')?.cliSessionId) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(mgr.getSnapshot('worker:w-agy-disk')?.cliSessionId).toBe(convId);
+
+    appendFileSync(
+      transcriptPath,
+      `${JSON.stringify({ source: 'MODEL', type: 'PLANNER_RESPONSE', content: 'Gateway latency is 475ms.' })}\n`,
+      'utf8',
+    );
+    const encoded = mgr.getEncodedScrollback('worker:w-agy-disk');
+    const decoded = encoded ? decodeStructuredWorkerSnapshot(encoded) : null;
+    expect(decoded?.steps?.some((s) => s.kind === 'thinking' && s.detail === 'Measuring gateway TTFB')).toBe(true);
+    expect(decoded?.steps?.some((s) => s.kind === 'text' && s.detail === 'Gateway latency is 475ms.')).toBe(true);
+    expect(decoded?.finalResult).toBe('Gateway latency is 475ms.');
+
+    mgr.stop('worker:w-agy-disk', true);
+  } finally {
+    if (prevHome === undefined) delete process.env.AGY_CLI_HOME;
+    else process.env.AGY_CLI_HOME = prevHome;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

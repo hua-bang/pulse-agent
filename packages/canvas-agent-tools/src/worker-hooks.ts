@@ -154,6 +154,7 @@ export function ensureAgyWorkerHook(
     `else cat >/dev/null; printf '{}'; fi`;
   const handler = { type: 'command', command: cmd, timeout: 10 };
   const desired = {
+    SessionStart: [handler],
     PreInvocation: [handler],
     Stop: [handler],
     PreToolUse: [{ matcher: '*', hooks: [handler] }],
@@ -341,9 +342,9 @@ export function prepareWorkerPtyHooks(
       "    const err = ev === 'PostToolUse' && typeof payload.error === 'string' && payload.error.trim() ? payload.error.trim().slice(0, 200) : undefined;",
       "    const rec = { ...base, state: 'running', ts: Date.now(), ...(cliSessionId ? { cliSessionId } : {}), ...(transcriptPath ? { transcriptPath } : {}), toolEvent: { ...(toolId ? { toolId } : {}), phase: ev === 'PreToolUse' ? 'start' : 'end', toolName, ...(detail ? { detail } : {}), ...(err ? { error: err } : {}) } };",
       "    appendFileSync(toolsDest, JSON.stringify(rec) + '\\n', { mode: 0o600 });",
-      "  } else if (ev === 'PreInvocation' && Number(payload.invocationNum ?? 0) === 0) {",
+      "  } else if (ev === 'SessionStart' || (ev === 'PreInvocation' && Number(payload.invocationNum ?? 0) === 0)) {",
       "    const prompt = includeReply && typeof payload.lastUserInput === 'string' ? payload.lastUserInput.slice(0, 4096) : '';",
-      "    const out = { ...base, state: 'running', ts: Date.now(), ...(cliSessionId ? { cliSessionId } : {}), ...(transcriptPath ? { transcriptPath } : {}), ...(includeReply ? { prompt } : {}) };",
+      "    const out = { ...base, state: 'running', ts: Date.now(), ...(cliSessionId ? { cliSessionId } : {}), ...(transcriptPath ? { transcriptPath } : {}), ...(includeReply && prompt ? { prompt } : {}) };",
       "    const tmp = dest + '.' + process.pid;",
       "    writeFileSync(tmp, JSON.stringify(out), { mode: 0o600 });",
       "    renameSync(tmp, dest);",

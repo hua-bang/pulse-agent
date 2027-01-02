@@ -42,7 +42,7 @@ vi.mock('@xterm/addon-fit', () => ({
 }));
 
 import { I18nProvider } from '../../../../i18n';
-import { createDockGeometryTracker } from './bindDockPty';
+import { bindDockPty, createDockGeometryTracker } from './bindDockPty';
 import { WorkspaceTerminalDock } from './index';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -174,5 +174,39 @@ describe('WorkspaceTerminalDock visibility & geometry lifecycle', () => {
     expect(term.rows).toBe(24);
     expect(resizePty).toHaveBeenCalledWith('worker:w-1', 58, 24);
     tracker.dispose();
+  });
+
+  it('normalizes LF to CRLF on scrollback replay and skips stale replay if live data arrived first', async () => {
+    let resolveScrollback!: (value: { ok: boolean; text: string }) => void;
+    let onDataCb: ((data: string) => void) | undefined;
+    const replay = vi.fn();
+    const api = {
+      getScrollback: () =>
+        new Promise<{ ok: boolean; text: string }>((resolve) => {
+          resolveScrollback = resolve;
+        }),
+      onData: (_id: string, cb: (data: string) => void) => {
+        onDataCb = cb;
+        return () => {};
+      },
+      onExit: () => () => {},
+      kill: vi.fn(),
+    } as unknown as NonNullable<Window['canvasWorkspace']>['pty'];
+
+    // Case 1: scrollback resolves before live data -> LF normalized to CRLF
+    const detach1 = bindDockPty(api, 'worker:w-1', true, { reused: true }, vi.fn(), vi.fn(), replay);
+    resolveScrollback({ ok: true, text: 'line1\nline2\r\nline3' });
+    await Promise.resolve();
+    expect(replay).toHaveBeenCalledWith('line1\r\nline2\r\nline3');
+    detach1();
+
+    // Case 2: live data arrives before scrollback resolves -> stale replay skipped
+    replay.mockClear();
+    const detach2 = bindDockPty(api, 'worker:w-2', true, { reused: true }, vi.fn(), vi.fn(), replay);
+    onDataCb?.('\x1b[2Jlive frame');
+    resolveScrollback({ ok: true, text: 'stale\noutput' });
+    await Promise.resolve();
+    expect(replay).not.toHaveBeenCalled();
+    detach2();
   });
 });

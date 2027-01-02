@@ -20,6 +20,7 @@ import {
   type WorkerAgentType,
   type WorkerDispatchResult,
 } from '@pulse-coder/canvas-agent-tools';
+import { readAgySessionBaseline } from '@pulse-coder/canvas-agent-tools/agy-sessions';
 import { z } from 'zod';
 import { hasSession, spawnBackendSession, writeToSession } from '../../../terminal/pty-manager';
 import { getSessionScrollback, waitForSessionShellReady } from '../../../terminal/session-output';
@@ -151,6 +152,8 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
             ...(workspaceId ? { PULSE_CANVAS_WORKSPACE_ID: workspaceId } : {}),
             ...(launch.env ?? {}),
           };
+          const agySessionBaseline =
+            agentType === 'agy' ? await readAgySessionBaseline(cwd) : undefined;
           const res = await spawnBackendSession({
             id: ids.ptySessionId,
             workspaceId: workspaceId || undefined,
@@ -166,6 +169,7 @@ export function createWorkerTools(workspaceId: string): Record<string, CanvasToo
           sharedStructuredWorkerManager.registerTerminalWorker({
             ...ids,
             codexSessionMarker: launch.codexSessionMarker ?? ids.codexSessionMarker,
+            ...(agySessionBaseline ? { agySessionBaseline } : {}),
             agentType,
             title,
             cwd,

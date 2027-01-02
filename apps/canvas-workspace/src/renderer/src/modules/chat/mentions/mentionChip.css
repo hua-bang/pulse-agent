@@ -94,6 +94,19 @@
   color: rgba(155, 89, 182, 0.7);
 }
 
+.chat-mention-chip[data-agent-type="codex"] .chat-mention-chip-icon {
+  color: var(--agent-brand-codex, var(--text));
+}
+
+.chat-mention-chip[data-agent-type="pi"] .chat-mention-chip-icon {
+  color: var(--agent-brand-pi, var(--text));
+}
+
+.chat-mention-chip[data-agent-type="claude-code"] .chat-mention-chip-icon,
+.chat-mention-chip[data-agent-type="agy"] .chat-mention-chip-icon {
+  color: var(--text);
+}
+
 .chat-mention-chip--clickable[data-node-type="agent"]:hover {
   background: rgba(155, 89, 182, 0.14);
   border-color: rgba(155, 89, 182, 0.25);

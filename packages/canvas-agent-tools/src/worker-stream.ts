@@ -2,6 +2,11 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import {
+  detectNewAgySession,
+  getAgyTranscriptPath,
+  type AgySessionBaseline,
+} from './agy-sessions.js';
 import { findCodexRolloutByMarker } from './codex-sessions.js';
 import {
   buildStructuredWorkerSpec,
@@ -32,6 +37,10 @@ const DEFAULT_RUN_TIMEOUT_MS = 60 * 60_000;
 const DEFAULT_BATCH_PARTIAL_TIMEOUT_MS = 3 * 60_000;
 const CODEX_ROLLOUT_POLL_MS = 1_000;
 const CODEX_ROLLOUT_MAX_WAIT_MS = 15_000;
+const AGY_SESSION_POLL_MS = 1_000;
+const AGY_SESSION_MAX_WAIT_MS = 30_000;
+const TRANSCRIPT_WAIT_POLL_MS = 500;
+const TRANSCRIPT_WAIT_MAX_MS = 60_000;
 const DEFAULT_PERSIST_PATH = join(homedir(), '.pulse-coder', 'worker-snapshots.json');
 const ACTIVE_STATES = new Set(['starting', 'running', 'needs_attention']);
 
@@ -71,7 +80,9 @@ interface ManagedStructuredRun {
   transcriptPath?: string;
   transcriptOffset?: number;
   transcriptWatcher?: FSWatcher;
+  transcriptRetryTimer?: ReturnType<typeof setInterval>;
   codexRolloutTimer?: ReturnType<typeof setInterval>;
+  agySessionTimer?: ReturnType<typeof setInterval>;
 }
 
 function isSnapshotResumable(s: Pick<StructuredWorkerSnapshot, 'agentType' | 'cliSessionId' | 'codexSessionId'>): boolean {
@@ -174,6 +185,10 @@ function appendTextDelta(run: ManagedStructuredRun, rawText: string, ts: number)
 }
 
 function closeTranscriptWatcher(run: ManagedStructuredRun): void {
+  if (run.transcriptRetryTimer) {
+    clearInterval(run.transcriptRetryTimer);
+    run.transcriptRetryTimer = undefined;
+  }
   if (!run.transcriptWatcher) return;
   try {
     run.transcriptWatcher.close();
@@ -187,6 +202,12 @@ function clearCodexRolloutTimer(run: ManagedStructuredRun): void {
   if (!run.codexRolloutTimer) return;
   clearInterval(run.codexRolloutTimer);
   run.codexRolloutTimer = undefined;
+}
+
+function clearAgySessionTimer(run: ManagedStructuredRun): void {
+  if (!run.agySessionTimer) return;
+  clearInterval(run.agySessionTimer);
+  run.agySessionTimer = undefined;
 }
 
 function applyDelta(run: ManagedStructuredRun, delta: StructuredWorkerDelta): void {
@@ -910,6 +931,66 @@ export class StructuredWorkerManager {
     run.codexRolloutTimer.unref?.();
   }
 
+  private startAgyTranscriptResolver(
+    run: ManagedStructuredRun,
+    baseline: AgySessionBaseline | undefined,
+    startedAtMs: number,
+    cwd?: string,
+  ): void {
+    clearAgySessionTimer(run);
+    const deadline = Date.now() + AGY_SESSION_MAX_WAIT_MS;
+    let inFlight = false;
+    const tryResolve = (): void => {
+      if (inFlight) return;
+      if (run.snapshot.state === 'stopped' || run.snapshot.finishedAt !== undefined || run.transcriptPath) {
+        clearAgySessionTimer(run);
+        return;
+      }
+      if (Date.now() >= deadline) {
+        clearAgySessionTimer(run);
+        return;
+      }
+      inFlight = true;
+      void detectNewAgySession({
+        baselineIds: baseline?.sessionIds ?? [],
+        baselineLastConversationId: baseline?.lastConversationId,
+        launchStartedAtMs: startedAtMs,
+        cwd,
+      })
+        .then((result) => {
+          if (run.snapshot.state === 'stopped' || run.snapshot.finishedAt !== undefined || run.transcriptPath) {
+            clearAgySessionTimer(run);
+            return;
+          }
+          if (result.ambiguous) {
+            clearAgySessionTimer(run);
+            return;
+          }
+          if (result.session?.id) {
+            clearAgySessionTimer(run);
+            if (!run.snapshot.cliSessionId) {
+              run.snapshot.cliSessionId = result.session.id;
+              run.snapshot.resumable = isSnapshotResumable(run.snapshot);
+            }
+            const transcriptPath = result.session.transcriptPath || getAgyTranscriptPath(result.session.id);
+            this.attachTranscriptWatcher(run, transcriptPath);
+            this.emitChanged(run.snapshot);
+          }
+        })
+        .catch(() => {
+          // Best-effort on-disk discovery; hooks remain primary when available.
+        })
+        .finally(() => {
+          inFlight = false;
+        });
+    };
+    tryResolve();
+    run.agySessionTimer = setInterval(() => {
+      tryResolve();
+    }, AGY_SESSION_POLL_MS);
+    run.agySessionTimer.unref?.();
+  }
+
   /** Register a terminal-mode worker in the unified SSOT store so hooks and exit events keep it synced. */
   registerTerminalWorker(input: Omit<StartStructuredWorkerInput, 'prompt'> & {
     interactive?: boolean;
@@ -917,6 +998,7 @@ export class StructuredWorkerManager {
     ownerScopeId?: string;
     codexSessionMarker?: string;
     codexHome?: string;
+    agySessionBaseline?: AgySessionBaseline;
   }): StructuredWorkerSnapshot {
     this.ensureHookWatcher();
     const dangerousMode = Boolean(input.dangerousMode);
@@ -966,6 +1048,12 @@ export class StructuredWorkerManager {
     this.emitChanged(snapshot);
     if (input.agentType === 'codex' && input.interactive && input.codexSessionMarker?.trim()) {
       this.startCodexRolloutResolver(run, input.codexSessionMarker.trim(), snapshot.startedAt, input.codexHome);
+    } else if (input.agentType === 'agy' && input.interactive) {
+      if (input.cliSessionId) {
+        this.attachTranscriptWatcher(run, getAgyTranscriptPath(input.cliSessionId));
+      } else if (input.agySessionBaseline) {
+        this.startAgyTranscriptResolver(run, input.agySessionBaseline, snapshot.startedAt, input.cwd);
+      }
     }
     return cloneSnapshot(snapshot);
   }
@@ -997,8 +1085,15 @@ export class StructuredWorkerManager {
   }
 
   getEncodedScrollback(ptySessionId: string, terminalTailText?: string | null): string | null {
-    const snap = this.getSnapshot(ptySessionId);
-    if (!snap) return null;
+    const run = this.runs.get(ptySessionId);
+    if (!run) return null;
+    if (run.transcriptPath && run.snapshot.state !== 'stopped' && run.snapshot.finishedAt === undefined) {
+      this.attachTranscriptWatcher(run, run.transcriptPath);
+      if (this.drainTranscriptFile(run, false)) {
+        this.emitChanged(run.snapshot);
+      }
+    }
+    const snap = cloneSnapshot(run.snapshot);
     if (snap.mode === 'terminal' && terminalTailText) {
       const cleaned = stripAnsiControlChars(terminalTailText)
         .split('\n')
@@ -1056,6 +1151,7 @@ export class StructuredWorkerManager {
     if (!run) return false;
     closeTranscriptWatcher(run);
     clearCodexRolloutTimer(run);
+    clearAgySessionTimer(run);
     this.hookWatcher?.forget(ptySessionId, run.snapshot.dispatchId);
     if (run.pendingFollowUps) run.pendingFollowUps.length = 0;
     if (run.timer) {
@@ -1175,7 +1271,12 @@ export class StructuredWorkerManager {
       run.transcriptPath = transcriptPath;
       run.transcriptOffset = 0;
     }
-    if (!run.transcriptWatcher && existsSync(transcriptPath)) {
+    const startWatch = (): boolean => {
+      if (run.transcriptWatcher || !existsSync(transcriptPath)) return Boolean(run.transcriptWatcher);
+      if (run.transcriptRetryTimer) {
+        clearInterval(run.transcriptRetryTimer);
+        run.transcriptRetryTimer = undefined;
+      }
       try {
         const watcher = watch(transcriptPath, () => {
           if (run.snapshot.state === 'stopped' || run.snapshot.finishedAt !== undefined) return;
@@ -1183,9 +1284,32 @@ export class StructuredWorkerManager {
         });
         watcher.unref?.();
         run.transcriptWatcher = watcher;
+        return true;
       } catch {
-        // Best-effort live watcher; hook events still trigger synchronous drains.
+        // Best-effort live watcher; hook events and polls still trigger drains.
+        return false;
       }
+    };
+    if (!startWatch() && !run.transcriptRetryTimer) {
+      const deadline = Date.now() + TRANSCRIPT_WAIT_MAX_MS;
+      run.transcriptRetryTimer = setInterval(() => {
+        if (
+          run.snapshot.state === 'stopped' ||
+          run.snapshot.finishedAt !== undefined ||
+          run.transcriptPath !== transcriptPath ||
+          Date.now() >= deadline
+        ) {
+          if (run.transcriptRetryTimer) {
+            clearInterval(run.transcriptRetryTimer);
+            run.transcriptRetryTimer = undefined;
+          }
+          return;
+        }
+        if (startWatch()) {
+          this.drainTranscriptFile(run, true);
+        }
+      }, TRANSCRIPT_WAIT_POLL_MS);
+      run.transcriptRetryTimer.unref?.();
     }
     this.drainTranscriptFile(run, false);
   }
@@ -1205,8 +1329,14 @@ export class StructuredWorkerManager {
         s.cliSessionId = event.cliSessionId;
         s.resumable = isSnapshotResumable(s);
       }
-      if (event.transcriptPath) {
-        this.attachTranscriptWatcher(run, event.transcriptPath);
+      const effectiveTranscriptPath =
+        event.transcriptPath ||
+        (s.agentType === 'agy' && s.cliSessionId && !run.transcriptPath
+          ? getAgyTranscriptPath(s.cliSessionId)
+          : undefined);
+      if (effectiveTranscriptPath) {
+        clearAgySessionTimer(run);
+        this.attachTranscriptWatcher(run, effectiveTranscriptPath);
       }
       const te = event.toolEvent;
       if (te.phase === 'start') {
@@ -1310,8 +1440,14 @@ export class StructuredWorkerManager {
         });
       }
     }
-    if (event.transcriptPath) {
-      this.attachTranscriptWatcher(run, event.transcriptPath);
+    const effectiveTranscriptPath =
+      event.transcriptPath ||
+      (s.agentType === 'agy' && s.cliSessionId && !run.transcriptPath
+        ? getAgyTranscriptPath(s.cliSessionId)
+        : undefined);
+    if (effectiveTranscriptPath) {
+      clearAgySessionTimer(run);
+      this.attachTranscriptWatcher(run, effectiveTranscriptPath);
     }
     s.state = event.state;
     if (event.state === 'needs_attention') {
@@ -1500,6 +1636,7 @@ export class StructuredWorkerManager {
     if (!run || run.snapshot.mode !== 'terminal') return;
     closeTranscriptWatcher(run);
     clearCodexRolloutTimer(run);
+    clearAgySessionTimer(run);
     this.hookWatcher?.forget(ptySessionId, run.snapshot.dispatchId);
     const s = run.snapshot;
     settleRunningSteps(s, exitCode === 0 ? 'done' : 'error');

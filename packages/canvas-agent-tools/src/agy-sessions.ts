@@ -44,6 +44,9 @@ export const getAgyCliDir = (): string =>
 
 export const getAgyBrainDir = (): string => join(getAgyCliDir(), 'brain');
 
+export const getAgyTranscriptPath = (sessionId: string): string =>
+  join(getAgyBrainDir(), sessionId, '.system_generated', 'logs', 'transcript.jsonl');
+
 export const getAgyConversationsDir = (): string => join(getAgyCliDir(), 'conversations');
 
 export const getAgyLastConversationsPath = (): string =>

@@ -10,13 +10,21 @@ export function bindDockPty(
   onExit: (code: number) => void,
   replay: (text: string) => void,
 ) {
+  let receivedLiveData = false;
   if (external && result.reused && document.documentElement.dataset.pulseWeb !== 'true') {
     void api.getScrollback?.(sessionId).then((snap) => {
-      if (!snap?.ok || !snap.text) return;
-      replay(decodeStructuredWorkerSnapshot(snap.text)?.logLines.join('\r\n') ?? snap.text);
+      if (receivedLiveData || !snap?.ok || !snap.text) return;
+      const decoded = decodeStructuredWorkerSnapshot(snap.text);
+      const text = decoded
+        ? decoded.logLines.join('\r\n')
+        : snap.text.replace(/\r?\n/g, '\r\n');
+      if (text) replay(text);
     }).catch(() => {});
   }
-  const removeData = api.onData(sessionId, onData);
+  const removeData = api.onData(sessionId, (data) => {
+    receivedLiveData = true;
+    onData(data);
+  });
   const removeExit = api.onExit(sessionId, onExit);
   return () => {
     removeData();

@@ -6,6 +6,7 @@ import {
 import type { AgentChatMessage, MentionItem } from '../../../types';
 import { encodeMentionPart } from './mentionMarkers';
 import { mentionIconSvg } from './mentionIcons';
+import { agentIconMarkup } from '../../coding-agent/icon';
 
 export { WORKER_MENTION_PREFIX };
 
@@ -112,6 +113,7 @@ export function buildWorkerMentionChip(
     : `${WORKER_MENTION_PREFIX}type:${[agentType, item.label].map(encodeMentionPart).join('|')}`;
   chip.dataset.mentionKind = 'worker';
   chip.dataset.nodeType = 'agent';
+  chip.dataset.agentType = agentType;
   if (item.workerPtySessionId) {
     chip.dataset.workerPtySessionId = item.workerPtySessionId;
   }
@@ -122,7 +124,9 @@ export function buildWorkerMentionChip(
 
   const icon = document.createElement('span');
   icon.className = 'chat-mention-chip-icon';
-  icon.innerHTML = `<svg width="12" height="12" viewBox="0 0 14 14" fill="none">${mentionIconSvg('agent')}</svg>`;
+  icon.innerHTML =
+    agentIconMarkup(agentType, 13) ??
+    `<svg width="12" height="12" viewBox="0 0 14 14" fill="none">${mentionIconSvg('agent')}</svg>`;
   const label = document.createElement('span');
   label.className = 'chat-mention-chip-label';
   label.textContent = item.label;

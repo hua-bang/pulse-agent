@@ -98,6 +98,7 @@ export function H5WorkerChat({ entry, sent, zh }: Props) {
   const hasLiveNarrative = allBlocks.some(
     (block) => block.kind === 'assistant' || block.kind === 'thinking',
   );
+  const hasLiveActivity = hasLiveNarrative || (active && allBlocks.length > 0);
   const lastAssistantText = [...allBlocks]
     .reverse()
     .find((block): block is Extract<WorkerTurnBlock, { kind: 'assistant' }> => block.kind === 'assistant')
@@ -141,7 +142,7 @@ export function H5WorkerChat({ entry, sent, zh }: Props) {
     Boolean(entry.error) ||
     Boolean(entry.deniedActions?.length) ||
     showStructuredFinalResult ||
-    !hasLiveNarrative;
+    !hasLiveActivity;
   const lastAgentTurnId = [...turns].reverse().find((turn) => turn.kind === 'agent')?.id;
 
   const renderFallbackInline = () => (
@@ -156,10 +157,10 @@ export function H5WorkerChat({ entry, sent, zh }: Props) {
         <div className="h5-worker-prose">
           <MarkdownPreview content={entry.finalResult} />
         </div>
-      ) : !hasLiveNarrative && entry.mode === 'terminal' ? (
+      ) : !hasLiveActivity && entry.mode === 'terminal' ? (
         <small className="h5-worker-empty-note">{t('chat.worker.progress.noReportedReply')}</small>
       ) : (
-        !hasLiveNarrative &&
+        !hasLiveActivity &&
         !entry.error && (
           <small className="h5-worker-empty-note">
             {entry.summaryLine || (zh ? '暂无新的回复' : 'No new reply available')}

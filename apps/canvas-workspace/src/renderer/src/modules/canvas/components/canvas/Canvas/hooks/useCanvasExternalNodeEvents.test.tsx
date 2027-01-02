@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { useCanvasExternalNodeEvents } from './useCanvasExternalNodeEvents';
 import { DOCK_LINK_DRAG_TYPE } from '../../../../../../shared/dock/dock-link-drag';
-import { requestAddCanvasNote } from '../../../../../../shared/canvasNoteRequest';
+import { requestAddCanvasNote, requestAddCanvasWorker } from '../../../../../../shared/canvasNoteRequest';
 import type { CanvasNode } from '../../../../../../types';
 import type { AddNodeOptions } from '../../../../document/useCanvasContentCommands';
 
@@ -107,6 +107,104 @@ it('adds a requested chat reply as a note on the matching canvas only', () => {
     expect(x).toBe(280);
     expect(y).toBe(0);
     expect(options.connectFrom).toEqual({ kind: 'node', nodeId: 'question', anchor: 'auto' });
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    container.remove();
+  }
+});
+
+it('promotes a worker to a canvas agent node and locates existing matching agent nodes without duplicates', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const container = document.createElement('div');
+  document.body.append(container);
+  const addNode = vi.fn((..._args: unknown[]) => ({ id: 'agent-new' }));
+  const setSelectedNodeIds = vi.fn();
+  const containerRef = { current: container };
+  const nodesRef: { current: CanvasNode[] } = { current: [] };
+  const Probe = () => {
+    useCanvasExternalNodeEvents({
+      addNode: addNode as never,
+      canvasId: 'ws-1',
+      containerRef,
+      loaded: true,
+      nodesRef,
+      createUrlNode: vi.fn(() => null),
+      screenToCanvas: () => ({ x: 400, y: 300 }),
+      setSelectedNodeIds,
+    });
+    return null;
+  };
+  const root = createRoot(host);
+  try {
+    act(() => root.render(<Probe />));
+
+    expect(
+      requestAddCanvasWorker({
+        workspaceId: 'ws-other',
+        title: 'Latency check',
+        agentType: 'agy',
+        ptySessionId: 'worker:w-agy-1',
+        live: true,
+      }),
+    ).toEqual({ outcome: 'unavailable', nodeId: undefined });
+
+    const created = requestAddCanvasWorker({
+      workspaceId: 'ws-1',
+      title: 'Latency check',
+      agentType: 'agy',
+      ptySessionId: 'worker:w-agy-1',
+      cwd: '/repo',
+      cliSessionId: 'agy-conv-1',
+      live: true,
+    });
+    expect(created).toEqual({ outcome: 'added', nodeId: 'agent-new' });
+    expect(addNode).toHaveBeenCalledWith(
+      'agent',
+      expect.any(Number),
+      expect.any(Number),
+      expect.objectContaining({
+        nodePatch: expect.objectContaining({
+          title: 'Latency check',
+          data: expect.objectContaining({
+            agentType: 'agy',
+            sessionId: 'worker:w-agy-1',
+            cliSessionId: 'agy-conv-1',
+            cwd: '/repo',
+            viewMode: 'running',
+            status: 'running',
+          }),
+        }),
+      }),
+    );
+    expect(setSelectedNodeIds).toHaveBeenCalledWith(['agent-new']);
+
+    // Second request for the same worker locates the existing node instead of duplicating.
+    nodesRef.current = [
+      {
+        id: 'agent-new',
+        type: 'agent',
+        x: 0,
+        y: 0,
+        width: 500,
+        height: 400,
+        data: { agentType: 'agy', sessionId: 'worker:w-agy-1', cliSessionId: 'agy-conv-1' },
+      } as CanvasNode,
+    ];
+    addNode.mockClear();
+    setSelectedNodeIds.mockClear();
+
+    const located = requestAddCanvasWorker({
+      workspaceId: 'ws-1',
+      title: 'Latency check',
+      agentType: 'agy',
+      ptySessionId: 'worker:w-agy-1',
+      live: true,
+    });
+    expect(located).toEqual({ outcome: 'located', nodeId: 'agent-new' });
+    expect(addNode).not.toHaveBeenCalled();
+    expect(setSelectedNodeIds).toHaveBeenCalledWith(['agent-new']);
   } finally {
     act(() => root.unmount());
     host.remove();

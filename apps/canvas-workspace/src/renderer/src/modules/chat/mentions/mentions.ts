@@ -12,6 +12,7 @@ import { sessionTitleText } from '../components/utils/sessionTitle';
 import { pluginMentionIconMarkup } from './pluginMentionIcons';
 import { APP_MENTION_PREFIX, buildAppMentionChip, renderAppMentionHtml } from './appMentions';
 import { WORKER_MENTION_PREFIX, buildWorkerMentionChip, renderWorkerMentionHtml } from './workerMentions';
+import { agentIconMarkup } from '../../coding-agent/icon';
 import { buildNodeMentionMarker, parseNodeMention } from './nodeMentions';
 import {
   buildTabMentionChip,
@@ -315,6 +316,9 @@ export function createMentionChipElement(item: MentionItem, nodes?: CanvasNode[]
     chip.dataset.mentionKind = 'node';
     if (item.nodeId) chip.dataset.nodeId = item.nodeId;
     if (item.workspaceId) chip.dataset.workspaceId = item.workspaceId;
+    if (nodeType === 'agent' && item.nodeAgentType) {
+      chip.dataset.agentType = item.nodeAgentType;
+    }
   } else if ((isFile || isFolder) && item.path) {
     chip.dataset.filePath = item.path;
     chip.title = item.path;
@@ -325,9 +329,13 @@ export function createMentionChipElement(item: MentionItem, nodes?: CanvasNode[]
   if (!isSkill) {
     const iconSpan = document.createElement('span');
     iconSpan.className = 'chat-mention-chip-icon';
-    iconSpan.innerHTML = isFile ? fileMentionIconMarkup(item.path || item.label) : isTag
-      ? '<span class="chat-mention-chip-hash">#</span>'
-      : mentionSvg(nodeType);
+    const agentSvg =
+      isNode && nodeType === 'agent' ? agentIconMarkup(item.nodeAgentType, 13) : null;
+    iconSpan.innerHTML = isFile
+      ? fileMentionIconMarkup(item.path || item.label)
+      : isTag
+        ? '<span class="chat-mention-chip-hash">#</span>'
+        : agentSvg ?? mentionSvg(nodeType);
     chip.appendChild(iconSpan);
   }
 
@@ -362,9 +370,13 @@ function chipHtml(
 function nodeChipHtml(node: CanvasNode | undefined, label: string): string {
   const nodeType = node?.type ?? 'file';
   const nodeId = node?.id ?? '';
+  const agentType =
+    nodeType === 'agent' ? (node?.data as { agentType?: string } | undefined)?.agentType : undefined;
   const cls = nodeId ? ' chat-mention-chip--clickable' : '';
-  const attrs = ` data-node-id="${escapeHtml(nodeId)}"${nodeId ? ' role="button" tabindex="0"' : ''}`;
-  return chipHtml(nodeType, label, { cls, attrs });
+  const agentAttr = agentType ? ` data-agent-type="${escapeHtml(agentType)}"` : '';
+  const attrs = ` data-node-id="${escapeHtml(nodeId)}"${agentAttr}${nodeId ? ' role="button" tabindex="0"' : ''}`;
+  const icon = agentType ? (agentIconMarkup(agentType, 13) ?? undefined) : undefined;
+  return chipHtml(nodeType, label, { cls, attrs, icon });
 }
 
 export function renderMdWithMentions(

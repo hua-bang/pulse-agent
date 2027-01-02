@@ -143,13 +143,30 @@ async function spawnPtyInternal(
   backendOwned = false,
   launch?: { command: string; args: string[] },
 ): Promise<
-  { ok: true; pid?: number; reused: boolean; leaseId?: string } | { ok: false; error: string }
+  { ok: true; pid?: number; reused: boolean; leaseId?: string; cols?: number; rows?: number } | { ok: false; error: string }
 > {
   const { id, cols = 80, rows = 24, cwd, workspaceId } = payload;
   const leaseId = sender ? sessionLeases.claim(id) : undefined;
   if (sender) addSessionSubscriber(id, sender);
   if (backendOwned) markBackendOwnedSession(id);
-  if (sessions.has(id)) return { ok: true, reused: true, leaseId };
+  if (sessions.has(id)) {
+    const existing = sessions.get(id)!;
+    const cols =
+      'cols' in existing && typeof existing.cols === 'number' && existing.cols > 0
+        ? existing.cols
+        : undefined;
+    const rows =
+      'rows' in existing && typeof existing.rows === 'number' && existing.rows > 0
+        ? existing.rows
+        : undefined;
+    return {
+      ok: true,
+      reused: true,
+      leaseId,
+      ...(cols !== undefined ? { cols } : {}),
+      ...(rows !== undefined ? { rows } : {}),
+    };
+  }
   intentionalShutdown = false;
 
   try {
