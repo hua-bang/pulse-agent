@@ -350,10 +350,11 @@ html[data-pulse-h5-keyboard="true"] .h5-worker {
 }
 
 .h5-worker-composer {
-  padding: 2px 3px 2px 12px;
+  align-items: flex-end;
+  padding: 4px 5px 4px 14px;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
+  border-radius: 22px;
   box-shadow: var(--shadow-sm);
 }
 
@@ -361,20 +362,42 @@ html[data-pulse-h5-keyboard="true"] .h5-worker {
   border-color: var(--accent-border);
 }
 
-.h5-worker-composer .ui-textfield__control {
-  border: none;
-  padding: 0;
+.h5-worker-composer__input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  border: 0;
+  margin: 0;
+  padding: 6px 0;
   background: transparent;
-  box-shadow: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  resize: none;
+  outline: none;
+  max-height: 120px;
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+.h5-worker-composer__input::placeholder {
+  color: var(--text-muted);
 }
 
 .h5-worker footer .h5-worker-send {
-  width: 44px;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  flex-shrink: 0;
   padding: 0;
   color: var(--ink-contrast);
   background-color: var(--ink);
-  border: 7px solid transparent;
+  border: 0;
   border-radius: var(--radius-pill);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .h5-worker footer .h5-worker-send:disabled {
