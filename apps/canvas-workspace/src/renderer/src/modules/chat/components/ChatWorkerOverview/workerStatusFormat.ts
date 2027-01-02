@@ -51,6 +51,31 @@ export function formatShortSession(
   return id.length > 8 ? `${id.slice(0, 8)}…` : id;
 }
 
+export function getWorkerTurnStartAt(entry?: {
+  startedAt?: number;
+  turnStartedAt?: number;
+  steps?: ReadonlyArray<{ kind?: string; speaker?: string; startedAt?: number }>;
+}): number | undefined {
+  if (!entry) return undefined;
+  if (typeof entry.turnStartedAt === 'number' && entry.turnStartedAt > 0) {
+    return entry.turnStartedAt;
+  }
+  const steps = entry.steps;
+  if (steps?.length) {
+    for (let i = steps.length - 1; i >= 0; i--) {
+      const step = steps[i];
+      if (
+        (step.speaker === 'user' || step.kind === 'followup') &&
+        typeof step.startedAt === 'number' &&
+        step.startedAt > 0
+      ) {
+        return step.startedAt;
+      }
+    }
+  }
+  return entry.startedAt;
+}
+
 export function formatWorkerDuration(
   startedAt: number | undefined,
   finishedAt?: number,

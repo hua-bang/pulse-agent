@@ -397,6 +397,60 @@ describe('ChatWorkerOverview', () => {
     }
   });
 
+  it('places Working status after the latest user follow-up and deduplicates assistant replies across thinking', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const localRoot = createRoot(host);
+    try {
+      const entry: WorkerOverviewEntry = {
+        dispatchId: 'w-followup-1',
+        ptySessionId: 'worker:w-followup-1',
+        agentType: 'claude-code',
+        agentLabel: 'Claude Code',
+        title: 'Advice',
+        mode: 'terminal',
+        interactive: true,
+        state: 'running',
+        startedAt: Date.now() - 8000,
+        steps: [
+          { id: 's1', kind: 'note', speaker: 'assistant', detail: 'First answer.', status: 'done' },
+          { id: 's2', kind: 'thinking', detail: 'Keep it brief.', status: 'done' },
+          { id: 's3', kind: 'text', speaker: 'assistant', detail: 'First answer.', status: 'done' },
+          { id: 's4', kind: 'note', speaker: 'user', detail: 'Follow-up question?', status: 'done' },
+        ],
+      };
+      act(() => {
+        localRoot.render(<H5WorkerChat entry={entry} sent={[]} zh={true} />);
+      });
+
+      const children = Array.from(host.children);
+      expect(children.map((el) => el.className)).toEqual([
+        'h5-worker-result',
+        'h5-worker-prompt',
+        'h5-worker-result',
+      ]);
+      const priorTurn = children[0]!;
+      expect(priorTurn.querySelectorAll('.h5-worker-prose')).toHaveLength(1);
+      expect(priorTurn.querySelector('[role="status"]')).toBeNull();
+      const priorOrder = Array.from(priorTurn.children)
+        .filter(
+          (el) =>
+            el.classList.contains('h5-worker-thinking') || el.classList.contains('h5-worker-prose'),
+        )
+        .map((el) => (el.classList.contains('h5-worker-thinking') ? 'thinking' : 'assistant'));
+      expect(priorOrder).toEqual(['thinking', 'assistant']);
+
+      expect(children[1]!.textContent).toContain('Follow-up question?');
+      const trailingTurn = children[2]!;
+      expect(trailingTurn.querySelector('[role="status"]')?.textContent).toContain(
+        'chat.worker.progress.running',
+      );
+    } finally {
+      act(() => localRoot.unmount());
+      host.remove();
+    }
+  });
+
   it('supports in-modal quick worker switching with needs_attention priority and H5 sub-row', () => {
     vi.stubGlobal('innerWidth', 390);
     Object.assign(document.documentElement.dataset, {

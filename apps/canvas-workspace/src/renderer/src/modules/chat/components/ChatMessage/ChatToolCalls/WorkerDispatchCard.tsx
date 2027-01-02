@@ -15,6 +15,7 @@ import {
   formatWorkerDuration,
   getWorkerDisplayStatus,
   getWorkerStopNotice,
+  getWorkerTurnStartAt,
   isLiveWorkerTerminal,
   resolveWorkerTerminalOpenOverrides,
   workerInlineSummary,
@@ -162,7 +163,7 @@ export const WorkerDispatchCard = ({ card, onOpenTerminal, onStateChange }: Prop
     (isActivelyRunning ||
       liveState === 'idle' ||
       Boolean(structuredSnap && liveState !== 'starting'));
-  const effectiveStart = structuredSnap?.startedAt;
+  const effectiveStart = getWorkerTurnStartAt(structuredSnap);
   const durationLabel =
     isActivelyRunning || structuredSnap?.finishedAt
       ? formatWorkerDuration(effectiveStart, isActivelyRunning ? undefined : structuredSnap?.finishedAt, nowTick)

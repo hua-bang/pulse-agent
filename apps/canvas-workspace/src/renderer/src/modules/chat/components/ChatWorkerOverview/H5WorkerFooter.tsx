@@ -1,4 +1,6 @@
-import { Button, TextField } from '../../../../components/ui';
+import { useEffect, useRef } from 'react';
+import { Button } from '../../../../components/ui';
+import { AgentIcon } from '../../../coding-agent/icon';
 import type { WorkerOverviewEntry } from './context';
 import type { WorkerDraft } from './H5WorkerDetail';
 
@@ -66,8 +68,67 @@ export function H5WorkerFooter({
   onUpdateDraft,
 }: Props) {
   const { mode, state } = entry;
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const rawContext = (entry.attentionPrompt || entry.summaryLine || '').trim();
   const approvalContext = rawContext.replace(/^[⚠!\s]+/, '').trim();
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+  }, [inputValue]);
+
+  const submitAction =
+    review || (draft.delivery === 'failed' && !canSend) ? (
+      <Button
+        variant="secondary"
+        onClick={() => onUpdateDraft({ text: '', sent: draft.sent })}
+      >
+        {zh ? '清除原文' : 'Clear'}
+      </Button>
+    ) : (
+      <Button
+        className={mode === 'structured' && !active ? undefined : 'h5-worker-send'}
+        aria-label={
+          mode === 'structured' && !active
+            ? zh
+              ? '续跑'
+              : 'Resume'
+            : zh
+              ? '发送'
+              : 'Send'
+        }
+        disabled={!canSend || opening || pending || !inputValue.trim()}
+        variant="primary"
+        type="submit"
+      >
+        {mode === 'structured' && !active ? (
+          zh ? (
+            '续跑'
+          ) : (
+            'Resume'
+          )
+        ) : (
+          <svg
+            width="15"
+            height="15"
+            viewBox="0 0 16 16"
+            fill="none"
+            aria-hidden="true"
+          >
+            <path
+              d="M8 13V3m-4 4 4-4 4 4"
+              stroke="currentColor"
+              strokeWidth="1.75"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        )}
+      </Button>
+    );
+
   return (
     <footer hidden={terminal && !notice && !confirmStop}>
       {notice && <div role="status">{notice}</div>}
@@ -168,12 +229,18 @@ export function H5WorkerFooter({
             {(canSend || draft.text) && !blocked && (
               <form
                 className="h5-worker-row h5-worker-composer"
+                onClick={(event) => {
+                  if (event.target === event.currentTarget) textareaRef.current?.focus();
+                }}
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (canSend && !review) onSubmit(inputValue.trim());
+                  if (canSend && !review && inputValue.trim()) onSubmit(inputValue.trim());
                 }}
               >
-                <TextField
+                <textarea
+                  ref={textareaRef}
+                  className="h5-worker-composer__input"
+                  rows={1}
                   aria-label={zh ? '追问此 Worker' : 'Worker follow-up'}
                   enterKeyHint="send"
                   value={inputValue}
@@ -182,56 +249,35 @@ export function H5WorkerFooter({
                   onChange={(event) =>
                     onUpdateDraft({ text: event.target.value, sent: draft.sent })
                   }
+                  onKeyDown={(event) => {
+                    if (
+                      event.key === 'Enter' &&
+                      !event.shiftKey &&
+                      !event.nativeEvent.isComposing &&
+                      event.keyCode !== 229
+                    ) {
+                      event.preventDefault();
+                      if (canSend && !review && !opening && !pending && inputValue.trim()) {
+                        onSubmit(inputValue.trim());
+                      }
+                    }
+                  }}
                 />
-                {review || (draft.delivery === 'failed' && !canSend) ? (
-                  <Button
-                    variant="secondary"
-                    onClick={() => onUpdateDraft({ text: '', sent: draft.sent })}
-                  >
-                    {zh ? '清除原文' : 'Clear'}
-                  </Button>
+                {desktop ? (
+                  <div className="h5-worker-composer__bar">
+                    <div className="h5-worker-composer__meta">
+                      <span className="h5-worker-composer__agent">
+                        <AgentIcon id={entry.agentType} size={13} />
+                        <span>{entry.agentLabel}</span>
+                      </span>
+                      <span className="h5-worker-composer__hint">
+                        {zh ? 'Shift+Enter 换行' : 'Shift+Enter for newline'}
+                      </span>
+                    </div>
+                    {submitAction}
+                  </div>
                 ) : (
-                  <Button
-                    className={
-                      mode === 'structured' && !active ? undefined : 'h5-worker-send'
-                    }
-                    aria-label={
-                      mode === 'structured' && !active
-                        ? zh
-                          ? '续跑'
-                          : 'Resume'
-                        : zh
-                          ? '发送'
-                          : 'Send'
-                    }
-                    disabled={!canSend || opening || pending || !inputValue.trim()}
-                    variant="primary"
-                    type="submit"
-                  >
-                    {mode === 'structured' && !active ? (
-                      zh ? (
-                        '续跑'
-                      ) : (
-                        'Resume'
-                      )
-                    ) : (
-                      <svg
-                        width="16"
-                        height="16"
-                        viewBox="0 0 16 16"
-                        fill="none"
-                        aria-hidden="true"
-                      >
-                        <path
-                          d="M8 13V3m-4 4 4-4 4 4"
-                          stroke="currentColor"
-                          strokeWidth="1.6"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      </svg>
-                    )}
-                  </Button>
+                  submitAction
                 )}
               </form>
             )}

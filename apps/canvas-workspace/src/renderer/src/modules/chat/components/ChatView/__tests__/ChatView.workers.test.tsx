@@ -463,10 +463,10 @@ describe('ChatView worker history', () => {
     async function compose() {
       await render([message(dispatch)]);
       await click('.chat-worker-card__header');
-      const input = detail()!.querySelector('input')!;
+      const input = detail()!.querySelector('textarea')!;
       expect(input.value).toBe('');
       await act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
           input,
           'check',
         );
@@ -491,7 +491,7 @@ describe('ChatView worker history', () => {
       await click('.h5-worker header button');
       await click('.chat-worker-card__header');
       await act(() => vi.advanceTimersByTimeAsync(7000));
-      expect(detail()?.querySelector('input')?.value).toBe('check');
+      expect(detail()?.querySelector('textarea')?.value).toBe('check');
       expect(submitWorkerInput).toHaveBeenCalledTimes(1);
     });
 
@@ -529,7 +529,7 @@ describe('ChatView worker history', () => {
         await render([message(dispatch)]);
         await click('.chat-worker-card__header');
         expect(detail()?.textContent).toContain('Read only');
-        expect(detail()?.querySelector('input')).toBeNull();
+        expect(detail()?.querySelector('textarea')).toBeNull();
         await click('.h5-worker [role=tab]:last-child');
         expect(subscribe).not.toHaveBeenCalled();
         expect(submitWorkerInput).not.toHaveBeenCalled();
@@ -641,7 +641,7 @@ describe('ChatView worker history', () => {
           expect(detail()?.getAttribute('data-view')).toBe(
             ['chat', 'terminal', 'split'][index - 1],
           );
-          expect(detail()?.querySelector<HTMLInputElement>('input')).toBe(input);
+          expect(detail()?.querySelector<HTMLTextAreaElement>('textarea')).toBe(input);
           expect(input.value).toBe('check');
         }
         expect(subscribe).toHaveBeenCalledTimes(1);
@@ -662,7 +662,7 @@ describe('ChatView worker history', () => {
         await click('.h5-worker [role=tab]:nth-child(2)');
         expect(detail()?.querySelector('[data-terminal="worker:job"]')).toBeTruthy();
         await click('.h5-worker [role=tab]:first-child');
-        expect(detail()?.querySelector('input')?.value).toBe('check');
+        expect(detail()?.querySelector('textarea')?.value).toBe('check');
       }
       expect(subscribe).toHaveBeenCalledTimes(1);
       expect(detach).not.toHaveBeenCalled();
@@ -716,7 +716,7 @@ describe('ChatView worker history', () => {
       expect(input.value).toBe('check');
       expect(detail()?.textContent).toContain('Terminal process has exited');
       await click('.h5-worker footer .ui-btn--secondary');
-      expect(detail()?.querySelector('input')).toBeNull();
+      expect(detail()?.querySelector('textarea')).toBeNull();
     });
 
     it('sends approval with kind=approval and renders contextualized prompt without transcript wipe', async () => {

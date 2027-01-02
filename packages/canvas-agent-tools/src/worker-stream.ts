@@ -675,12 +675,14 @@ export class StructuredWorkerManager {
     s.finishedAt = undefined;
     s.currentTool = undefined;
     if (resume) {
+      const turnNow = Date.now();
+      s.turnStartedAt = turnNow;
       appendLog(s.logLines, `→ Follow-up: ${prompt.slice(0, 100)}`);
       appendStep(run, {
         kind: 'followup',
         detail: prompt.slice(0, 140),
         status: 'done',
-        startedAt: Date.now(),
+        startedAt: turnNow,
         turn: run.turnCount,
       });
     }
@@ -1430,6 +1432,7 @@ export class StructuredWorkerManager {
       if (!initial && !submitted) {
         run.turnCount = (run.turnCount ?? 1) + 1;
         addedUserPrompt = true;
+        s.turnStartedAt = event.ts || Date.now();
         appendStep(run, {
           kind: 'followup',
           speaker: 'user',
@@ -1448,6 +1451,8 @@ export class StructuredWorkerManager {
     if (effectiveTranscriptPath) {
       clearAgySessionTimer(run);
       this.attachTranscriptWatcher(run, effectiveTranscriptPath);
+    } else if (run.transcriptPath) {
+      this.drainTranscriptFile(run, false);
     }
     s.state = event.state;
     if (event.state === 'needs_attention') {
@@ -1495,6 +1500,9 @@ export class StructuredWorkerManager {
     }
     if (event.state === 'running') {
       s.finishedAt = undefined;
+      if (prevState === 'idle' && !addedUserPrompt) {
+        s.turnStartedAt = event.ts || Date.now();
+      }
     }
     const shouldFinish =
       Boolean(s.notifyOnComplete) &&
@@ -1544,13 +1552,15 @@ export class StructuredWorkerManager {
     const run = this.runs.get(ptySessionId);
     if (!run?.snapshot.interactive || run.snapshot.finishedAt !== undefined || !text.trim()) return;
     const prevOwner = run.snapshot.controlOwner;
+    const turnNow = Date.now();
     run.snapshot.controlOwner = origin;
+    run.snapshot.turnStartedAt = turnNow;
     run.turnCount = (run.turnCount ?? 1) + 1;
     appendStep(run, {
       kind: 'followup',
       speaker: 'user',
       detail: text.trim().slice(0, 4096),
-      startedAt: Date.now(),
+      startedAt: turnNow,
       status: 'done',
       turn: run.turnCount,
     });

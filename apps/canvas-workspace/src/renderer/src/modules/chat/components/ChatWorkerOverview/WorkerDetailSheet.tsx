@@ -12,6 +12,7 @@ import {
   formatWorkerDuration,
   getWorkerStatusLabel,
   getWorkerStopNotice,
+  getWorkerTurnStartAt,
   WORKER_ACTIVE_STATES,
 } from './workerStatusFormat';
 
@@ -63,7 +64,7 @@ export const WorkerDetailSheet = ({
   const needsTakeoverConfirm = isActive && entry.mode !== 'terminal';
   const durationLabel =
     isActive || entry.finishedAt
-      ? formatWorkerDuration(entry.startedAt, entry.finishedAt, nowTick)
+      ? formatWorkerDuration(getWorkerTurnStartAt(entry), entry.finishedAt, nowTick)
       : undefined;
   const statusLabel = getWorkerStatusLabel(entry.state, zh, 0, undefined, entry.mode);
 

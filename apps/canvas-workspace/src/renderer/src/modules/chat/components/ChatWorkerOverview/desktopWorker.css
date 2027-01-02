@@ -157,26 +157,83 @@
 
 .desktop-worker-modal .worker-panes > footer {
   grid-area: 2 / 1;
-  padding: 12px max(20px, (100% - 748px) / 2) 18px;
-  max-height: 28vh;
-  border-top: 1px solid var(--border-light);
+  padding: 8px max(20px, (100% - 748px) / 2) 18px;
+  max-height: 32vh;
+  border-top: 0;
 }
 
 .desktop-worker-inline .worker-panes > footer {
   grid-area: 2 / 1;
-  padding: 10px 16px 14px;
-  max-height: 28vh;
-  border-top: 1px solid var(--border-light);
+  padding: 8px 16px 14px;
+  max-height: 32vh;
+  border-top: 0;
 }
 
 .desktop-worker-modal .h5-worker-composer,
 .desktop-worker-inline .h5-worker-composer {
-  gap: 8px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  border-radius: 16px;
+  border: 1px solid rgba(var(--ink-rgb), 0.14);
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgba(55, 53, 47, 0.06);
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease;
 }
 
-.desktop-worker-modal .h5-worker .h5-worker-composer input,
-.desktop-worker-inline .h5-worker .h5-worker-composer input {
-  font-size: 14px;
+.desktop-worker-modal .h5-worker-composer:focus-within,
+.desktop-worker-inline .h5-worker-composer:focus-within {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 3px rgba(35, 131, 226, 0.16),
+    0 12px 32px rgba(55, 53, 47, 0.09);
+}
+
+.desktop-worker-modal .h5-worker-composer__input,
+.desktop-worker-inline .h5-worker-composer__input {
+  padding: 12px 15px 6px;
+  min-height: 40px;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.h5-worker-composer__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 10px 8px 14px;
+}
+
+.h5-worker-composer__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.h5-worker-composer__agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px 2px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-alt);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.h5-worker-composer__hint {
+  color: var(--text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 @media (max-width: 790px) {

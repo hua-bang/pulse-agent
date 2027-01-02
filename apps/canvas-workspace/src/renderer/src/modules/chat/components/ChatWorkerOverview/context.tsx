@@ -34,6 +34,7 @@ export interface WorkerOverviewEntry {
   controlOwner?: WorkerControlOwner;
   stopStatus?: 'pending' | 'failed' | 'unconfirmed';
   startedAt?: number;
+  turnStartedAt?: number;
   finishedAt?: number;
   stepCount?: number;
   stepSeq?: number;
@@ -172,6 +173,7 @@ export const ChatWorkerOverviewProvider = ({
           existing.title === entry.title &&
           existing.agentLabel === entry.agentLabel &&
           existing.startedAt === entry.startedAt &&
+          existing.turnStartedAt === entry.turnStartedAt &&
           existing.finishedAt === entry.finishedAt &&
           existing.stepCount === entry.stepCount &&
           existing.stepSeq === entry.stepSeq &&
@@ -397,6 +399,7 @@ export function useReportWorkerCard(
     entry.controlOwner,
     entry.stopStatus,
     entry.startedAt,
+    entry.turnStartedAt,
     entry.finishedAt,
     entry.stepCount,
     entry.stepSeq,
