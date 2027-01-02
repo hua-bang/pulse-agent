@@ -9,6 +9,27 @@ import type {
 const activeStreams = new Map<string, { refCount: number; abort: AbortController }>();
 const activeLeaseEpochByKey = new Map<string, number>();
 
+const CHAT_ROOM_RPC_TIMEOUT_MS = 8_000;
+const CHAT_ROOM_STREAM_IDLE_TIMEOUT_MS = 45_000;
+const CHAT_ROOM_RECONNECT_BASE_MS = 1_000;
+const CHAT_ROOM_RECONNECT_MAX_MS = 15_000;
+
+function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    timer.unref?.();
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 function leaseKey(workspaceId: string, conversationId: string): string {
   return `${workspaceId}::${conversationId}`;
 }
@@ -84,7 +105,7 @@ async function postChatRoom(
       ...(senderName ? { senderName } : {}),
       ...payload,
     }),
-    signal: AbortSignal.timeout(4_000),
+    signal: AbortSignal.timeout(CHAT_ROOM_RPC_TIMEOUT_MS),
   });
   const body = (await res.json().catch(() => ({}))) as Record<string, any>;
   return { status: res.status, body };
@@ -92,35 +113,56 @@ async function postChatRoom(
 
 async function runSseLoop(workspaceId: string, selfId: string, abort: AbortController): Promise<void> {
   let missingTargetAttempts = 0;
+  let consecutiveFailures = 0;
   try {
     while (!abort.signal.aborted) {
+      const attemptAbort = new AbortController();
+      const onOuterAbort = () => attemptAbort.abort();
+      abort.signal.addEventListener('abort', onOuterAbort, { once: true });
+      let idleTimer: ReturnType<typeof setTimeout> | null = null;
+      const armWatchdog = () => {
+        if (idleTimer) clearTimeout(idleTimer);
+        // Server sends `: ping\n\n` every 20s; silence past 45s indicates a half-open socket.
+        idleTimer = setTimeout(() => attemptAbort.abort(), CHAT_ROOM_STREAM_IDLE_TIMEOUT_MS);
+        idleTimer.unref?.();
+      };
+
       try {
         const target = await resolveChatRoomTarget(workspaceId);
         if (!target) {
           missingTargetAttempts += 1;
           if (missingTargetAttempts >= 5) return;
-          await new Promise((r) => setTimeout(r, 2_000));
+          await sleepAbortable(2_000, abort.signal);
           continue;
         }
         missingTargetAttempts = 0;
+        armWatchdog();
         const res = await fetch(
           `${target.endpoint}/v1/chat-room/events?workspaceId=${encodeURIComponent(target.remoteWorkspaceId)}`,
           {
             headers: { Authorization: `Bearer ${target.token}`, Accept: 'text/event-stream' },
-            signal: abort.signal,
+            signal: attemptAbort.signal,
           },
         );
         if (!res.ok || !res.body) {
           if (res.status === 404 || res.status === 401 || res.status === 403) return;
-          await new Promise((r) => setTimeout(r, 3_000));
+          const delay = Math.min(
+            CHAT_ROOM_RECONNECT_MAX_MS,
+            CHAT_ROOM_RECONNECT_BASE_MS * 2 ** Math.min(consecutiveFailures, 4),
+          );
+          consecutiveFailures += 1;
+          await sleepAbortable(delay, abort.signal);
           continue;
         }
+        consecutiveFailures = 0;
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
         while (!abort.signal.aborted) {
+          armWatchdog();
           const { done, value } = await reader.read();
           if (done) break;
+          armWatchdog();
           buffer += decoder.decode(value, { stream: true });
           let idx = buffer.indexOf('\n\n');
           while (idx !== -1) {
@@ -161,8 +203,18 @@ async function runSseLoop(workspaceId: string, selfId: string, abort: AbortContr
         }
       } catch {
         if (abort.signal.aborted) return;
-        await new Promise((r) => setTimeout(r, 3_000));
+      } finally {
+        if (idleTimer) clearTimeout(idleTimer);
+        abort.signal.removeEventListener('abort', onOuterAbort);
       }
+
+      if (abort.signal.aborted) return;
+      const delay = Math.min(
+        CHAT_ROOM_RECONNECT_MAX_MS,
+        CHAT_ROOM_RECONNECT_BASE_MS * 2 ** Math.min(consecutiveFailures, 4),
+      );
+      consecutiveFailures += 1;
+      await sleepAbortable(delay, abort.signal);
     }
   } finally {
     if (activeStreams.get(workspaceId)?.abort === abort) {
@@ -184,7 +236,10 @@ export function registerRemoteChatRoomIpc(selfClientId: string): void {
         const selfName = resolveRemoteWorkspaceSenderName(p.workspaceId);
         const res = await fetch(
           `${target.endpoint}/v1/chat-room/state?workspaceId=${encodeURIComponent(target.remoteWorkspaceId)}&conversationId=${encodeURIComponent(p.conversationId)}`,
-          { headers: { Authorization: `Bearer ${target.token}` }, signal: AbortSignal.timeout(4_000) },
+          {
+            headers: { Authorization: `Bearer ${target.token}` },
+            signal: AbortSignal.timeout(CHAT_ROOM_RPC_TIMEOUT_MS),
+          },
         );
         if (res.status === 404) return { ok: true, fallback: true, selfName, activeTurn: null, queue: [] };
         if (!res.ok) return { ok: false, selfName, activeTurn: null, queue: [] };

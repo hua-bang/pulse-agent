@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { writeSseFrame } from './auth.js';
 
 interface PendingRelayCall {
   client: ServerResponse;
@@ -15,6 +16,7 @@ export interface RelayResponsePayload {
 
 const DEFAULT_LIST_TIMEOUT_MS = 5_000;
 const DEFAULT_CALL_TIMEOUT_MS = 15_000;
+const HEARTBEAT_INTERVAL_MS = 20_000;
 
 /**
  * Pull-based capability relay between local `pulse-canvas` CLI callers on the VPS
@@ -47,10 +49,10 @@ export class CapabilityRelay {
     set.add(res);
 
     const heartbeat = setInterval(() => {
-      if (!res.writableEnded) {
-        res.write(': heartbeat\n\n');
+      if (res.destroyed || res.writableEnded || !writeSseFrame(res, ': heartbeat\n\n')) {
+        this.removeClient(workspaceId, res);
       }
-    }, 25_000);
+    }, HEARTBEAT_INTERVAL_MS);
     heartbeat.unref?.();
     this.heartbeats.set(res, heartbeat);
 
@@ -131,7 +133,21 @@ export class CapabilityRelay {
       timer.unref?.();
 
       this.pending.set(id, { client, timer, resolve });
-      client.write(`event: ${eventName}\ndata: ${JSON.stringify({ ...payload, id })}\n\n`);
+      const frame = `event: ${eventName}\ndata: ${JSON.stringify({ ...payload, id })}\n\n`;
+      if (!writeSseFrame(client, frame)) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        for (const [wsId, set] of this.clientsByWorkspace) {
+          if (set.has(client)) this.removeClient(wsId, client);
+        }
+        resolve({
+          ok: false,
+          error: {
+            code: 'runtime_unreachable',
+            message: 'Connected Pulse Canvas desktop client disconnected.',
+          },
+        });
+      }
     });
   }
 

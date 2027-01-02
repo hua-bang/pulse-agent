@@ -188,4 +188,53 @@ describe('remote desktop capability relay allowlist', () => {
       error: { code: 'capability_forbidden' },
     });
   });
+
+  it('aborts a silent half-open SSE stream after idleTimeoutMs and reconnects', async () => {
+    let connectCount = 0;
+    let firstAborted = false;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      const targetUrl = String(url);
+      if (!targetUrl.includes('/v1/runtime/relay/events')) {
+        return new Response('not found', { status: 404 });
+      }
+      connectCount += 1;
+      const attempt = connectCount;
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          init?.signal?.addEventListener(
+            'abort',
+            () => {
+              if (attempt === 1) firstAborted = true;
+              controller.error(new DOMException('Aborted', 'AbortError'));
+            },
+            { once: true },
+          );
+        },
+      });
+      return new Response(body, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    });
+
+    const target: ResolvedRemoteTarget = {
+      workspaceId: 'ws-local',
+      remoteWorkspaceId: 'ws-remote',
+      endpoint: 'http://127.0.0.1:4770',
+      token: 'tok',
+    };
+
+    const stop = startRemoteCapabilityRelay(target, {
+      idleTimeoutMs: 40,
+      reconnectDelayMs: 20,
+      resolveExecutor: () => ({ list: () => [], call: async () => ({ ok: true, value: null }) }),
+    });
+
+    await new Promise((r) => setTimeout(r, 150));
+    stop();
+
+    expect(firstAborted).toBe(true);
+    expect(connectCount).toBeGreaterThanOrEqual(2);
+  });
 });

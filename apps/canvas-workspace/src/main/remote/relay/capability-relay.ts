@@ -48,9 +48,14 @@ interface RelayEventPayload {
 export interface CapabilityRelaySubscriptionOptions {
   resolveExecutor?: () => RemoteCapabilityExecutor | null;
   reconnectDelayMs?: number;
+  /** Abort and reconnect when no SSE bytes/heartbeats arrive within this window (default: 60s). */
+  idleTimeoutMs?: number;
   /** Optional user-approved extra capabilities (never permits NEVER_RELAYABLE_CAPABILITIES). */
   extraAllowedCapabilities?: Iterable<string>;
 }
+
+const DEFAULT_RELAY_IDLE_TIMEOUT_MS = 60_000;
+const MAX_RELAY_RECONNECT_DELAY_MS = 30_000;
 
 function buildEffectiveAllowlist(extra?: Iterable<string>): Set<string> {
   const allowed = new Set<string>(ALLOWED_REMOTE_RELAY_CAPABILITIES);
@@ -209,25 +214,38 @@ export function startRemoteCapabilityRelay(
   let stopped = false;
   let controller: AbortController | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  const reconnectDelayMs = options.reconnectDelayMs ?? 2_000;
+  let consecutiveFailures = 0;
+  const baseReconnectDelayMs = options.reconnectDelayMs ?? 2_000;
+  const maxReconnectDelayMs = Math.max(baseReconnectDelayMs, MAX_RELAY_RECONNECT_DELAY_MS);
+  const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_RELAY_IDLE_TIMEOUT_MS;
   const resolveExecutor = options.resolveExecutor ?? getRemoteCapabilityExecutor;
   const allowedCapabilities = buildEffectiveAllowlist(options.extraAllowedCapabilities);
 
   const connect = async (): Promise<void> => {
     if (stopped) return;
-    controller = new AbortController();
+    const attemptController = new AbortController();
+    controller = attemptController;
     const url = `${target.endpoint}/v1/runtime/relay/events?workspaceId=${encodeURIComponent(
       target.remoteWorkspaceId,
     )}`;
 
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    const armWatchdog = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      if (idleTimeoutMs <= 0) return;
+      idleTimer = setTimeout(() => attemptController.abort(), idleTimeoutMs);
+      idleTimer.unref?.();
+    };
+
     try {
+      armWatchdog();
       const res = await fetch(url, {
         method: 'GET',
         headers: {
           Authorization: `Bearer ${target.token}`,
           Accept: 'text/event-stream',
         },
-        signal: controller.signal,
+        signal: attemptController.signal,
       });
 
       if (!res.ok || !res.body) {
@@ -238,13 +256,16 @@ export function startRemoteCapabilityRelay(
         throw new Error(`Capability relay HTTP ${res.status}`);
       }
 
+      consecutiveFailures = 0;
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
 
       while (!stopped) {
+        armWatchdog();
         const { done, value } = await reader.read();
         if (done) break;
+        armWatchdog();
         buffer += decoder.decode(value, { stream: true });
 
         let boundary = buffer.indexOf('\n\n');
@@ -277,13 +298,21 @@ export function startRemoteCapabilityRelay(
       }
     } catch {
       // Reconnect below unless explicitly stopped.
+    } finally {
+      if (idleTimer) clearTimeout(idleTimer);
+      if (controller === attemptController) controller = null;
     }
 
     if (!stopped) {
+      const delay = Math.min(
+        maxReconnectDelayMs,
+        baseReconnectDelayMs * 2 ** Math.min(consecutiveFailures, 4),
+      );
+      consecutiveFailures += 1;
       reconnectTimer = setTimeout(() => {
         reconnectTimer = null;
         void connect();
-      }, reconnectDelayMs);
+      }, delay);
       reconnectTimer.unref?.();
     }
   };
