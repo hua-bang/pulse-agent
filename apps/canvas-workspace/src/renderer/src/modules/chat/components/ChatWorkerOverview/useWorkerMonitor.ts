@@ -211,9 +211,11 @@ export function useWorkerMonitor(
         }
         if (response?.ok && response.text) {
           failedReads = 0;
-          const getCwd = window.canvasWorkspace?.pty?.getCwd;
+          const isStructured = Boolean(decodeStructuredWorkerSnapshot(response.text));
+          const getCwd = !isStructured ? window.canvasWorkspace?.pty?.getCwd : undefined;
           const cwd = getCwd ? await getCwd(ptySessionId, workspaceId) : { ok: true };
-          const explicitWorking = /state=working/i.test(stripAnsiControlChars(response.text));
+          const explicitWorking =
+            !isStructured && /state=working/i.test(stripAnsiControlChars(response.text));
           next = {
             ...readOutput(
               response.text,
