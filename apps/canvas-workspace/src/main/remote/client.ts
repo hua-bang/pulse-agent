@@ -276,6 +276,7 @@ export async function getRemoteWorkspaceFiles(workspaceId: string): Promise<{
 export function ensureRemoteChangeSubscription(
   target: ResolvedRemoteTarget,
   onChange: (change: StorageChange) => void,
+  onReset?: () => void,
 ): void {
   const subKey = `${target.endpoint}::${target.remoteWorkspaceId}`;
   if (touchOrEvictSubscription(changeSubscriptions, subKey)) return;
@@ -285,6 +286,7 @@ export function ensureRemoteChangeSubscription(
       endpoint: target.endpoint,
       token: target.token,
       scopeId: target.remoteWorkspaceId,
+      ...(onReset ? { onReset } : {}),
     },
     (change) => {
       // Translate remote scopeId back to local workspaceId so renderer listeners match.
@@ -356,6 +358,8 @@ function subscribeRemoteCanvas(target: ResolvedRemoteTarget, broadcast: Broadcas
       source: 'remote-vps',
       revision: change.revision,
     });
+  }, () => {
+    void resyncRemoteCanvas(target.workspaceId, broadcast).catch(() => undefined);
   });
   ensureRemoteCapabilityRelay(target);
 }
@@ -464,30 +468,25 @@ export async function tryWriteRemoteTextFile(request: {
   }
 }
 
+function clearSubscriptionMap(subs: Map<string, () => void>): void {
+  for (const stop of subs.values()) {
+    try {
+      stop();
+    } catch {
+      /* ignore */
+    }
+  }
+  subs.clear();
+}
+
 export async function closeAllRemoteConnections(): Promise<void> {
   for (const timer of reconnectTimers.values()) {
     clearTimeout(timer);
   }
   reconnectTimers.clear();
   activeCanvasSubscriptions.clear();
-
-  for (const stop of changeSubscriptions.values()) {
-    try {
-      stop();
-    } catch {
-      /* ignore */
-    }
-  }
-  changeSubscriptions.clear();
-
-  for (const stop of relaySubscriptions.values()) {
-    try {
-      stop();
-    } catch {
-      /* ignore */
-    }
-  }
-  relaySubscriptions.clear();
+  clearSubscriptionMap(changeSubscriptions);
+  clearSubscriptionMap(relaySubscriptions);
 
   const stores = [...storagePool.values()];
   storagePool.clear();

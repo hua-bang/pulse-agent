@@ -216,6 +216,7 @@ function computeOutdatedDaemon(bundleHash?: string, capabilities?: string[]): bo
 }
 
 const DEVICE_PROBE_CACHE_TTL_MS = 15_000;
+const DEVICE_PROBE_TIMEOUT_MS = 8_000;
 const deviceProbeCache = new Map<string, { expiresAt: number; summary: OwnedSshDeviceSummary }>();
 
 async function probeSshDevice(entry: MergedSshEntry): Promise<OwnedSshDeviceSummary> {
@@ -245,7 +246,7 @@ async function probeSshDevice(entry: MergedSshEntry): Promise<OwnedSshDeviceSumm
     );
     const res = await fetch(`${target.endpoint}/v1/meta`, {
       headers: { Authorization: `Bearer ${target.token}` },
-      signal: AbortSignal.timeout(2_500),
+      signal: AbortSignal.timeout(DEVICE_PROBE_TIMEOUT_MS),
     });
     const body = (await res.json().catch(() => ({}))) as {
       ok?: boolean;
