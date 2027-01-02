@@ -249,7 +249,7 @@ export function H5WorkerHeader({
           })}
         </div>
       )}
-      {desktop && menu === 'options' && (
+      {desktop && menu !== null && (
         <div
           className="h5-worker-options-backdrop"
           aria-hidden="true"

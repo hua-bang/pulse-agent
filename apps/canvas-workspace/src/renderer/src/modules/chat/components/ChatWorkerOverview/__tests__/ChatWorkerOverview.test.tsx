@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatWorkerOverview } from '../index';
 import { H5WorkerChat } from '../H5WorkerChat';
+import { WorkerDockPortals } from '../WorkerDockPortals';
+import { DockPortProvider } from '../../../../../shared/dockPort';
 import {
   ChatWorkerOverviewProvider,
   useReportWorkerCard,
@@ -482,5 +484,72 @@ describe('ChatWorkerOverview', () => {
       });
       expect(document.body.querySelector('[role="dialog"]')).toBeNull();
     });
+  });
+
+  it('mounts only one inline H5WorkerDetail per RightDock host when two ChatViews share the same worker', () => {
+    const sharedHost = document.createElement('div');
+    const mountA = document.createElement('div');
+    const mountB = document.createElement('div');
+    document.body.append(sharedHost, mountA, mountB);
+    const rootA = createRoot(mountA);
+    const rootB = createRoot(mountB);
+    const entry: WorkerOverviewEntry = {
+      dispatchId: 'w-dup-1',
+      ptySessionId: 'worker:w-dup-1',
+      agentType: 'agy',
+      agentLabel: 'Antigravity',
+      title: '2027 Research',
+      mode: 'terminal',
+      interactive: true,
+      state: 'running',
+      startedAt: Date.now() - 3000,
+    };
+    const dockPort = {
+      hostView: 'chat',
+      actions: {
+        openWorker: vi.fn(),
+        closeWorker: vi.fn(),
+      },
+      workerHosts: { 'w-dup-1': sharedHost },
+    } as never;
+
+    const PortalHarness = () => {
+      const ref = useRef<HTMLDivElement | null>(null);
+      return (
+        <DockPortProvider value={dockPort}>
+          <ChatWorkerOverviewProvider rootRef={ref} conversationKey="conv-dup">
+            <WorkerDockPortals
+              entries={[entry]}
+              activeDetailEntry={null}
+              unified
+              isMobileSheet={false}
+              drafts={new Map()}
+              onUpdateDraft={vi.fn()}
+            />
+          </ChatWorkerOverviewProvider>
+        </DockPortProvider>
+      );
+    };
+
+    try {
+      act(() => {
+        rootA.render(<PortalHarness />);
+        rootB.render(<PortalHarness />);
+      });
+      expect(sharedHost.querySelectorAll('.desktop-worker-inline')).toHaveLength(1);
+
+      // Unmounting the first owner cleanly hands ownership over to the remaining portal.
+      act(() => {
+        rootA.unmount();
+      });
+      expect(sharedHost.querySelectorAll('.desktop-worker-inline')).toHaveLength(1);
+    } finally {
+      act(() => {
+        rootB.unmount();
+      });
+      sharedHost.remove();
+      mountA.remove();
+      mountB.remove();
+    }
   });
 });

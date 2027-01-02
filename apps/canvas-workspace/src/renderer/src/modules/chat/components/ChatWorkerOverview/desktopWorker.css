@@ -97,6 +97,21 @@
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28), 0 2px 6px rgba(0, 0, 0, 0.14);
 }
 
+.desktop-worker-modal .h5-worker-switcher,
+.desktop-worker-inline .h5-worker-switcher {
+  position: absolute;
+  top: 46px;
+  left: 12px;
+  z-index: 30;
+  width: 320px;
+  max-width: calc(100% - 24px);
+  max-height: min(360px, calc(100% - 64px));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-elevated, var(--surface));
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28), 0 2px 6px rgba(0, 0, 0, 0.14);
+}
+
 .worker-desktop-add-canvas {
   color: var(--text-secondary);
 }
